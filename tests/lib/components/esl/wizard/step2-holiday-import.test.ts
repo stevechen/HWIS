@@ -14,7 +14,8 @@ const PREVIEW_RESULT = {
 	years: [{ rocYear: '115', fileName: '115.csv', status: 'ok', days: 4, holidays: 2 }],
 	days: [
 		{ date: '2026-09-28', name: "Teacher's Day", needsReview: false },
-		{ date: '2026-10-10', name: 'National Day', needsReview: false }
+		{ date: '2026-10-10', name: 'National Day', needsReview: false },
+		{ date: '2026-12-31', name: '農曆除夕', needsReview: true }
 	],
 	skippedTaken: 0,
 	outOfRange: 0,
@@ -74,6 +75,51 @@ describe('InlineHolidayImport — one-click holiday import', () => {
 		await expect
 			.element(page.getByTestId('wizard.step-2-holiday.gov-year-116'))
 			.not.toBeInTheDocument();
+	});
+
+	it('automatically stages all official holidays with source names when translation needs review', async () => {
+		const onImported = vi.fn();
+		await render(InlineHolidayImport, {
+			semesterId: 'new',
+			term: 'S1',
+			startDate: '2026-08-31',
+			schoolYear: '2026-2027',
+			autoImport: true,
+			onImported
+		});
+
+		await vi.waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+		expect(onImported).toHaveBeenCalledWith([
+			{ date: '2026-09-28', name: "Teacher's Day" },
+			{ date: '2026-10-10', name: 'National Day' },
+			{ date: '2026-12-31', name: '農曆除夕' }
+		]);
+		expect(actionMock.mock.calls[0]?.[1]).toMatchObject({
+			draft: { year: '2026-2027', term: 'S1', startDate: '2026-08-31' },
+			rocYears: ['115', '116']
+		});
+	});
+
+	it('keeps the flow blocked after import errors and offers retry', async () => {
+		const onImported = vi.fn();
+		actionMock.mockReset();
+		actionMock.mockRejectedValueOnce(new Error('Government calendar unavailable'));
+		actionMock.mockResolvedValue(PREVIEW_RESULT);
+		await render(InlineHolidayImport, {
+			semesterId: 'new',
+			term: 'S1',
+			startDate: '2026-08-31',
+			schoolYear: '2026-2027',
+			autoImport: true,
+			onImported
+		});
+
+		await expect.element(page.getByTestId('wizard.step-2-holiday.gov-error')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.step-2-holiday.retry')).toBeInTheDocument();
+		expect(onImported).not.toHaveBeenCalled();
+
+		await page.getByTestId('wizard.step-2-holiday.retry').click();
+		await vi.waitFor(() => expect(onImported).toHaveBeenCalledOnce());
 	});
 
 	it('shows preview when preview button is clicked', async () => {

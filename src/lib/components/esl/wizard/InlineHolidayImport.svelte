@@ -81,11 +81,9 @@
 		stagedCount = null;
 	}
 
-	/** Previewed days minus translation-unverifiable ones, for wizard state. */
+	/** Include source captions when an automatic translation needs review. */
 	function stageableDays(days: GovPreviewDay[]): { date: string; name: string }[] {
-		return days
-			.filter((day) => !day.needsReview)
-			.map((day) => ({ date: day.date, name: day.name }));
+		return days.map((day) => ({ date: day.date, name: day.name }));
 	}
 
 	async function importAutomatically() {
@@ -94,15 +92,23 @@
 		previewing = true;
 		govError = null;
 		try {
-			const preview = await previewDraft();
+			const rocYears = semesterUploadYears(term, startDate).map((year) =>
+				String(Number(year) - 1911)
+			);
+			const preview = await previewDraft(rocYears);
 			const staged = stageableDays(preview.days);
 			stagedCount = staged.length;
 			onImported?.(staged);
 		} catch (cause) {
 			govError = humanConvexErrorMessage(cause);
+			automaticImportStarted = false;
 		} finally {
 			previewing = false;
 		}
+	}
+
+	function retryAutomaticImport() {
+		void importAutomatically();
 	}
 
 	onMount(() => {
@@ -130,13 +136,13 @@
 		}
 	}
 
-	async function previewDraft(): Promise<GovPreviewResult> {
+	async function previewDraft(rocYears = pickedYears): Promise<GovPreviewResult> {
 		if (schoolYear == null || schoolYear === '') {
 			throw new Error('Pick the semester start date first.');
 		}
 		return await client.action(api.esl.holidays.previewGovImport, {
 			draft: { year: schoolYear, term, startDate },
-			rocYears: pickedYears
+			rocYears
 		});
 	}
 
@@ -224,6 +230,16 @@
 		>
 			{govError}
 		</p>
+		{#if autoImport}
+			<Button
+				variant="outline"
+				disabled={previewing}
+				onclick={retryAutomaticImport}
+				data-testid="wizard.step-2-holiday.retry"
+			>
+				{previewing ? 'Retrying…' : 'Retry holiday import'}
+			</Button>
+		{/if}
 	{/if}
 
 	{#if govPreview}

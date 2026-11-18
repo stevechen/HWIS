@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import { getFunctionName } from 'convex/server';
 import { useQuery } from 'convex-svelte';
+import type { WizardState } from '$lib/components/esl/wizard/wizard-state';
 
 const actionMock = vi.fn();
 const mutationMock = vi.fn();
@@ -27,7 +28,7 @@ vi.mock('convex-svelte', () => ({
 
 import Step5Panel from '$lib/components/esl/wizard/Step5Panel.svelte';
 
-const mockState = {
+const mockState: WizardState = {
 	currentStep: 5 as const,
 	semesterId: null,
 	step1: {
@@ -81,10 +82,12 @@ const mockState = {
 };
 
 const mockUpdate = vi.fn((mutate) => mutate(mockState));
+const initialMockState = structuredClone(mockState);
 
 describe('Step 5 Panel', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		Object.assign(mockState, structuredClone(initialMockState));
 	});
 
 	it('renders the panel wrapper with correct test id', async () => {
@@ -159,14 +162,38 @@ describe('Step 5 Panel', () => {
 		await expect.element(page.getByRole('button', { name: 'Banner' })).toBeInTheDocument();
 	});
 
-	it('shows inline edit popover when event in list is clicked', async () => {
+	it('shows the event details popover from the Details action', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		// Click on an event row in the list (rows expose an Edit label)
-		await page.getByRole('button', { name: /^Edit Exam 1/ }).click();
+		await page.getByRole('button', { name: 'Edit details for Exam 1' }).click();
 
 		// Popover should appear
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).toBeInTheDocument();
+	});
+
+	it('sets an exam range by selecting its row and clicking the shared calendar', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await page.getByRole('button', { name: 'Set or move dates for Exam 1' }).click();
+		await expect.element(page.getByRole('status')).toMatchTextContent('Choose a date');
+		await page.getByTestId('wizard.step-5-calendar.date-2026-09-02').click();
+
+		expect(mockState.step3.exams.find((exam) => exam.label === 'Exam 1')?.dates).toEqual([
+			'2026-09-02',
+			'2026-09-03'
+		]);
+		await expect.element(page.getByRole('status')).toMatchTextContent('dates set to 9/2');
+		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
+	});
+
+	it('sets a quiz window from its placeholder row using three CLIL class days', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await page.getByRole('button', { name: 'Quiz 2', exact: true }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-09-02').click();
+
+		expect(mockState.step4.ranges.q2).toEqual(['2026-08-31', '2026-09-02', '2026-09-04']);
+		await expect.element(page.getByRole('status')).toMatchTextContent('Quiz 2 dates set');
 	});
 
 	it('saves through the saveSemester action and links the semester', async () => {
@@ -197,6 +224,36 @@ describe('Step 5 Panel', () => {
 		await page.getByTestId('wizard.step-5-calendar.date-2026-10-05').click();
 
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).toBeInTheDocument();
+	});
+
+	it('keeps imported holidays and semester start read-only on the calendar', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-09').click();
+		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-08-31').click();
+		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
+	});
+
+	it('moves an existing custom event from its list row while preserving its duration', async () => {
+		mockState.step5.customEvents.push({
+			id: 'custom-1',
+			type: 'banner',
+			startDate: '2026-10-20',
+			endDate: '2026-10-23',
+			bannerText: 'Conference',
+			target: 'all'
+		});
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await page.getByRole('button', { name: 'Set or move dates for Conference' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-27').click();
+
+		expect(mockState.step5.eventEdits).toContainEqual({
+			eventKey: 'custom:custom-1',
+			date: '2026-10-27',
+			endDate: '2026-10-30'
+		});
 	});
 
 	it('offers the ticket target list with a required text on custom events', async () => {

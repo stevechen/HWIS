@@ -232,8 +232,8 @@ function schoolDescriptors(state: WizardState): RowDescriptor[] {
 	};
 	if (s4.annivOn ?? s4.singles.anniv !== null) {
 		single('anniv', 'Anniversary', 'no_class', 'all');
+		if (s4.singles.anniv !== null) single('makeup', 'Anniversary makeup', 'no_school', 'all');
 	}
-	single('makeup', 'Anniversary makeup', 'no_school', 'all');
 	if (s4.sportsOn) single('sports', 'Sports Day', 'no_class', 'all');
 	// BBQ: partial afternoon (S1 starter, folded from the seed #229).
 	if ((s4.bbqOn ?? s4.singles.bbq !== null) && s4.singles.bbq !== null) {
@@ -630,6 +630,8 @@ export function buildSavePayload(
 	const extras = state.step4.extras
 		.filter((e) => e.start)
 		.map((e) => ({ name: e.name, startDate: e.start, endDate: e.end ?? undefined }));
+	const anniversaryOn = state.step4.annivOn ?? state.step4.singles.anniv !== null;
+	const bbqOn = state.step4.bbqOn ?? state.step4.singles.bbq !== null;
 
 	return {
 		year: state.step1.schoolYear ?? '',
@@ -644,11 +646,11 @@ export function buildSavePayload(
 		offDays,
 		exams,
 		singles: {
-			anniv: single('anniv'),
-			makeup: single('makeup'),
-			sports: single('sports'),
+			anniv: anniversaryOn ? single('anniv') : null,
+			makeup: anniversaryOn ? single('makeup') : null,
+			sports: state.step4.sportsOn ? single('sports') : null,
 			grad: single('grad'),
-			bbq: single('bbq')
+			bbq: bbqOn ? single('bbq') : null
 		},
 		sportsOn: state.step4.sportsOn,
 		pairs: { mock1: pair('mock1'), mock2: pair('mock2'), mock3: pair('mock3') },

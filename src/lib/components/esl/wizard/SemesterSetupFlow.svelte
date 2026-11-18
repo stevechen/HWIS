@@ -5,7 +5,6 @@
 	import Step1Panel from './Step1Panel.svelte';
 	import Step2Panel from './Step2Panel.svelte';
 	import Step3Panel from './Step3Panel.svelte';
-	import Step4Panel from './Step4Panel.svelte';
 	import Step5Panel from './Step5Panel.svelte';
 	import type { WizardState } from './wizard-state';
 
@@ -16,8 +15,6 @@
 		state: WizardState;
 		update: (mutate: (draft: WizardState) => void) => void;
 	} = $props();
-
-	let showEventDateSetup = $state(false);
 
 	const dateDialogOpen = $derived(!(wizardState.setupDatesConfirmed ?? false));
 	const term = $derived(wizardState.step1.term);
@@ -31,7 +28,7 @@
 			(term !== 'S1' || wizardState.step1.eslRoomLimit !== null)
 	);
 	const examsReady = $derived(
-		['Exam 1', 'Exam 2'].every((label) =>
+		['Exam 1', 'Exam 2', 'Final'].every((label) =>
 			wizardState.step3.exams.some((exam) => exam.label === label && exam.dates.length > 0)
 		)
 	);
@@ -107,7 +104,7 @@
 				autoImport
 				onImported={saveImportedHolidays}
 			/>
-		{:else}
+		{:else if !examsReady}
 			<section class="bg-card space-y-4 rounded-lg border p-4">
 				<h2 class="text-foreground text-lg font-semibold">Choose exam dates</h2>
 				<p class="text-muted-foreground text-sm">
@@ -117,27 +114,12 @@
 				<Step3Panel state={wizardState} {update} showConfirm={false} />
 			</section>
 
-			{#if examsReady}
-				<Step5Panel state={wizardState} {update} />
-				<div class="flex justify-end">
-					<Button
-						variant="outline"
-						onclick={() => (showEventDateSetup = !showEventDateSetup)}
-						aria-expanded={showEventDateSetup}
-						data-testid="wizard.event-date-setup-toggle"
-					>
-						{showEventDateSetup ? 'Hide event date setup' : 'Set dates for other events'}
-					</Button>
-				</div>
-				{#if showEventDateSetup}
-					<Step4Panel state={wizardState} {update} />
-				{/if}
-			{:else}
-				<p class="text-muted-foreground rounded border p-3 text-sm" role="status">
-					The calendar is ready. Set both remaining exam ranges to show block divisions and the
-					event list.
-				</p>
-			{/if}
+			<p class="text-muted-foreground rounded border p-3 text-sm" role="status">
+				The calendar is ready. Set both remaining exam ranges to show block divisions and the event
+				list.
+			</p>
+		{:else}
+			<Step5Panel state={wizardState} {update} />
 		{/if}
 	{/if}
 </div>

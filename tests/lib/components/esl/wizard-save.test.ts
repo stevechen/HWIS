@@ -111,6 +111,18 @@ describe('buildPreviewRows', () => {
 		expect(byKey.has('step4:ranges:q2')).toBe(false);
 	});
 
+	it('turning off Anniversary also omits its paired makeup day', () => {
+		const state = s1State();
+		state.step4.singles.anniv = '2026-11-16';
+		state.step4.singles.makeup = '2026-11-17';
+		state.step4.annivOn = false;
+
+		const rows = buildPreviewRows(state);
+		expect(rows.some((row) => row.key === 'step4:singles:anniv')).toBe(false);
+		expect(rows.some((row) => row.key === 'step4:singles:makeup')).toBe(false);
+		expect(buildSavePayload(state).singles.anniv).toBe(null);
+	});
+
 	it('maps reminder rows to locked kinds, targets and display titles', () => {
 		const rows = buildPreviewRows(s1State());
 		const byKey = new Map(rows.map((row) => [row.key, row]));

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { useConvexClient, useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
@@ -11,7 +12,21 @@
 	import ChecklistPanel from '../ChecklistPanel.svelte';
 	import type { ChecklistGroup } from '../ChecklistPanel.types';
 	import CalendarPreview from './CalendarPreview.svelte';
-	import { addDays, buildPreviewWeeks, type MockOffDay, type PreviewWeek } from './wizard-dates';
+	import {
+		EXAM_SLOT_CLASS_DAYS,
+		addDays,
+		blockDueDateDefaults,
+		buildPreviewWeeks,
+		clilQuizWindow,
+		collectClassDays,
+		examOrderViolation,
+		isWeekend,
+		mondayOfWeek,
+		schoolWeekDates,
+		type ExamSlot,
+		type MockOffDay,
+		type PreviewWeek
+	} from './wizard-dates';
 	import { buildPreviewRows, buildSavePayload, type PreviewRow } from './wizard-save';
 	import {
 		buildPreviewSections,
@@ -92,6 +107,9 @@
 	const endDate = $derived(wizardState.step2?.endDate);
 	const offDays: MockOffDay[] = $derived(wizardState.step2?.offDays ?? []);
 	const exams = $derived(wizardState.step3?.exams ?? []);
+	const unavailableDates = $derived(
+		new Set([...offDays.map((day) => day.date), ...exams.flatMap((exam) => exam.dates)])
+	);
 	const optionalSchoolEvents = [
 		{ key: 'annivOn', label: 'School Anniversary' },
 		{ key: 'bbqOn', label: 'BBQ' },
@@ -101,6 +119,14 @@
 	// Preview rows (Steps 1-5, edits applied) share one builder with the
 	// save payload, so preview and saved events can never disagree.
 	const unifiedEvents = $derived(buildPreviewRows(wizardState));
+	const blockIndependentEventKeys = new Set([
+		'step4:singles:anniv',
+		'step4:singles:bbq',
+		'step4:singles:sports'
+	]);
+	const listEvents = $derived(
+		unifiedEvents.filter((event) => !blockIndependentEventKeys.has(event.key))
+	);
 	const setupPlaceholders = $derived.by(() => {
 		const configured = new Set(unifiedEvents.map((event) => event.key));
 		const mocks =
@@ -156,10 +182,23 @@
 		});
 	});
 	let hoveredEventKey = $state<string | null>(null);
+	let armedEventKey = $state<string | null>(null);
+	let selectionNotice = $state('');
 	const hoveredEventDates = $derived.by(() => {
-		if (hoveredEventKey === 'semester:endDate' && endDate) return [endDate];
-		const event = unifiedEvents.find((candidate) => candidate.key === hoveredEventKey);
-		if (event === undefined) return [];
+		const activeKey = hoveredEventKey ?? armedEventKey;
+		const event = unifiedEvents.find((candidate) => candidate.key === activeKey);
+		if (event === undefined) {
+			if (activeKey === 'step4:singles:anniv') {
+				return wizardState.step4.singles.anniv ? [wizardState.step4.singles.anniv] : [];
+			}
+			if (activeKey === 'step4:singles:bbq') {
+				return wizardState.step4.singles.bbq ? [wizardState.step4.singles.bbq] : [];
+			}
+			if (activeKey === 'step4:singles:sports') {
+				return wizardState.step4.singles.sports ? [wizardState.step4.singles.sports] : [];
+			}
+			return [];
+		}
 		const end = event.endDate ?? event.date;
 		const dates: string[] = [];
 		for (let date = event.date; date <= end && dates.length < 80; date = addDays(date, 1)) {
@@ -172,7 +211,7 @@
 	// tail for anything after the Final. Missing exam anchors fall back to a
 	// flat date sort (see wizard-blocks).
 	const previewSections = $derived(
-		buildPreviewSections(unifiedEvents, exams, startDate ?? null, endDate ?? null)
+		buildPreviewSections(listEvents, exams, startDate ?? null, endDate ?? null)
 	);
 
 	// Calendar preview weeks
@@ -434,6 +473,276 @@
 		});
 	}
 
+	function blockWindowForEvent(key: string) {
+		if (!startDate || !endDate) return null;
+		const exam1 = exams.find((exam) => exam.label === 'Exam 1')?.dates ?? [];
+		const exam2 = exams.find((exam) => exam.label === 'Exam 2')?.dates ?? [];
+		const final = exams.find((exam) => exam.label === 'Final')?.dates ?? [];
+		const block = key.match(/(?:q[1-6]|pd[1-3]|rd[1-3]|pcheck|wcheck)$/)?.[0];
+		if (!block) return null;
+		const blockNumber =
+			block === 'pcheck' || block === 'wcheck'
+				? 3
+				: block.startsWith('q')
+					? Math.floor((Number(block.slice(1)) - 1) / 2) + 1
+					: Number(block.slice(2));
+		const e1First = exam1[0];
+		const e1Last = exam1.at(-1);
+		const e2First = exam2[0];
+		const e2Last = exam2.at(-1);
+		const finalFirst = final[0];
+		if (!e1First || !e1Last || !e2First || !e2Last || !finalFirst) return null;
+		if (blockNumber === 1) return { start: startDate, end: addDays(e1First, -1) };
+		if (blockNumber === 2) return { start: addDays(e1Last, 1), end: addDays(e2First, -1) };
+		if (blockNumber === 3) return { start: addDays(e2Last, 1), end: addDays(finalFirst, -1) };
+		return null;
+	}
+
+	function weekEventDates(key: string, date: string): string[] {
+		const block = blockWindowForEvent(key);
+		if (!block) return [];
+		const currentWeek = schoolWeekDates(date, unavailableDates).filter(
+			(day) => day >= block.start && day <= block.end
+		);
+		if (currentWeek.length === 0) return [];
+		if (currentWeek.length > 3) return currentWeek;
+		return [...schoolWeekDates(addDays(mondayOfWeek(date), -7), unavailableDates), ...currentWeek];
+	}
+
+	function rangeFits(key: string, dates: string[]): boolean {
+		const first = dates[0];
+		const last = dates.at(-1);
+		if (!first || !last || !startDate || !endDate || first < startDate || last > endDate)
+			return false;
+		const block = blockWindowForEvent(key);
+		const group = key.match(/step4:ranges:(q|pd|rd)(\d+)/);
+		if (group?.[1] === 'q' && block && (first < block.start || last > block.end)) return false;
+		if (group?.[1] === 'pd' || group?.[1] === 'rd') {
+			const currentWeek = dates.filter(
+				(day) => day >= (block?.start ?? '') && day <= (block?.end ?? '')
+			);
+			if (!block || currentWeek.length === 0 || currentWeek.at(-1)! > block.end) return false;
+		}
+		if (group) {
+			const siblings = Object.entries(wizardState.step4.ranges).filter(
+				([siblingKey, siblingDates]) =>
+					siblingKey !== group[1] + group[2] &&
+					siblingKey.startsWith(group[1]) &&
+					siblingDates !== null
+			);
+			for (const [, siblingDates] of siblings) {
+				if (siblingDates === null) continue;
+				const siblingFirst = siblingDates[0];
+				const siblingLast = siblingDates.at(-1);
+				if (siblingFirst && siblingLast && first <= siblingLast && siblingFirst <= last)
+					return false;
+			}
+		}
+		return true;
+	}
+
+	function replaceEventEdit(eventKey: string, date: string, endDate?: string) {
+		update((draft) => {
+			const index = draft.step5.eventEdits.findIndex((edit) => edit.eventKey === eventKey);
+			const previous = draft.step5.eventEdits[index];
+			const edit: WizardEventEdit = {
+				...previous,
+				eventKey,
+				date,
+				...(endDate ? { endDate } : {})
+			};
+			if (index >= 0) draft.step5.eventEdits[index] = edit;
+			else draft.step5.eventEdits.push(edit);
+		});
+	}
+
+	function armEvent(eventKey: string) {
+		if (eventKey === 'step1:startDate' || eventKey.startsWith('step2:offDays:')) return;
+		armedEventKey = eventKey;
+		selectionNotice = `Choose a date on the calendar for ${eventTitle(eventKey)}.`;
+		closeEditPopover();
+	}
+
+	function eventTitle(eventKey: string) {
+		const configured = unifiedEvents.find((event) => event.key === eventKey);
+		if (configured) return configured.title;
+		const placeholder = setupPlaceholders.find((event) => event.key === eventKey);
+		if (placeholder) return placeholder.title;
+		if (eventKey === 'step4:singles:anniv') return 'School Anniversary';
+		if (eventKey === 'step4:singles:bbq') return 'BBQ';
+		if (eventKey === 'step4:singles:sports') return 'Sports Day';
+		return eventKey;
+	}
+
+	function placeStep4Event(eventKey: string, date: string): boolean {
+		const parts = eventKey.split(':');
+		if (parts[0] !== 'step4' || !startDate || !endDate || date < startDate || date > endDate)
+			return false;
+		if (parts[1] === 'singles') {
+			const id = parts[2] as keyof WizardState['step4']['singles'] | undefined;
+			if (!id || !date || isWeekend(date) || unavailableDates.has(date)) return false;
+			if (date < (startDate ?? '') || date > (endDate ?? '')) return false;
+			if (id === 'makeup' && wizardState.step4.singles.anniv === null) return false;
+			if (id === 'anniv' && wizardState.step4.singles.makeup === date) return false;
+			if (id === 'makeup' && wizardState.step4.singles.anniv === date) return false;
+			const exam2Last = exams.find((exam) => exam.label === 'Exam 2')?.dates.at(-1);
+			if (id === 'grad' && exam2Last && date <= exam2Last) return false;
+			update((draft) => {
+				draft.step4.singles[id] = date;
+				if (id === 'anniv') {
+					let next = addDays(date, 1);
+					while (next <= (endDate ?? next) && (isWeekend(next) || unavailableDates.has(next))) {
+						next = addDays(next, 1);
+					}
+					draft.step4.singles.makeup = next <= (endDate ?? next) ? next : null;
+				}
+			});
+			return true;
+		}
+		if (parts[1] === 'pairs') {
+			const id = parts[2] as keyof WizardState['step4']['pairs'] | undefined;
+			if (!id || isWeekend(date) || unavailableDates.has(date)) return false;
+			const dates = collectClassDays(date, 2, unavailableDates);
+			if (dates.length !== 2 || dates.at(-1)! > endDate) return false;
+			const mockNumber = Number(id.slice(4));
+			for (const [siblingId, siblingDates] of Object.entries(wizardState.step4.pairs)) {
+				if (siblingId === id || siblingDates === null || siblingDates.length === 0) continue;
+				const siblingNumber = Number(siblingId.slice(4));
+				if (siblingNumber < mockNumber && dates[0] <= siblingDates.at(-1)!) return false;
+				if (siblingNumber > mockNumber && dates.at(-1)! >= siblingDates[0]) return false;
+			}
+			update((draft) => {
+				draft.step4.pairs[id] = dates;
+			});
+			return true;
+		}
+		if (parts[1] !== 'ranges') return false;
+		const id = parts[2] as keyof WizardState['step4']['ranges'] | undefined;
+		if (!id || isWeekend(date) || unavailableDates.has(date)) return false;
+		let dates: string[] = [];
+		if (id.startsWith('q')) {
+			const block = blockWindowForEvent(eventKey);
+			dates = block ? clilQuizWindow(date, unavailableDates, 3, block.end) : [];
+		} else {
+			dates = weekEventDates(eventKey, date);
+		}
+		if (!rangeFits(eventKey, dates)) return false;
+		update((draft) => {
+			draft.step4.ranges[id] = dates;
+			draft.step5.eventEdits = draft.step5.eventEdits.filter((edit) => edit.eventKey !== eventKey);
+		});
+		return true;
+	}
+
+	function placeExam(eventKey: string, date: string): boolean {
+		const label = eventKey.slice('step3:exams:'.length) as ExamSlot;
+		if (
+			!(label in EXAM_SLOT_CLASS_DAYS) ||
+			!startDate ||
+			!endDate ||
+			date < startDate ||
+			date > endDate
+		) {
+			return false;
+		}
+		const blocked = new SvelteSet([
+			...offDays.map((day) => day.date),
+			...exams.filter((exam) => exam.label !== label).flatMap((exam) => exam.dates)
+		]);
+		if (isWeekend(date) || blocked.has(date)) return false;
+		const dates = collectClassDays(date, EXAM_SLOT_CLASS_DAYS[label], blocked);
+		if (dates.length !== EXAM_SLOT_CLASS_DAYS[label] || dates.at(-1)! > endDate) return false;
+		const others = exams
+			.filter((exam) => exam.label !== label && exam.dates.length > 0)
+			.map((exam) => ({
+				label: exam.label,
+				first: exam.dates[0],
+				last: exam.dates.at(-1)!
+			}));
+		if (examOrderViolation(label, dates[0], dates.at(-1)!, others) !== null) return false;
+		update((draft) => {
+			const previousExams = draft.step3.exams;
+			draft.step3.exams = [
+				...previousExams.filter((exam) => exam.label !== label),
+				{ label, dates }
+			].sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
+			draft.step5.eventEdits = draft.step5.eventEdits.filter((edit) => edit.eventKey !== eventKey);
+			if (!draft.step1.startDate) return;
+			const oldDefaults = blockDueDateDefaults(
+				draft.step1.startDate,
+				previousExams,
+				draft.step2.offDays.map((day) => day.date)
+			);
+			const nextDefaults = blockDueDateDefaults(
+				draft.step1.startDate,
+				draft.step3.exams,
+				draft.step2.offDays.map((day) => day.date)
+			);
+			const passportKeys = ['pd1', 'pd2', 'pd3'] as const;
+			const recordingKeys = ['rd1', 'rd2', 'rd3'] as const;
+			for (let index = 0; index < 3; index++) {
+				const passportKey = passportKeys[index];
+				const recordingKey = recordingKeys[index];
+				const oldDue = oldDefaults[index];
+				const nextDue = nextDefaults[index];
+				if (!passportKey || !recordingKey || !nextDue) continue;
+				const passportEventKey = `step4:ranges:${passportKey}`;
+				const recordingEventKey = `step4:ranges:${recordingKey}`;
+				const currentPassport = draft.step4.ranges[passportKey];
+				const currentRecording = draft.step4.ranges[recordingKey];
+				if (
+					currentPassport === null ||
+					(oldDue && currentPassport.join('|') === oldDue.passport.join('|'))
+				) {
+					draft.step4.ranges[passportKey] = nextDue.passport;
+					draft.step5.eventEdits = draft.step5.eventEdits.filter(
+						(edit) => edit.eventKey !== passportEventKey
+					);
+				}
+				if (
+					currentRecording === null ||
+					(oldDue && currentRecording.join('|') === oldDue.recording.join('|'))
+				) {
+					draft.step4.ranges[recordingKey] = nextDue.recording;
+					draft.step5.eventEdits = draft.step5.eventEdits.filter(
+						(edit) => edit.eventKey !== recordingEventKey
+					);
+				}
+			}
+		});
+		return true;
+	}
+
+	function placeSelectedEvent(date: string) {
+		if (!armedEventKey) return false;
+		if (armedEventKey.startsWith('step3:exams:')) return placeExam(armedEventKey, date);
+		if (armedEventKey.startsWith('step4:extra:')) {
+			const event = unifiedEvents.find((candidate) => candidate.key === armedEventKey);
+			if (!event || date < (startDate ?? '') || date > (endDate ?? '')) return false;
+			const duration = event.endDate
+				? Math.round(
+						(new Date(`${event.endDate}T12:00:00Z`).getTime() -
+							new Date(`${event.date}T12:00:00Z`).getTime()) /
+							86_400_000
+					)
+				: 0;
+			replaceEventEdit(event.key, date, duration > 0 ? addDays(date, duration) : undefined);
+			return true;
+		}
+		if (armedEventKey.startsWith('step4:')) return placeStep4Event(armedEventKey, date);
+		const event = unifiedEvents.find((candidate) => candidate.key === armedEventKey);
+		if (!event || date < (startDate ?? '') || date > (endDate ?? '')) return false;
+		const duration = event.endDate
+			? Math.round(
+					(new Date(`${event.endDate}T12:00:00Z`).getTime() -
+						new Date(`${event.date}T12:00:00Z`).getTime()) /
+						86_400_000
+				)
+			: 0;
+		replaceEventEdit(event.key, date, duration > 0 ? addDays(date, duration) : undefined);
+		return true;
+	}
+
 	function addCustomEvent() {
 		if (customType === 'meeting') {
 			if (!customDate || customNote.trim() === '') return;
@@ -482,12 +791,21 @@
 		closeCustomModal();
 	}
 
-	/** Calendar → edit (ticket #223): open the first row covering the date. */
+	/** A selected event row owns the next calendar click; otherwise open the event editor. */
 	function openCalendarEdit(date: string, event?: MouseEvent) {
+		if (armedEventKey !== null) {
+			if (placeSelectedEvent(date)) {
+				selectionNotice = `${eventTitle(armedEventKey)} dates set to ${formatShortDate(date)}.`;
+				armedEventKey = null;
+			} else {
+				selectionNotice = `That date does not fit ${eventTitle(armedEventKey)}. Choose another date.`;
+			}
+			return;
+		}
 		const row = unifiedEvents.find(
 			(candidate) => candidate.date <= date && date <= (candidate.endDate ?? candidate.date)
 		);
-		if (row === undefined) return;
+		if (row === undefined || row.source === 'step2' || row.key === 'step1:startDate') return;
 		openEditPopover(row, event?.clientX ?? 0, event?.clientY ?? 0);
 	}
 
@@ -745,22 +1063,14 @@
 
 {#snippet eventListItem(event: PreviewRow)}
 	<div
+		role="group"
+		aria-label={event.title}
 		data-event-row
 		class:esl-edit-anchor={editAnchorKey === event.key}
-		class="hover:bg-muted flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded border px-2 py-1 text-xs leading-snug transition-colors {getEventColor(
+		class="hover:bg-muted flex flex-wrap items-center gap-x-2 gap-y-1 rounded border px-2 py-1 text-xs leading-snug transition-colors {getEventColor(
 			event
-		)}"
-		onclick={(e) => openEditPopover(event, e.clientX, e.clientY)}
-		onkeydown={(e) => {
-			if (e.key === 'Enter' || e.key === ' ') {
-				e.preventDefault();
-				const rect = e.currentTarget.getBoundingClientRect();
-				openEditPopover(event, rect.left, rect.bottom);
-			}
-		}}
-		tabindex="0"
-		role="button"
-		aria-label={`Edit ${event.title} on ${formatShortDate(event.date)}`}
+		)} {armedEventKey === event.key ? 'ring-2 ring-emerald-500' : ''}"
+		aria-current={armedEventKey === event.key ? 'true' : undefined}
 		title={event.note ?? undefined}
 		onmouseenter={() => (hoveredEventKey = event.key)}
 		onmouseleave={() => {
@@ -771,12 +1081,19 @@
 			if (hoveredEventKey === event.key) hoveredEventKey = null;
 		}}
 	>
-		<span class="wrap-break-words min-w-0 font-medium">{event.title}</span>
-		{#if event.type !== 'no_school'}
-			<span class="ml-auto inline-flex items-center gap-1 text-[10px]" aria-label="Set up">
-				<input type="checkbox" checked disabled tabindex="-1" aria-hidden="true" />
-			</span>
+		{#if event.source !== 'step2'}
+			<input type="checkbox" checked disabled tabindex="-1" aria-hidden="true" />
 		{/if}
+		<button
+			type="button"
+			class="min-w-0 text-left font-medium hover:underline"
+			onclick={() => armEvent(event.key)}
+			disabled={event.source === 'step2' || event.key === 'step1:startDate'}
+			aria-pressed={armedEventKey === event.key}
+			aria-label={`Set or move dates for ${event.title}`}
+		>
+			<span class="wrap-break-words">{event.title}</span>
+		</button>
 		{#if event.examGroup && event.examGroup !== event.title}
 			<span class="bg-card/70 rounded px-1 py-0.5 text-[10px] font-medium">{event.examGroup}</span>
 		{/if}
@@ -787,6 +1104,19 @@
 		<span class="ml-auto shrink-0 text-[11px] tabular-nums opacity-75">
 			{formatPreviewDateRange(event.date, event.endDate)}
 		</span>
+		{#if event.editable && event.source !== 'step2' && event.key !== 'step1:startDate'}
+			<button
+				type="button"
+				class="text-[10px] underline"
+				aria-label={`Edit details for ${event.title}`}
+				onclick={(e) => {
+					e.stopPropagation();
+					openEditPopover(event, e.clientX, e.clientY);
+				}}
+			>
+				Details
+			</button>
+		{/if}
 		{#if event.customId}
 			<button
 				type="button"
@@ -982,30 +1312,32 @@
 			class="min-w-0 space-y-3 lg:max-w-65"
 		>
 			<h3 class="text-foreground text-sm font-semibold">
-				Semester events ({unifiedEvents.length + setupPlaceholders.length + (endDate ? 1 : 0)})
+				Semester events ({listEvents.length +
+					setupPlaceholders.length +
+					optionalSchoolEvents.length})
 			</h3>
-			<fieldset class="space-y-1 rounded border p-2 text-xs">
-				<legend class="px-1 font-medium">May happen this semester</legend>
-				{#each optionalSchoolEvents as optionalEvent (optionalEvent.key)}
-					<label class="flex items-center gap-2">
-						<input
-							type="checkbox"
-							checked={wizardState.step4[optionalEvent.key]}
-							onchange={(event) =>
-								setOptionalSchoolEvent(optionalEvent.key, event.currentTarget.checked)}
-						/>
-						{optionalEvent.label}
-					</label>
-				{/each}
-			</fieldset>
+			{#if armedEventKey}
+				<p class="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs" role="status">
+					{selectionNotice}
+					<button class="ml-2 underline" type="button" onclick={() => (armedEventKey = null)}>
+						Cancel
+					</button>
+				</p>
+			{:else if selectionNotice}
+				<p class="text-muted-foreground text-xs" role="status">{selectionNotice}</p>
+			{/if}
 
-			{#if unifiedEvents.length === 0}
+			{#if listEvents.length === 0 && setupPlaceholders.length === 0}
 				<p class="text-muted-foreground text-sm">No events configured yet.</p>
 			{:else}
 				<!-- Ordered by block, then date (wizard-blocks). No inner scroll:
 					the page grows so blocks stay on one unbroken vertical axis. -->
 				<div class="space-y-3" style:padding-top={listPad > 0 ? `${listPad}px` : undefined}>
 					{#each previewSections.sections as section (section.key)}
+						{@const sectionPlaceholders = setupPlaceholders.filter(
+							(item) => item.block === section.key
+						)}
+						{@const sectionEventCount = section.events.length + sectionPlaceholders.length}
 						<section data-block-section={section.key} class="space-y-1">
 							{#if section.label}
 								<h4
@@ -1014,42 +1346,80 @@
 									<span>{section.label}</span>
 									{#if section.start !== null}
 										<span class="text-muted-foreground font-normal tracking-normal normal-case"
-											>· {formatSectionRange(section)} · {section.events.length}
-											{section.events.length === 1 ? 'event' : 'events'}</span
+											>· {formatSectionRange(section)} · {sectionEventCount}
+											{sectionEventCount === 1 ? 'event' : 'events'}</span
 										>
 									{/if}
 								</h4>
 							{/if}
-							{#if section.events.length === 0}
+							{#if sectionEventCount === 0}
 								<p class="text-muted-foreground px-1 text-xs">No events</p>
 							{:else}
 								{#each section.events as event (event.key)}
 									{@render eventListItem(event)}
 								{/each}
 							{/if}
-							{#each setupPlaceholders.filter((item) => item.block === section.key) as item (item.key)}
+							{#each sectionPlaceholders as item (item.key)}
 								<div
-									class="flex items-center gap-2 rounded border border-dashed px-2 py-1 text-xs opacity-70"
+									class="flex items-center gap-2 rounded border border-dashed px-2 py-1 text-xs {armedEventKey ===
+									item.key
+										? 'ring-2 ring-emerald-500'
+										: ''}"
 								>
 									<input type="checkbox" disabled aria-label={`${item.title} not set up`} />
-									<span>{item.title}</span>
+									<button
+										type="button"
+										class="text-left font-medium hover:underline"
+										onclick={() => armEvent(item.key)}
+										aria-pressed={armedEventKey === item.key}
+									>
+										{item.title}
+									</button>
 									<span class="ml-auto">Not set up</span>
 								</div>
 							{/each}
 						</section>
 					{/each}
-					{#if endDate}
-						<div
-							role="listitem"
-							class="flex cursor-default items-center gap-2 rounded border px-2 py-1 text-xs"
-							onmouseenter={() => (hoveredEventKey = 'semester:endDate')}
-							onmouseleave={() => (hoveredEventKey = null)}
-						>
-							<input type="checkbox" checked disabled aria-hidden="true" tabindex="-1" />
-							<span class="font-medium">End of school</span>
-							<span class="ml-auto tabular-nums">{formatShortDate(endDate)}</span>
-						</div>
-					{/if}
+					<section data-block-section="outside-blocks" class="space-y-1 rounded border p-2">
+						<h4 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+							Outside block schedule
+						</h4>
+						{#each optionalSchoolEvents as optionalEvent (optionalEvent.key)}
+							{@const id =
+								optionalEvent.key === 'annivOn'
+									? 'anniv'
+									: optionalEvent.key === 'bbqOn'
+										? 'bbq'
+										: 'sports'}
+							{@const date = wizardState.step4.singles[id]}
+							<div
+								role="group"
+								aria-label={optionalEvent.label}
+								class="flex items-center gap-2 rounded border px-2 py-1 text-xs"
+								onmouseenter={() => (hoveredEventKey = `step4:singles:${id}`)}
+								onmouseleave={() => (hoveredEventKey = null)}
+							>
+								<input
+									type="checkbox"
+									checked={wizardState.step4[optionalEvent.key]}
+									onchange={(event) =>
+										setOptionalSchoolEvent(optionalEvent.key, event.currentTarget.checked)}
+									aria-label={`${optionalEvent.label} happens this semester`}
+								/>
+								<button
+									type="button"
+									class="text-left font-medium hover:underline"
+									onclick={() => armEvent(`step4:singles:${id}`)}
+									aria-pressed={armedEventKey === `step4:singles:${id}`}
+								>
+									{optionalEvent.label}
+								</button>
+								<span class="ml-auto tabular-nums">
+									{date ? formatShortDate(date) : 'Choose date'}
+								</span>
+							</div>
+						{/each}
+					</section>
 				</div>
 			{/if}
 		</aside>
