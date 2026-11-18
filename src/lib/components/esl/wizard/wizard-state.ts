@@ -132,6 +132,9 @@ export interface WizardStep4State {
 	};
 	/** Sports Day on/off (default true). */
 	sportsOn: boolean;
+	/** Optional current-semester choices; missing legacy values infer from their saved dates. */
+	annivOn?: boolean;
+	bbqOn?: boolean;
 	/**
 	 * Named extra no-school days (folded from the seed #229): spring-break
 	 * ranges (expanded per calendar day at save), ad-hoc days off, and
@@ -193,6 +196,8 @@ export interface WizardStep5State {
 export interface WizardState {
 	/** The step on screen — persisted so a refresh lands where the admin left off. */
 	currentStep: WizardStepNumber;
+	/** Create flow only: dates are staged until the admin confirms the combined date dialog. */
+	setupDatesConfirmed?: boolean;
 	/** Optional semester ID when editing an existing semester (set after Step 5 save). */
 	semesterId: string | null;
 	step1: WizardStep1State;
@@ -227,6 +232,7 @@ export function createInitialWizardState(today: string): WizardState {
 	const schoolYear = schoolYearForTerm(suggestion.term, today);
 	return {
 		currentStep: 1,
+		setupDatesConfirmed: false,
 		semesterId: null,
 		step1: {
 			term: suggestion.term,
@@ -261,6 +267,8 @@ export function createInitialWizardState(today: string): WizardState {
 				wcheck: null
 			},
 			sportsOn: true,
+			annivOn: false,
+			bbqOn: false,
 			extras: []
 		},
 		step5: {
@@ -416,6 +424,10 @@ function parseWizardState(raw: unknown, seeded: WizardState): WizardState | null
 	if (!isRecord(raw)) return null;
 	return {
 		currentStep: parseStepNumber(raw.currentStep) ?? seeded.currentStep,
+		setupDatesConfirmed:
+			typeof raw.setupDatesConfirmed === 'boolean'
+				? raw.setupDatesConfirmed
+				: seeded.setupDatesConfirmed,
 		semesterId: typeof raw.semesterId === 'string' ? raw.semesterId : seeded.semesterId,
 		step1: parseStep1(raw.step1, seeded.step1),
 		step2: parseStep2(raw.step2, seeded.step2),
@@ -603,6 +615,8 @@ function parseStep4(raw: unknown, seeded: WizardStep4State): WizardStep4State {
 			}
 		: seeded.ranges;
 	const sportsOn = typeof raw.sportsOn === 'boolean' ? raw.sportsOn : seeded.sportsOn;
+	const annivOn = typeof raw.annivOn === 'boolean' ? raw.annivOn : singles.anniv !== null;
+	const bbqOn = typeof raw.bbqOn === 'boolean' ? raw.bbqOn : singles.bbq !== null;
 	const extras = Array.isArray(raw.extras)
 		? raw.extras.flatMap((e): WizardExtraOff[] => {
 				if (!isRecord(e)) return [];
@@ -615,7 +629,7 @@ function parseStep4(raw: unknown, seeded: WizardStep4State): WizardStep4State {
 				return [{ id: typeof e.id === 'string' ? e.id : `extra-${Date.now()}`, name, start, end }];
 			})
 		: seeded.extras;
-	return { singles, pairs, ranges, sportsOn, extras };
+	return { singles, pairs, ranges, sportsOn, annivOn, bbqOn, extras };
 }
 
 function parseDateArray(value: unknown): string[] | null {

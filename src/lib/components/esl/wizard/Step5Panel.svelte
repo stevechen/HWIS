@@ -11,7 +11,7 @@
 	import ChecklistPanel from '../ChecklistPanel.svelte';
 	import type { ChecklistGroup } from '../ChecklistPanel.types';
 	import CalendarPreview from './CalendarPreview.svelte';
-	import { buildPreviewWeeks, type MockOffDay, type PreviewWeek } from './wizard-dates';
+	import { addDays, buildPreviewWeeks, type MockOffDay, type PreviewWeek } from './wizard-dates';
 	import { buildPreviewRows, buildSavePayload, type PreviewRow } from './wizard-save';
 	import {
 		buildPreviewSections,
@@ -92,10 +92,81 @@
 	const endDate = $derived(wizardState.step2?.endDate);
 	const offDays: MockOffDay[] = $derived(wizardState.step2?.offDays ?? []);
 	const exams = $derived(wizardState.step3?.exams ?? []);
+	const optionalSchoolEvents = [
+		{ key: 'annivOn', label: 'School Anniversary' },
+		{ key: 'bbqOn', label: 'BBQ' },
+		{ key: 'sportsOn', label: 'Sports Day' }
+	] as const;
 
 	// Preview rows (Steps 1-5, edits applied) share one builder with the
 	// save payload, so preview and saved events can never disagree.
 	const unifiedEvents = $derived(buildPreviewRows(wizardState));
+	const setupPlaceholders = $derived.by(() => {
+		const configured = new Set(unifiedEvents.map((event) => event.key));
+		const mocks =
+			wizardState.step1.term === 'S2'
+				? [
+						{ key: 'step4:pairs:mock1', title: 'G9 Mock 1', block: 'block-1' },
+						{ key: 'step4:pairs:mock2', title: 'G9 Mock 2', block: 'block-2' },
+						{ key: 'step4:pairs:mock3', title: 'G9 Mock 3', block: 'block-3' }
+					]
+				: [
+						{ key: 'step4:pairs:mock1', title: 'G9 Mock 1', block: 'block-1' },
+						{ key: 'step4:pairs:mock2', title: 'G9 Mock 2', block: 'block-3' }
+					];
+		const groups = [
+			{ block: 'block-1', beforeEvenQuiz: ['q1'], mock: mocks[0], afterEvenQuiz: ['q2'] },
+			{
+				block: 'block-2',
+				beforeEvenQuiz: ['q3'],
+				mock: wizardState.step1.term === 'S2' ? mocks[1] : undefined,
+				afterEvenQuiz: ['q4']
+			},
+			{
+				block: 'block-3',
+				beforeEvenQuiz: ['q5'],
+				mock: wizardState.step1.term === 'S2' ? mocks[2] : mocks[1],
+				afterEvenQuiz: ['q6'],
+				checks: [
+					{ key: 'step4:ranges:pcheck', title: 'Passport Check' },
+					{ key: 'step4:ranges:wcheck', title: 'Workbook Check' }
+				]
+			}
+		];
+		return groups.flatMap((group) => {
+			const quizzes = [
+				...group.beforeEvenQuiz.map((id) => ({
+					key: `step4:ranges:${id}`,
+					title: `Quiz ${id.slice(1)}`,
+					block: group.block
+				})),
+				...group.afterEvenQuiz.map((id) => ({
+					key: `step4:ranges:${id}`,
+					title: `Quiz ${id.slice(1)}`,
+					block: group.block
+				}))
+			];
+			const items = [
+				...quizzes.slice(0, 1),
+				...(group.mock === undefined ? [] : [group.mock]),
+				...(group.checks ?? []).map((check) => ({ ...check, block: group.block })),
+				...quizzes.slice(1)
+			];
+			return items.filter((item) => !configured.has(item.key));
+		});
+	});
+	let hoveredEventKey = $state<string | null>(null);
+	const hoveredEventDates = $derived.by(() => {
+		if (hoveredEventKey === 'semester:endDate' && endDate) return [endDate];
+		const event = unifiedEvents.find((candidate) => candidate.key === hoveredEventKey);
+		if (event === undefined) return [];
+		const end = event.endDate ?? event.date;
+		const dates: string[] = [];
+		for (let date = event.date; date <= end && dates.length < 80; date = addDays(date, 1)) {
+			dates.push(date);
+		}
+		return dates;
+	});
 
 	// Block axis: one section per ESL block (each closes on its exam), plus a
 	// tail for anything after the Final. Missing exam anchors fall back to a
@@ -355,6 +426,12 @@
 
 	function closeCustomModal() {
 		showCustomModal = false;
+	}
+
+	function setOptionalSchoolEvent(event: 'annivOn' | 'bbqOn' | 'sportsOn', checked: boolean) {
+		update((draft) => {
+			draft.step4[event] = checked;
+		});
 	}
 
 	function addCustomEvent() {
@@ -685,8 +762,21 @@
 		role="button"
 		aria-label={`Edit ${event.title} on ${formatShortDate(event.date)}`}
 		title={event.note ?? undefined}
+		onmouseenter={() => (hoveredEventKey = event.key)}
+		onmouseleave={() => {
+			if (hoveredEventKey === event.key) hoveredEventKey = null;
+		}}
+		onfocus={() => (hoveredEventKey = event.key)}
+		onblur={() => {
+			if (hoveredEventKey === event.key) hoveredEventKey = null;
+		}}
 	>
 		<span class="wrap-break-words min-w-0 font-medium">{event.title}</span>
+		{#if event.type !== 'no_school'}
+			<span class="ml-auto inline-flex items-center gap-1 text-[10px]" aria-label="Set up">
+				<input type="checkbox" checked disabled tabindex="-1" aria-hidden="true" />
+			</span>
+		{/if}
 		{#if event.examGroup && event.examGroup !== event.title}
 			<span class="bg-card/70 rounded px-1 py-0.5 text-[10px] font-medium">{event.examGroup}</span>
 		{/if}
@@ -717,9 +807,9 @@
 	<!-- Header with actions -->
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<div>
-			<h2 class="text-foreground text-lg font-semibold">Preview & save</h2>
+			<h2 class="text-foreground text-lg font-semibold">Semester calendar</h2>
 			<p class="text-muted-foreground text-sm">
-				Review all events, make inline edits, add custom events, then save.
+				Review the semester events, make inline edits, add custom events, then save.
 			</p>
 		</div>
 		<div class="flex items-center gap-2">
@@ -879,6 +969,7 @@
 				{weeks}
 				interactive
 				clickableChips
+				highlighted={hoveredEventDates}
 				onDateClick={openCalendarEdit}
 				testId="wizard.step-5-calendar"
 			/>
@@ -891,8 +982,22 @@
 			class="min-w-0 space-y-3 lg:max-w-65"
 		>
 			<h3 class="text-foreground text-sm font-semibold">
-				All events ({unifiedEvents.length})
+				Semester events ({unifiedEvents.length + setupPlaceholders.length + (endDate ? 1 : 0)})
 			</h3>
+			<fieldset class="space-y-1 rounded border p-2 text-xs">
+				<legend class="px-1 font-medium">May happen this semester</legend>
+				{#each optionalSchoolEvents as optionalEvent (optionalEvent.key)}
+					<label class="flex items-center gap-2">
+						<input
+							type="checkbox"
+							checked={wizardState.step4[optionalEvent.key]}
+							onchange={(event) =>
+								setOptionalSchoolEvent(optionalEvent.key, event.currentTarget.checked)}
+						/>
+						{optionalEvent.label}
+					</label>
+				{/each}
+			</fieldset>
 
 			{#if unifiedEvents.length === 0}
 				<p class="text-muted-foreground text-sm">No events configured yet.</p>
@@ -922,8 +1027,29 @@
 									{@render eventListItem(event)}
 								{/each}
 							{/if}
+							{#each setupPlaceholders.filter((item) => item.block === section.key) as item (item.key)}
+								<div
+									class="flex items-center gap-2 rounded border border-dashed px-2 py-1 text-xs opacity-70"
+								>
+									<input type="checkbox" disabled aria-label={`${item.title} not set up`} />
+									<span>{item.title}</span>
+									<span class="ml-auto">Not set up</span>
+								</div>
+							{/each}
 						</section>
 					{/each}
+					{#if endDate}
+						<div
+							role="listitem"
+							class="flex cursor-default items-center gap-2 rounded border px-2 py-1 text-xs"
+							onmouseenter={() => (hoveredEventKey = 'semester:endDate')}
+							onmouseleave={() => (hoveredEventKey = null)}
+						>
+							<input type="checkbox" checked disabled aria-hidden="true" tabindex="-1" />
+							<span class="font-medium">End of school</span>
+							<span class="ml-auto tabular-nums">{formatShortDate(endDate)}</span>
+						</div>
+					{/if}
 				</div>
 			{/if}
 		</aside>

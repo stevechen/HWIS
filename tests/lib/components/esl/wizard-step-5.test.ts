@@ -220,6 +220,8 @@ describe('Step 5 Panel', () => {
 				'all',
 				'CLIL',
 				'Comm',
+				'G7',
+				'G8',
 				'G9',
 				'H1'
 			]);

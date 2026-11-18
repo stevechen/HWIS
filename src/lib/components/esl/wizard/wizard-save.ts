@@ -230,11 +230,13 @@ function schoolDescriptors(state: WizardState): RowDescriptor[] {
 			...(classPeriods !== undefined ? { classPeriods: [...classPeriods] } : {})
 		});
 	};
-	single('anniv', 'Anniversary', 'no_class', 'all');
+	if (s4.annivOn ?? s4.singles.anniv !== null) {
+		single('anniv', 'Anniversary', 'no_class', 'all');
+	}
 	single('makeup', 'Anniversary makeup', 'no_school', 'all');
 	if (s4.sportsOn) single('sports', 'Sports Day', 'no_class', 'all');
 	// BBQ: partial afternoon (S1 starter, folded from the seed #229).
-	if (s4.singles.bbq !== null) {
+	if ((s4.bbqOn ?? s4.singles.bbq !== null) && s4.singles.bbq !== null) {
 		single('bbq', 'BBQ', 'partial', 'all', [1, 2, 3, 4]);
 	}
 	single('grad', 'Graduation', 'no_class', 'G9');

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
@@ -28,12 +29,14 @@
 		term,
 		startDate,
 		schoolYear,
+		autoImport = false,
 		onImported
 	}: {
 		semesterId: string;
 		term: 'S1' | 'S2';
 		startDate: string;
 		schoolYear?: string | null;
+		autoImport?: boolean;
 		onImported?: (offDays: { date: string; name: string }[]) => void;
 	} = $props();
 
@@ -53,6 +56,7 @@
 	let govPreview = $state<GovPreviewResult | null>(null);
 	let govReport = $state<GovImportResult | null>(null);
 	let stagedCount = $state<number | null>(null);
+	let automaticImportStarted = false;
 
 	// Initialize govYears from props - using $effect to capture initial values
 	$effect(() => {
@@ -83,6 +87,27 @@
 			.filter((day) => !day.needsReview)
 			.map((day) => ({ date: day.date, name: day.name }));
 	}
+
+	async function importAutomatically() {
+		if (!isNew || !autoImport || automaticImportStarted) return;
+		automaticImportStarted = true;
+		previewing = true;
+		govError = null;
+		try {
+			const preview = await previewDraft();
+			const staged = stageableDays(preview.days);
+			stagedCount = staged.length;
+			onImported?.(staged);
+		} catch (cause) {
+			govError = humanConvexErrorMessage(cause);
+		} finally {
+			previewing = false;
+		}
+	}
+
+	onMount(() => {
+		if (autoImport) void importAutomatically();
+	});
 
 	async function previewGov() {
 		if (!canPreview) return;
@@ -159,6 +184,11 @@
 	<h3 class="text-sm font-semibold text-emerald-900 dark:text-emerald-100">
 		Import holidays from government calendar
 	</h3>
+	{#if autoImport && previewing}
+		<p class="text-foreground text-sm" role="status" aria-live="polite">
+			Importing holidays for the selected semester…
+		</p>
+	{/if}
 	<p class="text-muted-foreground text-sm">
 		Pick the calendar years — the app reads the official files straight from the government and
 		shows what would be added before anything is written.

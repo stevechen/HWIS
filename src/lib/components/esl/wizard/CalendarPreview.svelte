@@ -168,20 +168,6 @@
 			<span class="inline-block size-3 rounded border border-red-500 bg-red-100 dark:bg-red-900/40"
 			></span> Exam
 		</span>
-		{#if interactive}
-			<span class="flex items-center gap-1">
-				<span
-					class="inline-block size-3 rounded border border-emerald-500 bg-emerald-100 dark:bg-emerald-900/40"
-				></span>
-				Hover preview
-			</span>
-		{/if}
-		{#if interactive || disabled.size > 0}
-			<span class="flex items-center gap-1">
-				<span class="border-border bg-muted inline-block size-3 rounded border"></span>
-				Taken in another exam
-			</span>
-		{/if}
 	</div>
 
 	<div

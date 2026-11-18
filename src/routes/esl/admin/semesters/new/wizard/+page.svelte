@@ -1,9 +1,5 @@
 <script lang="ts">
-	import Step1Panel from '$lib/components/esl/wizard/Step1Panel.svelte';
-	import Step2Panel from '$lib/components/esl/wizard/Step2Panel.svelte';
-	import Step3Panel from '$lib/components/esl/wizard/Step3Panel.svelte';
-	import Step4Panel from '$lib/components/esl/wizard/Step4Panel.svelte';
-	import Step5Panel from '$lib/components/esl/wizard/Step5Panel.svelte';
+	import SemesterSetupFlow from '$lib/components/esl/wizard/SemesterSetupFlow.svelte';
 	import WizardShell from '$lib/components/esl/wizard/WizardShell.svelte';
 
 	/**
@@ -26,18 +22,8 @@
 	 */
 </script>
 
-<WizardShell>
-	{#snippet children({ state, step, update })}
-		{#if step === 1}
-			<Step1Panel {state} {update} />
-		{:else if step === 2}
-			<Step2Panel {state} {step} {update} />
-		{:else if step === 3}
-			<Step3Panel {state} {update} />
-		{:else if step === 4}
-			<Step4Panel {state} {update} />
-		{:else if step === 5}
-			<Step5Panel {state} {update} />
-		{/if}
+<WizardShell singleScreen>
+	{#snippet children({ state, update })}
+		<SemesterSetupFlow {state} {update} />
 	{/snippet}
 </WizardShell>

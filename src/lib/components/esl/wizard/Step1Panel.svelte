@@ -33,10 +33,12 @@
 	let {
 		state: wizardState,
 		update,
+		showConfirm = true,
 		today = new Date().toISOString().slice(0, 10)
 	}: {
 		state: WizardState;
 		update: (mutate: (draft: WizardState) => void) => void;
+		showConfirm?: boolean;
 		today?: string;
 	} = $props();
 	let customRoomDraft = $state('');
@@ -250,9 +252,11 @@
 		<RecalculateHint testId="wizard.step-1-recalculate" onRecalculate={recalculate} />
 	{/if}
 
-	<div class="flex justify-end">
-		<Button disabled={startDate === null} onclick={confirm} data-testid="wizard.step-1-confirm">
-			Confirm — continue to Step 2
-		</Button>
-	</div>
+	{#if showConfirm}
+		<div class="flex justify-end">
+			<Button disabled={startDate === null} onclick={confirm} data-testid="wizard.step-1-confirm">
+				Confirm — continue to Step 2
+			</Button>
+		</div>
+	{/if}
 </div>

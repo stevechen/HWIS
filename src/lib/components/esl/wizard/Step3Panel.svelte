@@ -9,6 +9,7 @@
 		buildPreviewWeeks,
 		collectClassDays,
 		collectClassDaysBackward,
+		blockDueDateDefaults,
 		examOrderViolation,
 		isWeekend,
 		mockOffDays,
@@ -31,10 +32,12 @@
 
 	let {
 		state: wizardState,
-		update
+		update,
+		showConfirm = true
 	}: {
 		state: WizardState;
 		update: (mutate: (draft: WizardState) => void) => void;
+		showConfirm?: boolean;
 	} = $props();
 
 	const term = $derived(wizardState.step1.term);
@@ -282,10 +285,31 @@
 		if (!confirmDialog) return;
 		const { dates } = confirmDialog;
 		update((draft) => {
-			draft.step3.exams = [
+			const nextExams = [
 				...draft.step3.exams.filter((exam) => exam.label !== activeExam),
 				{ label: activeExam, dates }
 			].sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
+			draft.step3.exams = nextExams;
+			if (draft.step1.startDate === null) return;
+			const defaults = blockDueDateDefaults(
+				draft.step1.startDate,
+				nextExams,
+				draft.step2.offDays.map((day) => day.date)
+			);
+			if (defaults.length === 3) {
+				const passportKeys = ['pd1', 'pd2', 'pd3'] as const;
+				const recordingKeys = ['rd1', 'rd2', 'rd3'] as const;
+				for (const [index, due] of defaults.entries()) {
+					const passportKey = passportKeys[index];
+					const recordingKey = recordingKeys[index];
+					if (passportKey !== undefined && draft.step4.ranges[passportKey] === null) {
+						draft.step4.ranges[passportKey] = due.passport;
+					}
+					if (recordingKey !== undefined && draft.step4.ranges[recordingKey] === null) {
+						draft.step4.ranges[recordingKey] = due.recording;
+					}
+				}
+			}
 		});
 		if (activeExam === 'Final') finalTouched = true;
 		confirmDialog = null;
@@ -444,24 +468,26 @@
 	{/if}
 
 	<!-- Navigation -->
-	<div class="flex justify-end gap-2">
-		<Button
-			variant="outline"
-			onclick={() =>
-				update((draft) => {
-					draft.currentStep = 2;
-				})}
-			data-testid="wizard.step-3-back"
-		>
-			Back
-		</Button>
-		<Button
-			disabled={!allRequiredSet}
-			onclick={confirmStep}
-			data-testid="wizard.step-3-confirm"
-			title={allRequiredSet ? undefined : 'Set all required exam ranges first'}
-		>
-			Confirm — continue to Step 4
-		</Button>
-	</div>
+	{#if showConfirm}
+		<div class="flex justify-end gap-2">
+			<Button
+				variant="outline"
+				onclick={() =>
+					update((draft) => {
+						draft.currentStep = 2;
+					})}
+				data-testid="wizard.step-3-back"
+			>
+				Back
+			</Button>
+			<Button
+				disabled={!allRequiredSet}
+				onclick={confirmStep}
+				data-testid="wizard.step-3-confirm"
+				title={allRequiredSet ? undefined : 'Set all required exam ranges first'}
+			>
+				Confirm — continue to Step 4
+			</Button>
+		</div>
+	{/if}
 </div>

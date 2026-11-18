@@ -3,6 +3,9 @@ import {
 	buildPreviewWeeks,
 	defaultStartDate,
 	dueWindowDates,
+	blockDueWeekDates,
+	blockDueDateDefaults,
+	weekdayOf,
 	monthRuns,
 	schoolYearForTerm,
 	startPickerMondays,
@@ -159,6 +162,59 @@ describe('dueWindowDates', () => {
 			'2027-01-19',
 			'2027-01-20'
 		]);
+	});
+});
+
+describe('blockDueWeekDates', () => {
+	it('returns the third school week from a Monday block start', () => {
+		expect(blockDueWeekDates('2026-08-31', 3, new Set(), '2026-10-15')).toEqual([
+			'2026-09-14',
+			'2026-09-15',
+			'2026-09-16',
+			'2026-09-17',
+			'2026-09-18'
+		]);
+	});
+
+	it('keeps the block-relative week within the block and skips unavailable dates', () => {
+		expect(blockDueWeekDates('2026-09-02', 3, new Set(['2026-09-16']), '2026-09-18')).toEqual([
+			'2026-09-14',
+			'2026-09-15',
+			'2026-09-17',
+			'2026-09-18'
+		]);
+	});
+});
+
+describe('blockDueDateDefaults', () => {
+	it('places passport and recording windows in the third and fourth weeks of each block', () => {
+		expect(
+			blockDueDateDefaults(
+				'2026-08-31',
+				[
+					{ label: 'Exam 1', dates: ['2026-10-14', '2026-10-15'] },
+					{ label: 'Exam 2', dates: ['2026-12-02', '2026-12-03'] },
+					{ label: 'Final', dates: ['2027-01-18', '2027-01-19', '2027-01-20'] }
+				],
+				['2026-12-25', '2027-01-01']
+			)
+		).toEqual([
+			{
+				passport: ['2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17', '2026-09-18'],
+				recording: ['2026-09-21', '2026-09-22', '2026-09-23', '2026-09-24', '2026-09-25']
+			},
+			{
+				passport: ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'],
+				recording: ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13']
+			},
+			{
+				passport: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'],
+				recording: ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31']
+			}
+		]);
+		// Block 2 starts on the Friday after Exam 1; only the due-week counter
+		// uses the next full Monday-based school week.
+		expect(weekdayOf('2026-10-16')).toBe(5);
 	});
 });
 

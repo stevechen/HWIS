@@ -21,7 +21,18 @@
 	 * against a state that never heard of the new rows.
 	 */
 
-	let { state, update, mode = 'create' }: WizardStepApi = $props();
+	let {
+		state,
+		update,
+		mode = 'create',
+		hideImport = false,
+		hideCalendar = false,
+		hideEventList = false
+	}: WizardStepApi & {
+		hideImport?: boolean;
+		hideCalendar?: boolean;
+		hideEventList?: boolean;
+	} = $props();
 
 	const term = $derived(state.step1.term);
 	const schoolYear = $derived(state.step1.schoolYear);
@@ -149,7 +160,7 @@
 				</div>
 			{/if}
 
-			{#if savedImport !== null}
+			{#if !hideImport && savedImport !== null}
 				{#key savedImport.semesterId}
 					<HolidayOffDayImport
 						semesterId={savedImport.semesterId}
@@ -158,7 +169,7 @@
 						onImported={mergeImportedOffDays}
 					/>
 				{/key}
-			{:else if mode === 'create'}
+			{:else if !hideImport && mode === 'create'}
 				<InlineHolidayImport
 					semesterId={state.semesterId ?? 'new'}
 					term={term ?? 'S1'}
@@ -169,35 +180,39 @@
 			{/if}
 
 			<!-- Event list right below import -->
-			<div data-testid="wizard.step-2-event-list" class="space-y-2">
-				<h3 class="text-foreground text-sm font-semibold">Events</h3>
-				{#if sortedOffDays.length === 0}
-					<p class="text-muted-foreground text-sm">
-						No events yet. Import holidays to add off days.
-					</p>
-				{:else}
-					<ul class="space-y-1.5 text-sm">
-						{#each sortedOffDays as day (day.date)}
-							<li
-								data-testid={`wizard.step-2-event-${day.date}`}
-								class="border-border bg-muted flex items-center gap-2 rounded border px-2 py-1.5"
-							>
-								<span class="flex items-center gap-1">
-									<span class="border-border bg-muted inline-block size-3 rounded border"></span>
-									<strong class="text-foreground">{day.name}</strong>
-								</span>
-								<span class="text-muted-foreground">{day.date}</span>
-								<span class="text-muted-foreground text-xs">Off day</span>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</div>
+			{#if !hideEventList}
+				<div data-testid="wizard.step-2-event-list" class="space-y-2">
+					<h3 class="text-foreground text-sm font-semibold">Events</h3>
+					{#if sortedOffDays.length === 0}
+						<p class="text-muted-foreground text-sm">
+							No events yet. Import holidays to add off days.
+						</p>
+					{:else}
+						<ul class="space-y-1.5 text-sm">
+							{#each sortedOffDays as day (day.date)}
+								<li
+									data-testid={`wizard.step-2-event-${day.date}`}
+									class="border-border bg-muted flex items-center gap-2 rounded border px-2 py-1.5"
+								>
+									<span class="flex items-center gap-1">
+										<span class="border-border bg-muted inline-block size-3 rounded border"></span>
+										<strong class="text-foreground">{day.name}</strong>
+									</span>
+									<span class="text-muted-foreground">{day.date}</span>
+									<span class="text-muted-foreground text-xs">Off day</span>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
+			{/if}
 		</div>
 
-		<div class="min-w-0">
-			<h2 class="text-foreground mb-2 text-sm font-semibold">Semester preview (read-only)</h2>
-			<CalendarPreview {weeks} testId="wizard.step-2-calendar" />
-		</div>
+		{#if !hideCalendar}
+			<div class="min-w-0">
+				<h2 class="text-foreground mb-2 text-sm font-semibold">Semester preview (read-only)</h2>
+				<CalendarPreview {weeks} testId="wizard.step-2-calendar" />
+			</div>
+		{/if}
 	</div>
 </div>

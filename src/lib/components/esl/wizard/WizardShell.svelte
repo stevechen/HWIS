@@ -24,6 +24,7 @@
 		children,
 		initialState,
 		mode = 'create',
+		singleScreen = false,
 		inferred = { entries: [] }
 	}: {
 		children: Snippet<[WizardStepApi]>;
@@ -35,6 +36,8 @@
 		initialState?: WizardState;
 		/** Create keeps the sequential gating and session resume; edit opens everything. */
 		mode?: WizardMode;
+		/** Create flow can host the progressive calendar setup on one screen. */
+		singleScreen?: boolean;
 		/**
 		 * Edit mode's inferred report; entries surface inline on the step
 		 * they affect (never a blocking modal).
@@ -221,9 +224,11 @@
 					Editing a saved semester — all steps are open, and saving reconciles with what exists.
 				</p>
 			{/if}
-			<p data-testid="wizard.progress" class="text-muted-foreground mt-1 text-sm">
-				Step {step} of {WIZARD_STEPS.length} — {stepLabel}
-			</p>
+			{#if !singleScreen}
+				<p data-testid="wizard.progress" class="text-muted-foreground mt-1 text-sm">
+					Step {step} of {WIZARD_STEPS.length} — {stepLabel}
+				</p>
+			{/if}
 		</div>
 		<Button variant="outline" onclick={cancel} data-testid="wizard.cancel">Cancel</Button>
 	</div>
@@ -259,54 +264,58 @@
 		</div>
 	{/if}
 
-	<nav aria-label="Setup steps">
-		<ol data-testid="wizard.steps" class="flex flex-wrap gap-2 text-sm">
-			{#each WIZARD_STEPS as definition (definition.number)}
-				{@const unlocked = stepUnlocked(definition.number)}
-				{@const complete = isStepComplete(wizardState, definition.number)}
-				{@const current = definition.number === step}
-				<li>
-					<button
-						type="button"
-						data-testid={`wizard.step-${definition.number}-tab`}
-						data-complete={complete ? 'true' : 'false'}
-						aria-current={current ? 'step' : undefined}
-						disabled={!unlocked}
-						title={tabTitle(definition.number)}
-						onclick={() => goToStep(definition.number)}
-						class="rounded-full px-3 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-60 {current
-							? 'bg-emerald-700 text-white'
-							: complete
-								? 'bg-emerald-100 text-emerald-900 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-100 dark:hover:bg-emerald-800'
-								: 'bg-muted text-muted-foreground'}"
-					>
-						{definition.number}. {definition.label}{complete ? ' ✓' : ''}
-					</button>
-				</li>
-			{/each}
-		</ol>
-	</nav>
+	{#if !singleScreen}
+		<nav aria-label="Setup steps">
+			<ol data-testid="wizard.steps" class="flex flex-wrap gap-2 text-sm">
+				{#each WIZARD_STEPS as definition (definition.number)}
+					{@const unlocked = stepUnlocked(definition.number)}
+					{@const complete = isStepComplete(wizardState, definition.number)}
+					{@const current = definition.number === step}
+					<li>
+						<button
+							type="button"
+							data-testid={`wizard.step-${definition.number}-tab`}
+							data-complete={complete ? 'true' : 'false'}
+							aria-current={current ? 'step' : undefined}
+							disabled={!unlocked}
+							title={tabTitle(definition.number)}
+							onclick={() => goToStep(definition.number)}
+							class="rounded-full px-3 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-60 {current
+								? 'bg-emerald-700 text-white'
+								: complete
+									? 'bg-emerald-100 text-emerald-900 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-100 dark:hover:bg-emerald-800'
+									: 'bg-muted text-muted-foreground'}"
+						>
+							{definition.number}. {definition.label}{complete ? ' ✓' : ''}
+						</button>
+					</li>
+				{/each}
+			</ol>
+		</nav>
+	{/if}
 
 	<section data-testid={`wizard.step-${step}`} class="bg-card space-y-4 rounded-lg border p-4">
 		{@render children({ state: wizardState, step, update, mode, markSaved })}
 	</section>
 
-	<div class="flex items-center justify-between gap-2">
-		<Button variant="outline" disabled={step === 1} onclick={back} data-testid="wizard.back">
-			Back
-		</Button>
-		{#if step === 5}
-			<!-- Save button is rendered by Step5Panel; shell only shows Back on the last step. -->
-			<div data-testid="wizard.step-5-footer-spacer" aria-hidden="true"></div>
-		{:else}
-			<Button
-				disabled={!edit && !canAdvance}
-				onclick={advance}
-				data-testid="wizard.next"
-				title={edit || canAdvance ? undefined : `Step ${step} is not complete yet`}
-			>
-				Next
+	{#if !singleScreen}
+		<div class="flex items-center justify-between gap-2">
+			<Button variant="outline" disabled={step === 1} onclick={back} data-testid="wizard.back">
+				Back
 			</Button>
-		{/if}
-	</div>
+			{#if step === 5}
+				<!-- Save button is rendered by Step5Panel; shell only shows Back on the last step. -->
+				<div data-testid="wizard.step-5-footer-spacer" aria-hidden="true"></div>
+			{:else}
+				<Button
+					disabled={!edit && !canAdvance}
+					onclick={advance}
+					data-testid="wizard.next"
+					title={edit || canAdvance ? undefined : `Step ${step} is not complete yet`}
+				>
+					Next
+				</Button>
+			{/if}
+		</div>
+	{/if}
 </div>

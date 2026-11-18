@@ -514,6 +514,65 @@ export function schoolWeekDates(date: string, skipSet: Set<string>): string[] {
 }
 
 /**
+ * School days in the `weekNumber`th school week of a block. `firstWeekStart`
+ * is the Monday used to count week 1; it can follow the actual `blockStart`
+ * when the block begins partway through the prior exam week.
+ */
+export function blockDueWeekDates(
+	blockStart: string,
+	weekNumber: number,
+	skipSet: Set<string>,
+	blockEnd: string,
+	firstWeekStart = mondayOfWeek(blockStart)
+): string[] {
+	if (!Number.isInteger(weekNumber) || weekNumber < 1 || blockStart > blockEnd) return [];
+	const monday = addDays(firstWeekStart, (weekNumber - 1) * 7);
+	return Array.from({ length: 5 }, (_, day) => addDays(monday, day)).filter(
+		(date) => date >= blockStart && date <= blockEnd && !skipSet.has(date)
+	);
+}
+
+/**
+ * Passport (week 3) and recording homework (week 4) defaults for the three
+ * exam-anchored blocks. Blocks 2 and 3 begin the day after the prior exam;
+ * their due-week count starts with the following full school week, matching
+ * the school-event calendar convention.
+ */
+export function blockDueDateDefaults(
+	startDate: string,
+	exams: readonly { label: ExamSlot; dates: readonly string[] }[],
+	offDays: readonly string[]
+): { passport: string[]; recording: string[] }[] {
+	const examEnd = (label: ExamSlot) => {
+		const dates = exams.find((exam) => exam.label === label)?.dates ?? [];
+		return [...dates].sort().at(-1) ?? null;
+	};
+	const exam1End = examEnd('Exam 1');
+	const exam2End = examEnd('Exam 2');
+	const finalEnd = examEnd('Final');
+	if (exam1End === null || exam2End === null || finalEnd === null) return [];
+
+	const blocks = [
+		{ start: startDate, end: exam1End, firstWeekStart: mondayOfWeek(startDate) },
+		{
+			start: addDays(exam1End, 1),
+			end: exam2End,
+			firstWeekStart: addDays(mondayOfWeek(exam1End), 7)
+		},
+		{
+			start: addDays(exam2End, 1),
+			end: finalEnd,
+			firstWeekStart: addDays(mondayOfWeek(exam2End), 7)
+		}
+	];
+	const unavailable = new Set([...offDays, ...exams.flatMap((exam) => exam.dates)]);
+	return blocks.map(({ start, end, firstWeekStart }) => ({
+		passport: blockDueWeekDates(start, 3, unavailable, end, firstWeekStart),
+		recording: blockDueWeekDates(start, 4, unavailable, end, firstWeekStart)
+	}));
+}
+
+/**
  * Feedback F45: N class days on/before `before` (inclusive), walking
  * backward and skipping weekends and `offDays`, never going below
  * `startBound`. Returns ascending (earliest first) so the range reads
