@@ -1,4 +1,4 @@
-import type { ScheduleDayRow } from '$convex/shared/esl';
+import { compareEslCohorts, parseEslClassName, type ScheduleDayRow } from '$convex/shared/esl';
 
 /**
  * The week-fragment geometry the teacher calendar renders (ticket #196,
@@ -142,6 +142,40 @@ export function slash(date: string): string {
 export function calendarClassLabel(short: string, type: string): string {
 	if (type === 'CLIL' || type === 'Comm') return `${short} ${type}`;
 	return short;
+}
+
+/** The order a cohort's two lessons read in: the CLIL lesson before Comm. */
+const CLASS_TYPE_ORDER: readonly string[] = ['CLIL', 'Comm'];
+
+function classTypeRank(type: string): number {
+	const index = CLASS_TYPE_ORDER.indexOf(type);
+	return index === -1 ? CLASS_TYPE_ORDER.length : index;
+}
+
+/**
+ * Menu order for class options: grade ascending, then level easiest-first,
+ * then class number — `compareEslCohorts`, the same rule every other ESL list
+ * uses. Within one cohort the CLIL lesson leads Comm, the only way two options
+ * can share a grade, level and number.
+ *
+ * A hand-renamed class whose name has no cohort identity in it sorts last,
+ * keeping its relative position: there is no honest place to put it.
+ */
+export function sortClassOptions<T extends { name: string; type: string }>(
+	options: readonly T[]
+): T[] {
+	return options
+		.map((option) => ({ option, cohort: parseEslClassName(option.name) }))
+		.sort((a, b) => {
+			if (a.cohort === null || b.cohort === null) {
+				if (a.cohort === null && b.cohort === null) return 0;
+				return a.cohort === null ? 1 : -1;
+			}
+			const byCohort = compareEslCohorts(a.cohort, b.cohort);
+			if (byCohort !== 0) return byCohort;
+			return classTypeRank(a.option.type) - classTypeRank(b.option.type);
+		})
+		.map((entry) => entry.option);
 }
 
 /**

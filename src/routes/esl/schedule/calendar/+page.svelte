@@ -203,6 +203,7 @@
 			{classes}
 			{selectedClassId}
 			{today}
+			allRows={rows}
 			fragments={calendar.fragments}
 			nextDate={calendar.nextDate}
 			{notes}

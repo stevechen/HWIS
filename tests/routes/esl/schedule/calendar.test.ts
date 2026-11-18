@@ -161,10 +161,18 @@ describe('teacher calendar', () => {
 		await expect.element(page.getByText('ESL C', { exact: true })).toBeInTheDocument();
 	});
 
-	it('opens the ellipsis class menu and switches class on choice', async () => {
+	it('keeps headcount and room outside the class menu trigger', async () => {
+		renderCalendar();
+
+		await expect
+			.element(page.getByRole('button', { name: 'G7 Ele 1 CLIL', exact: true }))
+			.toBeInTheDocument();
+	});
+
+	it('opens the class menu from the title and switches class on choice', async () => {
 		const { onSelectClass } = renderCalendar();
 
-		await page.getByRole('button', { name: 'Choose class' }).click();
+		await page.getByRole('button', { name: /G7 Ele 1 CLIL/ }).click();
 		await expect.element(page.getByRole('menu', { name: 'Classes' })).toBeInTheDocument();
 		await expect
 			.element(page.getByRole('menuitemradio', { name: /G7 Ele 1 Comm/ }))
@@ -172,6 +180,24 @@ describe('teacher calendar', () => {
 
 		await page.getByRole('menuitemradio', { name: /G7 Ele 1 Comm/ }).click();
 		expect(onSelectClass).toHaveBeenCalledWith('class_comm');
+	});
+
+	it('orders the class menu by grade, level, then class number', async () => {
+		const g8 = {
+			...CLASSES[0],
+			id: 'class_g8',
+			name: 'G8 Advanced 1 CLIL',
+			short: 'G8 Adv. 1'
+		};
+		const g10 = { ...CLASSES[0], id: 'class_h10', name: 'H101A', short: 'H101A', type: 'H10A' };
+		renderCalendar({ classes: [g10, CLASSES[1], g8, CLASSES[0]] });
+
+		await page.getByRole('button', { name: /G7 Ele 1/ }).click();
+		const items = page.getByRole('menuitemradio');
+		await expect.element(items.nth(0)).toHaveTextContent('G7 Ele. 1 CLIL');
+		await expect.element(items.nth(1)).toHaveTextContent('G7 Ele. 1 Comm');
+		await expect.element(items.nth(2)).toHaveTextContent('G8 Adv. 1 CLIL');
+		await expect.element(items.nth(3)).toHaveTextContent('H101A');
 	});
 
 	it('renders one card per meeting date with slash dates (weekdays in header)', async () => {
@@ -376,6 +402,12 @@ describe('teacher calendar', () => {
 		scrollIntoViewMock.mockClear();
 		await page.getByRole('button', { name: '● Today' }).click();
 		expect(scrollIntoViewMock).toHaveBeenCalled();
+	});
+
+	it('labels the class button as upcoming when no class is on', async () => {
+		renderCalendar();
+
+		await expect.element(page.getByRole('button', { name: 'Upcoming Class' })).toBeInTheDocument();
 	});
 
 	it('degrades to empty boxes when no notes loaded yet', async () => {

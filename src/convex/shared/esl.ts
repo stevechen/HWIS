@@ -362,22 +362,63 @@ export const ESL_LEVEL_SHORT: Readonly<Record<string, string>> = {
 	Advanced: 'Adv.'
 };
 
+/** A levelled class name: `G7 Elementary 1 CLIL`, `G9 Basic 3`. */
+const ESL_LEVELLED_CLASS_NAME = /^G(\d{1,2}) ([A-Za-z-]+) (\S+?)(?: CLIL| Comm)?$/;
+
+/** A grade 10 class name: `H101A` / `H102B`. */
+const ESL_GRADE10_CLASS_NAME = /^H1(\d{2})([AB])$/;
+
+/** The cohort identity a canonical class name carries. */
+export interface ParsedEslClassName {
+	grade: number;
+	/** The ability level, or the `A`/`B` section for grade 10. */
+	level: string;
+	classNumber: string;
+}
+
+/**
+ * Read the cohort identity out of a canonical class name, or `null` for a name
+ * the school has hand-renamed out of the `defaultClassName` /
+ * `grade10ClassName` shapes.
+ *
+ * The inverse of those two builders, and deliberately strict for the same
+ * reason `eslClassShortLabel` is: a name that merely starts with `G7` is not
+ * proof of a grade, and an unofficially spelled level is not a level. Grade 10
+ * returns its section letter as `level` so `compareEslCohorts` can order
+ * `H101A` before `H101B`.
+ */
+export function parseEslClassName(name: string): ParsedEslClassName | null {
+	const trimmed = name.trim();
+
+	const grade10 = ESL_GRADE10_CLASS_NAME.exec(trimmed);
+	if (grade10 !== null) {
+		const [, number, section] = grade10;
+		if (number === undefined || section === undefined) return null;
+		return { grade: 10, level: section, classNumber: number };
+	}
+
+	const canonical = ESL_LEVELLED_CLASS_NAME.exec(trimmed);
+	if (canonical === null) return null;
+	const [, grade, level, number] = canonical;
+	if (level === undefined || number === undefined) return null;
+	if (!(ESL_LEVELS as readonly string[]).includes(level)) return null;
+	if (!/^\d{1,2}$/.test(number)) return null;
+	return { grade: Number(grade), level, classNumber: number };
+}
+
 /** The few characters a class name reduces to on a timetable-grid cell. */
 export function eslClassShortLabel(name: string): string {
-	const canonical = /^G(\d{1,2}) ([A-Za-z-]+) (\S+?)(?: CLIL| Comm)?$/.exec(name.trim());
-	if (canonical !== null) {
-		const [, grade, level, number] = canonical;
-		const short = ESL_LEVEL_SHORT[level ?? ''];
-		// The level must be official and the number a real class number: a rename
-		// that happens to start with `G7` is not a name this can shorten soundly.
-		if (short !== undefined && /^\d{1,2}$/.test(number ?? '')) {
-			return `G${Number(grade)} ${short} ${Number(number)}`;
+	const parsed = parseEslClassName(name);
+	if (parsed !== null) {
+		const short = ESL_LEVEL_SHORT[parsed.level];
+		if (short !== undefined) {
+			return `G${parsed.grade} ${short} ${Number(parsed.classNumber)}`;
 		}
 	}
 	for (const level of ESL_LEVELS) {
 		if (name.includes(level)) return ESL_LEVEL_SHORT[level] ?? '';
 	}
-	if (/^H1\d{2}[AB]$/.test(name.trim())) return name.trim();
+	if (ESL_GRADE10_CLASS_NAME.test(name.trim())) return name.trim();
 	return '';
 }
 

@@ -8,7 +8,7 @@ export type EslSlot = { day: EslDay; period: number };
 
 const TAIPEI = 'Asia/Taipei';
 
-function toMinutes(clock: string): number {
+export function toMinutes(clock: string): number {
 	const [hours, minutes] = clock.split(':').map(Number);
 	return hours * 60 + minutes;
 }
@@ -26,6 +26,18 @@ export function taipeiNow(now: Date): { weekday: string; minutes: number } {
 	// `hour12: false` reports midnight as `24`.
 	const minutes = (Number(get('hour')) % 24) * 60 + Number(get('minute'));
 	return { weekday: get('weekday'), minutes };
+}
+
+/** The current calendar date in Taiwan as `YYYY-MM-DD`. */
+export function taipeiDate(now: Date): string {
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone: TAIPEI,
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit'
+	}).formatToParts(now);
+	const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+	return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
 /** Whether the weekday runs ESL lessons at all. */

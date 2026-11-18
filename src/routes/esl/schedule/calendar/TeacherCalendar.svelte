@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { Ellipsis, MapPin, NotebookPen, Timer, Users, Plus } from '@lucide/svelte';
+	import { ChevronDown, MapPin, NotebookPen, Timer, Users, Plus } from '@lucide/svelte';
+	import type { ScheduleDayRow } from '$convex/shared/esl';
+	import { buttonLabel, currentRowNow, isOffTime, nextRemainingRow } from './calendar-now';
 	import { marked } from 'marked';
 	import {
 		calendarClassLabel,
 		formatDay,
 		slash,
+		sortClassOptions,
 		type CalendarCardStatus,
 		type CalendarWeekFragment
 	} from './calendar-weeks';
@@ -18,10 +21,10 @@
 	/**
 	 * The teacher's per-class semester calendar (ticket #196): week-keyed
 	 * semester rows, roomy date cards with note preview, sticky toolbar with
-	 * the ellipsis class menu. Presentational only — rows arrive from the
+	 * the class title as the class menu. Presentational only — rows arrive from the
 	 * `teacherDays` join via `buildCalendarFragments`, notes arrive as a
 	 * `date → text` map that degrades to empty while the query loads, and
-	 * saves leave through `onSaveNote`. No Convex imports, so tests drive
+	 * saves leave through `onSaveNote`. No runtime Convex imports, so tests drive
 	 * it entirely through props. Off and no-class day cards carry no note
 	 * preview — there is nothing to annotate on a day without class.
 	 */
@@ -40,6 +43,7 @@
 		selectedClassId = '',
 		semesterLabel = '',
 		today = '',
+		allRows = [],
 		fragments = [],
 		nextDate = null,
 		notes = {},
@@ -50,6 +54,7 @@
 		selectedClassId?: string;
 		semesterLabel?: string;
 		today?: string;
+		allRows?: ScheduleDayRow[];
 		fragments?: CalendarWeekFragment[];
 		nextDate?: string | null;
 		notes?: Record<string, string>;
@@ -69,6 +74,9 @@
 
 	const selected = $derived(layout.selected);
 
+	// The dropdown reads alphabetically, independent of the order rows arrive.
+	const menuClasses = $derived(sortClassOptions(classes));
+
 	const allWeekdays = $derived(layout.allWeekdays);
 
 	let menuOpen = $state(false);
@@ -79,19 +87,24 @@
 	let dialogWeekday = $state('');
 	let dialogInitialContent = $state('');
 
+	// "Current Class" no-class dialog
+	let noClassDialogOpen = $state(false);
+	let noClassNextDate = $state<string | null>(null);
+	let noClassNextClassId = $state<string | null>(null);
+
 	function chip(status: CalendarCardStatus): string {
 		switch (status) {
 			case 'off':
-				return 'bg-stone-700 text-white';
+				return 'bg-stone-700 text-white dark:bg-stone-500';
 			case 'no_class':
 			case 'partial':
-				return 'bg-amber-200 text-amber-900 dark:text-amber-100';
+				return 'bg-amber-200 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200';
 			case 'exam':
 				return 'bg-red-600 text-white';
 			case 'g9_mock':
 				return 'bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200';
 			case 'oral':
-				return 'bg-orange-100 text-orange-900 dark:text-orange-100';
+				return 'bg-orange-100 text-orange-900 dark:bg-orange-900/40 dark:text-orange-200';
 			default:
 				return '';
 		}
@@ -175,6 +188,90 @@
 		document.getElementById(`week-${week}`)?.scrollIntoView({ block: 'center' });
 	}
 
+	// A 30-second clock keeps the toolbar label honest across bells and
+	// recesses. It never re-runs the one-shot load navigation.
+	let now = $state(new Date());
+	const classButtonText = $derived(buttonLabel(allRows, now));
+
+	$effect(() => {
+		const id = setInterval(() => {
+			now = new Date();
+		}, 30_000);
+		return () => clearInterval(id);
+	});
+
+	async function scrollToCard(date: string): Promise<void> {
+		await tick();
+		const card = document.querySelector<HTMLElement>(`[data-date="${date}"]`);
+		card?.closest('section')?.scrollIntoView({ block: 'center' });
+		if (card) {
+			card.classList.add('ring-2', 'ring-emerald-500');
+			setTimeout(() => card.classList.remove('ring-2', 'ring-emerald-500'), 2000);
+		}
+	}
+
+	async function jumpToRow(row: ScheduleDayRow): Promise<void> {
+		if (row.classId !== selectedClassId) {
+			onSelectClass(row.classId);
+			await tick();
+		}
+		await scrollToCard(row.date);
+	}
+
+	function setCurrentClass(): void {
+		const at = new Date();
+		const current = currentRowNow(allRows, at);
+		if (current) {
+			void jumpToRow(current);
+			return;
+		}
+
+		const next = nextRemainingRow(allRows, at);
+		if (next) {
+			void jumpToRow(next);
+			return;
+		}
+
+		noClassNextDate = null;
+		noClassNextClassId = null;
+		noClassDialogOpen = true;
+	}
+
+	function runInitialNavigation(): void {
+		const at = new Date();
+		if (isOffTime(at)) {
+			// After 5pm is planning time: leave the calendar on the current
+			// week, with no class jump and no dialog.
+			void scrollToWeek(currentWeek());
+			return;
+		}
+
+		const current = currentRowNow(allRows, at);
+		if (current) {
+			void jumpToRow(current);
+			return;
+		}
+
+		// Not in a class period: ask before moving anywhere, and leave the
+		// calendar on the current week while the dialog is open.
+		void scrollToWeek(currentWeek());
+		const next = nextRemainingRow(allRows, at);
+		noClassNextDate = next?.date ?? null;
+		noClassNextClassId = next?.classId ?? null;
+		noClassDialogOpen = true;
+	}
+
+	function handleNoClassJump(): void {
+		if (noClassNextDate && noClassNextClassId) {
+			const row = allRows.find(
+				(candidate) =>
+					candidate.classId === noClassNextClassId && candidate.date === noClassNextDate
+			);
+			if (row) void jumpToRow(row);
+		}
+		noClassDialogOpen = false;
+	}
+
 	function onKey(event: KeyboardEvent) {
 		if (event.key === 'Escape') menuOpen = false;
 	}
@@ -227,11 +324,21 @@
 		scrollToWeek(currentWeek());
 	});
 
+	// One-shot load navigation: wait until the class rows are ready, then run
+	// once. A plain flag (not $state) keeps this from re-arming on the clock
+	// tick or on the class switch it performs.
+	let autoNavAttempted = false;
+	$effect(() => {
+		if (autoNavAttempted || allRows.length === 0) return;
+		autoNavAttempted = true;
+		runInitialNavigation();
+	});
+
 	function closeMenuOnOutside(event: MouseEvent) {
 		const target = event.target as HTMLElement | null;
 		if (!target || !menuOpen) return;
 		const button = document.querySelector('.anchor-menu');
-		const menu = document.querySelector('.absolute.right-0.z-50');
+		const menu = document.querySelector('.class-menu');
 		if (button && menu && !button.contains(target) && !menu.contains(target)) {
 			menuOpen = false;
 		}
@@ -252,59 +359,41 @@
 		>
 			<div class="flex min-w-0 items-center gap-x-3">
 				<h1
-					class="flex min-w-0 items-center gap-x-2 truncate text-lg font-bold text-emerald-900 dark:text-emerald-100"
+					class="flex min-w-0 items-center gap-x-2 text-lg font-bold text-emerald-900 dark:text-emerald-100"
 				>
-					<span class="truncate">{calendarClassLabel(selected.short, selected.type)}</span>
-					<span class="inline-flex items-center gap-1 text-sm font-normal">
+					<button
+						class="anchor-menu hover:bg-muted flex min-w-0 cursor-pointer items-center gap-x-2 rounded-[10px] px-1.5 py-0.5 text-left focus-visible:ring-2 focus-visible:ring-emerald-600"
+						style="anchor-name: --class-menu;"
+						aria-haspopup="menu"
+						aria-expanded={menuOpen}
+						onclick={() => (menuOpen = !menuOpen)}
+					>
+						<span class="truncate">{calendarClassLabel(selected.short, selected.type)}</span>
+						<ChevronDown
+							class="size-4 shrink-0 text-emerald-800 dark:text-emerald-200"
+							aria-hidden="true"
+						/>
+					</button>
+					<span class="inline-flex shrink-0 items-center gap-1 text-sm font-normal">
 						<Users class="size-4 shrink-0" aria-hidden="true" />
 						{selected.headcount}
 					</span>
-					<span class="inline-flex items-center gap-1 text-sm font-normal">
+					<span class="inline-flex shrink-0 items-center gap-1 text-sm font-normal">
 						<MapPin class="size-4 shrink-0" aria-hidden="true" />
 						{selected.room ?? 'No room'}
 					</span>
 				</h1>
 				<div class="relative flex shrink-0 items-center gap-2">
 					<button
-						class="anchor-menu border-border bg-card text-muted-foreground hover:bg-muted rounded-[12px] border px-2 py-1"
-						aria-label="Choose class"
-						style="anchor-name: --class-menu;"
-						aria-haspopup="menu"
-						aria-expanded={menuOpen}
-						onclick={() => (menuOpen = !menuOpen)}
-					>
-						<Ellipsis class="size-5" aria-hidden="true" />
-					</button>
-					<button
 						class="shrink-0 rounded-full border border-emerald-700 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:text-emerald-100 dark:hover:bg-emerald-900/40"
 						onclick={() => scrollToWeek(currentWeek())}>● Today</button
 					>
-					{#if menuOpen}
-						<div
-							role="menu"
-							aria-label="Classes"
-							class="border-border bg-card absolute right-0 z-50 w-56 overflow-hidden rounded-xl border shadow-xl"
-							style="position-anchor: --class-menu; top: anchor(bottom); left: anchor(left);"
-						>
-							{#each classes as option (option.id)}
-								<button
-									role="menuitemradio"
-									aria-checked={option.id === selected.id}
-									class="hover:bg-muted flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm {option.id ===
-									selected.id
-										? 'font-bold text-emerald-900 dark:text-emerald-100'
-										: ''}"
-									onclick={() => {
-										onSelectClass(option.id);
-										menuOpen = false;
-									}}
-								>
-									<span class="w-5 shrink-0">{option.id === selected.id ? '✓' : ''}</span>
-									{calendarClassLabel(option.short, option.type)}
-								</button>
-							{/each}
-						</div>
-					{/if}
+					<button
+						class="rounded-full border border-emerald-700 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:text-emerald-100 dark:hover:bg-emerald-900/40"
+						onclick={() => setCurrentClass()}
+					>
+						{classButtonText}
+					</button>
 				</div>
 			</div>
 			{#if allWeekdays.length > 0}
@@ -326,7 +415,7 @@
 								class="flex items-center justify-center gap-1 bg-emerald-800 px-3 py-2 text-sm font-semibold tracking-wider text-white uppercase"
 							>
 								{day}
-								<span class="text-muted-foreground hidden font-normal lg:inline"
+								<span class="hidden font-normal text-emerald-200 lg:inline"
 									>{weekdayCard ? ` P${weekdayCard.period}` : ''}</span
 								>
 							</div>
@@ -334,6 +423,39 @@
 					</div>
 				</div>
 			{/if}
+		</div>
+	{/if}
+
+	<!--
+		Outside the sticky toolbar on purpose: `backdrop-filter` makes an
+		ancestor the containing block for `position: fixed`, which would pin
+		the menu to the toolbar instead of the viewport and defeat the
+		overflow-safe fallbacks below.
+	-->
+	{#if menuOpen && selected}
+		<div
+			role="menu"
+			aria-label="Classes"
+			class="class-menu bg-card w-56 overflow-y-auto rounded-xl [box-shadow:0_10px_15px_-3px_#0000001a,0_4px_6px_-4px_#0000001a] [border:1px_solid_var(--border)]"
+			style="position-anchor: --class-menu;"
+		>
+			{#each menuClasses as option (option.id)}
+				<button
+					role="menuitemradio"
+					aria-checked={option.id === selected.id}
+					class="hover:bg-muted flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm {option.id ===
+					selected.id
+						? 'font-bold text-emerald-900 dark:text-emerald-100'
+						: ''}"
+					onclick={() => {
+						onSelectClass(option.id);
+						menuOpen = false;
+					}}
+				>
+					<span class="w-5 shrink-0">{option.id === selected.id ? '✓' : ''}</span>
+					{calendarClassLabel(option.short, option.type)}
+				</button>
+			{/each}
 		</div>
 	{/if}
 
@@ -501,9 +623,105 @@
 		onSave={handleSaveNote}
 		onClose={handleCloseDialog}
 	/>
+
+	<!-- Current Class: no-class dialog -->
+	{#if noClassDialogOpen}
+		<div
+			class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+			role="presentation"
+			onclick={(event) => {
+				if (event.target === event.currentTarget) noClassDialogOpen = false;
+			}}
+		>
+			<div
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="no-class-dialog-title"
+				class="bg-card border-border w-full max-w-sm rounded-xl border p-4 shadow-xl"
+			>
+				<h2 id="no-class-dialog-title" class="text-lg font-bold">There is no class now</h2>
+				{#if noClassNextDate}
+					<p class="text-muted-foreground mt-2 text-sm">Go to the next class?</p>
+					<div class="mt-4 flex justify-end gap-2">
+						<button
+							class="rounded border px-3 py-1 text-sm"
+							onclick={() => (noClassDialogOpen = false)}>Stay</button
+						>
+						<button
+							class="rounded bg-emerald-700 px-3 py-1 text-sm font-semibold text-white"
+							onclick={handleNoClassJump}>Go to next class</button
+						>
+					</div>
+				{:else}
+					<div class="mt-4 flex justify-end">
+						<button
+							class="rounded bg-emerald-700 px-3 py-1 text-sm font-semibold text-white"
+							onclick={() => (noClassDialogOpen = false)}>Close</button
+						>
+					</div>
+				{/if}
+			</div>
+		</div>
+	{/if}
 </div>
 
 <style>
+	/*
+	 * The class menu: pinned under the class title and kept inside the viewport.
+	 *
+	 * `fixed` so `position-try-fallbacks` measure against the viewport, and
+	 * `anchor()` on the insets (not `position-area`) so the box stays sized by
+	 * its content. The fallbacks align the menu's right edge to the trigger,
+	 * flip it above, or do both — whichever fits — so it never hangs off an
+	 * edge. Browsers without anchor positioning hang it below the toolbar's
+	 * right edge instead.
+	 *
+	 * Border and shadow are arbitrary properties, never `border`/`shadow-*`:
+	 * WebKit drops utilities built on `--tw-*` while a `@position-try` rule is
+	 * active (ADR-0031).
+	 */
+	.class-menu {
+		position: fixed;
+		top: 3.75rem;
+		right: 1rem;
+		z-index: 60;
+		max-width: calc(100vw - 1rem);
+		/* Leaves the toolbar's height plus a bottom margin, so a tall menu
+		   scrolls inside the viewport instead of running past its bottom edge. */
+		max-height: calc(100dvh - 5rem);
+	}
+
+	@supports (anchor-name: --a) {
+		.class-menu {
+			top: anchor(bottom);
+			right: auto;
+			left: anchor(left);
+			margin-top: 0.375rem;
+			position-try-fallbacks: --class-menu-right, --class-menu-above, --class-menu-above-right;
+		}
+	}
+
+	@position-try --class-menu-right {
+		left: auto;
+		right: anchor(right);
+	}
+
+	@position-try --class-menu-above {
+		top: auto;
+		bottom: anchor(top);
+		margin-top: 0;
+		margin-bottom: 0.375rem;
+	}
+
+	@position-try --class-menu-above-right {
+		top: auto;
+		bottom: anchor(top);
+		margin-top: 0;
+		margin-bottom: 0.375rem;
+		left: auto;
+		right: anchor(right);
+	}
+
 	.calendar-grid {
 		gap: 1px;
 		background-color: rgb(231 229 228);
@@ -551,6 +769,15 @@
 		inset: 0;
 		pointer-events: none;
 		background: repeating-linear-gradient(-45deg, transparent 0 9px, rgb(0 0 0 / 0.07) 9px 11px);
+	}
+	/* Black hatching disappears on the dark card and muted tones, so past
+	   cards switch to a light hatch instead. */
+	:global(.dark) .past-hatch {
+		background: repeating-linear-gradient(
+			-45deg,
+			transparent 0 9px,
+			rgb(255 255 255 / 0.1) 9px 11px
+		);
 	}
 	article:target {
 		outline: 3px solid rgb(5 150 105);
