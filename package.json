@@ -6,6 +6,7 @@
 	"packageManager": "bun@1.4.0",
 	"scripts": {
 		"dev": "vp dev",
+		"convex:dev": "./scripts/convex-dev-wrapper.sh",
 		"convex:local:recover": "bash scripts/convex-local-recover.sh",
 		"convex:local:env-sync": "bash scripts/convex-local-env-sync.sh",
 		"build": "svelte-kit sync && vp build",
