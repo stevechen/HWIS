@@ -48,7 +48,7 @@
 </script>
 
 <div data-testid={testId} class="space-y-2">
-	<div class="flex flex-wrap items-center gap-1 px-2" aria-hidden="true">
+	<div class="flex flex-nowrap items-center gap-1 px-2" aria-hidden="true">
 		{#if showWeekNumbers}
 			<span class="mr-1 min-w-16"></span>
 		{/if}
@@ -62,7 +62,7 @@
 		{@const rowSelected = snapToMonday && !!selectedDate && mondayOfWeek(selectedDate) === monday}
 		<div
 			data-testid={`${testId}.row-${row + 1}`}
-			class="flex flex-wrap items-center gap-1 rounded-lg border p-2 {rowSelected
+			class="flex flex-nowrap items-center gap-1 rounded-lg border p-2 {rowSelected
 				? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30'
 				: 'border-border bg-card'}"
 		>

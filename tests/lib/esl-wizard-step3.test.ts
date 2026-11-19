@@ -122,6 +122,31 @@ describe('Step 3: Exam Dates', () => {
 		expect(updateFn).toHaveBeenCalled();
 	});
 
+	it('retains imported holidays after confirming Exam 1 and Exam 2', async () => {
+		const offDays = [
+			{ date: '2026-09-07', name: 'Teachers’ Day' },
+			{ date: '2026-09-28', name: 'Confucius Birthday' }
+		];
+		const state = makeState({
+			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
+			step2: { endDate: '2027-01-20', offDays, holidaysImported: true },
+			step3: { exams: [] }
+		});
+		const updateFn = vi.fn((mutate: (draft: WizardState) => void) => mutate(state));
+		await render(Step3Panel, { state, update: updateFn });
+
+		await page.getByTestId('wizard.step-3-calendar.date-2026-08-31').click();
+		await page.getByTestId('wizard.step-3-confirm-dialog.confirm').click();
+		await page.getByTestId('wizard.step-3-tab-exam-2').click();
+		await page.getByTestId('wizard.step-3-calendar.date-2026-10-05').click();
+		await page.getByTestId('wizard.step-3-confirm-dialog.confirm').click();
+
+		expect(state.step2.offDays).toEqual(offDays);
+		await expect
+			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-07'))
+			.toHaveAttribute('title', 'Teachers’ Day');
+	});
+
 	it('enforces order gate: Exam 1 < Exam 2 < Final', async () => {
 		const state = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },

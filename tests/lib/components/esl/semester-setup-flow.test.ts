@@ -54,6 +54,9 @@ describe('semester setup flow', () => {
 			.element(eventList.getByRole('button', { name: 'Set or move dates for Final' }))
 			.toBeInTheDocument();
 		await expect.element(eventList).toMatchTextContent('National Day');
+		await expect
+			.element(page.getByTestId('wizard.step-5-calendar.date-2026-10-09'))
+			.toMatchTextContent('National Day');
 		await expect.element(eventList).not.toMatchTextContent('End of school');
 		await expect
 			.element(page.getByTestId('wizard.event-date-setup-toggle'))
@@ -73,6 +76,12 @@ describe('semester setup flow', () => {
 			.toBeInTheDocument();
 		await expect.element(dialog.getByTestId('wizard.step-1-term-S1')).toBeInTheDocument();
 		await expect.element(dialog.getByTestId('wizard.step-1-picker')).toBeInTheDocument();
+		await expect
+			.element(dialog.getByTestId('wizard.step-1-picker.row-1.label'))
+			.not.toBeInTheDocument();
+		expect(dialog.getByTestId('wizard.step-1-picker.row-1').element().className).toContain(
+			'flex-nowrap'
+		);
 		await expect.element(dialog.getByTestId('wizard.step-2-end-picker')).toBeInTheDocument();
 		await expect
 			.element(dialog.getByRole('heading', { name: 'Classroom setup' }))

@@ -174,6 +174,7 @@
 			{mondays}
 			selectedDate={startDate}
 			snapToMonday={false}
+			showWeekNumbers={false}
 			onPick={pickStart}
 			testId="wizard.step-1-picker"
 		/>
