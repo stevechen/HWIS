@@ -335,6 +335,12 @@
 </script>
 
 <div data-testid="wizard.step-3-panel" class="space-y-4">
+	{#if wizardState.step2.holidaysImported && step2OffDays.length === 0}
+		<p class="text-muted-foreground rounded border p-2 text-sm" role="status">
+			The official holiday calendars loaded, but no named weekday holidays fall within this
+			semester.
+		</p>
+	{/if}
 	<!-- Exam tabs -->
 	<div class="flex flex-wrap items-center gap-2">
 		<span class="text-foreground text-sm font-medium">Setting:</span>

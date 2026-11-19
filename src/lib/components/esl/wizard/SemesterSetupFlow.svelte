@@ -16,6 +16,7 @@
 		update: (mutate: (draft: WizardState) => void) => void;
 	} = $props();
 
+	let emptyHolidayRefreshDone = $state(false);
 	const dateDialogOpen = $derived(!(wizardState.setupDatesConfirmed ?? false));
 	const term = $derived(wizardState.step1.term);
 	const startDate = $derived(wizardState.step1.startDate);
@@ -32,7 +33,10 @@
 			wizardState.step3.exams.some((exam) => exam.label === label && exam.dates.length > 0)
 		)
 	);
-	const holidayImportDone = $derived(wizardState.step2.holidaysImported);
+	const holidayImportDone = $derived(
+		wizardState.step2.holidaysImported &&
+			(wizardState.step2.offDays.length > 0 || emptyHolidayRefreshDone)
+	);
 
 	function saveDateRange() {
 		if (!dateRangeIsValid) return;
@@ -43,6 +47,7 @@
 	}
 
 	function saveImportedHolidays(offDays: { date: string; name: string }[]) {
+		if (offDays.length === 0) emptyHolidayRefreshDone = true;
 		update((draft) => {
 			draft.step2.offDays = offDays;
 			draft.step2.holidaysImported = true;

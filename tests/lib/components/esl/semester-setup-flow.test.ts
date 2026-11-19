@@ -31,6 +31,31 @@ describe('semester setup flow', () => {
 		await expect.element(page.getByTestId('wizard.step-5-calendar')).not.toBeInTheDocument();
 	});
 
+	it('refreshes a previously completed but empty holiday import before exams', async () => {
+		actionMock.mockReset().mockResolvedValue({
+			years: [{ rocYear: '115', fileName: '115.csv', status: 'ok', days: 4, holidays: 2 }],
+			days: [{ date: '2026-09-28', name: "Teacher's Day", needsReview: false }],
+			skippedTaken: 0,
+			outOfRange: 0,
+			plainWeekends: 0,
+			weekendHolidays: 0
+		});
+		const state = createInitialWizardState('2026-08-01');
+		state.setupDatesConfirmed = true;
+		state.step1.eslRoomLimit = 'E';
+		state.step2.holidaysImported = true;
+		state.step2.offDays = [];
+		await render(SemesterSetupFlow, {
+			state,
+			update: (mutate: (draft: typeof state) => void) => mutate(state)
+		});
+
+		await vi.waitFor(() =>
+			expect(state.step2.offDays).toEqual([{ date: '2026-09-28', name: "Teacher's Day" }])
+		);
+		expect(actionMock).toHaveBeenCalledOnce();
+	});
+
 	it('shows only the block-divided calendar after exams and lists Final once', async () => {
 		const state = createInitialWizardState('2026-08-01');
 		state.setupDatesConfirmed = true;

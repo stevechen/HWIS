@@ -96,6 +96,14 @@
 				String(Number(year) - 1911)
 			);
 			const preview = await previewDraft(rocYears);
+			const unavailableYears = preview.years
+				.filter((year) => year.status !== 'ok')
+				.map((year) => year.rocYear);
+			if (unavailableYears.length > 0) {
+				throw new Error(
+					`Official holiday data is unavailable for ROC year${unavailableYears.length === 1 ? '' : 's'} ${unavailableYears.join(', ')}. Retry the import when the source files are available.`
+				);
+			}
 			const staged = stageableDays(preview.days);
 			stagedCount = staged.length;
 			onImported?.(staged);

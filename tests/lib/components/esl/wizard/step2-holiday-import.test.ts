@@ -122,6 +122,29 @@ describe('InlineHolidayImport — one-click holiday import', () => {
 		await vi.waitFor(() => expect(onImported).toHaveBeenCalledOnce());
 	});
 
+	it('does not treat unpublished government years as a successful empty import', async () => {
+		const onImported = vi.fn();
+		actionMock.mockReset().mockResolvedValue({
+			...PREVIEW_RESULT,
+			years: [{ rocYear: '116', fileName: null, status: 'missing', days: 0, holidays: 0 }],
+			days: []
+		});
+		await render(InlineHolidayImport, {
+			semesterId: 'new',
+			term: 'S1',
+			startDate: '2026-08-31',
+			schoolYear: '2026-2027',
+			autoImport: true,
+			onImported
+		});
+
+		await expect
+			.element(page.getByTestId('wizard.step-2-holiday.gov-error'))
+			.toMatchTextContent('Official holiday data is unavailable for ROC year 116');
+		await expect.element(page.getByTestId('wizard.step-2-holiday.retry')).toBeInTheDocument();
+		expect(onImported).not.toHaveBeenCalled();
+	});
+
 	it('shows preview when preview button is clicked', async () => {
 		await render(InlineHolidayImport, {
 			semesterId: 's1' as never,
