@@ -536,6 +536,17 @@ describe('holidayWrites.semesterImportWindow', () => {
 		).toEqual({ start: '2026-08-31', end: '2027-02-09' });
 	});
 
+	it('does not use the preceding S1 start as the S2 end boundary', () => {
+		expect(
+			semesterImportWindow({
+				year: '2026-2027',
+				term: 'S2',
+				startDate: '2027-02-11',
+				siblingStart: '2026-08-31'
+			})
+		).toEqual({ start: '2027-02-11', end: '2027-08-01' });
+	});
+
 	it('falls back to the conventional boundary without a sibling', () => {
 		expect(
 			semesterImportWindow({
@@ -689,6 +700,30 @@ describe('holidays.previewGovImport', () => {
 		expect(preview.days).toEqual([
 			{ date: '2026-09-28', name: "Teacher's Day", needsReview: false }
 		]);
+	});
+
+	it('previews ROC 116 holidays for a draft S2 when its S1 sibling already exists', async () => {
+		const t = await adminHarness();
+		await t.mutation(api.esl.semesters.create, {
+			year: '2026-2027',
+			term: 'S1',
+			startDate: '2026-08-31',
+			eslRoomLimit: 'D'
+		});
+		stubGovFetch({
+			'ccc.csv': `西元日期,星期,是否放假,備註
+20270228,日,2,和平紀念日
+20270301,一,2,補假
+20270405,一,2,清明節`
+		});
+
+		const preview = await t.action(api.esl.holidays.previewGovImport, {
+			draft: { year: '2026-2027', term: 'S2', startDate: '2027-02-11' },
+			rocYears: ['116']
+		});
+
+		expect(preview.years).toMatchObject([{ rocYear: '116', status: 'ok' }]);
+		expect(preview.days.map((day) => day.date)).toEqual(['2027-03-01', '2027-04-05']);
 	});
 
 	it('requires exactly one of semesterId or draft', async () => {

@@ -100,6 +100,41 @@ describe('InlineHolidayImport — one-click holiday import', () => {
 		});
 	});
 
+	it('auto-imports ROC 116 holidays for 2026-2027 S2', async () => {
+		const onImported = vi.fn();
+		actionMock.mockReset().mockResolvedValue({
+			years: [{ rocYear: '116', fileName: '116.csv', status: 'ok', days: 365, holidays: 24 }],
+			days: [
+				{ date: '2027-03-01', name: 'Peace Memorial Day', needsReview: false },
+				{ date: '2027-04-05', name: 'Children’s Day / Tomb Sweeping Day', needsReview: false },
+				{ date: '2027-06-09', name: 'Dragon Boat Festival', needsReview: false }
+			],
+			skippedTaken: 0,
+			outOfRange: 0,
+			plainWeekends: 0,
+			weekendHolidays: 1
+		});
+		await render(InlineHolidayImport, {
+			semesterId: 'new',
+			term: 'S2',
+			startDate: '2027-02-11',
+			schoolYear: '2026-2027',
+			autoImport: true,
+			onImported
+		});
+
+		await vi.waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+		expect(actionMock.mock.calls[0]?.[1]).toMatchObject({
+			draft: { year: '2026-2027', term: 'S2', startDate: '2027-02-11' },
+			rocYears: ['116']
+		});
+		expect(onImported).toHaveBeenCalledWith([
+			{ date: '2027-03-01', name: 'Peace Memorial Day' },
+			{ date: '2027-04-05', name: 'Children’s Day / Tomb Sweeping Day' },
+			{ date: '2027-06-09', name: 'Dragon Boat Festival' }
+		]);
+	});
+
 	it('keeps the flow blocked after import errors and offers retry', async () => {
 		const onImported = vi.fn();
 		actionMock.mockReset();

@@ -30,7 +30,9 @@ export function semesterImportWindow(args: {
 	startDate: string;
 	siblingStart: string | null;
 }): { start: string; end: string } {
-	if (args.siblingStart !== null) {
+	// S1's sibling is the following S2, so its start caps S1. S2's sibling
+	// is the preceding S1; it cannot be used as S2's end boundary.
+	if (args.term === 'S1' && args.siblingStart !== null) {
 		return { start: args.startDate, end: args.siblingStart };
 	}
 	const secondYear = args.year.split('-')[1] ?? args.year;
