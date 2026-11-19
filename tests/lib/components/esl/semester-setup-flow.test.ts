@@ -36,6 +36,7 @@ describe('semester setup flow', () => {
 		state.setupDatesConfirmed = true;
 		state.step1.eslRoomLimit = 'E';
 		state.step2.holidaysImported = true;
+		state.step2.offDays = [{ date: '2026-10-09', name: 'National Day' }];
 		state.step3.exams = [
 			{ label: 'Exam 1', dates: ['2026-10-05', '2026-10-06'] },
 			{ label: 'Exam 2', dates: ['2026-11-02', '2026-11-03'] },
@@ -52,9 +53,37 @@ describe('semester setup flow', () => {
 		await expect
 			.element(eventList.getByRole('button', { name: 'Set or move dates for Final' }))
 			.toBeInTheDocument();
+		await expect.element(eventList).toMatchTextContent('National Day');
 		await expect.element(eventList).not.toMatchTextContent('End of school');
 		await expect
 			.element(page.getByTestId('wizard.event-date-setup-toggle'))
 			.not.toBeInTheDocument();
+	});
+
+	it('lays out semester choice, start/end dates, then classroom setup', async () => {
+		const state = createInitialWizardState('2026-08-01');
+		await render(SemesterSetupFlow, {
+			state,
+			update: (mutate: (draft: typeof state) => void) => mutate(state)
+		});
+
+		const dialog = page.getByTestId('wizard.semester-dates-dialog');
+		await expect
+			.element(dialog.getByRole('heading', { name: 'S1 / S2 decision' }))
+			.toBeInTheDocument();
+		await expect.element(dialog.getByTestId('wizard.step-1-term-S1')).toBeInTheDocument();
+		await expect.element(dialog.getByTestId('wizard.step-1-picker')).toBeInTheDocument();
+		await expect.element(dialog.getByTestId('wizard.step-2-end-picker')).toBeInTheDocument();
+		await expect
+			.element(dialog.getByRole('heading', { name: 'Classroom setup' }))
+			.toBeInTheDocument();
+
+		const content = dialog.element().textContent ?? '';
+		expect(content.indexOf('S1 / S2 decision')).toBeLessThan(
+			content.indexOf('Pick semester start date')
+		);
+		expect(content.indexOf('Pick semester end date')).toBeLessThan(
+			content.indexOf('Classroom setup')
+		);
 	});
 });

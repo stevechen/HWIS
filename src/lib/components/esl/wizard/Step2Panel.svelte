@@ -27,11 +27,13 @@
 		mode = 'create',
 		hideImport = false,
 		hideCalendar = false,
-		hideEventList = false
+		hideEventList = false,
+		compactEndDateOnly = false
 	}: WizardStepApi & {
 		hideImport?: boolean;
 		hideCalendar?: boolean;
 		hideEventList?: boolean;
+		compactEndDateOnly?: boolean;
 	} = $props();
 
 	const term = $derived(state.step1.term);
@@ -121,98 +123,129 @@
 </script>
 
 <div data-testid="wizard.step-2-panel" class="space-y-4">
-	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto]">
-		<div class="space-y-4">
-			<div>
-				<h2 class="text-foreground mb-2 text-sm font-semibold">
-					{term}
-					{schoolYear} · Pick semester end day
-				</h2>
-				<WeekPicker
-					mondays={endMondays}
-					selectedDate={endDate}
-					snapToMonday={false}
-					showWeekNumbers={false}
-					onPick={handleEndDatePick}
-					testId="wizard.step-2-end-picker"
+	{#if compactEndDateOnly}
+		<div class="space-y-3" data-testid="wizard.step-2-end-date-compact">
+			<div class="flex flex-wrap items-baseline justify-between gap-2">
+				<h3 class="text-foreground text-sm font-semibold">Pick semester end date</h3>
+				<p data-testid="wizard.step-2-end-summary" class="text-foreground text-sm">
+					End Date: <strong>{endDate ?? '—'}</strong>
+				</p>
+			</div>
+			<WeekPicker
+				mondays={endMondays}
+				selectedDate={endDate}
+				snapToMonday={false}
+				showWeekNumbers={false}
+				onPick={handleEndDatePick}
+				testId="wizard.step-2-end-picker"
+			/>
+			{#if endBeforeStart}
+				<p data-testid="wizard.step-2-end-error" class="text-destructive text-sm">
+					The end date is before the start date. Choose a later date.
+				</p>
+			{:else if showRecalculateHint()}
+				<RecalculateHint
+					label="Recalculate"
+					testId="wizard.step-2-end-recalculate"
+					onRecalculate={recalculateEndDate}
 				/>
+			{/if}
+		</div>
+	{:else}
+		<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto]">
+			<div class="space-y-4">
+				<div>
+					<h2 class="text-foreground mb-2 text-sm font-semibold">
+						{term}
+						{schoolYear} · Pick semester end day
+					</h2>
+					<WeekPicker
+						mondays={endMondays}
+						selectedDate={endDate}
+						snapToMonday={false}
+						showWeekNumbers={false}
+						onPick={handleEndDatePick}
+						testId="wizard.step-2-end-picker"
+					/>
+				</div>
+
+				{#if endBeforeStart}
+					<p
+						data-testid="wizard.step-2-end-error"
+						class="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
+					>
+						The end date ({endDate}) is before the start ({startDate}) — pick a later date.
+					</p>
+				{:else}
+					<div class="flex items-center gap-2">
+						<p data-testid="wizard.step-2-end-summary" class="text-foreground text-sm">
+							End date: <strong>{endDate ?? '—'}</strong>
+						</p>
+						{#if showRecalculateHint()}
+							<RecalculateHint
+								label="Recalculate"
+								testId="wizard.step-2-end-recalculate"
+								onRecalculate={recalculateEndDate}
+							/>
+						{/if}
+					</div>
+				{/if}
+
+				{#if !hideImport && savedImport !== null}
+					{#key savedImport.semesterId}
+						<HolidayOffDayImport
+							semesterId={savedImport.semesterId}
+							term={savedImport.term}
+							startDate={savedImport.startDate}
+							onImported={mergeImportedOffDays}
+						/>
+					{/key}
+				{:else if !hideImport && mode === 'create'}
+					<InlineHolidayImport
+						semesterId={state.semesterId ?? 'new'}
+						term={term ?? 'S1'}
+						startDate={startDate ?? ''}
+						{schoolYear}
+						onImported={handleHolidaysImported}
+					/>
+				{/if}
+
+				<!-- Event list right below import -->
+				{#if !hideEventList}
+					<div data-testid="wizard.step-2-event-list" class="space-y-2">
+						<h3 class="text-foreground text-sm font-semibold">Events</h3>
+						{#if sortedOffDays.length === 0}
+							<p class="text-muted-foreground text-sm">
+								No events yet. Import holidays to add off days.
+							</p>
+						{:else}
+							<ul class="space-y-1.5 text-sm">
+								{#each sortedOffDays as day (day.date)}
+									<li
+										data-testid={`wizard.step-2-event-${day.date}`}
+										class="border-border bg-muted flex items-center gap-2 rounded border px-2 py-1.5"
+									>
+										<span class="flex items-center gap-1">
+											<span class="border-border bg-muted inline-block size-3 rounded border"
+											></span>
+											<strong class="text-foreground">{day.name}</strong>
+										</span>
+										<span class="text-muted-foreground">{day.date}</span>
+										<span class="text-muted-foreground text-xs">Off day</span>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+				{/if}
 			</div>
 
-			{#if endBeforeStart}
-				<p
-					data-testid="wizard.step-2-end-error"
-					class="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
-				>
-					The end date ({endDate}) is before the start ({startDate}) — pick a later date.
-				</p>
-			{:else}
-				<div class="flex items-center gap-2">
-					<p data-testid="wizard.step-2-end-summary" class="text-foreground text-sm">
-						End date: <strong>{endDate ?? '—'}</strong>
-					</p>
-					{#if showRecalculateHint()}
-						<RecalculateHint
-							label="Recalculate"
-							testId="wizard.step-2-end-recalculate"
-							onRecalculate={recalculateEndDate}
-						/>
-					{/if}
-				</div>
-			{/if}
-
-			{#if !hideImport && savedImport !== null}
-				{#key savedImport.semesterId}
-					<HolidayOffDayImport
-						semesterId={savedImport.semesterId}
-						term={savedImport.term}
-						startDate={savedImport.startDate}
-						onImported={mergeImportedOffDays}
-					/>
-				{/key}
-			{:else if !hideImport && mode === 'create'}
-				<InlineHolidayImport
-					semesterId={state.semesterId ?? 'new'}
-					term={term ?? 'S1'}
-					startDate={startDate ?? ''}
-					{schoolYear}
-					onImported={handleHolidaysImported}
-				/>
-			{/if}
-
-			<!-- Event list right below import -->
-			{#if !hideEventList}
-				<div data-testid="wizard.step-2-event-list" class="space-y-2">
-					<h3 class="text-foreground text-sm font-semibold">Events</h3>
-					{#if sortedOffDays.length === 0}
-						<p class="text-muted-foreground text-sm">
-							No events yet. Import holidays to add off days.
-						</p>
-					{:else}
-						<ul class="space-y-1.5 text-sm">
-							{#each sortedOffDays as day (day.date)}
-								<li
-									data-testid={`wizard.step-2-event-${day.date}`}
-									class="border-border bg-muted flex items-center gap-2 rounded border px-2 py-1.5"
-								>
-									<span class="flex items-center gap-1">
-										<span class="border-border bg-muted inline-block size-3 rounded border"></span>
-										<strong class="text-foreground">{day.name}</strong>
-									</span>
-									<span class="text-muted-foreground">{day.date}</span>
-									<span class="text-muted-foreground text-xs">Off day</span>
-								</li>
-							{/each}
-						</ul>
-					{/if}
+			{#if !hideCalendar}
+				<div class="min-w-0">
+					<h2 class="text-foreground mb-2 text-sm font-semibold">Semester preview (read-only)</h2>
+					<CalendarPreview {weeks} testId="wizard.step-2-calendar" />
 				</div>
 			{/if}
 		</div>
-
-		{#if !hideCalendar}
-			<div class="min-w-0">
-				<h2 class="text-foreground mb-2 text-sm font-semibold">Semester preview (read-only)</h2>
-				<CalendarPreview {weeks} testId="wizard.step-2-calendar" />
-			</div>
-		{/if}
-	</div>
+	{/if}
 </div>

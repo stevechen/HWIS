@@ -64,16 +64,40 @@
 			<Dialog.Header>
 				<Dialog.Title>Set semester dates</Dialog.Title>
 				<Dialog.Description>
-					Choose the start and end dates. The calendar will appear after you save this range.
+					Choose the semester, school dates, and classroom settings before continuing.
 				</Dialog.Description>
 			</Dialog.Header>
 
-			<div class="grid gap-6 lg:grid-cols-2">
-				<section class="rounded-md border p-3">
-					<Step1Panel state={wizardState} {update} showConfirm={false} />
+			<div class="space-y-4">
+				<section class="rounded-md border p-3" aria-label="Semester selection">
+					<h2 class="text-foreground mb-2 text-sm font-semibold">S1 / S2 decision</h2>
+					<Step1Panel state={wizardState} {update} showConfirm={false} layout="term" />
 				</section>
-				<section class="rounded-md border p-3">
-					<Step2Panel state={wizardState} {update} step={2} hideImport hideCalendar hideEventList />
+
+				<div class="grid gap-4 md:grid-cols-2">
+					<section class="min-w-0 rounded-md border p-3" aria-label="Semester start date">
+						<Step1Panel state={wizardState} {update} showConfirm={false} layout="start" />
+					</section>
+					<section class="min-w-0 rounded-md border p-3" aria-label="Semester end date">
+						<Step2Panel
+							state={wizardState}
+							{update}
+							step={2}
+							hideImport
+							hideCalendar
+							hideEventList
+							compactEndDateOnly
+						/>
+					</section>
+				</div>
+
+				<section class="rounded-md border p-3" aria-label="Classroom setup">
+					<h2 class="text-foreground mb-2 text-sm font-semibold">Classroom setup</h2>
+					{#if term === 'S1'}
+						<Step1Panel state={wizardState} {update} showConfirm={false} layout="classrooms" />
+					{:else}
+						<p class="text-muted-foreground text-sm">No classroom setup is needed for S2.</p>
+					{/if}
 				</section>
 			</div>
 

@@ -34,11 +34,13 @@
 		state: wizardState,
 		update,
 		showConfirm = true,
+		layout = 'all',
 		today = new Date().toISOString().slice(0, 10)
 	}: {
 		state: WizardState;
 		update: (mutate: (draft: WizardState) => void) => void;
 		showConfirm?: boolean;
+		layout?: 'all' | 'term' | 'start' | 'classrooms';
 		today?: string;
 	} = $props();
 	let customRoomDraft = $state('');
@@ -131,48 +133,56 @@
 </script>
 
 <div data-testid="wizard.step-1-panel" class="space-y-4">
-	<div
-		data-testid="wizard.step-1-suggestion"
-		class="rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100"
-	>
-		Suggested: <strong>{suggestion.term} {suggestion.schoolYear}</strong> — {suggestion.reason}
-		(today is {today}).
-	</div>
-
-	<div class="flex flex-wrap items-center gap-2">
-		<span class="text-foreground text-sm font-medium">Term:</span>
-		{#each TERMS as option (option)}
-			<Button
-				size="sm"
-				variant={term === option ? 'default' : 'outline'}
-				onclick={() => selectTerm(option)}
-				data-testid={`wizard.step-1-term-${option}`}
-			>
-				{option}
-			</Button>
-		{/each}
-		<span data-testid="wizard.step-1-school-year" class="text-muted-foreground text-sm"
-			>{schoolYear}</span
+	{#if layout === 'all'}
+		<div
+			data-testid="wizard.step-1-suggestion"
+			class="rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100"
 		>
-	</div>
+			Suggested: <strong>{suggestion.term} {suggestion.schoolYear}</strong> — {suggestion.reason}
+			(today is {today}).
+		</div>
+	{/if}
 
-	<div class="flex flex-wrap items-baseline justify-between gap-2">
-		<h2 class="text-foreground text-sm font-semibold">Pick semester start date</h2>
-		<p data-testid="wizard.step-1-start-date" class="text-foreground text-sm">
-			Start Date: <strong>{startDate ?? '—'}</strong>
-		</p>
-	</div>
+	{#if layout === 'all' || layout === 'term'}
+		<div class="flex flex-wrap items-center gap-2">
+			<span class="text-foreground text-sm font-medium">Term:</span>
+			{#each TERMS as option (option)}
+				<Button
+					size="sm"
+					variant={term === option ? 'default' : 'outline'}
+					onclick={() => selectTerm(option)}
+					data-testid={`wizard.step-1-term-${option}`}
+				>
+					{option}
+				</Button>
+			{/each}
+			<span data-testid="wizard.step-1-school-year" class="text-muted-foreground text-sm"
+				>{schoolYear}</span
+			>
+		</div>
+	{/if}
 
-	<WeekPicker
-		{mondays}
-		selectedDate={startDate}
-		snapToMonday={false}
-		onPick={pickStart}
-		testId="wizard.step-1-picker"
-	/>
+	{#if layout === 'all' || layout === 'start'}
+		<div class="flex flex-wrap items-baseline justify-between gap-2">
+			<h2 class="text-foreground text-sm font-semibold">Pick semester start date</h2>
+			<p data-testid="wizard.step-1-start-date" class="text-foreground text-sm">
+				Start Date: <strong>{startDate ?? '—'}</strong>
+			</p>
+		</div>
 
-	{#if term === 'S1'}
-		<h2 class="text-foreground text-sm font-semibold">Set up classrooms</h2>
+		<WeekPicker
+			{mondays}
+			selectedDate={startDate}
+			snapToMonday={false}
+			onPick={pickStart}
+			testId="wizard.step-1-picker"
+		/>
+	{/if}
+
+	{#if (layout === 'all' || layout === 'classrooms') && term === 'S1'}
+		{#if layout === 'all'}
+			<h2 class="text-foreground text-sm font-semibold">Set up classrooms</h2>
+		{/if}
 		<div class="space-y-3 rounded-md border p-3" data-testid="wizard.step-1-room-settings">
 			<div class="flex flex-wrap items-center gap-2">
 				<label for="wizard-esl-room-limit" class="text-foreground text-sm font-medium"
@@ -248,11 +258,11 @@
 		</div>
 	{/if}
 
-	{#if overridden}
+	{#if layout !== 'term' && overridden}
 		<RecalculateHint testId="wizard.step-1-recalculate" onRecalculate={recalculate} />
 	{/if}
 
-	{#if showConfirm}
+	{#if layout === 'all' && showConfirm}
 		<div class="flex justify-end">
 			<Button disabled={startDate === null} onclick={confirm} data-testid="wizard.step-1-confirm">
 				Confirm — continue to Step 2

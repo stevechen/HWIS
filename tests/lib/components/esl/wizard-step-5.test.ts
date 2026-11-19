@@ -4,6 +4,8 @@ import { render } from 'vitest-browser-svelte';
 import { getFunctionName } from 'convex/server';
 import { useQuery } from 'convex-svelte';
 import type { WizardState } from '$lib/components/esl/wizard/wizard-state';
+import { buildPreviewSections } from '$lib/components/esl/wizard/wizard-blocks';
+import { buildPreviewRows } from '$lib/components/esl/wizard/wizard-save';
 
 const actionMock = vi.fn();
 const mutationMock = vi.fn();
@@ -229,10 +231,35 @@ describe('Step 5 Panel', () => {
 	it('keeps imported holidays and semester start read-only on the calendar', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
+		const eventList = page.getByTestId('wizard.step-5-event-list');
+		await expect.element(eventList).toMatchTextContent('National Day');
+		await expect.element(eventList).toMatchTextContent('Double Ten Day');
 		await page.getByTestId('wizard.step-5-calendar.date-2026-10-09').click();
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-08-31').click();
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
+	});
+
+	it('moves a dated School Event into its corresponding block', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		const eventList = page.getByTestId('wizard.step-5-event-list');
+		await expect.element(eventList).toMatchTextContent('School Events');
+		await page.getByRole('button', { name: 'School Anniversary' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-09-02').click();
+
+		expect(mockState.step4.singles.anniv).toBe('2026-09-02');
+		expect(mockState.step4.annivOn).toBe(true);
+		const sections = buildPreviewSections(
+			buildPreviewRows(mockState),
+			mockState.step3.exams,
+			mockState.step1.startDate,
+			mockState.step2.endDate
+		);
+		expect(sections.sections.find((section) => section.key === 'block-1')?.events).toContainEqual(
+			expect.objectContaining({ key: 'step4:singles:anniv', date: '2026-09-02' })
+		);
+		await expect.element(eventList).toMatchTextContent('School Events');
 	});
 
 	it('moves an existing custom event from its list row while preserving its duration', async () => {

@@ -119,13 +119,15 @@
 	// Preview rows (Steps 1-5, edits applied) share one builder with the
 	// save payload, so preview and saved events can never disagree.
 	const unifiedEvents = $derived(buildPreviewRows(wizardState));
-	const blockIndependentEventKeys = new Set([
-		'step4:singles:anniv',
-		'step4:singles:bbq',
-		'step4:singles:sports'
-	]);
-	const listEvents = $derived(
-		unifiedEvents.filter((event) => !blockIndependentEventKeys.has(event.key))
+	const listEvents = $derived(unifiedEvents);
+	function optionalEventId(key: (typeof optionalSchoolEvents)[number]['key']) {
+		return key === 'annivOn' ? 'anniv' : key === 'bbqOn' ? 'bbq' : 'sports';
+	}
+	const unconfiguredSchoolEvents = $derived(
+		optionalSchoolEvents.filter(
+			(item) =>
+				!unifiedEvents.some((event) => event.key === `step4:singles:${optionalEventId(item.key)}`)
+		)
 	);
 	const setupPlaceholders = $derived.by(() => {
 		const configured = new Set(unifiedEvents.map((event) => event.key));
@@ -589,6 +591,9 @@
 			if (id === 'grad' && exam2Last && date <= exam2Last) return false;
 			update((draft) => {
 				draft.step4.singles[id] = date;
+				if (id === 'anniv') draft.step4.annivOn = true;
+				if (id === 'bbq') draft.step4.bbqOn = true;
+				if (id === 'sports') draft.step4.sportsOn = true;
 				if (id === 'anniv') {
 					let next = addDays(date, 1);
 					while (next <= (endDate ?? next) && (isWeekend(next) || unavailableDates.has(next))) {
@@ -1136,12 +1141,6 @@
 <div bind:this={panelEl} data-testid="wizard.step-5-panel" class="relative space-y-4">
 	<!-- Header with actions -->
 	<div class="flex flex-wrap items-center justify-between gap-3">
-		<div>
-			<h2 class="text-foreground text-lg font-semibold">Semester calendar</h2>
-			<p class="text-muted-foreground text-sm">
-				Review the semester events, make inline edits, add custom events, then save.
-			</p>
-		</div>
 		<div class="flex items-center gap-2">
 			<Button
 				variant="outline"
@@ -1380,46 +1379,43 @@
 							{/each}
 						</section>
 					{/each}
-					<section data-block-section="outside-blocks" class="space-y-1 rounded border p-2">
-						<h4 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-							Outside block schedule
-						</h4>
-						{#each optionalSchoolEvents as optionalEvent (optionalEvent.key)}
-							{@const id =
-								optionalEvent.key === 'annivOn'
-									? 'anniv'
-									: optionalEvent.key === 'bbqOn'
-										? 'bbq'
-										: 'sports'}
-							{@const date = wizardState.step4.singles[id]}
-							<div
-								role="group"
-								aria-label={optionalEvent.label}
-								class="flex items-center gap-2 rounded border px-2 py-1 text-xs"
-								onmouseenter={() => (hoveredEventKey = `step4:singles:${id}`)}
-								onmouseleave={() => (hoveredEventKey = null)}
-							>
-								<input
-									type="checkbox"
-									checked={wizardState.step4[optionalEvent.key]}
-									onchange={(event) =>
-										setOptionalSchoolEvent(optionalEvent.key, event.currentTarget.checked)}
-									aria-label={`${optionalEvent.label} happens this semester`}
-								/>
-								<button
-									type="button"
-									class="text-left font-medium hover:underline"
-									onclick={() => armEvent(`step4:singles:${id}`)}
-									aria-pressed={armedEventKey === `step4:singles:${id}`}
+					{#if unconfiguredSchoolEvents.length > 0}
+						<section data-block-section="outside-blocks" class="space-y-1 rounded border p-2">
+							<h4 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+								School Events
+							</h4>
+							{#each unconfiguredSchoolEvents as optionalEvent (optionalEvent.key)}
+								{@const id = optionalEventId(optionalEvent.key)}
+								{@const date = wizardState.step4.singles[id]}
+								<div
+									role="group"
+									aria-label={optionalEvent.label}
+									class="flex items-center gap-2 rounded border px-2 py-1 text-xs"
+									onmouseenter={() => (hoveredEventKey = `step4:singles:${id}`)}
+									onmouseleave={() => (hoveredEventKey = null)}
 								>
-									{optionalEvent.label}
-								</button>
-								<span class="ml-auto tabular-nums">
-									{date ? formatShortDate(date) : 'Choose date'}
-								</span>
-							</div>
-						{/each}
-					</section>
+									<input
+										type="checkbox"
+										checked={wizardState.step4[optionalEvent.key]}
+										onchange={(event) =>
+											setOptionalSchoolEvent(optionalEvent.key, event.currentTarget.checked)}
+										aria-label={`${optionalEvent.label} happens this semester`}
+									/>
+									<button
+										type="button"
+										class="text-left font-medium hover:underline"
+										onclick={() => armEvent(`step4:singles:${id}`)}
+										aria-pressed={armedEventKey === `step4:singles:${id}`}
+									>
+										{optionalEvent.label}
+									</button>
+									<span class="ml-auto tabular-nums">
+										{date ? formatShortDate(date) : 'Choose date'}
+									</span>
+								</div>
+							{/each}
+						</section>
+					{/if}
 				</div>
 			{/if}
 		</aside>
