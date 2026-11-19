@@ -47,9 +47,10 @@
 	const step2OffDays = $derived(wizardState.step2?.offDays ?? []);
 	const exams = $derived(wizardState.step3?.exams ?? []);
 
-	// Use mock off days for now; Step 2 (#220) will wire real gov import
+	// Seed demo days only before the official import completes. An empty
+	// successful import is still authoritative and must not be replaced by mocks.
 	const offDays = $derived<MockOffDay[]>(
-		step2OffDays.length > 0
+		wizardState.step2.holidaysImported
 			? step2OffDays
 			: term && schoolYear && startDate && endDate
 				? mockOffDays(term, schoolYear, startDate, endDate)

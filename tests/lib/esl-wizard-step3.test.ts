@@ -147,6 +147,19 @@ describe('Step 3: Exam Dates', () => {
 			.toHaveAttribute('title', 'Teachers’ Day');
 	});
 
+	it('does not substitute mock holidays after a successful empty import', async () => {
+		const state = makeState({
+			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
+			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: true },
+			step3: { exams: [] }
+		});
+		await render(Step3Panel, { state, update: vi.fn() });
+
+		await expect
+			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-09'))
+			.toHaveAttribute('title', '2026-09-09');
+	});
+
 	it('enforces order gate: Exam 1 < Exam 2 < Final', async () => {
 		const state = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
