@@ -3,14 +3,14 @@
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import { eslClassShortLabel } from '$convex/shared/esl_cohorts';
 	import {
 		ESL_DAYS,
 		ESL_DAY_LABELS,
 		ESL_PERIODS,
-		eslClassShortLabel,
 		eslMeetingLabel,
 		type EslDay
-	} from '$convex/shared/esl';
+	} from '$convex/shared/esl_timetable';
 	import { selectTeacherBlocks, type TeacherYearContext } from './teacher-availability';
 
 	type ScheduleClass = {

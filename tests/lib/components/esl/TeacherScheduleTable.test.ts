@@ -2,7 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import TeacherScheduleTable from '$lib/components/esl/TeacherScheduleTable.svelte';
-import type { ScheduleDayRow } from '$convex/shared/esl';
+import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 
 const SEMESTER_START = '2025-09-01';
 

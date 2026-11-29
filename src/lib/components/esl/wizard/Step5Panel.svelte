@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
-	import { g9MockDates, isNoteHiddenForEventType } from '$convex/shared/esl';
+	import { g9MockDates, isNoteHiddenForEventType } from '$convex/shared/esl_events';
 	import type { ReconcileSummary } from '$convex/esl/wizards';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { Button } from '$lib/components/ui/button';

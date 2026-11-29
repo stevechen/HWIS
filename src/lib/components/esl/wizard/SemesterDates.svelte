@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
-	import { ESL_ROOM_SUGGESTIONS } from '$convex/shared/esl';
+	import { ESL_ROOM_SUGGESTIONS } from '$convex/shared/esl_timetable';
 	import { isEslRoomLimit } from '$convex/shared/esl_rooms';
 	import RecalculateHint from './RecalculateHint.svelte';
 	import WeekPicker from './WeekPicker.svelte';

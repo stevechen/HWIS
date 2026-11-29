@@ -4,7 +4,9 @@
 	import type { Id } from '$convex/_generated/dataModel';
 	import { useViewer } from '$lib/viewer.svelte';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
-	import { eslClassShortLabel, shiftEslDate } from '$convex/shared/esl';
+	import { shiftEslDate } from '$convex/shared/esl_dates';
+	import { eslClassShortLabel } from '$convex/shared/esl_cohorts';
+	import { taipeiDate } from '$lib/esl/time';
 	import { pickDefaultSemester } from '$lib/esl-semesters';
 	import TeacherCalendar from './TeacherCalendar.svelte';
 	import { buildCalendarFragments } from './calendar-weeks';
@@ -31,9 +33,7 @@
 		}, 60000);
 		return () => clearInterval(id);
 	});
-	const today = $derived(
-		`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-	);
+	const today = $derived(taipeiDate(now));
 
 	const semestersQuery = useEslQuery(api.esl.semesters.list, () => ({}));
 	const semesters = $derived(semestersQuery.data ?? []);

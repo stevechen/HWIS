@@ -23,10 +23,9 @@ import {
 	isProtectedSeedEvent,
 	isRangedEventType,
 	lockedTargetForReminderKind,
-	migrateLegacyEslEvent,
-	migrateToReminderEslEvent,
 	type EslEventType
-} from './esl';
+} from './esl_events';
+import { migrateLegacyEslEvent, migrateToReminderEslEvent } from './esl_legacy_migrations';
 
 /**
  * Ticket #216: the 7-type event union with the consolidated `reminder` type.

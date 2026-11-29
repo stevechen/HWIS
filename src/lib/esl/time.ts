@@ -1,4 +1,4 @@
-import { ESL_DAYS, ESL_PERIODS, type EslDay } from '$convex/shared/esl';
+import { ESL_DAYS, ESL_PERIODS, type EslDay } from '$convex/shared/esl_timetable';
 
 /** A `(day, period)` pair as the profile query returns it. */
 export type TeacherMeeting = { day: string; period: number };

@@ -15,7 +15,7 @@ import {
 	EXAM_SEED_WEEKDAYS,
 	expandExamDays,
 	type EslReminderKind
-} from '$convex/shared/esl';
+} from '$convex/shared/esl_events';
 
 /**
  * Reverse mapping of a saved semester into WizardState (ticket #254).

@@ -2,6 +2,7 @@ import { internalMutation, mutation, query, type MutationCtx } from '../_generat
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import { requireEslAdmin, requireEslStaff } from '../auth';
+import { isValidSchoolYear } from '../shared/esl_dates';
 import {
 	ESL_CLASS_NUMBERS,
 	ESL_GRADE10_LEVELS,
@@ -18,12 +19,10 @@ import {
 	isLevelledGrade,
 	isValidEslClassNumber,
 	isValidEslGrade,
-	isValidEslLevel,
-	isValidGrade10ClassNumber,
-	isValidSchoolYear,
-	planLegacyGrade10Repair,
-	planLegacyLevelRepair
-} from '../shared/esl';
+	isEslLevel as isValidEslLevel,
+	isValidGrade10ClassNumber
+} from '../shared/esl_cohorts';
+import { planLegacyGrade10Repair, planLegacyLevelRepair } from '../shared/esl_legacy_migrations';
 
 /**
  * Rejects cohorts that fall outside the ESL programme's grade grid.

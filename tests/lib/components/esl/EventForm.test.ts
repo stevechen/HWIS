@@ -2,7 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import EventForm from '$lib/components/esl/EventForm.svelte';
-import { ESL_EVENT_TYPES } from '$convex/shared/esl';
+import { ESL_EVENT_TYPES } from '$convex/shared/esl_events';
 import { schoolYearForTerm, startPickerMondays } from '$lib/components/esl/wizard/wizard-dates';
 
 const HIDDEN_TYPES = ['reminder', 'exam', 'g9_mock'] as const;

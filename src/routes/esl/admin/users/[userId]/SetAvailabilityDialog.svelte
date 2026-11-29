@@ -12,7 +12,7 @@
 		ESL_PERIODS,
 		eslMeetingLabel,
 		type EslDay
-	} from '$convex/shared/esl';
+	} from '$convex/shared/esl_timetable';
 	import {
 		selectTeacherBlocks,
 		type TeacherAvailabilityBlock,

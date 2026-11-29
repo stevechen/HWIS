@@ -2,7 +2,7 @@
  * Official-calendar CSV upload (ticket #207): dataset 14718 rows into the
  * year-keyed `esl_holiday_cache`, which stays the runtime source the wizard
  * reads at setup time (Step 2 gov import stages off days into wizard state).
- * The pure CSV seam (`parseHolidayCsv`, `decodeHolidayBytes`) lives in `../shared/esl` so the setup page can
+ * The pure CSV seam (`parseHolidayCsv`, `decodeHolidayBytes`) lives in `../shared/esl_holidays` so the setup page can
  * decode files client-side; the write seam (`replaceYearCacheRows`,
  * `stampOffDayEvents`) lives in `./holidayWrites` so the actions below
  * can resolve it through the `internal` registry without a type cycle.
@@ -24,7 +24,7 @@ import {
 	parseHolidayCsv,
 	translateHolidayCaption,
 	type HolidayCsvRow
-} from '../shared/esl';
+} from '../shared/esl_holidays';
 import {
 	classifyOffDayRow,
 	replaceYearCacheRows,
@@ -38,7 +38,7 @@ export {
 	parseHolidayCsv,
 	translateHolidayCaption,
 	type HolidayCsvRow
-} from '../shared/esl';
+} from '../shared/esl_holidays';
 
 /** Validate a `YYYY` calendar-year argument. */
 function checkYear(year: string): void {

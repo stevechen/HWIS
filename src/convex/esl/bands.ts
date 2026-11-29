@@ -3,7 +3,7 @@ import { query } from '../_generated/server';
 import type { QueryCtx } from '../_generated/server';
 import type { Doc, Id } from '../_generated/dataModel';
 import { requireEslAdmin } from '../auth';
-import { deriveHomeroom } from '../shared/esl';
+import { deriveHomeroom } from '../shared/esl_cohorts';
 
 /**
  * The Chinese homerooms a cohort's active roster draws from, ascending.

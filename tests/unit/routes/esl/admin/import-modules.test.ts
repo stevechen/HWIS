@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vite-plus/test'
 vi.mock('$app/environment', () => ({ browser: true }));
 import { splitSheet, readRosterWorkbook } from '$src/lib/components/esl/roster/workbook';
 import { isGrade10Group, parseRosterGroup, parseRosterWorkbook } from '$convex/shared/esl_import';
-import { ESL_LEVELS } from '$convex/shared/esl';
+import { ESL_LEVELS } from '$convex/shared/esl_cohorts';
 import {
 	clearEntry,
 	draftKey,

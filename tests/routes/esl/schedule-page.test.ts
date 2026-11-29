@@ -6,7 +6,7 @@ import { useQuery } from 'convex-svelte';
 import { selectOption } from '../../lib/select';
 import { buildViewerSession } from '../../mocks/route-mocks';
 import { useViewer } from '$lib/viewer.svelte';
-import type { ScheduleDayRow } from '$convex/shared/esl';
+import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 
 vi.mock('convex-svelte', () => ({
 	useQuery: vi.fn(() => ({ data: undefined, isLoading: true, error: null })),

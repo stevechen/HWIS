@@ -9,7 +9,7 @@
  * setup screen and the checklist drafts cannot drift apart.
  */
 
-import { evenUnitRange } from '$convex/shared/esl';
+import { evenUnitRange } from '$convex/shared/esl_events';
 import {
 	addDays,
 	examBlockRanges,

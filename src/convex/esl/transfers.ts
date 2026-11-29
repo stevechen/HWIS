@@ -2,7 +2,12 @@ import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
 import { requireEslAdmin, requireEslStaff } from '../auth';
-import { chineseClassCode, cohortLabel, deriveHomeroom, parseChineseClass } from '../shared/esl';
+import {
+	chineseClassCode,
+	cohortLabel,
+	deriveHomeroom,
+	parseChineseClass
+} from '../shared/esl_cohorts';
 import { displayStaffName } from '../shared/staff_name';
 import { cohortHomeroomSet, findBandCohorts } from './bands';
 

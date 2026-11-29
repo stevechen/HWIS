@@ -1,7 +1,7 @@
 import { mutation, query } from '../_generated/server';
 import { v } from 'convex/values';
 import { requireEslAdmin, requireEslStaff } from '../auth';
-import { ESL_PERIODS } from '../shared/esl';
+import { ESL_PERIODS } from '../shared/esl_timetable';
 
 /** The day validator, mirroring every meeting-shaped argument (Mon–Fri). */
 const dayValidator = v.union(

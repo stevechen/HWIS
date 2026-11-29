@@ -3,15 +3,15 @@ import { convexTest, modules, mockAuthUser, seedEslStaff } from '../test.setup';
 import { api } from '../_generated/api';
 import schema from '../schema';
 import type { Id } from '../_generated/dataModel';
+import { isCommunicationLessonClassType } from '../shared/esl_cohorts';
 import {
 	assertValidEslTarget,
 	defaultTargetForEventType,
 	describeEslEventError,
 	eventReachesClass,
-	isCommunicationLessonClassType,
 	lockedTargetForEventType,
 	lockedTargetForReminderKind
-} from '../shared/esl';
+} from '../shared/esl_events';
 
 const YEAR = '2025-2026';
 

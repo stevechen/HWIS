@@ -6,9 +6,9 @@ import {
 	ESL_EVENT_TYPES,
 	ESL_REMINDER_KINDS,
 	isEslReminderKind,
-	migrateToReminderEslEvent,
 	type EslReminderKind
-} from '../shared/esl';
+} from '../shared/esl_events';
+import { migrateToReminderEslEvent } from '../shared/esl_legacy_migrations';
 
 const YEAR = '2025-2026';
 

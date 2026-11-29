@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ScheduleDayRow } from '$convex/shared/esl';
+	import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 	import {
 		bannerDueLabel,
 		bannerKey,

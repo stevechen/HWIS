@@ -14,12 +14,11 @@ import {
 	isEslEventType,
 	isNoteHiddenForEventType,
 	isProtectedSeedEvent,
-	migrateLegacyEslEvent,
-	migrateToReminderEslEvent,
 	type EslEventTarget,
 	type EslEventType,
 	type EslReminderKind
-} from '../shared/esl';
+} from '../shared/esl_events';
+import { migrateLegacyEslEvent, migrateToReminderEslEvent } from '../shared/esl_legacy_migrations';
 
 const typeValidator = v.union(
 	v.literal('reminder'),

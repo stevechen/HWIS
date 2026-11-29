@@ -2,7 +2,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import { requireUserProfile } from '../auth';
-import { isValidEslDate } from '../shared/esl';
+import { isValidEslDate } from '../shared/esl_dates';
 
 /**
  * A teacher's private per-meeting notes (ticket #196, model #187): free text

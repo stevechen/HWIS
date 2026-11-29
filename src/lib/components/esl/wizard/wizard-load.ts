@@ -7,7 +7,7 @@ import {
 	isChecklistDraftEvent,
 	type EslEventType,
 	type EslReminderKind
-} from '$convex/shared/esl';
+} from '$convex/shared/esl_events';
 import { addDays, CLIL_CLASS_WEEKDAYS, isWeekend, weekdayOf, type Term } from './wizard-dates';
 import type {
 	WizardCustomEvent,

@@ -9,7 +9,8 @@ import {
 	type DepartmentRole
 } from '../shared/authorization';
 import { displayStaffName, normalizeStaffName } from '../shared/staff_name';
-import { cohortLabel, type EslDay } from '../shared/esl';
+import { cohortLabel } from '../shared/esl_cohorts';
+import { type EslDay } from '../shared/esl_timetable';
 
 type BetterAuthUser = {
 	_id?: string;

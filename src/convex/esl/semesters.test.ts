@@ -2,7 +2,8 @@ import { describe, expect, it, afterEach, vi } from 'vite-plus/test';
 import { convexTest, modules, mockAuthUser, seedEslStaff } from '../test.setup';
 import { api } from '../_generated/api';
 import schema from '../schema';
-import { shiftEslDate, suggestedS1EndDate, suggestedS2EndDate } from '../shared/esl';
+import { shiftEslDate } from '../shared/esl_dates';
+import { suggestedS1EndDate, suggestedS2EndDate } from '../shared/esl_holidays';
 
 const YEAR = '2025-2026';
 

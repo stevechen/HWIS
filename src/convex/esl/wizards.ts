@@ -3,6 +3,7 @@ import { v } from 'convex/values';
 import { normalizeEslCustomRooms, isEslRoomLimit } from '../shared/esl_rooms';
 import { api, internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
+import { isValidEslDate } from '../shared/esl_dates';
 import {
 	ESL_EVENT_TITLES,
 	ESL_LOCKED_NOTES,
@@ -19,11 +20,10 @@ import {
 	g9MockDates,
 	isNoteHiddenForEventType,
 	isProtectedSeedEvent,
-	isValidEslDate,
 	type EslEventTarget,
 	type EslEventType,
 	type EslReminderKind
-} from '../shared/esl';
+} from '../shared/esl_events';
 
 /**
  * One-transaction semester save for the setup wizard (ticket #223, spec

@@ -1,13 +1,13 @@
 import { query } from '../_generated/server';
 import { v } from 'convex/values';
 import { requireEslStaff } from '../auth';
+import { isValidEslDate } from '../shared/esl_dates';
+import { type EslDay } from '../shared/esl_timetable';
 import {
 	buildTeacherDayRows,
-	isValidEslDate,
-	type EslDay,
 	type ScheduleEventInput,
 	type ScheduleMeetingInput
-} from '../shared/esl';
+} from '../shared/esl_schedule_join';
 
 /**
  * Teacher day-join core (ticket #192): the join both teacher views consume.

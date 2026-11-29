@@ -11,7 +11,12 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
 	import { initials } from '$lib/utils/names';
-	import { ESL_DAY_LABELS, eslMeetingLabel, eslPeriodTimes, type EslDay } from '$convex/shared/esl';
+	import {
+		ESL_DAY_LABELS,
+		eslMeetingLabel,
+		eslPeriodTimes,
+		type EslDay
+	} from '$convex/shared/esl_timetable';
 	import { schoolYearOf } from '$lib/components/esl/roster/staging';
 	import SetAvailabilityDialog from './SetAvailabilityDialog.svelte';
 	import WeeklyScheduleDialog from './WeeklyScheduleDialog.svelte';
@@ -21,7 +26,7 @@
 		nextMeetingToday,
 		taipeiNow,
 		type TeacherMeeting
-	} from './teacher-now';
+	} from '$lib/esl/time';
 
 	const client = useConvexClient();
 	const session = useViewer();

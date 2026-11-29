@@ -2,7 +2,8 @@ import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/
 import { v } from 'convex/values';
 import type { Doc } from '../_generated/dataModel';
 import { requireEslAdmin, requireEslStaff } from '../auth';
-import { deriveSemesterEnd, isValidEslDate, isValidSchoolYear } from '../shared/esl';
+import { isValidEslDate, isValidSchoolYear } from '../shared/esl_dates';
+import { deriveSemesterEnd } from '../shared/esl_events';
 import { normalizeEslCustomRooms } from '../shared/esl_rooms';
 
 const termValidator = v.union(v.literal('S1'), v.literal('S2'));

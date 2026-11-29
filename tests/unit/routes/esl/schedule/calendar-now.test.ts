@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vite-plus/test';
-import type { ScheduleDayRow } from '$convex/shared/esl';
+import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 import {
 	buttonLabel,
 	currentRowNow,

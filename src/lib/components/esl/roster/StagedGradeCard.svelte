@@ -9,7 +9,7 @@
 		rosterGroupText,
 		type RequestedCohort
 	} from '$convex/shared/esl_import';
-	import { chineseClassCode, cohortLabel } from '$convex/shared/esl';
+	import { chineseClassCode, cohortLabel } from '$convex/shared/esl_cohorts';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';

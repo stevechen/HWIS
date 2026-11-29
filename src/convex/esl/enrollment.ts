@@ -1,7 +1,7 @@
 import { query } from '../_generated/server';
 import { v } from 'convex/values';
 import { requireEslAdmin } from '../auth';
-import { cohortLabel, deriveHomeroom } from '../shared/esl';
+import { cohortLabel, deriveHomeroom } from '../shared/esl_cohorts';
 
 /** Existing Chinese classes and ESL cohorts for one grade in one school year. */
 export const options = query({

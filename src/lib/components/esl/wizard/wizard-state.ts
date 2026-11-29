@@ -18,7 +18,7 @@ import {
 	type ExamSlot,
 	type Term
 } from './wizard-dates';
-import type { EslEventTarget } from '$convex/shared/esl';
+import type { EslEventTarget } from '$convex/shared/esl_events';
 import { isEslRoomLimit } from '$convex/shared/esl_rooms';
 
 export type WizardStepNumber = 1 | 2 | 3 | 4 | 5;

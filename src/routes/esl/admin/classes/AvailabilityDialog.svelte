@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { CalendarClock } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { eslClassShortLabel } from '$convex/shared/esl_cohorts';
 	import {
 		ESL_DAYS,
 		ESL_DAY_LABELS,
 		ESL_PERIODS,
-		eslClassShortLabel,
 		eslMeetingLabel,
 		type EslDay,
 		type EslMeetingInput,
 		type EslUnavailableSlot
-	} from '$convex/shared/esl';
+	} from '$convex/shared/esl_timetable';
 	import type { Id } from '$convex/_generated/dataModel';
-	import AnchoredPanel from './AnchoredPanel.svelte';
+	import AnchoredPanel from '$lib/components/esl/AnchoredPanel.svelte';
 
 	let {
 		classId,

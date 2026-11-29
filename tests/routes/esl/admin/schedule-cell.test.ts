@@ -10,7 +10,7 @@ import {
 
 import ScheduleCell from '$src/routes/esl/admin/classes/ScheduleCell.svelte';
 import ClassCard from '$src/routes/esl/admin/classes/ClassCard.svelte';
-import type { EslMeetingInput, EslScheduleProblemDetail } from '$convex/shared/esl';
+import type { EslMeetingInput, EslScheduleProblemDetail } from '$convex/shared/esl_timetable';
 import type { Id } from '$convex/_generated/dataModel';
 
 /**

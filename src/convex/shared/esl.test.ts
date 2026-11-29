@@ -10,20 +10,21 @@ import {
 	grade10BaseClass,
 	grade10ClassName,
 	grade10SiblingLevel,
-	findScheduleProblems,
-	buildTeacherDayRows,
-	type EslGateSubject,
-	type EslScheduleProblemDetail,
 	isLevelledGrade,
 	isSharedRosterGrade,
 	isValidClassNumberForGrade,
 	isValidGrade10ClassNumber,
 	normalizeEslLevel,
-	planLegacyGrade10Repair,
-	planLegacyLevelRepair,
 	deriveHomeroom,
 	eslClassShortLabel
-} from './esl';
+} from './esl_cohorts';
+import {
+	findScheduleProblems,
+	type EslGateSubject,
+	type EslScheduleProblemDetail
+} from './esl_timetable';
+import { buildTeacherDayRows } from './esl_schedule_join';
+import { planLegacyGrade10Repair, planLegacyLevelRepair } from './esl_legacy_migrations';
 
 const G10 = { year: '2025-2026', grade: 10, classNumber: '01' } as const;
 const G7 = { year: '2025-2026', grade: 7, level: 'Basic', classNumber: '1' } as const;

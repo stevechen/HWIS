@@ -20,7 +20,7 @@ import {
 	parseChineseClass,
 	type ChineseClassReadError,
 	type EslLevel
-} from './esl';
+} from './esl_cohorts';
 
 /**
  * Re-exported so the import surface stays one module.
@@ -29,8 +29,8 @@ import {
  * (ADR-0022), and the homeroom rules belong to that vocabulary rather than to a
  * caller that happens to know which file they live in.
  */
-export { chineseClassCode, parseChineseClass } from './esl';
-export type { ChineseClassReadError } from './esl';
+export { chineseClassCode, parseChineseClass } from './esl_cohorts';
+export type { ChineseClassReadError } from './esl_cohorts';
 
 /**
  * A school student ID as read from a workbook cell.

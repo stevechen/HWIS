@@ -8,21 +8,23 @@ import { cohortHomeroomSet, findBandCohorts, findBandCohortsWithHomerooms } from
 import {
 	cohortLabel,
 	compareEslStudents,
+	grade10SectionOf,
+	grade10SiblingLevel,
+	isLevelledGrade,
+	isSharedRosterGrade
+} from '../shared/esl_cohorts';
+import {
 	assertValidMeetings,
 	describeMeetingShapeError,
 	classifySchedule,
 	ESL_ROOM_SUGGESTIONS,
 	findScheduleProblems,
 	describeScheduleProblem,
-	grade10SectionOf,
-	grade10SiblingLevel,
-	isLevelledGrade,
-	isSharedRosterGrade,
 	type EslDay,
 	type EslScheduleNeighbour,
 	type EslScheduleProblemDetail,
 	type EslUnavailableSlot
-} from '../shared/esl';
+} from '../shared/esl_timetable';
 import { roomsThrough } from '../shared/esl_rooms';
 
 async function configuredRooms(ctx: QueryCtx | MutationCtx, year: string) {

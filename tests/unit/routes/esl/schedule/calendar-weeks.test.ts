@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vite-plus/test';
-import { buildCalendarFragments } from '$src/routes/esl/schedule/calendar/calendar-weeks';
-import type { ScheduleDayRow } from '$convex/shared/esl';
+import {
+	buildCalendarFragments,
+	calendarCardKey,
+	computeCalendarGrid
+} from '$src/routes/esl/schedule/calendar/calendar-weeks';
+import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 
 function row(overrides: Partial<ScheduleDayRow> & { date: string }): ScheduleDayRow {
 	return {
@@ -261,5 +265,36 @@ describe('buildCalendarFragments (#224)', () => {
 		expect(fragments.map((fragment) => fragment.weekIndex)).toEqual([1, 2]);
 		expect(fragments[0].cards.map((card) => card.date)).toEqual(['2025-09-05']);
 		expect(fragments[1].cards.map((card) => card.date)).toEqual(['2025-09-08', '2025-09-09']);
+	});
+});
+
+describe('computeCalendarGrid', () => {
+	it('derives weekdays, header periods, currentWeek, month pills, and boundary dividers in one pass', () => {
+		const { fragments, nextDate } = buildCalendarFragments({
+			rows: [
+				row({ date: '2025-09-29', weekday: 'Monday', period: 2 }),
+				row({ date: '2025-10-01', weekday: 'Wednesday', period: 4 }),
+				row({ date: '2025-10-06', weekday: 'Monday', period: 2 }),
+				row({ date: '2025-10-08', weekday: 'Wednesday', period: 4 })
+			],
+			semesterStart: '2025-09-01',
+			today: '2025-10-02'
+		});
+
+		const grid = computeCalendarGrid(fragments, '2025-10-02', nextDate);
+
+		expect(grid.allWeekdays).toEqual(['Mon', 'Wed']);
+		expect(grid.weekdayPeriods).toEqual({ Mon: 2, Wed: 4 });
+		// Today (10-02) has no card; falls back to nextDate (10-06) in week 6.
+		expect(grid.currentWeek).toBe(6);
+		expect([...grid.showMonthDates]).toEqual(['2025-09-29', '2025-10-01']);
+		// 2025-10-01 is right of 2025-09-29 -> left boundary
+		expect(grid.monthBoundaryClasses.get(calendarCardKey(5, '2025-10-01', 4))).toBe(
+			'month-boundary-left'
+		);
+		// 2025-10-06 is below 2025-09-29 -> top boundary
+		expect(grid.monthBoundaryClasses.get(calendarCardKey(6, '2025-10-06', 2))).toBe(
+			'month-boundary-top'
+		);
 	});
 });

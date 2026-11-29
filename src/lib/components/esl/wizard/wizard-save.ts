@@ -10,7 +10,7 @@ import {
 	defaultTargetForEventType,
 	type EslEventTarget,
 	type EslReminderKind
-} from '$convex/shared/esl';
+} from '$convex/shared/esl_events';
 
 /**
  * Step 5 save + preview mapping (ticket #223, spec #215 stories 27–30).

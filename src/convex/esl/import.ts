@@ -3,7 +3,8 @@ import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import { api } from '../_generated/api';
 import { requireEslAdmin, requireEslStaff } from '../auth';
-import { isValidEslGrade, isValidSchoolYear } from '../shared/esl';
+import { isValidSchoolYear } from '../shared/esl_dates';
+import { isValidEslGrade } from '../shared/esl_cohorts';
 import {
 	cohortOfGroup,
 	describeUnreadableChineseClass,

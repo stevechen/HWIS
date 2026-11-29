@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
-	import { decodeHolidayBytes } from '$convex/shared/esl';
+	import { decodeHolidayBytes } from '$convex/shared/esl_holidays';
 	import { Button } from '$lib/components/ui/button';
 	import { Label } from '$lib/components/ui/label';
 	import { humanConvexErrorMessage } from '$lib/convex-error';

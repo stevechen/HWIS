@@ -9,9 +9,9 @@
 		EslScheduleNeighbour,
 		EslScheduleProblem,
 		EslUnavailableSlot
-	} from '$convex/shared/esl';
+	} from '$convex/shared/esl_timetable';
 	import ScheduleCell from './ScheduleCell.svelte';
-	import AnchoredPanel from './AnchoredPanel.svelte';
+	import AnchoredPanel from '$lib/components/esl/AnchoredPanel.svelte';
 	import AvailabilityDialog from './AvailabilityDialog.svelte';
 
 	type MirrorConfirmation = {

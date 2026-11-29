@@ -19,8 +19,8 @@
 		type EslMeetingInput,
 		type EslScheduleNeighbour,
 		type EslUnavailableSlot
-	} from '$convex/shared/esl';
-	import AnchoredPanel from './AnchoredPanel.svelte';
+	} from '$convex/shared/esl_timetable';
+	import AnchoredPanel from '$lib/components/esl/AnchoredPanel.svelte';
 
 	/** The class being edited, as the year's schedule query returned it. */
 	type ScheduleClass = {

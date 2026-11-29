@@ -9,7 +9,7 @@ import {
 	isValidSchoolStudentId,
 	parseChineseClass,
 	statusTransitionBlocker
-} from '../shared/esl';
+} from '../shared/esl_cohorts';
 
 /**
  * The fields a person types when enrolling or editing a student by hand.

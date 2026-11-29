@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vite-plus/test';
+import { type EslClassType } from './esl_cohorts';
 import {
 	ESL_DAYS,
 	ESL_PERIODS,
@@ -12,10 +13,9 @@ import {
 	eslPeriodTimes,
 	isEslDay,
 	isEslPeriod,
-	type EslClassType,
 	type EslDay,
 	type EslScheduleNeighbour
-} from './esl';
+} from './esl_timetable';
 
 describe('the school week', () => {
 	it('runs Monday to Friday and no weekend lessons', () => {

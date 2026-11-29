@@ -4,7 +4,7 @@ import type { ConvexTestInstance } from '../test.setup';
 import { api } from '../_generated/api';
 import schema from '../schema';
 import type { Id } from '../_generated/dataModel';
-import type { EslEventTarget, EslEventType, EslReminderKind } from '../shared/esl';
+import type { EslEventTarget, EslEventType, EslReminderKind } from '../shared/esl_events';
 
 const YEAR = '2025-2026';
 

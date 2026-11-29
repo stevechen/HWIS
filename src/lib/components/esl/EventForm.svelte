@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import { Label } from '$lib/components/ui/label';
+	import { ESL_PERIOD_NUMBERS } from '$convex/shared/esl_timetable';
 	import {
 		ESL_EVENT_TARGETS,
 		ESL_EVENT_TITLES,
@@ -8,7 +9,6 @@
 		ESL_EVENT_TYPE_LABELS,
 		ESL_EXAM_TITLES,
 		ESL_PARTIAL_TITLES,
-		ESL_PERIOD_NUMBERS,
 		ESL_REMINDER_KINDS,
 		ESL_REMINDER_TITLES,
 		EXAM_SEED_WEEKDAYS,
@@ -21,7 +21,7 @@
 		type EslEventTarget,
 		type EslEventType,
 		type EslReminderKind
-	} from '$convex/shared/esl';
+	} from '$convex/shared/esl_events';
 	import { boundaryCrossWarning, type SiblingSemester } from '$lib/esl-semesters';
 	import {
 		startPickerMondays,

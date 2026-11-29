@@ -10,13 +10,9 @@ import { internalMutation, internalQuery } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Doc } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
-import {
-	ESL_EVENT_TITLES,
-	isValidEslDate,
-	isWeekendEslDate,
-	translateHolidayCaption,
-	type HolidayCsvRow
-} from '../shared/esl';
+import { isValidEslDate, isWeekendEslDate } from '../shared/esl_dates';
+import { ESL_EVENT_TITLES } from '../shared/esl_events';
+import { translateHolidayCaption, type HolidayCsvRow } from '../shared/esl_holidays';
 
 /**
  * The date window a semester owns for off-day stamping: from its start

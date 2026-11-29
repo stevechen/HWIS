@@ -1,7 +1,7 @@
 import { mutation, query, type QueryCtx } from '../_generated/server';
 import { v } from 'convex/values';
 import { requireEslAdmin, requireEslStaff } from '../auth';
-import { cohortLabel, deriveHomeroom } from '../shared/esl';
+import { cohortLabel, deriveHomeroom } from '../shared/esl_cohorts';
 import { displayStaffName } from '../shared/staff_name';
 
 /** The grades the ESL programme can run. */

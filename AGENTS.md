@@ -213,7 +213,7 @@ Elements positioned with CSS anchor positioning that can flip via
 `@property`-registered `--tw-*` variables while a `@position-try` rule is
 active, so the border and shadow vanish exactly in the flipped state (and look
 clipped). Use arbitrary **properties** instead — `[border:1px_solid_var(--border)]`
-and `[box-shadow:…]` — as `src/routes/esl/admin/classes/AnchoredPanel.svelte`
+and `[box-shadow:…]` — as `src/lib/components/esl/AnchoredPanel.svelte`
 does. Arbitrary _values_ (`border-[1px]`, `shadow-[…]`) do not help. See
 `docs/adr/0031-anchored-popovers-must-not-use-tw-vars.md`.
 

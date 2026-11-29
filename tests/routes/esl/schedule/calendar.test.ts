@@ -1,7 +1,7 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
-import type { ScheduleDayRow } from '$convex/shared/esl';
+import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 import TeacherCalendar from '$src/routes/esl/schedule/calendar/TeacherCalendar.svelte';
 import { buildCalendarFragments } from '$src/routes/esl/schedule/calendar/calendar-weeks';
 

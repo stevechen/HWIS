@@ -1,11 +1,13 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { cn } from '$lib/utils';
 
 	let {
 		open = $bindable(false),
 		anchorName,
 		trigger = null,
 		label,
+		role = 'dialog',
 		testId,
 		onDismiss,
 		class: className = '',
@@ -26,6 +28,8 @@
 		trigger?: HTMLElement | null;
 		/** What the panel is, for assistive tech. */
 		label: string;
+		/** ARIA role for the floating container (`dialog` by default; `menu` for dropdowns). */
+		role?: 'dialog' | 'menu';
 		testId?: string;
 		onDismiss?: () => void;
 		class?: string;
@@ -76,8 +80,9 @@
 </script>
 
 <!--
-	The floating surface, shared by every panel so the two editors cannot drift
-	apart again.
+	The floating surface, shared by every anchored popover/menu across ESL so
+	placement, outside-dismiss, Escape focus-return, and the WebKit ADR-0031
+	guard stay in one place.
 
 	No Tailwind utility that resolves ONLY through an `@property`-registered
 	`var(--tw-*)` may appear here. Bare `border` and even `border-[1px]` set
@@ -97,10 +102,13 @@
 -->
 <div
 	{@attach attachPanel}
-	class="anchored-panel bg-popover text-popover-foreground w-80 rounded-md p-2 [box-shadow:0_10px_15px_-3px_#0000001a,0_4px_6px_-4px_#0000001a] [border:1px_solid_var(--border)] {className}"
+	class={cn(
+		'anchored-panel bg-popover text-popover-foreground w-80 rounded-md p-2 [box-shadow:0_10px_15px_-3px_#0000001a,0_4px_6px_-4px_#0000001a] [border:1px_solid_var(--border)]',
+		className
+	)}
 	style="position-anchor: {anchorName};"
 	data-testid={testId}
-	role="dialog"
+	{role}
 	aria-label={label}
 >
 	{@render children?.()}

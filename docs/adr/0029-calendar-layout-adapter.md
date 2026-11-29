@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — with interface sketch pending; adapter module to be extracted from `TeacherCalendar.svelte`.
+Superseded — `src/lib/components/esl/calendar-layout/adapter.ts` was deleted in favor of keeping grid geometry in `src/routes/esl/schedule/calendar/calendar-weeks.ts` (`computeCalendarGrid`) and sharing anchored menu behavior through `src/lib/components/esl/AnchoredPanel.svelte`. A single-adapter abstraction for a hypothetical second layout added indirection without absorbing complexity (only 3 trivial derivations lived there while `monthDividerClass`, `showMonth`, and `.class-menu` stayed in `TeacherCalendar.svelte`).
 
 ## Context
 

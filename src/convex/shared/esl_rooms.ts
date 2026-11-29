@@ -1,4 +1,4 @@
-import { ESL_ROOM_SUGGESTIONS } from './esl';
+import { ESL_ROOM_SUGGESTIONS } from './esl_timetable';
 
 export type EslRoomLimit = 'D' | 'E' | 'F' | 'G';
 

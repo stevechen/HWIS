@@ -8,14 +8,12 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Label } from '$lib/components/ui/label';
 	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
+	import { ESL_GRADES, isLevelledGrade, grade10SiblingLevel } from '$convex/shared/esl_cohorts';
 	import {
-		ESL_GRADES,
-		isLevelledGrade,
-		grade10SiblingLevel,
 		type EslMeetingInput,
 		type EslScheduleProblemDetail,
 		type EslUnavailableSlot
-	} from '$convex/shared/esl';
+	} from '$convex/shared/esl_timetable';
 	import { humanConvexErrorMessage } from '$lib/convex-error';
 	import ClassCard from './ClassCard.svelte';
 

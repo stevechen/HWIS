@@ -1,5 +1,5 @@
 import type { Id } from '$convex/_generated/dataModel';
-import type { EslDay } from '$convex/shared/esl';
+import type { EslDay } from '$convex/shared/esl_timetable';
 
 /**
  * The teacher-plus-year every profile availability dialog reads.

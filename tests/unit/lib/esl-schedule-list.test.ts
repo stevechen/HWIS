@@ -12,8 +12,8 @@ import {
 	noteText,
 	weekIndexOf
 } from '$lib/esl-schedule-list';
-import { ESL_EXAM_TITLES } from '$convex/shared/esl';
-import type { ScheduleDayRow, ScheduleDue } from '$convex/shared/esl';
+import { ESL_EXAM_TITLES } from '$convex/shared/esl_events';
+import type { ScheduleDayRow, ScheduleDue } from '$convex/shared/esl_schedule_join';
 
 function row(overrides: Partial<ScheduleDayRow>): ScheduleDayRow {
 	return {

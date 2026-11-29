@@ -1,4 +1,8 @@
-import { compareEslCohorts, parseEslClassName, type ScheduleDayRow } from '$convex/shared/esl';
+import { compareEslCohorts, parseEslClassName } from '$convex/shared/esl_cohorts';
+import { slash, weekIndexOf } from '$convex/shared/esl_dates';
+import { type ScheduleDayRow } from '$convex/shared/esl_schedule_join';
+
+export { slash, weekIndexOf };
 
 /**
  * The week-fragment geometry the teacher calendar renders (ticket #196,
@@ -83,27 +87,6 @@ export function monthName(yearMonth: string): string {
 	return MONTH_FULL[Number(yearMonth.slice(5, 7)) - 1] ?? yearMonth;
 }
 
-function toDay(date: string): Date {
-	return new Date(`${date}T12:00:00`);
-}
-
-/** 1-based school-week index of a date from the semester start (Mon-aligned so
- *  each fragment matches the Mon–Fri calendar grid, #grid). */
-export function weekIndexOf(date: string, semesterStart: string): number {
-	const mondayOf = (value: string) => {
-		const d = toDay(value);
-		const day = d.getDay(); // 0=Sun … 6=Sat
-		const offset = day === 0 ? 6 : day - 1; // days back to Mon
-		d.setDate(d.getDate() - offset);
-		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-	};
-	return (
-		Math.floor(
-			(toDay(mondayOf(date)).getTime() - toDay(mondayOf(semesterStart)).getTime()) / (7 * 86400000)
-		) + 1
-	);
-}
-
 /** Format a calendar card as `Nov. 2` or `2`, without leading zeroes. */
 export function formatDay(date: string, showMonth: boolean): string {
 	const month = Number(date.slice(5, 7));
@@ -124,10 +107,6 @@ export function formatDay(date: string, showMonth: boolean): string {
 		'Dec'
 	][month];
 	return showMonth ? `${monthAbbreviation} ${day}` : `${day}`;
-}
-
-export function slash(date: string): string {
-	return date.slice(5).replace('-', '/');
 }
 
 /**
@@ -266,4 +245,105 @@ export function buildCalendarFragments(args: {
 	}
 	const upcoming = ordered.map((row) => row.date).find((date) => date > args.today) ?? null;
 	return { fragments, nextDate: upcoming };
+}
+
+const WEEKDAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+export interface CalendarGridGeometry {
+	/** Distinct weekday columns present in `fragments`, in Mon–Sun order. */
+	allWeekdays: string[];
+	/** Period shown in each weekday column header (first card seen on that day). */
+	weekdayPeriods: Record<string, number>;
+	/** Week index containing `today`, else `nextDate`, else the first fragment, else `1`. */
+	currentWeek: number;
+	/** Dates that start a new month (or the first card overall) and show a month pill. */
+	showMonthDates: Set<string>;
+	/** CSS boundary classes per card key (`${weekIndex}|${date}|${period}`). */
+	monthBoundaryClasses: Map<string, string>;
+}
+
+/** Key identifying a card cell within a fragment for precomputed grid metadata. */
+export function calendarCardKey(weekIndex: number, date: string, period: number): string {
+	return `${weekIndex}|${date}|${period}`;
+}
+
+/**
+ * Derive all presentation-grid geometry from `fragments` in one linear pass so
+ * `TeacherCalendar.svelte` never runs per-cell scans during render.
+ */
+export function computeCalendarGrid(
+	fragments: readonly CalendarWeekFragment[],
+	today: string,
+	nextDate: string | null
+): CalendarGridGeometry {
+	const weekdaySet = new Set<string>();
+	const weekdayPeriods: Record<string, number> = {};
+	const showMonthDates = new Set<string>();
+	let prevMonth: string | null = null;
+	let todayWeek: number | null = null;
+	let nextWeek: number | null = null;
+
+	for (const fragment of fragments) {
+		for (const card of fragment.cards) {
+			weekdaySet.add(card.weekdayLabel);
+			if (weekdayPeriods[card.weekdayLabel] === undefined) {
+				weekdayPeriods[card.weekdayLabel] = card.period;
+			}
+			const month = card.date.slice(0, 7);
+			if (prevMonth === null || prevMonth !== month) {
+				showMonthDates.add(card.date);
+				prevMonth = month;
+			}
+			if (todayWeek === null && card.date === today) todayWeek = fragment.weekIndex;
+			if (nextWeek === null && nextDate !== null && card.date === nextDate) {
+				nextWeek = fragment.weekIndex;
+			}
+		}
+	}
+
+	const allWeekdays = WEEKDAY_ORDER.filter((day) => weekdaySet.has(day));
+	const currentWeek = todayWeek ?? nextWeek ?? fragments[0]?.weekIndex ?? 1;
+
+	const monthBoundaryClasses = new Map<string, string>();
+	let prevRowByDay = new Map<string, CalendarCard>();
+
+	for (const fragment of fragments) {
+		const rowByDay = new Map<string, CalendarCard>();
+		for (const card of fragment.cards) {
+			if (!rowByDay.has(card.weekdayLabel)) {
+				rowByDay.set(card.weekdayLabel, card);
+			}
+		}
+		for (let dayIndex = 0; dayIndex < allWeekdays.length; dayIndex++) {
+			const day = allWeekdays[dayIndex];
+			const left = dayIndex > 0 ? rowByDay.get(allWeekdays[dayIndex - 1]) : undefined;
+			const above = prevRowByDay.get(day);
+			for (const card of fragment.cards) {
+				if (card.weekdayLabel !== day) continue;
+				const cardMonth = card.date.slice(0, 7);
+				const classes: string[] = [];
+				if (left !== undefined && left.date.slice(0, 7) !== cardMonth) {
+					classes.push('month-boundary-left');
+				}
+				if (above !== undefined && above.date.slice(0, 7) !== cardMonth) {
+					classes.push('month-boundary-top');
+				}
+				if (classes.length > 0) {
+					monthBoundaryClasses.set(
+						calendarCardKey(fragment.weekIndex, card.date, card.period),
+						classes.join(' ')
+					);
+				}
+			}
+		}
+		prevRowByDay = rowByDay;
+	}
+
+	return {
+		allWeekdays,
+		weekdayPeriods,
+		currentWeek,
+		showMonthDates,
+		monthBoundaryClasses
+	};
 }

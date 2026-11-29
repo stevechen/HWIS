@@ -2,6 +2,7 @@
 	import { api } from '$convex/_generated/api';
 	import { useViewer } from '$lib/viewer.svelte';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
+	import { taipeiDate } from '$lib/esl/time';
 	import TeacherScheduleTable from '$lib/components/esl/TeacherScheduleTable.svelte';
 	import { buildEventNoteMap } from '$lib/esl-schedule-list';
 	import { pickDefaultSemester } from '$lib/esl-semesters';
@@ -13,7 +14,7 @@
 	const semestersQuery = useEslQuery(api.esl.semesters.list, () => ({}));
 	const semesters = $derived(semestersQuery.data ?? []);
 
-	const today = new Date().toISOString().slice(0, 10);
+	const today = taipeiDate(new Date());
 
 	let pickedSemesterId = $state<string | null>(null);
 	const selected = $derived(

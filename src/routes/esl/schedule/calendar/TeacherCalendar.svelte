@@ -1,21 +1,20 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { ChevronDown, MapPin, NotebookPen, Timer, Users, Plus } from '@lucide/svelte';
-	import type { ScheduleDayRow } from '$convex/shared/esl';
+	import { ChevronDown, MapPin, NotebookPen, Timer, Users } from '@lucide/svelte';
+	import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 	import { buttonLabel, currentRowNow, isOffTime, nextRemainingRow } from './calendar-now';
 	import { marked } from 'marked';
 	import {
+		calendarCardKey,
 		calendarClassLabel,
+		computeCalendarGrid,
 		formatDay,
 		slash,
 		sortClassOptions,
 		type CalendarCardStatus,
 		type CalendarWeekFragment
 	} from './calendar-weeks';
-	import {
-		computeCalendarLayout,
-		type CalendarLayoutResult
-	} from '$lib/components/esl/calendar-layout/adapter';
+	import AnchoredPanel from '$lib/components/esl/AnchoredPanel.svelte';
 	import LessonNoteDialog from '$lib/components/esl/LessonNoteDialog.svelte';
 
 	/**
@@ -41,7 +40,6 @@
 	let {
 		classes = [],
 		selectedClassId = '',
-		semesterLabel = '',
 		today = '',
 		allRows = [],
 		fragments = [],
@@ -52,7 +50,6 @@
 	}: {
 		classes?: CalendarClassOption[];
 		selectedClassId?: string;
-		semesterLabel?: string;
 		today?: string;
 		allRows?: ScheduleDayRow[];
 		fragments?: CalendarWeekFragment[];
@@ -62,24 +59,16 @@
 		onSaveNote?: (date: string, text: string) => void;
 	} = $props();
 
-	const layout = $derived(
-		computeCalendarLayout({
-			classes,
-			selectedClassId,
-			fragments,
-			today,
-			nextDate
-		})
-	);
-
-	const selected = $derived(layout.selected);
+	const selected = $derived(classes.find((c) => c.id === selectedClassId) ?? classes[0] ?? null);
+	const grid = $derived(computeCalendarGrid(fragments, today, nextDate));
 
 	// The dropdown reads alphabetically, independent of the order rows arrive.
 	const menuClasses = $derived(sortClassOptions(classes));
 
-	const allWeekdays = $derived(layout.allWeekdays);
+	const allWeekdays = $derived(grid.allWeekdays);
 
 	let menuOpen = $state(false);
+	let menuTriggerEl = $state<HTMLButtonElement | null>(null);
 
 	// Dialog state
 	let dialogOpen = $state(false);
@@ -110,47 +99,6 @@
 		}
 	}
 
-	function sameMonth(
-		left: CalendarWeekFragment['cards'][number] | undefined,
-		right: CalendarWeekFragment['cards'][number]
-	): boolean {
-		return left?.date.slice(0, 7) === right.date.slice(0, 7);
-	}
-
-	function cardFor(fragment: CalendarWeekFragment | undefined, weekday: string) {
-		return fragment?.cards.find((card) => card.weekdayLabel === weekday);
-	}
-
-	function monthDividerClass(
-		fragmentIndex: number,
-		fragment: CalendarWeekFragment,
-		day: string,
-		card: CalendarWeekFragment['cards'][number]
-	): string {
-		const dayIndex = allWeekdays.indexOf(day);
-		const left = dayIndex > 0 ? cardFor(fragment, allWeekdays[dayIndex - 1]) : undefined;
-		const above = cardFor(fragments[fragmentIndex - 1], day);
-		const isNewMonthLeft = left !== undefined && !sameMonth(left, card);
-		const isNewMonthAbove = above !== undefined && !sameMonth(above, card);
-
-		return [
-			isNewMonthLeft && dayIndex > 0 ? 'month-boundary-left' : '',
-			isNewMonthAbove ? 'month-boundary-top' : ''
-		]
-			.filter(Boolean)
-			.join(' ');
-	}
-
-	function showMonth(date: string): boolean {
-		const cards = fragments.flatMap((fragment) => fragment.cards);
-		const index = cards.findIndex((card) => card.date === date);
-		return index === 0 || cards[index - 1]?.date.slice(0, 7) !== date.slice(0, 7);
-	}
-
-	function countdownLabel(countdown: string): string {
-		return countdown.replace(/^Class (.+?) to .+$/, '$1');
-	}
-
 	function label(status: CalendarCardStatus, cause?: string | null): string {
 		switch (status) {
 			case 'off':
@@ -177,10 +125,6 @@
 					? 'bg-card'
 					: 'bg-muted';
 		return past ? `${base} opacity-80 saturate-50` : base;
-	}
-
-	function currentWeek(): number {
-		return layout.currentWeek;
 	}
 
 	async function scrollToWeek(week: number) {
@@ -242,7 +186,7 @@
 		if (isOffTime(at)) {
 			// After 5pm is planning time: leave the calendar on the current
 			// week, with no class jump and no dialog.
-			void scrollToWeek(currentWeek());
+			void scrollToWeek(grid.currentWeek);
 			return;
 		}
 
@@ -254,7 +198,7 @@
 
 		// Not in a class period: ask before moving anywhere, and leave the
 		// calendar on the current week while the dialog is open.
-		void scrollToWeek(currentWeek());
+		void scrollToWeek(grid.currentWeek);
 		const next = nextRemainingRow(allRows, at);
 		noClassNextDate = next?.date ?? null;
 		noClassNextClassId = next?.classId ?? null;
@@ -270,10 +214,6 @@
 			if (row) void jumpToRow(row);
 		}
 		noClassDialogOpen = false;
-	}
-
-	function onKey(event: KeyboardEvent) {
-		if (event.key === 'Escape') menuOpen = false;
 	}
 
 	function openNoteDialog(date: string, weekday: string) {
@@ -305,23 +245,8 @@
 		return html as string;
 	}
 
-	function getClampedPreview(text: string): string {
-		if (!text.trim()) return '';
-		// Strip markdown syntax for preview
-		const plain = text
-			.replace(/^#{1,3}\s+/gm, '') // headings
-			.replace(/\*\*(.+?)\*\*/g, '$1') // bold
-			.replace(/\*(.+?)\*/g, '$1') // italic
-			.replace(/`(.+?)`/g, '$1') // code
-			.replace(/^[\s]*[-*]\s+/gm, '• ') // bullet lists
-			.replace(/^[\s]*\d+\.\s+/gm, '') // numbered lists
-			.replace(/^>\s+/gm, '') // blockquotes
-			.trim();
-		return plain.length > 200 ? plain.slice(0, 200) + '…' : plain;
-	}
-
 	onMount(() => {
-		scrollToWeek(currentWeek());
+		scrollToWeek(grid.currentWeek);
 	});
 
 	// One-shot load navigation: wait until the class rows are ready, then run
@@ -333,24 +258,7 @@
 		autoNavAttempted = true;
 		runInitialNavigation();
 	});
-
-	function closeMenuOnOutside(event: MouseEvent) {
-		const target = event.target as HTMLElement | null;
-		if (!target || !menuOpen) return;
-		const button = document.querySelector('.anchor-menu');
-		const menu = document.querySelector('.class-menu');
-		if (button && menu && !button.contains(target) && !menu.contains(target)) {
-			menuOpen = false;
-		}
-	}
-
-	onMount(() => {
-		document.addEventListener('click', closeMenuOnOutside);
-		return () => document.removeEventListener('click', closeMenuOnOutside);
-	});
 </script>
-
-<svelte:window onkeydown={onKey} />
 
 <div data-testid="teacher-calendar.root">
 	{#if selected}
@@ -362,7 +270,8 @@
 					class="flex min-w-0 items-center gap-x-2 text-lg font-bold text-emerald-900 dark:text-emerald-100"
 				>
 					<button
-						class="anchor-menu hover:bg-muted flex min-w-0 cursor-pointer items-center gap-x-2 rounded-[10px] px-1.5 py-0.5 text-left focus-visible:ring-2 focus-visible:ring-emerald-600"
+						bind:this={menuTriggerEl}
+						class="hover:bg-muted flex min-w-0 cursor-pointer items-center gap-x-2 rounded-[10px] px-1.5 py-0.5 text-left focus-visible:ring-2 focus-visible:ring-emerald-600"
 						style="anchor-name: --class-menu;"
 						aria-haspopup="menu"
 						aria-expanded={menuOpen}
@@ -386,7 +295,7 @@
 				<div class="relative flex shrink-0 items-center gap-2">
 					<button
 						class="shrink-0 rounded-full border border-emerald-700 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:text-emerald-100 dark:hover:bg-emerald-900/40"
-						onclick={() => scrollToWeek(currentWeek())}>● Today</button
+						onclick={() => scrollToWeek(grid.currentWeek)}>● Today</button
 					>
 					<button
 						class="rounded-full border border-emerald-700 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:text-emerald-100 dark:hover:bg-emerald-900/40"
@@ -407,16 +316,14 @@
 						>
 							Week
 						</div>
-						{#each allWeekdays as day}
-							{@const weekdayCard = fragments
-								.flatMap((fragment) => fragment.cards)
-								.find((card) => card.weekdayLabel === day)}
+						{#each allWeekdays as day (day)}
+							{@const period = grid.weekdayPeriods[day]}
 							<div
 								class="flex items-center justify-center gap-1 bg-emerald-800 px-3 py-2 text-sm font-semibold tracking-wider text-white uppercase"
 							>
 								{day}
 								<span class="hidden font-normal text-emerald-200 lg:inline"
-									>{weekdayCard ? ` P${weekdayCard.period}` : ''}</span
+									>{period !== undefined ? ` P${period}` : ''}</span
 								>
 							</div>
 						{/each}
@@ -429,15 +336,17 @@
 	<!--
 		Outside the sticky toolbar on purpose: `backdrop-filter` makes an
 		ancestor the containing block for `position: fixed`, which would pin
-		the menu to the toolbar instead of the viewport and defeat the
-		overflow-safe fallbacks below.
+		the menu to the toolbar instead of the viewport and defeat
+		AnchoredPanel's overflow-safe fallbacks.
 	-->
 	{#if menuOpen && selected}
-		<div
+		<AnchoredPanel
+			bind:open={menuOpen}
 			role="menu"
-			aria-label="Classes"
-			class="class-menu bg-card w-56 overflow-y-auto rounded-xl [box-shadow:0_10px_15px_-3px_#0000001a,0_4px_6px_-4px_#0000001a] [border:1px_solid_var(--border)]"
-			style="position-anchor: --class-menu;"
+			anchorName="--class-menu"
+			trigger={menuTriggerEl}
+			label="Classes"
+			class="bg-card w-56 rounded-xl p-0"
 		>
 			{#each menuClasses as option (option.id)}
 				<button
@@ -456,11 +365,11 @@
 					{calendarClassLabel(option.short, option.type)}
 				</button>
 			{/each}
-		</div>
+		</AnchoredPanel>
 	{/if}
 
 	<div class="border-border bg-card overflow-hidden border-x border-b">
-		{#each fragments as fragment, index (`w${fragment.weekIndex}`)}
+		{#each fragments as fragment (`w${fragment.weekIndex}`)}
 			{@const cardsByWeekday = Object.groupBy(fragment.cards, (card) => card.weekdayLabel)}
 			<section
 				id="week-{fragment.weekIndex}"
@@ -493,24 +402,24 @@
 						class="calendar-days-grid grid grid-cols-[repeat(var(--day-count),minmax(0,1fr))] gap-px"
 						style="--day-count: {allWeekdays.length}; grid-column: 2 / -1; background-color: rgb(231 229 228);"
 					>
-						{#each allWeekdays as day}
+						{#each allWeekdays as day (day)}
 							<!-- Flex column so each card stretches to the week-row height:
 							the tone fill and past hatch then cover the whole cell even
 							when the card content (e.g. no note box on an off day) is
 							shorter than its neighbours. -->
 							<div class="bg-card flex min-h-30 min-w-0 flex-col">
-								{#each cardsByWeekday[day] ?? [] as card, cardIndex (`${card.date}-p${card.period}`)}
-									{@const newMonth =
-										cardIndex > 0 &&
-										(cardsByWeekday[day] ?? [])[cardIndex - 1].date.slice(0, 7) !==
-											card.date.slice(0, 7)}
+								{#each cardsByWeekday[day] ?? [] as card (`${card.date}-p${card.period}`)}
+									{@const boundaryClass =
+										grid.monthBoundaryClasses.get(
+											calendarCardKey(fragment.weekIndex, card.date, card.period)
+										) ?? ''}
 									<article
 										data-testid="teacher-calendar.card-{card.date}"
 										data-date={card.date}
 										class="calendar-cell relative flex-1 p-1 {cellTone(
 											card.status,
 											card.past
-										)} {monthDividerClass(index, fragment, day, card)}"
+										)} {boundaryClass}"
 									>
 										{#if card.past}
 											<div
@@ -526,7 +435,7 @@
 														class="inline-flex shrink-0 items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 text-xs text-sky-800 dark:bg-sky-950/30 dark:text-sky-200"
 													>
 														<Timer class="size-3.5" aria-label="Classes until exam" />
-														{countdownLabel(card.countdown)}
+														{card.countdown}
 													</span>
 												{/if}
 												{#if card.status !== 'teaching'}
@@ -554,7 +463,7 @@
 													>Next →</span
 												>
 											{/if}
-											{#if showMonth(card.date) && !card.isToday}
+											{#if grid.showMonthDates.has(card.date) && !card.isToday}
 												<span
 													class="shrink-0 rounded-full bg-stone-500 px-1.5 py-0.5 text-sm font-semibold text-white"
 												>
@@ -666,62 +575,6 @@
 </div>
 
 <style>
-	/*
-	 * The class menu: pinned under the class title and kept inside the viewport.
-	 *
-	 * `fixed` so `position-try-fallbacks` measure against the viewport, and
-	 * `anchor()` on the insets (not `position-area`) so the box stays sized by
-	 * its content. The fallbacks align the menu's right edge to the trigger,
-	 * flip it above, or do both — whichever fits — so it never hangs off an
-	 * edge. Browsers without anchor positioning hang it below the toolbar's
-	 * right edge instead.
-	 *
-	 * Border and shadow are arbitrary properties, never `border`/`shadow-*`:
-	 * WebKit drops utilities built on `--tw-*` while a `@position-try` rule is
-	 * active (ADR-0031).
-	 */
-	.class-menu {
-		position: fixed;
-		top: 3.75rem;
-		right: 1rem;
-		z-index: 60;
-		max-width: calc(100vw - 1rem);
-		/* Leaves the toolbar's height plus a bottom margin, so a tall menu
-		   scrolls inside the viewport instead of running past its bottom edge. */
-		max-height: calc(100dvh - 5rem);
-	}
-
-	@supports (anchor-name: --a) {
-		.class-menu {
-			top: anchor(bottom);
-			right: auto;
-			left: anchor(left);
-			margin-top: 0.375rem;
-			position-try-fallbacks: --class-menu-right, --class-menu-above, --class-menu-above-right;
-		}
-	}
-
-	@position-try --class-menu-right {
-		left: auto;
-		right: anchor(right);
-	}
-
-	@position-try --class-menu-above {
-		top: auto;
-		bottom: anchor(top);
-		margin-top: 0;
-		margin-bottom: 0.375rem;
-	}
-
-	@position-try --class-menu-above-right {
-		top: auto;
-		bottom: anchor(top);
-		margin-top: 0;
-		margin-bottom: 0.375rem;
-		left: auto;
-		right: anchor(right);
-	}
-
 	.calendar-grid {
 		gap: 1px;
 		background-color: rgb(231 229 228);
@@ -782,16 +635,5 @@
 	article:target {
 		outline: 3px solid rgb(5 150 105);
 		outline-offset: -3px;
-	}
-	/* Month boundary inside a week row. Mobile stacks cards, so the divider
-		is horizontal; sm+ lays cards side by side, so it turns vertical.
-		Inset shadows divide without shifting layout either way. */
-	.month-divide {
-		box-shadow: inset 0 3px 0 rgb(5 150 105);
-	}
-	@media (min-width: 640px) {
-		.month-divide {
-			box-shadow: inset 3px 0 0 rgb(5 150 105);
-		}
 	}
 </style>

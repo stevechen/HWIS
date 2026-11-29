@@ -1,5 +1,6 @@
-import { ESL_PERIODS, eslPeriodTimes, type ScheduleDayRow } from '$convex/shared/esl';
-import { taipeiDate, taipeiNow, toMinutes } from '../../admin/users/[userId]/teacher-now';
+import { ESL_PERIODS, eslPeriodTimes } from '$convex/shared/esl_timetable';
+import { type ScheduleDayRow } from '$convex/shared/esl_schedule_join';
+import { taipeiDate, taipeiNow, toMinutes } from '$lib/esl/time';
 
 /**
  * When the calendar treats a day as started. Before this there is no lesson to
