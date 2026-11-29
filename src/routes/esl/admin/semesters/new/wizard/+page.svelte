@@ -22,7 +22,7 @@
 	 */
 </script>
 
-<WizardShell singleScreen>
+<WizardShell>
 	{#snippet children({ state, update })}
 		<SemesterSetupFlow {state} {update} />
 	{/snippet}

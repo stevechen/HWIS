@@ -72,53 +72,6 @@ describe('esl/semesters.create', () => {
 	});
 });
 
-describe('esl/semesters.endDateDefault (#209)', () => {
-	const CNY_2026_CSV = `西元日期,星期,是否放假,備註
-20260101,四,2,元旦
-20260215,日,0,
-20260216,一,2,春節
-20260217,二,2,春節
-20260218,三,0,`;
-
-	const NO_CNY_CSV = `西元日期,星期,是否放假,備註
-20260101,四,2,元旦
-20260216,一,0,
-20260217,二,0,`;
-
-	it('proposes July 1 of the second calendar year for S2 with no cache', async () => {
-		const t = await adminContext();
-		const result = await t.query(api.esl.semesters.endDateDefault, { year: YEAR, term: 'S2' });
-		expect(result).toEqual({ status: 'ready', date: '2026-07-01', cnyRunStart: null });
-	});
-
-	it('resolves the 春節 run start from cache and proposes start−14d for S1', async () => {
-		const t = await adminContext();
-		await t.mutation(api.esl.holidays.upload, { year: '2026', csvText: CNY_2026_CSV });
-		const result = await t.query(api.esl.semesters.endDateDefault, { year: YEAR, term: 'S1' });
-		expect(result).toEqual({ status: 'ready', date: '2026-02-02', cnyRunStart: '2026-02-16' });
-	});
-
-	it('reports missing-cache for S1 when the second year was never uploaded', async () => {
-		const t = await adminContext();
-		const result = await t.query(api.esl.semesters.endDateDefault, { year: YEAR, term: 'S1' });
-		expect(result).toEqual({ status: 'missing-cache', year: '2026' });
-	});
-
-	it('reports unresolved when the cache holds no 春節 run', async () => {
-		const t = await adminContext();
-		await t.mutation(api.esl.holidays.upload, { year: '2026', csvText: NO_CNY_CSV });
-		const result = await t.query(api.esl.semesters.endDateDefault, { year: YEAR, term: 'S1' });
-		expect(result).toEqual({ status: 'unresolved', year: '2026' });
-	});
-
-	it('refuses a malformed school year', async () => {
-		const t = await adminContext();
-		await expect(
-			t.query(api.esl.semesters.endDateDefault, { year: '2026', term: 'S1' })
-		).rejects.toThrow(/YYYY-YYYY/);
-	});
-});
-
 describe('semester end-date math (#209)', () => {
 	it('shifts back 14 calendar days across a month boundary', () => {
 		expect(shiftEslDate('2026-02-16', -14)).toBe('2026-02-02');

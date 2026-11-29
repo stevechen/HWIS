@@ -145,7 +145,7 @@
 			</div>
 		{/if}
 
-		<WizardShell mode="edit" singleScreen initialState={loaded.state}>
+		<WizardShell mode="edit" initialState={loaded.state}>
 			{#snippet children({ state, update, mode, markSaved })}
 				<Step5Panel {state} {update} {mode} {markSaved} />
 			{/snippet}

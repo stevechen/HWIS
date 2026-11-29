@@ -13,14 +13,13 @@
 import {
 	defaultEndDate,
 	defaultStartDate,
-	EXAM_SLOT_ORDER,
 	schoolYearForTerm,
 	suggestSemester,
 	type ExamSlot,
 	type Term
 } from './wizard-dates';
 import type { EslEventTarget } from '$convex/shared/esl';
-import { isStepComplete as _gateStep } from '../wizard-adapter/gate-adapter';
+import { isEslRoomLimit } from '$convex/shared/esl_rooms';
 
 export type WizardStepNumber = 1 | 2 | 3 | 4 | 5;
 
@@ -207,25 +206,9 @@ export interface WizardState {
 	step5: WizardStep5State;
 }
 
-export interface WizardStepDefinition {
-	number: WizardStepNumber;
-	label: string;
-}
-
-export const WIZARD_STEPS: readonly WizardStepDefinition[] = [
-	{ number: 1, label: 'Semester & start' },
-	{ number: 2, label: 'End & holidays' },
-	{ number: 3, label: 'Exams' },
-	{ number: 4, label: 'Events' },
-	{ number: 5, label: 'Preview & save' }
-];
-
 /**
- * A fresh wizard, seeded the way Step 1 opens: the suggested term with the
- * school year *derived* for that term (F8/F9 — in Oct–Dec `suggestSemester`
- * names next fall while `schoolYearForTerm` still describes this one, and
- * the pickers render off the derived year), plus the default start and end
- * dates so the calendar has something to show before any click.
+ * A fresh wizard, seeded with the suggested term, the school year derived for
+ * that term, and default start/end dates.
  */
 export function createInitialWizardState(today: string): WizardState {
 	const suggestion = suggestSemester(today);
@@ -276,82 +259,6 @@ export function createInitialWizardState(today: string): WizardState {
 			eventEdits: []
 		}
 	};
-}
-
-/** A Step 4 row counts as set when it holds at least one date. */
-function isSetRow(dates: readonly string[] | null): boolean {
-	return dates !== null && dates.length > 0;
-}
-
-/**
- * Whether a step holds everything the next one needs (spec: strict forward
- * flow — Step N depends only on Steps 1..N-1). Step 5 has no content yet;
- * #223 replaces that case with its own rule.
- */
-export function isStepComplete(state: WizardState, step: WizardStepNumber): boolean {
-	switch (step) {
-		case 1:
-			return (
-				state.step1.term !== null &&
-				state.step1.schoolYear !== null &&
-				state.step1.startDate !== null &&
-				(state.step1.term !== 'S1' || state.step1.eslRoomLimit !== null)
-			);
-		case 2: {
-			const { endDate } = state.step2;
-			const { startDate } = state.step1;
-			return endDate !== null && startDate !== null && endDate >= startDate;
-		}
-		case 3:
-			return EXAM_SLOT_ORDER.every((slot) =>
-				state.step3.exams.some((exam) => exam.label === slot && exam.dates.length > 0)
-			);
-		case 4: {
-			// Every required Step 4 row is set: Sports Day (unless off),
-			// G9 mocks (2 S1 / 3 S2), Graduation + Anniversary pair (S2),
-			// all 6 quizzes, passport/recording dues (3 S1 / 2 S2 each),
-			// and both end-of-term checks.
-			const s4 = state.step4;
-			const s2 = state.step1.term === 'S2';
-			if (s4.sportsOn && s4.singles.sports === null) return false;
-			const mocks: ReadonlyArray<readonly string[] | null> = s2
-				? [s4.pairs.mock1, s4.pairs.mock2, s4.pairs.mock3]
-				: [s4.pairs.mock1, s4.pairs.mock2];
-			if (mocks.some((m) => !isSetRow(m))) return false;
-			if (s2) {
-				if (s4.singles.grad === null) return false;
-				if (s4.singles.anniv === null || s4.singles.makeup === null) return false;
-			}
-			return true;
-		}
-		case 5:
-			// The preview is ready once everything it previews is (Step 4 complete).
-			// Step 5 itself has no additional required fields — the Save button
-			// is enabled once there is at least one event to save.
-			return isStepComplete(state, 4);
-	}
-}
-
-/**
- * Whether the stepper tab for `step` may be clicked (ticket #218: "clickable
- * only for completed steps"). A step opens when it is complete — which for
- * the seeded defaults is already true for steps 1 and 2 — and a step the
- * admin has already reached stays open, so going back is never a trap even
- * when a prerequisite has since been cleared. Forward movement that needs
- * work (an exam-less step 3, an empty step 4) is what the Next button is
- * for, and it enforces the strict forward flow on the current step.
- */
-export function isStepUnlocked(state: WizardState, step: WizardStepNumber): boolean {
-	if (state.currentStep >= step) return true;
-	return isStepComplete(state, step);
-}
-
-export function nextWizardStep(step: WizardStepNumber): WizardStepNumber | null {
-	return step < 5 ? ((step + 1) as WizardStepNumber) : null;
-}
-
-export function previousWizardStep(step: WizardStepNumber): WizardStepNumber | null {
-	return step > 1 ? ((step - 1) as WizardStepNumber) : null;
 }
 
 interface WizardEnvelope {
@@ -454,10 +361,6 @@ function parseStep1(raw: unknown, seeded: WizardStep1State): WizardStep1State {
 		eslRoomLimit: roomLimit,
 		eslCustomRooms: customRooms
 	};
-}
-
-function isEslRoomLimit(value: unknown): value is 'D' | 'E' | 'F' | 'G' {
-	return value === 'D' || value === 'E' || value === 'F' || value === 'G';
 }
 
 function parseStep2(raw: unknown, seeded: WizardStep2State): WizardStep2State {

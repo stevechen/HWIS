@@ -2,37 +2,24 @@
 	import { onMount } from 'svelte';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
-	import type { Id } from '$convex/_generated/dataModel';
-	import type { GovImportResult, GovPreviewResult, GovPreviewDay } from '$convex/esl/holidays';
+	import type { GovPreviewResult, GovPreviewDay } from '$convex/esl/holidays';
 	import { Button } from '$lib/components/ui/button';
 	import { humanConvexErrorMessage } from '$lib/convex-error';
 	import { semesterUploadYears } from '$lib/esl-semesters';
 
 	/**
-	 * Inline holiday import for Step 2 of the wizard (tickets #220/#223,
-	 * spec #215).
-	 *
-	 * Saved semesters: auto-selects ROC years via
-	 * semesterUploadYears(term, startDate) → previewGovImport → importGovOffDays
-	 * → report. Loading spinners during each phase.
-	 *
-	 * New semesters (`semesterId === 'new'`, the wizard path): the semester
-	 * does not exist yet and Cancel must write nothing, so the flow is
-	 * preview-only — previewGovImport runs against the draft context
-	 * (year/term/startDate) and Import STASHES the previewed days into
-	 * wizard state via `onImported` instead of writing events. The Step 5
-	 * save transaction writes them as `no_school` events.
+	 * Draft-only inline holiday import for the progressive semester setup flow.
+	 * Runs `previewGovImport` against the draft context (`year`/`term`/`startDate`)
+	 * and stashes previewed off-days into wizard state via `onImported` without
+	 * writing database rows before the final save transaction.
 	 */
-
 	let {
-		semesterId,
 		term,
 		startDate,
 		schoolYear,
 		autoImport = false,
 		onImported
 	}: {
-		semesterId: string;
 		term: 'S1' | 'S2';
 		startDate: string;
 		schoolYear?: string | null;
@@ -42,23 +29,16 @@
 
 	const client = useConvexClient();
 
-	/** The wizard path: no semester row exists yet, so nothing may be written. */
-	const isNew = $derived(semesterId === 'new');
-
 	type GovYearOption = { rocYear: string; gregorian: string; checked: boolean };
 
-	// Snapshot at mount — the panel remounts when step changes, so options stay fresh.
 	// eslint-disable-next-line svelte/prefer-writable-derived
 	let govYears = $state<GovYearOption[]>([]);
 	let previewing = $state(false);
-	let govImporting = $state(false);
 	let govError = $state<string | null>(null);
 	let govPreview = $state<GovPreviewResult | null>(null);
-	let govReport = $state<GovImportResult | null>(null);
 	let stagedCount = $state<number | null>(null);
 	let automaticImportStarted = false;
 
-	// Initialize govYears from props - using $effect to capture initial values
 	$effect(() => {
 		govYears = semesterUploadYears(term, startDate).map((gregorian) => ({
 			rocYear: String(Number(gregorian) - 1911),
@@ -68,26 +48,33 @@
 	});
 
 	const pickedYears = $derived(govYears.filter((option) => option.checked).map((o) => o.rocYear));
-	const canPreview = $derived(pickedYears.length > 0 && !previewing && !govImporting);
-	const canGovImport = $derived(govPreview !== null && !previewing && !govImporting);
+	const canPreview = $derived(pickedYears.length > 0 && !previewing);
+	const canGovImport = $derived(govPreview !== null && !previewing);
 
 	function toggleGovYear(rocYear: string, checked: boolean) {
 		const option = govYears.find((o) => o.rocYear === rocYear);
 		if (option) option.checked = checked;
-		// Changing years clears stale preview/report
 		govPreview = null;
-		govReport = null;
 		govError = null;
 		stagedCount = null;
 	}
 
-	/** Include source captions when an automatic translation needs review. */
 	function stageableDays(days: GovPreviewDay[]): { date: string; name: string }[] {
 		return days.map((day) => ({ date: day.date, name: day.name }));
 	}
 
+	async function previewDraft(rocYears = pickedYears): Promise<GovPreviewResult> {
+		if (schoolYear == null || schoolYear === '') {
+			throw new Error('Pick the semester start date first.');
+		}
+		return await client.action(api.esl.holidays.previewGovImport, {
+			draft: { year: schoolYear, term, startDate },
+			rocYears
+		});
+	}
+
 	async function importAutomatically() {
-		if (!isNew || !autoImport || automaticImportStarted) return;
+		if (!autoImport || automaticImportStarted) return;
 		automaticImportStarted = true;
 		previewing = true;
 		govError = null;
@@ -128,15 +115,9 @@
 		previewing = true;
 		govError = null;
 		govPreview = null;
-		govReport = null;
 		stagedCount = null;
 		try {
-			govPreview = isNew
-				? await previewDraft()
-				: await client.action(api.esl.holidays.previewGovImport, {
-						semesterId: semesterId as Id<'esl_semesters'>,
-						rocYears: pickedYears
-					});
+			govPreview = await previewDraft();
 		} catch (cause) {
 			govError = humanConvexErrorMessage(cause);
 		} finally {
@@ -144,50 +125,12 @@
 		}
 	}
 
-	async function previewDraft(rocYears = pickedYears): Promise<GovPreviewResult> {
-		if (schoolYear == null || schoolYear === '') {
-			throw new Error('Pick the semester start date first.');
-		}
-		return await client.action(api.esl.holidays.previewGovImport, {
-			draft: { year: schoolYear, term, startDate },
-			rocYears
-		});
-	}
-
-	async function importGov() {
+	function importGov() {
 		if (!canGovImport) return;
-		// Wizard path: stash the previewed days into wizard state — the
-		// Step 5 save transaction writes the events. No DB writes here.
-		if (isNew) {
-			const staged = stageableDays(govPreview?.days ?? []);
-			stagedCount = staged.length;
-			govPreview = null;
-			if (onImported) onImported(staged);
-			return;
-		}
-		govImporting = true;
-		govError = null;
-		govReport = null;
-		try {
-			govReport = await client.action(api.esl.holidays.importGovOffDays, {
-				semesterId: semesterId as Id<'esl_semesters'>,
-				rocYears: pickedYears
-			});
-			// The semester changed underneath the preview — drop it so a
-			// second click cannot double-stamp from stale data.
-			// Save preview days before clearing govPreview
-			const previewDays = govPreview?.days ?? [];
-			govPreview = null;
-
-			// Notify parent of imported off days
-			if (onImported && govReport) {
-				onImported(stageableDays(previewDays));
-			}
-		} catch (cause) {
-			govError = humanConvexErrorMessage(cause);
-		} finally {
-			govImporting = false;
-		}
+		const staged = stageableDays(govPreview?.days ?? []);
+		stagedCount = staged.length;
+		govPreview = null;
+		onImported?.(staged);
 	}
 </script>
 
@@ -296,7 +239,7 @@
 				onclick={importGov}
 				data-testid="wizard.step-2-holiday.gov-import"
 			>
-				{govImporting ? 'Importing…' : 'Import these off days'}
+				Import these off days
 			</Button>
 		</div>
 	{/if}
@@ -308,31 +251,6 @@
 			>
 				{stagedCount} off day{stagedCount === 1 ? '' : 's'} staged — written when you save the semester.
 			</p>
-		</div>
-	{/if}
-
-	{#if govReport}
-		<div data-testid="wizard.step-2-holiday.gov-report" class="space-y-2 text-sm">
-			<p
-				class="rounded border border-emerald-200 bg-emerald-50 p-2 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100"
-			>
-				{govReport.events.inserted} off day{govReport.events.inserted === 1 ? '' : 's'} added.
-			</p>
-			<ul class="text-foreground space-y-0.5">
-				{#each govReport.years as year (year.rocYear)}
-					<li>
-						ROC {year.rocYear}: holiday cache — {year.cache?.inserted ?? 0} inserted,
-						{year.cache?.updated ?? 0} updated.
-					</li>
-				{/each}
-			</ul>
-			{#if govReport.events.needsReview.length > 0}
-				<p
-					class="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100"
-				>
-					Needs a human translation check: {govReport.events.needsReview.join('; ')}.
-				</p>
-			{/if}
 		</div>
 	{/if}
 </section>

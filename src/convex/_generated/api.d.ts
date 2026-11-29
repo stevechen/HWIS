@@ -25,7 +25,6 @@ import type * as driveBackup from "../driveBackup.js";
 import type * as esl_admin from "../esl/admin.js";
 import type * as esl_availability from "../esl/availability.js";
 import type * as esl_bands from "../esl/bands.js";
-import type * as esl_checklist from "../esl/checklist.js";
 import type * as esl_classes from "../esl/classes.js";
 import type * as esl_cohorts from "../esl/cohorts.js";
 import type * as esl_enrollment from "../esl/enrollment.js";
@@ -102,7 +101,6 @@ declare const fullApi: ApiFromModules<{
   "esl/admin": typeof esl_admin;
   "esl/availability": typeof esl_availability;
   "esl/bands": typeof esl_bands;
-  "esl/checklist": typeof esl_checklist;
   "esl/classes": typeof esl_classes;
   "esl/cohorts": typeof esl_cohorts;
   "esl/enrollment": typeof esl_enrollment;

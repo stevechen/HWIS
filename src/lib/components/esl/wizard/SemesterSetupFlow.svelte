@@ -2,18 +2,19 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import InlineHolidayImport from './InlineHolidayImport.svelte';
-	import Step1Panel from './Step1Panel.svelte';
-	import Step2Panel from './Step2Panel.svelte';
+	import SemesterDates from './SemesterDates.svelte';
 	import Step3Panel from './Step3Panel.svelte';
 	import Step5Panel from './Step5Panel.svelte';
 	import type { WizardState } from './wizard-state';
 
 	let {
 		state: wizardState,
-		update
+		update,
+		today
 	}: {
 		state: WizardState;
 		update: (mutate: (draft: WizardState) => void) => void;
+		today?: string;
 	} = $props();
 
 	let emptyHolidayRefreshDone = $state(false);
@@ -73,38 +74,7 @@
 				</Dialog.Description>
 			</Dialog.Header>
 
-			<div class="space-y-4">
-				<section class="rounded-md border p-3" aria-label="Semester selection">
-					<h2 class="text-foreground mb-2 text-sm font-semibold">S1 / S2 decision</h2>
-					<Step1Panel state={wizardState} {update} showConfirm={false} layout="term" />
-				</section>
-
-				<div class="grid gap-4 md:grid-cols-2">
-					<section class="min-w-0 rounded-md border p-3" aria-label="Semester start date">
-						<Step1Panel state={wizardState} {update} showConfirm={false} layout="start" />
-					</section>
-					<section class="min-w-0 rounded-md border p-3" aria-label="Semester end date">
-						<Step2Panel
-							state={wizardState}
-							{update}
-							step={2}
-							hideImport
-							hideCalendar
-							hideEventList
-							compactEndDateOnly
-						/>
-					</section>
-				</div>
-
-				<section class="rounded-md border p-3" aria-label="Classroom setup">
-					<h2 class="text-foreground mb-2 text-sm font-semibold">Classroom setup</h2>
-					{#if term === 'S1'}
-						<Step1Panel state={wizardState} {update} showConfirm={false} layout="classrooms" />
-					{:else}
-						<p class="text-muted-foreground text-sm">No classroom setup is needed for S2.</p>
-					{/if}
-				</section>
-			</div>
+			<SemesterDates state={wizardState} {update} {today} />
 
 			<Dialog.Footer>
 				{#if term === 'S1' && wizardState.step1.eslRoomLimit === null}
@@ -126,7 +96,6 @@
 	{#if wizardState.setupDatesConfirmed}
 		{#if !holidayImportDone}
 			<InlineHolidayImport
-				semesterId="new"
 				term={term ?? 'S1'}
 				startDate={startDate ?? ''}
 				schoolYear={wizardState.step1.schoolYear}

@@ -142,4 +142,30 @@ describe('ESL semester wizard route', () => {
 		});
 		expect(stored()).toBeNull();
 	});
+
+	it('renders one start recalculate hint on override and manages S1 custom rooms without duplicates', async () => {
+		await render(WizardPage);
+
+		const dialog = page.getByTestId('wizard.semester-dates-dialog');
+		await dialog.getByTestId('wizard.step-1-picker.date-2026-09-07').click();
+		await expect
+			.element(dialog.getByTestId('wizard.step-1-start-date'))
+			.toMatchTextContent('2026-09-07');
+		expect(dialog.getByTestId('wizard.step-1-recalculate').elements()).toHaveLength(1);
+		await dialog.getByTestId('wizard.step-1-recalculate-button').click();
+		await expect
+			.element(dialog.getByTestId('wizard.step-1-start-date'))
+			.toMatchTextContent('2026-08-31');
+
+		await dialog.getByTestId('wizard.step-1-custom-room-input').fill('Library');
+		await dialog.getByRole('button', { name: 'Add room' }).click();
+		await expect.element(dialog.getByText('Library')).toBeInTheDocument();
+
+		await dialog.getByTestId('wizard.step-1-custom-room-input').fill('esl a');
+		await dialog.getByRole('button', { name: 'Add room' }).click();
+		await expect.element(dialog.getByText('That room is already listed.')).toBeInTheDocument();
+
+		await dialog.getByRole('button', { name: 'Remove Library' }).click();
+		await expect.element(dialog.getByText('Library')).not.toBeInTheDocument();
+	});
 });
