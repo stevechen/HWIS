@@ -2,7 +2,7 @@ import { query, mutation, internalMutation } from './_generated/server';
 import { v } from 'convex/values';
 import {
 	requireAdminForSensitiveOperation,
-	requireDepartmentRestoreAdmin,
+	requireDepartmentAdminForSensitiveOperation,
 	requireSuperForSensitiveOperation,
 	requireUserProfileForSensitiveOperation
 } from './auth';
@@ -10,8 +10,7 @@ import {
 	canAdministerDepartment,
 	canDownloadBackup,
 	canRenameBackup,
-	canDeleteBackup,
-	type Department
+	canDeleteBackup
 } from './shared/authorization';
 import {
 	buildSnapshot,
@@ -26,26 +25,11 @@ import {
 	applyRestore,
 	assertEslRestorePayload,
 	assertHwisRestorePayload,
+	clearEslEntityTables,
 	type EslRestorePayload,
 	type RestorePayload
 } from './shared/restore_plan';
 import { runYearEndMigration } from './shared/migration_plan';
-
-/**
- * Department-scoped backup authority. Deliberately *not* the global admin gate:
- * an ESL-only admin is stored with base role `teacher`, so the legacy
- * `isAdmin` check would refuse the department's own admin (ADR-0010/#231).
- */
-async function requireBackupDepartmentAdmin(
-	ctx: Parameters<typeof requireUserProfileForSensitiveOperation>[0],
-	department: Department
-) {
-	const user = await requireUserProfileForSensitiveOperation(ctx);
-	if (!canAdministerDepartment(user, department)) {
-		throw new Error(`Forbidden: ${department} admin access required`);
-	}
-	return user;
-}
 
 export const exportData = query({
 	args: {
@@ -53,7 +37,7 @@ export const exportData = query({
 	},
 	handler: async (ctx, args) => {
 		const department = normalizeDepartment(args.department);
-		await requireBackupDepartmentAdmin(ctx, department);
+		await requireDepartmentAdminForSensitiveOperation(ctx, department);
 		return await buildSnapshot(ctx, department);
 	}
 });
@@ -80,7 +64,7 @@ export const createBackup = mutation({
 	},
 	handler: async (ctx, args) => {
 		const department = normalizeDepartment(args.department);
-		const user = await requireBackupDepartmentAdmin(ctx, department);
+		const user = await requireDepartmentAdminForSensitiveOperation(ctx, department);
 		const { backupId, snapshot } = await createStoredBackup(ctx, {
 			name: args.name,
 			creatorId: user._id,
@@ -91,9 +75,14 @@ export const createBackup = mutation({
 			department
 		});
 
+		const message =
+			department === 'esl'
+				? `Created backup with ${snapshot.eslStudents.length} students, ${snapshot.eslCohorts.length} cohorts, ${snapshot.eslClasses.length} classes`
+				: `Created backup with ${snapshot.students.length} students, ${snapshot.evaluations.length} evaluations, ${snapshot.classes.length} classes`;
+
 		return {
 			backupId,
-			message: `Created backup with ${snapshot.students.length} students, ${snapshot.evaluations.length} evaluations, ${snapshot.classes.length} classes`
+			message
 		};
 	}
 });
@@ -108,7 +97,7 @@ export const restoreFromBackup = mutation({
 
 		// Legacy rows carry no `department`; they are International backups.
 		const department = resolveBackupDepartment(backup);
-		await requireDepartmentRestoreAdmin(ctx, department);
+		await requireDepartmentAdminForSensitiveOperation(ctx, department);
 
 		const chunks = await ctx.db
 			.query('backup_chunks')
@@ -122,7 +111,7 @@ export const restoreFromBackup = mutation({
 			assertEslRestorePayload(data);
 			const { skippedReferences } = await applyEslRestore(ctx, data);
 			return {
-				message: `Restored ESL data: ${data.eslCohorts.length} cohorts, ${data.eslClasses.length} classes, ${data.eslStudents.length} students, ${data.teacherNotes.length - skippedReferences.length} notes (${skippedReferences.length} skipped)`,
+				message: `Restored ESL data: ${data.eslCohorts.length} cohorts, ${data.eslClasses.length} classes, ${data.eslStudents.length} students, ${data.teacherNotes.length} notes (${skippedReferences.length} skipped)`,
 				skippedReferences: skippedReferences.length > 0 ? skippedReferences : undefined
 			};
 		}
@@ -163,7 +152,7 @@ export const restoreFromBackupPayload = mutation({
 			args.department ??
 				(args.backupData as { department?: 'international' | 'esl' } | null)?.department
 		);
-		await requireDepartmentRestoreAdmin(ctx, department);
+		await requireDepartmentAdminForSensitiveOperation(ctx, department);
 		// Validate the payload before the safety snapshot is written, so an
 		// incompatible upload rejects with no writes at all.
 		if (department === 'esl') {
@@ -181,7 +170,7 @@ export const restoreFromBackupPayload = mutation({
 			const data = args.backupData as EslRestorePayload;
 			const { skippedReferences } = await applyEslRestore(ctx, data);
 			return {
-				message: `Restored ESL data: ${data.eslCohorts.length} cohorts, ${data.eslClasses.length} classes, ${data.eslStudents.length} students, ${data.teacherNotes.length - skippedReferences.length} notes (${skippedReferences.length} skipped)`,
+				message: `Restored ESL data: ${data.eslCohorts.length} cohorts, ${data.eslClasses.length} classes, ${data.eslStudents.length} students, ${data.teacherNotes.length} notes (${skippedReferences.length} skipped)`,
 				skippedReferences: skippedReferences.length > 0 ? skippedReferences : undefined
 			};
 		}
@@ -201,7 +190,7 @@ export const clearAllData = mutation({
 	handler: async (ctx) => {
 		// International-only, like the year-end migration: this clears HWIS
 		// entities and International backups. ESL data and ESL backups survive.
-		await requireBackupDepartmentAdmin(ctx, 'international');
+		await requireDepartmentAdminForSensitiveOperation(ctx, 'international');
 		const students = await ctx.db.query('students').collect();
 		const evaluations = await ctx.db.query('evaluations').collect();
 		const categories = await ctx.db.query('point_categories').collect();
@@ -238,6 +227,22 @@ export const clearAllData = mutation({
 		}
 
 		return { message: `Cleared data` };
+	}
+});
+
+/**
+ * Super-only production ESL wipe (Danger Zone).
+ *
+ * Deletes every table in `ESL_SNAPSHOT_TABLES` plus `esl_holiday_cache`, while
+ * leaving International tables, users, and backups untouched. Accepts no
+ * `testToken` — E2E/unit test teardown stays in `testSetup.clearEslData`.
+ */
+export const clearEslData = mutation({
+	args: {},
+	handler: async (ctx) => {
+		await requireSuperForSensitiveOperation(ctx);
+		await clearEslEntityTables(ctx, { includeHolidayCache: true });
+		return { message: 'ESL data cleared' };
 	}
 });
 
@@ -290,10 +295,7 @@ export const getBackupChunk = query({
 		const backup = await ctx.db.get(args.backupId);
 		if (!backup) throw new Error('Backup not found');
 
-		if (
-			!canAdministerDepartment(user, resolveBackupDepartment(backup)) ||
-			!canDownloadBackup(user, backup, resolveBackupDepartment(backup))
-		) {
+		if (!canDownloadBackup(user, backup, resolveBackupDepartment(backup))) {
 			throw new Error('Forbidden');
 		}
 
@@ -316,10 +318,7 @@ export const renameBackup = mutation({
 		const backup = await ctx.db.get(args.backupId);
 		if (!backup) throw new Error('Backup not found');
 
-		if (
-			!canAdministerDepartment(user, resolveBackupDepartment(backup)) ||
-			!canRenameBackup(user, backup, resolveBackupDepartment(backup))
-		) {
+		if (!canRenameBackup(user, backup, resolveBackupDepartment(backup))) {
 			throw new Error('Forbidden');
 		}
 
@@ -343,10 +342,7 @@ export const deleteBackup = mutation({
 		const backup = await ctx.db.get(args.backupId);
 		if (!backup) throw new Error('Backup not found');
 
-		if (
-			!canAdministerDepartment(user, resolveBackupDepartment(backup)) ||
-			!canDeleteBackup(user, backup, resolveBackupDepartment(backup))
-		) {
+		if (!canDeleteBackup(user, backup, resolveBackupDepartment(backup))) {
 			throw new Error('Forbidden');
 		}
 
@@ -420,7 +416,7 @@ export const advanceGradesAndClearEvaluations = mutation({
 	handler: async (ctx, args) => {
 		// International-only: ESL advancement is a separate flow and is never
 		// triggered from this mutation, and an ESL-only admin must not run it.
-		await requireBackupDepartmentAdmin(ctx, 'international');
+		await requireDepartmentAdminForSensitiveOperation(ctx, 'international');
 		const result = await runYearEndMigration(ctx, { e2eTag: args.e2eTag });
 
 		return {

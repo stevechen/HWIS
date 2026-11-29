@@ -9,7 +9,7 @@ import authConfig from './auth.config';
 import { resolveEffectiveTestToken } from './testAuth';
 import {
 	canAccessAdminArea,
-	canRestoreDepartment,
+	canAdministerDepartment,
 	isActiveEslStaff,
 	isActiveInternationalStaff,
 	isActiveStaff,
@@ -449,23 +449,24 @@ export const requireSuperForSensitiveOperation = async (ctx: AuthCtx, testToken?
 };
 
 /**
- * Department-scoped restore gate (backup separation, #238/#246).
+ * Department-scoped admin gate for sensitive operations (backups, restores,
+ * clears, year-end migration).
  *
- * Restoring a backup may only be performed by an Active admin of the backup's
- * own department, or a Super user. This mirrors the global admin check for
- * legacy International admins but admits ESL-only admins (base role
- * `teacher`, `departmentRoles.esl === 'admin'`) and refuses cross-department
- * restores that the single global gate used to allow.
+ * Admits an Active admin of the requested department or a Super user —
+ * preserving the global admin check for legacy International admins while
+ * admitting ESL-only admins (base role `teacher`, `departmentRoles.esl === 'admin'`)
+ * and refusing cross-department operations.
  */
-export const requireDepartmentRestoreAdmin = async (
+export const requireDepartmentAdminForSensitiveOperation = async (
 	ctx: AuthCtx,
 	department: Department,
 	testToken?: string
 ) => {
 	const effectiveTestToken = resolveEffectiveTestToken(testToken);
 	const user = await requireUserProfile(ctx, effectiveTestToken);
-	if (!canRestoreDepartment(user, normalizeDepartment(department))) {
-		throw new Error(`Forbidden: ${normalizeDepartment(department)} admin access required`);
+	const normalized = normalizeDepartment(department);
+	if (!canAdministerDepartment(user, normalized)) {
+		throw new Error(`Forbidden: ${normalized} admin access required`);
 	}
 	return user;
 };

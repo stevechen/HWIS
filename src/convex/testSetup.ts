@@ -10,6 +10,7 @@ import {
 	type Department,
 	type DepartmentRole
 } from './shared/authorization';
+import { clearEslEntityTables } from './shared/restore_plan';
 
 interface TestUser {
 	id: string;
@@ -271,35 +272,7 @@ export const clearEslData = mutation({
 	},
 	handler: async (ctx, args) => {
 		await requireSuperForSensitiveOperation(ctx, args.testToken);
-
-		// Clear ESL tables in dependency order (children first)
-		const teacherNotes = await ctx.db.query('teacher_notes').collect();
-		for (const note of teacherNotes) await ctx.db.delete(note._id);
-
-		const eslEvents = await ctx.db.query('esl_events').collect();
-		for (const event of eslEvents) await ctx.db.delete(event._id);
-
-		const eslSemesters = await ctx.db.query('esl_semesters').collect();
-		for (const semester of eslSemesters) await ctx.db.delete(semester._id);
-
-		const eslTeacherAvailability = await ctx.db.query('esl_teacher_availability').collect();
-		for (const avail of eslTeacherAvailability) await ctx.db.delete(avail._id);
-
-		const eslClassMeetings = await ctx.db.query('esl_class_meetings').collect();
-		for (const meeting of eslClassMeetings) await ctx.db.delete(meeting._id);
-
-		const eslClasses = await ctx.db.query('esl_classes').collect();
-		for (const cls of eslClasses) await ctx.db.delete(cls._id);
-
-		const eslStudents = await ctx.db.query('esl_students').collect();
-		for (const student of eslStudents) await ctx.db.delete(student._id);
-
-		const eslCohorts = await ctx.db.query('esl_cohorts').collect();
-		for (const cohort of eslCohorts) await ctx.db.delete(cohort._id);
-
-		const eslHolidayCache = await ctx.db.query('esl_holiday_cache').collect();
-		for (const holiday of eslHolidayCache) await ctx.db.delete(holiday._id);
-
+		await clearEslEntityTables(ctx, { includeHolidayCache: true });
 		return { message: 'ESL data cleared' };
 	}
 });

@@ -3,8 +3,21 @@
 	import { api } from '$convex/_generated/api';
 	import { SvelteMap } from 'svelte/reactivity';
 	import type { Id } from '$convex/_generated/dataModel';
-	import type { RestorePayload } from '$convex/shared/restore_plan';
-	import type { BackupSnapshot } from '$convex/shared/backup_snapshot';
+	import {
+		canDeleteBackup,
+		canDownloadBackup,
+		canRenameBackup,
+		isSuper,
+		type BackupSubject
+	} from '$convex/shared/authorization';
+	import {
+		ESL_REQUIRED_ARRAYS,
+		HWIS_REQUIRED_ARRAYS,
+		assertEslRestorePayload,
+		assertHwisRestorePayload,
+		type EslRestorePayload,
+		type RestorePayload
+	} from '$convex/shared/restore_plan';
 	import {
 		Cloud,
 		RotateCcw,
@@ -17,6 +30,7 @@
 	} from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
+	import * as Dialog from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import { useViewer } from '$lib/viewer.svelte';
@@ -44,13 +58,21 @@
 		auth.loaded && auth.isAdmin ? { _trigger: refreshTrigger, department } : 'skip'
 	);
 
-	const currentUserId = $derived(session.viewer?._id);
-	const isSuperUser = $derived(session.viewer?.role === 'super');
+	const authSubject = $derived(
+		session.viewer
+			? {
+					...session.viewer,
+					status: session.viewer.status ?? (session.status === 'active' ? 'active' : undefined)
+				}
+			: null
+	);
+	const currentUserId = $derived(authSubject?._id);
+	const isSuperUser = $derived(authSubject ? isSuper(authSubject) : false);
 	const departmentLabel = $derived(department === 'esl' ? 'ESL' : 'International');
 
 	// The Danger Zone has two shapes: the International card clears HWIS entities
 	// and International backups for any International admin; the ESL card clears
-	// only ESL department data and is Super-only (mirrors `clearEslData`'s gate).
+	// only ESL department data and is Super-only (mirrors `api.backup.clearEslData`).
 	const showDangerZone = $derived(department === 'international' || isSuperUser);
 	const clearButtonLabel = $derived(department === 'esl' ? 'Clear ESL Data' : 'Clear All Data');
 	const clearScopeLabel = $derived(
@@ -59,7 +81,6 @@
 
 	let showForceBackupDialog = $state(false);
 	let customBackupName = $state('');
-	let showRestoreDialog = $state(false);
 	let showRenameDialog = $state(false);
 	let renameBackupId = $state<Id<'backups'> | null>(null);
 	let renameBackupName = $state('');
@@ -68,25 +89,18 @@
 	let isForcingBackup = $state(false);
 	let isRestoring = $state(false);
 	let isClearing = $state(false);
-	let backupResult = $state<{ message: string; skippedEvaluations?: string[] } | null>(null);
+	let backupResult = $state<{
+		message: string;
+		skippedEvaluations?: string[];
+		skippedReferences?: string[];
+	} | null>(null);
 	let restoreConfirmText = $state('');
-	let selectedBackupId = $state<Id<'backups'> | null>(null);
+	let restoreTarget = $state<{ backupId: Id<'backups'>; source: 'list' | 'calendar' } | null>(null);
 
 	// File restore states
-	/**
-	 * A parsed backup file as previewed before restoring. `RestorePayload` covers
-	 * the International arrays the HWIS restore consumes; a 2.0 snapshot also
-	 * carries the ESL arrays (empty for International), while pre-2.0 files omit
-	 * them entirely — hence optional. The backend re-validates whichever
-	 * department is passed to `restoreFromBackupPayload`.
-	 */
-	type ParsedBackupFile = RestorePayload &
-		Partial<
-			Pick<
-				BackupSnapshot,
-				'eslStudents' | 'eslCohorts' | 'eslClasses' | 'teacherNotes' | 'eslEvents'
-			>
-		>;
+	type ParsedBackupFile =
+		| { department: 'esl'; payload: EslRestorePayload }
+		| { department: 'international'; payload: RestorePayload };
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let selectedFile = $state<File | null>(null);
 	let fileError = $state<string | null>(null);
@@ -99,27 +113,21 @@
 	// Two-month view defaults to the previous month + current month, since this
 	// calendar is used to pick past backups to restore.
 	let calendarPlaceholder = $state(today(getLocalTimeZone()).subtract({ months: 1 }));
-	let selectedCalendarBackupId = $state<Id<'backups'> | null>(null);
-	let showCalendarRestoreDialog = $state(false);
-
-	function isSystemBackup(backup: { source?: string }) {
-		return Boolean(backup.source && backup.source.startsWith('system_'));
-	}
 
 	function isOwner(backup: { creatorId?: Id<'users'> }) {
 		return Boolean(currentUserId && backup.creatorId === currentUserId);
 	}
 
-	function canDownloadBackup(backup: { creatorId?: Id<'users'>; source?: string }) {
-		return isSuperUser || isSystemBackup(backup) || isOwner(backup);
+	function allowDownload(backup: BackupSubject) {
+		return authSubject ? canDownloadBackup(authSubject, backup, department) : false;
 	}
 
-	function canRenameBackup(backup: { creatorId?: Id<'users'>; source?: string }) {
-		return isSuperUser || (!isSystemBackup(backup) && isOwner(backup));
+	function allowRename(backup: BackupSubject) {
+		return authSubject ? canRenameBackup(authSubject, backup, department) : false;
 	}
 
-	function canDeleteBackup(backup: { creatorId?: Id<'users'>; source?: string }) {
-		return isSuperUser || (!isSystemBackup(backup) && isOwner(backup));
+	function allowDelete(backup: BackupSubject) {
+		return authSubject ? canDeleteBackup(authSubject, backup, department) : false;
 	}
 
 	// Every list on this page is scoped to the manager's department. Legacy rows
@@ -158,56 +166,41 @@
 		const backupsForDay = backupDaysByDate().get(key);
 		if (backupsForDay && backupsForDay.length > 0) {
 			const latest = backupsForDay.reduce((a, b) => (a.createdAt > b.createdAt ? a : b));
-			selectedCalendarBackupId = latest._id;
 			restoreConfirmText = '';
-			showCalendarRestoreDialog = true;
+			restoreTarget = { backupId: latest._id, source: 'calendar' };
 		}
 	}
 
-	function handleCalendarRestore() {
-		if (!selectedCalendarBackupId || restoreConfirmText !== 'RESTORE') return;
-		isRestoring = true;
-		showCalendarRestoreDialog = false;
-		client
-			.mutation(api.backup.restoreFromBackup, {
-				backupId: selectedCalendarBackupId
-			})
-			.then((res) => {
-				backupResult = res;
-				refreshTrigger++;
-			})
-			.catch((e: Error) => {
-				alert('Failed: ' + (e instanceof Error ? e.message : String(e)));
-			})
-			.finally(() => {
-				isRestoring = false;
-				selectedCalendarBackupId = null;
-			});
-	}
-
-	function validateBackupPayload(data: unknown): {
-		valid: boolean;
-		error?: string;
-		payload?: ParsedBackupFile;
-	} {
+	function validateBackupPayload(
+		data: unknown,
+		targetDepartment: BackupDepartment
+	): { valid: true; parsed: ParsedBackupFile } | { valid: false; error: string } {
 		if (!data || typeof data !== 'object') {
 			return { valid: false, error: 'File content must be a JSON object.' };
 		}
-		const d = data as Record<string, unknown>;
-		const requiredArrays = [
-			'students',
-			'evaluations',
-			'users',
-			'categories',
-			'classes',
-			'houseEvents'
-		];
+		const record = data as Record<string, unknown>;
+		const requiredArrays = targetDepartment === 'esl' ? ESL_REQUIRED_ARRAYS : HWIS_REQUIRED_ARRAYS;
 		for (const key of requiredArrays) {
-			if (!Array.isArray(d[key])) {
-				return { valid: false, error: `Invalid backup format: missing or invalid '${key}' array.` };
+			if (!Array.isArray(record[key])) {
+				return {
+					valid: false,
+					error: `Invalid backup format: missing or invalid '${key}' array.`
+				};
 			}
 		}
-		return { valid: true, payload: data as ParsedBackupFile };
+		try {
+			if (targetDepartment === 'esl') {
+				assertEslRestorePayload(data);
+				return { valid: true, parsed: { department: 'esl', payload: data } };
+			}
+			assertHwisRestorePayload(data);
+			return { valid: true, parsed: { department: 'international', payload: data } };
+		} catch (cause) {
+			return {
+				valid: false,
+				error: cause instanceof Error ? cause.message : 'Invalid backup format.'
+			};
+		}
 	}
 
 	async function processFile(file: File) {
@@ -218,14 +211,14 @@
 		fileError = null;
 		try {
 			const text = await file.text();
-			const json = JSON.parse(text);
-			const result = validateBackupPayload(json);
-			if (!result.valid || !result.payload) {
-				fileError = result.error || 'Invalid backup file structure.';
+			const json: unknown = JSON.parse(text);
+			const result = validateBackupPayload(json, department);
+			if (!result.valid) {
+				fileError = result.error;
 				return;
 			}
 			selectedFile = file;
-			parsedBackup = result.payload;
+			parsedBackup = result.parsed;
 			fileRestoreConfirmText = '';
 			showFileRestoreDialog = true;
 		} catch (e) {
@@ -281,20 +274,20 @@
 	}
 
 	function handleRestoreClick(backupId: Id<'backups'>) {
-		selectedBackupId = backupId;
 		restoreConfirmText = '';
-		showRestoreDialog = true;
+		restoreTarget = { backupId, source: 'list' };
 	}
 
 	async function handleRestore() {
-		if (!selectedBackupId || restoreConfirmText !== 'RESTORE') return;
+		if (!restoreTarget || restoreConfirmText !== 'RESTORE') return;
+		const { backupId } = restoreTarget;
 		isRestoring = true;
 		try {
 			const res = await client.mutation(api.backup.restoreFromBackup, {
-				backupId: selectedBackupId
+				backupId
 			});
 			backupResult = res;
-			showRestoreDialog = false;
+			restoreTarget = null;
 			refreshTrigger++;
 		} catch (e) {
 			alert('Failed: ' + (e instanceof Error ? e.message : String(e)));
@@ -311,7 +304,7 @@
 			// carries the same tag the Force Backup path does.
 			const e2eTag = e2eTagFromUrl();
 			const res = await client.mutation(api.backup.restoreFromBackupPayload, {
-				backupData: parsedBackup,
+				backupData: parsedBackup.payload,
 				department,
 				...(e2eTag === undefined ? {} : { e2eTag })
 			});
@@ -332,7 +325,7 @@
 		isClearing = true;
 		try {
 			if (department === 'esl') {
-				await client.mutation(api.testSetup.clearEslData, {});
+				await client.mutation(api.backup.clearEslData, {});
 			} else {
 				await client.mutation(api.backup.clearAllData, {});
 			}
@@ -423,6 +416,11 @@
 						<p class="mt-1 text-xs text-amber-600 dark:text-amber-400">
 							Note: {backupResult.skippedEvaluations.length} evaluation(s) were skipped due to missing
 							references.
+						</p>
+					{/if}
+					{#if backupResult.skippedReferences?.length}
+						<p class="mt-1 text-xs text-amber-600 dark:text-amber-400">
+							Note: {backupResult.skippedReferences.length} record(s) were skipped due to missing references.
 						</p>
 					{/if}
 				</div>
@@ -590,12 +588,12 @@
 											</p>
 										</div>
 										<div class="flex flex-wrap gap-2">
-											{#if canDownloadBackup(backup)}
+											{#if allowDownload(backup)}
 												<Button variant="outline" size="sm" onclick={() => handleDownload(backup)}>
 													<Download class="mr-1 size-4" /> Download
 												</Button>
 											{/if}
-											{#if canRenameBackup(backup)}
+											{#if allowRename(backup)}
 												<Button
 													variant="outline"
 													size="sm"
@@ -611,7 +609,7 @@
 											>
 												<RotateCcw class="mr-1 size-4" /> Restore
 											</Button>
-											{#if canDeleteBackup(backup)}
+											{#if allowDelete(backup)}
 												<Button
 													variant="ghost"
 													size="sm"
@@ -720,88 +718,85 @@
 </div>
 
 <!-- Force Backup Dialog -->
-{#if showForceBackupDialog}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<div
-			class="absolute inset-0 bg-black/50"
-			onclick={() => (showForceBackupDialog = false)}
-			role="button"
-			tabindex="0"
-			onkeydown={(e) => e.key === 'Escape' && (showForceBackupDialog = false)}
-		></div>
-		<div class="bg-background relative w-full max-w-lg rounded-lg border p-6 shadow-lg">
-			<h2 class="text-lg font-semibold">Force Backup</h2>
-			<p class="text-muted-foreground pt-2 text-sm">
+<Dialog.Root bind:open={showForceBackupDialog}>
+	<Dialog.Content class="sm:max-w-lg">
+		<Dialog.Header>
+			<Dialog.Title level={2}>Force Backup</Dialog.Title>
+			<Dialog.Description>
 				Create a backup of all current {departmentLabel} data.
-			</p>
-			<div class="py-4">
-				<label for="backup-name-input" class="text-sm font-medium">Backup Name (optional)</label>
-				<Input
-					id="backup-name-input"
-					bind:value={customBackupName}
-					placeholder="Leave blank for timestamped default"
-					class="mt-2"
-				/>
-			</div>
-			<div class="flex justify-end gap-2">
-				<Button variant="outline" onclick={() => (showForceBackupDialog = false)}>Cancel</Button>
-				<Button
-					onclick={() => {
-						showForceBackupDialog = false;
-						handleForceBackup();
-					}}>Confirm</Button
-				>
-			</div>
+			</Dialog.Description>
+		</Dialog.Header>
+		<div class="py-2">
+			<label for="backup-name-input" class="text-sm font-medium">Backup Name (optional)</label>
+			<Input
+				id="backup-name-input"
+				bind:value={customBackupName}
+				placeholder="Leave blank for timestamped default"
+				class="mt-2"
+			/>
 		</div>
-	</div>
-{/if}
+		<Dialog.Footer>
+			<Button variant="outline" onclick={() => (showForceBackupDialog = false)}>Cancel</Button>
+			<Button
+				onclick={() => {
+					showForceBackupDialog = false;
+					handleForceBackup();
+				}}>Confirm</Button
+			>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
 
 <!-- Rename Backup Dialog -->
-{#if showRenameDialog}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<div
-			class="absolute inset-0 bg-black/50"
-			onclick={() => (showRenameDialog = false)}
-			role="button"
-			tabindex="0"
-			onkeydown={(e) => e.key === 'Escape' && (showRenameDialog = false)}
-		></div>
-		<div class="bg-background relative w-full max-w-md rounded-lg border p-6 shadow-lg">
-			<h2 class="text-lg font-semibold">Rename Backup</h2>
-			<div class="py-4">
-				<label for="rename-input" class="text-sm font-medium">New Backup Name</label>
-				<Input
-					id="rename-input"
-					bind:value={renameBackupName}
-					placeholder="Enter backup name"
-					class="mt-2"
-				/>
-			</div>
-			<div class="flex justify-end gap-2">
-				<Button variant="outline" onclick={() => (showRenameDialog = false)} disabled={isRenaming}>
-					Cancel
-				</Button>
-				<Button onclick={handleRename} disabled={!renameBackupName.trim() || isRenaming}>
-					{isRenaming ? 'Renaming...' : 'Save'}
-				</Button>
-			</div>
+<Dialog.Root
+	open={showRenameDialog}
+	onOpenChange={(next) => {
+		if (!next && isRenaming) return;
+		showRenameDialog = next;
+	}}
+>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title level={2}>Rename Backup</Dialog.Title>
+		</Dialog.Header>
+		<div class="py-2">
+			<label for="rename-input" class="text-sm font-medium">New Backup Name</label>
+			<Input
+				id="rename-input"
+				bind:value={renameBackupName}
+				placeholder="Enter backup name"
+				class="mt-2"
+			/>
 		</div>
-	</div>
-{/if}
+		<Dialog.Footer>
+			<Button variant="outline" onclick={() => (showRenameDialog = false)} disabled={isRenaming}>
+				Cancel
+			</Button>
+			<Button onclick={handleRename} disabled={!renameBackupName.trim() || isRenaming}>
+				{isRenaming ? 'Renaming...' : 'Save'}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
 
-<!-- In-table Backup Restore Dialog -->
-{#if showRestoreDialog}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<div
-			class="absolute inset-0 bg-black/50"
-			onclick={() => (showRestoreDialog = false)}
-			role="button"
-			tabindex="0"
-			onkeydown={(e) => e.key === 'Escape' && (showRestoreDialog = false)}
-		></div>
-		<div class="bg-background relative w-full max-w-md rounded-lg border p-6 shadow-lg">
-			<h2 class="text-lg font-semibold">Restore Backup</h2>
-			<div class="py-4">
+<!-- Backup / Calendar Restore Dialog -->
+<Dialog.Root
+	open={restoreTarget !== null}
+	onOpenChange={(next) => {
+		if (!next) {
+			if (isRestoring) return;
+			restoreTarget = null;
+		}
+	}}
+>
+	<Dialog.Content class="sm:max-w-md">
+		{#if restoreTarget}
+			<Dialog.Header>
+				<Dialog.Title level={2}>
+					{restoreTarget.source === 'calendar' ? 'Restore from Calendar' : 'Restore Backup'}
+				</Dialog.Title>
+			</Dialog.Header>
+			<div class="py-2">
 				<p class="text-destructive text-sm font-medium">
 					Warning: This will replace all existing {departmentLabel} data.
 				</p>
@@ -810,8 +805,10 @@
 				</p>
 				<Input bind:value={restoreConfirmText} placeholder="Type RESTORE" class="mt-4" />
 			</div>
-			<div class="flex justify-end gap-2">
-				<Button variant="outline" onclick={() => (showRestoreDialog = false)}>Cancel</Button>
+			<Dialog.Footer>
+				<Button variant="outline" onclick={() => (restoreTarget = null)} disabled={isRestoring}>
+					Cancel
+				</Button>
 				<Button
 					variant="destructive"
 					onclick={handleRestore}
@@ -819,126 +816,96 @@
 				>
 					{isRestoring ? 'Restoring...' : 'Restore'}
 				</Button>
-			</div>
-		</div>
-	</div>
-{/if}
-
-<!-- Calendar Restore Dialog -->
-{#if showCalendarRestoreDialog}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<div
-			class="absolute inset-0 bg-black/50"
-			onclick={() => (showCalendarRestoreDialog = false)}
-			role="button"
-			tabindex="0"
-			onkeydown={(e) => e.key === 'Escape' && (showCalendarRestoreDialog = false)}
-		></div>
-		<div class="bg-background relative w-full max-w-md rounded-lg border p-6 shadow-lg">
-			<h2 class="text-lg font-semibold">Restore from Calendar</h2>
-			<div class="py-4">
-				<p class="text-destructive text-sm font-medium">
-					Warning: This will replace all existing {departmentLabel} data.
-				</p>
-				<p class="mt-2 text-sm">
-					Type <code class="rounded bg-red-100 px-1 dark:bg-red-950">RESTORE</code> to confirm.
-				</p>
-				<Input bind:value={restoreConfirmText} placeholder="Type RESTORE" class="mt-4" />
-			</div>
-			<div class="flex justify-end gap-2">
-				<Button variant="outline" onclick={() => (showCalendarRestoreDialog = false)}>Cancel</Button
-				>
-				<Button
-					variant="destructive"
-					onclick={handleCalendarRestore}
-					disabled={restoreConfirmText !== 'RESTORE' || isRestoring}
-				>
-					{isRestoring ? 'Restoring...' : 'Restore'}
-				</Button>
-			</div>
-		</div>
-	</div>
-{/if}
+			</Dialog.Footer>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
 <!-- File Restore Preview & Confirmation Dialog -->
-{#if showFileRestoreDialog && parsedBackup}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<div
-			class="absolute inset-0 bg-black/50"
-			onclick={() => (showFileRestoreDialog = false)}
-			role="button"
-			tabindex="0"
-			onkeydown={(e) => e.key === 'Escape' && (showFileRestoreDialog = false)}
-		></div>
-		<div class="bg-background relative w-full max-w-lg rounded-lg border p-6 shadow-lg">
-			<h2 class="text-lg font-semibold">Restore from JSON Backup</h2>
-			<p class="text-muted-foreground mt-1 text-sm">
-				Review the contents of <span class="text-foreground font-medium">{selectedFile?.name}</span> before
-				restoring.
-			</p>
+<Dialog.Root
+	open={showFileRestoreDialog && parsedBackup !== null}
+	onOpenChange={(next) => {
+		if (!next) {
+			if (isFileRestoring) return;
+			showFileRestoreDialog = false;
+		}
+	}}
+>
+	<Dialog.Content class="sm:max-w-lg">
+		{#if parsedBackup}
+			<Dialog.Header>
+				<Dialog.Title level={2}>Restore from JSON Backup</Dialog.Title>
+				<Dialog.Description>
+					Review the contents of <span class="text-foreground font-medium"
+						>{selectedFile?.name}</span
+					> before restoring.
+				</Dialog.Description>
+			</Dialog.Header>
 
-			<div class="my-4 space-y-3">
-				{#if parsedBackup.exportedAt}
+			<div class="space-y-3">
+				{#if parsedBackup.payload.exportedAt}
 					<p class="text-muted-foreground text-xs">
 						Exported at: <span class="text-foreground font-medium"
-							>{formatDate(parsedBackup.exportedAt)}</span
+							>{formatDate(parsedBackup.payload.exportedAt)}</span
 						>
-						{#if parsedBackup.version}
-							· Version: <span class="text-foreground font-medium">{parsedBackup.version}</span>
+						{#if parsedBackup.payload.version}
+							· Version: <span class="text-foreground font-medium"
+								>{parsedBackup.payload.version}</span
+							>
 						{/if}
 					</p>
 				{/if}
 
 				<!-- Summary Grid -->
 				<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
-					{#if department === 'esl'}
+					{#if parsedBackup.department === 'esl'}
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.eslStudents?.length ?? 0}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.eslStudents.length}</p>
 							<p class="text-muted-foreground text-xs">ESL Students</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.eslCohorts?.length ?? 0}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.eslCohorts.length}</p>
 							<p class="text-muted-foreground text-xs">Cohorts</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.eslClasses?.length ?? 0}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.eslClasses.length}</p>
 							<p class="text-muted-foreground text-xs">ESL Classes</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.teacherNotes?.length ?? 0}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.teacherNotes.length}</p>
 							<p class="text-muted-foreground text-xs">Teacher Notes</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.users?.length ?? 0}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.users.length}</p>
 							<p class="text-muted-foreground text-xs">Users</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.eslEvents?.length ?? 0}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.eslEvents.length}</p>
 							<p class="text-muted-foreground text-xs">ESL Events</p>
 						</div>
 					{:else}
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.students.length}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.students.length}</p>
 							<p class="text-muted-foreground text-xs">Students</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.evaluations.length}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.evaluations.length}</p>
 							<p class="text-muted-foreground text-xs">Evaluations</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.classes.length}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.classes.length}</p>
 							<p class="text-muted-foreground text-xs">Classes</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.categories.length}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.categories.length}</p>
 							<p class="text-muted-foreground text-xs">Categories</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.users.length}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.users.length}</p>
 							<p class="text-muted-foreground text-xs">Users</p>
 						</div>
 						<div class="bg-muted/50 rounded-lg border p-3 text-center">
-							<p class="text-2xl font-bold">{parsedBackup.houseEvents.length}</p>
+							<p class="text-2xl font-bold">{parsedBackup.payload.houseEvents.length}</p>
 							<p class="text-muted-foreground text-xs">House Events</p>
 						</div>
 					{/if}
@@ -950,9 +917,9 @@
 					<p class="font-semibold">Safety Note:</p>
 					<p class="mt-1">
 						{#if department === 'esl'}
-							Restoring will replace existing ESL students, cohorts, classes, teacher notes, and
-							events. A safety snapshot of your current database will be saved automatically before
-							restoring.
+							Restoring will replace existing ESL students, cohorts, classes, teacher notes,
+							sign-offs, transfers, and events. A safety snapshot of your current database will be
+							saved automatically before restoring.
 						{:else}
 							Restoring will replace existing students, evaluations, classes, categories, and house
 							events. A safety snapshot of your current database will be saved automatically before
@@ -970,7 +937,7 @@
 				</div>
 			</div>
 
-			<div class="flex justify-end gap-2">
+			<Dialog.Footer>
 				<Button
 					variant="outline"
 					onclick={() => (showFileRestoreDialog = false)}
@@ -985,38 +952,31 @@
 				>
 					{isFileRestoring ? 'Restoring Data...' : 'Restore Data'}
 				</Button>
-			</div>
-		</div>
-	</div>
-{/if}
+			</Dialog.Footer>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
 <!-- Clear All Data Dialog -->
-{#if showClearDialog}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<div
-			class="absolute inset-0 bg-black/50"
-			onclick={() => (showClearDialog = false)}
-			role="button"
-			tabindex="0"
-			onkeydown={(e) => e.key === 'Escape' && (showClearDialog = false)}
-		></div>
-		<div class="bg-background relative w-full max-w-md rounded-lg border p-6 shadow-lg">
-			<h2 class="text-lg font-semibold">Clear All Data</h2>
-			<div class="py-4">
-				<p class="text-destructive text-sm font-medium">
-					This will permanently delete {clearScopeLabel}. This cannot be undone.
-				</p>
-			</div>
-			<div class="flex justify-end gap-2">
-				<Button variant="outline" onclick={() => (showClearDialog = false)}>Cancel</Button>
-				<Button
-					variant="destructive"
-					onclick={() => {
-						showClearDialog = false;
-						handleClearAll();
-					}}>Confirm & Clear</Button
-				>
-			</div>
+<Dialog.Root bind:open={showClearDialog}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title level={2}>Clear All Data</Dialog.Title>
+		</Dialog.Header>
+		<div class="py-2">
+			<p class="text-destructive text-sm font-medium">
+				This will permanently delete {clearScopeLabel}. This cannot be undone.
+			</p>
 		</div>
-	</div>
-{/if}
+		<Dialog.Footer>
+			<Button variant="outline" onclick={() => (showClearDialog = false)}>Cancel</Button>
+			<Button
+				variant="destructive"
+				onclick={() => {
+					showClearDialog = false;
+					handleClearAll();
+				}}>Confirm & Clear</Button
+			>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

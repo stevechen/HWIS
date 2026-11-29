@@ -12,7 +12,7 @@ import type { Id } from '../_generated/dataModel';
 import type { GenericDatabaseWriter } from 'convex/server';
 import type { DataModel } from '../_generated/dataModel';
 import type { BackupSnapshot } from './backup_snapshot';
-import { SNAPSHOT_VERSION } from './backup_snapshot';
+import { ESL_SNAPSHOT_TABLES, SNAPSHOT_VERSION } from './backup_snapshot';
 import { normalizeStaffName } from './staff_name';
 import type { DepartmentRoles } from './authorization';
 
@@ -74,6 +74,8 @@ export type RestorePayload = Omit<
 	| 'eslEvents'
 	| 'eslStudents'
 	| 'teacherNotes'
+	| 'eslYearSignoffs'
+	| 'eslStudentTransfers'
 > & {
 	exportedAt?: string;
 	version?: string;
@@ -148,6 +150,21 @@ type RestoreTeacherNote = Omit<
 	teacherId: string;
 	updatedBy: string;
 };
+type RestoreEslYearSignoff = Omit<
+	SerializedDocument<BackupSnapshot['eslYearSignoffs'][number]>,
+	'confirmedBy'
+> & {
+	confirmedBy: string;
+};
+type RestoreEslStudentTransfer = Omit<
+	SerializedDocument<BackupSnapshot['eslStudentTransfers'][number]>,
+	'studentId' | 'fromCohortId' | 'toCohortId' | 'movedBy'
+> & {
+	studentId: string;
+	fromCohortId?: string;
+	toCohortId?: string;
+	movedBy: string;
+};
 
 export type EslRestorePayload = {
 	exportedAt?: string;
@@ -161,6 +178,10 @@ export type EslRestorePayload = {
 	eslEvents: RestoreEslEvent[];
 	eslStudents: RestoreEslStudent[];
 	teacherNotes: RestoreTeacherNote[];
+	/** Optional for backward compatibility with earlier v2.0 snapshots (ADR-0013). */
+	eslYearSignoffs?: RestoreEslYearSignoff[];
+	/** Optional for backward compatibility with earlier v2.0 snapshots (ADR-0013). */
+	eslStudentTransfers?: RestoreEslStudentTransfer[];
 };
 
 export type EslRestoreResult = {
@@ -181,7 +202,7 @@ const CLEARED_TABLES = [
 	'leaderboard_snapshots'
 ] as const;
 
-const HWIS_REQUIRED_ARRAYS = [
+export const HWIS_REQUIRED_ARRAYS = [
 	'students',
 	'evaluations',
 	'users',
@@ -192,7 +213,7 @@ const HWIS_REQUIRED_ARRAYS = [
 
 const HWIS_OPTIONAL_ARRAYS = ['leaderboardThumbnails', 'leaderboardSnapshots'] as const;
 
-const ESL_REQUIRED_ARRAYS = [
+export const ESL_REQUIRED_ARRAYS = [
 	'users',
 	'eslCohorts',
 	'eslClasses',
@@ -203,6 +224,8 @@ const ESL_REQUIRED_ARRAYS = [
 	'eslStudents',
 	'teacherNotes'
 ] as const;
+
+const ESL_OPTIONAL_ARRAYS = ['eslYearSignoffs', 'eslStudentTransfers'] as const;
 
 function restoreVersionOf(payload: unknown): unknown {
 	return (payload as { version?: unknown } | null | undefined)?.version;
@@ -296,6 +319,7 @@ export function assertHwisRestorePayload(payload: unknown): asserts payload is R
 export function assertEslRestorePayload(payload: unknown): asserts payload is EslRestorePayload {
 	assertRestoreVersion(payload, ESL_RESTORE_VERSIONS, 'ESL');
 	for (const key of ESL_REQUIRED_ARRAYS) requireArray(payload, key);
+	for (const key of ESL_OPTIONAL_ARRAYS) requireOptionalArray(payload, key);
 
 	const cohortIds = new Set(
 		(requireArray(payload, 'eslCohorts') as unknown[]).map(readId).filter((id) => id !== undefined)
@@ -307,6 +331,9 @@ export function assertEslRestorePayload(payload: unknown): asserts payload is Es
 	);
 	const classIds = new Set(
 		(requireArray(payload, 'eslClasses') as unknown[]).map(readId).filter((id) => id !== undefined)
+	);
+	const studentIds = new Set(
+		(requireArray(payload, 'eslStudents') as unknown[]).map(readId).filter((id) => id !== undefined)
 	);
 
 	for (const cls of requireArray(payload, 'eslClasses') as Array<{
@@ -346,6 +373,32 @@ export function assertEslRestorePayload(payload: unknown): asserts payload is Es
 		if (!event.semesterId || !semesterIds.has(event.semesterId)) {
 			throw new Error(
 				`Semester not found for event ${event._id ?? '(unknown)'}: ${event.semesterId ?? '(missing)'}`
+			);
+		}
+	}
+	const transfers =
+		((payload as Record<string, unknown>).eslStudentTransfers as
+			| Array<{
+					_id?: string;
+					studentId?: string;
+					fromCohortId?: string;
+					toCohortId?: string;
+			  }>
+			| undefined) ?? [];
+	for (const transfer of transfers) {
+		if (!transfer.studentId || !studentIds.has(transfer.studentId)) {
+			throw new Error(
+				`Student not found for transfer ${transfer._id ?? '(unknown)'}: ${transfer.studentId ?? '(missing)'}`
+			);
+		}
+		if (transfer.fromCohortId !== undefined && !cohortIds.has(transfer.fromCohortId)) {
+			throw new Error(
+				`Cohort not found for transfer ${transfer._id ?? '(unknown)'}: ${transfer.fromCohortId}`
+			);
+		}
+		if (transfer.toCohortId !== undefined && !cohortIds.has(transfer.toCohortId)) {
+			throw new Error(
+				`Cohort not found for transfer ${transfer._id ?? '(unknown)'}: ${transfer.toCohortId}`
 			);
 		}
 	}
@@ -604,29 +657,29 @@ export async function applyRestore(
 
 // --- ESL restore -----------------------------------------------------------
 
-// ESL entity tables wiped by an ESL restore, in dependency-safe delete order.
-// `esl_holiday_cache` is deliberately absent: it is a rebuildable cache owned by
-// neither department's restore (see #232/#235). `backups`, `backup_chunks`,
-// `backupHeartbeats`, the better-auth tables and every HWIS table are likewise
-// never touched — an ESL restore cannot clobber International data.
-const ESL_CLEARED_TABLES = [
-	'teacher_notes',
-	'esl_class_meetings',
-	'esl_classes',
-	'esl_events',
-	'esl_semesters',
-	'esl_students',
-	'esl_cohorts',
-	'esl_teacher_availability'
-] as const;
-
-// Clears the ESL entity tables. `audit_logs` is intentionally left untouched:
-// ESL writes no audit logs today (#232), so there is nothing of its own to
-// clear, and deleting by table name would risk removing International history.
-async function clearEslData(ctx: { db: GenericDatabaseWriter<DataModel> }) {
-	for (const table of ESL_CLEARED_TABLES) {
+/**
+ * Clears all ESL entity tables defined by the single `ESL_SNAPSHOT_TABLES`
+ * manifest in dependency-safe delete order.
+ *
+ * `esl_holiday_cache` is skipped by default so restores preserve the
+ * rebuildable calendar cache (#232/#235); full ESL wipes (`clearEslData`)
+ * pass `{ includeHolidayCache: true }`. `audit_logs`, `backups`,
+ * `backup_chunks`, `backupHeartbeats`, auth tables, and every International
+ * table are never touched.
+ */
+export async function clearEslEntityTables(
+	ctx: { db: GenericDatabaseWriter<DataModel> },
+	options: { includeHolidayCache?: boolean } = {}
+) {
+	for (const table of ESL_SNAPSHOT_TABLES) {
 		const rows = await ctx.db.query(table).collect();
 		for (const row of rows) {
+			await ctx.db.delete(row._id);
+		}
+	}
+	if (options.includeHolidayCache) {
+		const cached = await ctx.db.query('esl_holiday_cache').collect();
+		for (const row of cached) {
 			await ctx.db.delete(row._id);
 		}
 	}
@@ -679,11 +732,11 @@ export async function applyEslRestore(
 	ctx: { db: GenericDatabaseWriter<DataModel> },
 	payload: EslRestorePayload
 ): Promise<EslRestoreResult> {
-	// Version and reference validation happen before `clearEslData`, so an
+	// Version and reference validation happen before clearing, so an
 	// incompatible payload leaves the live graph untouched.
 	assertEslRestorePayload(payload);
 
-	await clearEslData(ctx);
+	await clearEslEntityTables(ctx);
 
 	const userIdMapping = await remapEslUsers(ctx, payload.users);
 	const skippedReferences: string[] = [];
@@ -774,6 +827,7 @@ export async function applyEslRestore(
 	}
 
 	// Students reference their cohort.
+	const studentIdMapping = new Map<string, Id<'esl_students'>>();
 	for (const student of payload.eslStudents) {
 		const newCohortId = cohortIdMapping.get(student.cohortId);
 		if (!newCohortId) {
@@ -781,7 +835,7 @@ export async function applyEslRestore(
 				`Cohort not found for student ${student.schoolStudentId}: ${student.cohortId}`
 			);
 		}
-		await ctx.db.insert('esl_students', {
+		const newStudentId = await ctx.db.insert('esl_students', {
 			cohortId: newCohortId,
 			englishName: student.englishName,
 			chineseName: student.chineseName,
@@ -793,6 +847,7 @@ export async function applyEslRestore(
 			statusReason: student.statusReason,
 			e2eTag: student.e2eTag
 		});
+		studentIdMapping.set(student._id, newStudentId);
 	}
 
 	// Notes reference a class and two users. A note whose teacher was deleted
@@ -836,6 +891,63 @@ export async function applyEslRestore(
 			period: availability.period,
 			note: availability.note,
 			e2eTag: availability.e2eTag
+		});
+	}
+
+	// Year sign-offs reference the confirming admin; earlier v2.0 snapshots omit
+	// this array and restore as empty (ADR-0013).
+	for (const signoff of payload.eslYearSignoffs ?? []) {
+		const newConfirmedBy = userIdMapping.get(signoff.confirmedBy);
+		if (!newConfirmedBy) {
+			skippedReferences.push(
+				`Year signoff ${signoff._id}: user not found (${signoff.confirmedBy})`
+			);
+			continue;
+		}
+		await ctx.db.insert('esl_year_signoffs', {
+			year: signoff.year,
+			confirmedAt: signoff.confirmedAt,
+			confirmedBy: newConfirmedBy
+		});
+	}
+
+	// Student transfers reference a student, optional cohorts, and the acting
+	// admin; earlier v2.0 snapshots omit this array and restore as empty.
+	for (const transfer of payload.eslStudentTransfers ?? []) {
+		const newStudentId = studentIdMapping.get(transfer.studentId);
+		if (!newStudentId) {
+			throw new Error(`Student not found for transfer ${transfer._id}: ${transfer.studentId}`);
+		}
+		const newFromCohortId = transfer.fromCohortId
+			? cohortIdMapping.get(transfer.fromCohortId)
+			: undefined;
+		if (transfer.fromCohortId && !newFromCohortId) {
+			throw new Error(`Cohort not found for transfer ${transfer._id}: ${transfer.fromCohortId}`);
+		}
+		const newToCohortId = transfer.toCohortId
+			? cohortIdMapping.get(transfer.toCohortId)
+			: undefined;
+		if (transfer.toCohortId && !newToCohortId) {
+			throw new Error(`Cohort not found for transfer ${transfer._id}: ${transfer.toCohortId}`);
+		}
+		const newMovedBy = userIdMapping.get(transfer.movedBy);
+		if (!newMovedBy) {
+			skippedReferences.push(
+				`Student transfer ${transfer._id}: user not found (${transfer.movedBy})`
+			);
+			continue;
+		}
+		await ctx.db.insert('esl_student_transfers', {
+			studentId: newStudentId,
+			year: transfer.year,
+			kind: transfer.kind,
+			fromCohortId: newFromCohortId,
+			toCohortId: newToCohortId,
+			fromChineseClass: transfer.fromChineseClass,
+			toChineseClass: transfer.toChineseClass,
+			reason: transfer.reason,
+			movedBy: newMovedBy,
+			movedAt: transfer.movedAt
 		});
 	}
 

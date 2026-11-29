@@ -408,7 +408,9 @@ describe('backup snapshot parity across destinations', () => {
 		'eslSemesters',
 		'eslEvents',
 		'eslStudents',
-		'teacherNotes'
+		'teacherNotes',
+		'eslYearSignoffs',
+		'eslStudentTransfers'
 	] as (keyof BackupSnapshot)[];
 
 	it('buildSnapshot exposes every department data table in a uniform shape', async () => {

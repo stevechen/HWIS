@@ -118,6 +118,23 @@ async function seedEslGraph(t: Awaited<ReturnType<typeof convexTest>>) {
 			period: 2,
 			note: 'part-time'
 		});
+		const signoffId = await ctx.db.insert('esl_year_signoffs', {
+			year: '2025-2026',
+			confirmedAt: 5,
+			confirmedBy: eslAdminId
+		});
+		const transferId = await ctx.db.insert('esl_student_transfers', {
+			studentId,
+			year: '2025-2026',
+			kind: 'homeroom',
+			fromCohortId: cohortId,
+			toCohortId: cohortId,
+			fromChineseClass: '01',
+			toChineseClass: '02',
+			reason: 'Class adjustment',
+			movedBy: eslAdminId,
+			movedAt: 6
+		});
 		return {
 			cohortId,
 			semesterId,
@@ -126,18 +143,19 @@ async function seedEslGraph(t: Awaited<ReturnType<typeof convexTest>>) {
 			meetingId,
 			studentId,
 			noteId,
-			availabilityId
+			availabilityId,
+			signoffId,
+			transferId
 		};
 	});
 
-	// `eslAdminId` is unused by the graph but stays signed in for auth tests.
-	void eslAdminId;
-	return { teacherId, ...seeded };
+	return { eslAdminId, teacherId, ...seeded };
 }
 
 async function clearEslTables(t: Awaited<ReturnType<typeof convexTest>>) {
 	await t.run(async (ctx) => {
 		for (const table of [
+			'esl_student_transfers',
 			'teacher_notes',
 			'esl_class_meetings',
 			'esl_classes',
@@ -145,7 +163,8 @@ async function clearEslTables(t: Awaited<ReturnType<typeof convexTest>>) {
 			'esl_semesters',
 			'esl_students',
 			'esl_cohorts',
-			'esl_teacher_availability'
+			'esl_teacher_availability',
+			'esl_year_signoffs'
 		] as const) {
 			for (const row of await ctx.db.query(table).collect()) {
 				await ctx.db.delete(row._id);
@@ -177,6 +196,8 @@ describe('applyEslRestore', () => {
 		const availability = await t.run(async (ctx) =>
 			ctx.db.query('esl_teacher_availability').collect()
 		);
+		const signoffs = await t.run(async (ctx) => ctx.db.query('esl_year_signoffs').collect());
+		const transfers = await t.run(async (ctx) => ctx.db.query('esl_student_transfers').collect());
 
 		expect(cohorts).toHaveLength(1);
 		expect(semesters).toHaveLength(1);
@@ -186,6 +207,8 @@ describe('applyEslRestore', () => {
 		expect(students).toHaveLength(1);
 		expect(notes).toHaveLength(1);
 		expect(availability).toHaveLength(1);
+		expect(signoffs).toHaveLength(1);
+		expect(transfers).toHaveLength(1);
 
 		// Every foreign key points at a live row restored in the same pass.
 		const cls = classes[0];
@@ -208,9 +231,68 @@ describe('applyEslRestore', () => {
 		const noteUpdatedBy = await t.run(async (ctx) => ctx.db.get(notes[0].updatedBy));
 		expect(noteUpdatedBy?.authId).toBe('esl-teacher-auth');
 
+		const signoffActor = await t.run(async (ctx) => ctx.db.get(signoffs[0].confirmedBy));
+		expect(signoffActor?.authId).toBe('esl-admin-auth');
+		expect(signoffs[0].year).toBe('2025-2026');
+
+		expect(transfers[0].studentId).toBe(students[0]._id);
+		expect(transfers[0].fromCohortId).toBe(cohorts[0]._id);
+		expect(transfers[0].toCohortId).toBe(cohorts[0]._id);
+		expect(transfers[0].reason).toBe('Class adjustment');
+		const transferActor = await t.run(async (ctx) => ctx.db.get(transfers[0].movedBy));
+		expect(transferActor?.authId).toBe('esl-admin-auth');
+
 		// The restore must not leak the old ids: they are all remapped.
 		expect(cls._id).not.toBe(seeded.classId);
 		expect(students[0]._id).not.toBe(seeded.studentId);
+		expect(signoffs[0]._id).not.toBe(seeded.signoffId);
+		expect(transfers[0]._id).not.toBe(seeded.transferId);
+	});
+
+	test('restores older v2.0 snapshots omitting signoffs and transfers while clearing live rows (ADR-0013)', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslGraph(t);
+
+		const snapshot = serialize(await t.run(async (ctx) => buildSnapshot(ctx, 'esl')));
+		delete (snapshot as Partial<EslRestorePayload>).eslYearSignoffs;
+		delete (snapshot as Partial<EslRestorePayload>).eslStudentTransfers;
+
+		const result = await t.run(async (ctx) => applyEslRestore(ctx, snapshot as EslRestorePayload));
+		expect(result.skippedReferences).toHaveLength(0);
+		expect(await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect())).toHaveLength(1);
+		expect(await t.run(async (ctx) => ctx.db.query('esl_year_signoffs').collect())).toHaveLength(0);
+		expect(
+			await t.run(async (ctx) => ctx.db.query('esl_student_transfers').collect())
+		).toHaveLength(0);
+	});
+
+	test('rejects a dangling student transfer reference before clearing live ESL tables', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslGraph(t);
+
+		const snapshot = serialize(await t.run(async (ctx) => buildSnapshot(ctx, 'esl')));
+		const broken: EslRestorePayload = {
+			...(snapshot as EslRestorePayload),
+			eslStudentTransfers: [
+				{
+					_id: 'transfer-bad',
+					studentId: 'missing-student',
+					year: '2025-2026',
+					kind: 'level',
+					movedBy: 'missing-user',
+					movedAt: 10
+				}
+			]
+		};
+
+		await expect(t.run(async (ctx) => applyEslRestore(ctx, broken))).rejects.toThrow(
+			/Student not found for transfer/
+		);
+		// Live graph survived intact.
+		expect(await t.run(async (ctx) => ctx.db.query('esl_year_signoffs').collect())).toHaveLength(1);
+		expect(
+			await t.run(async (ctx) => ctx.db.query('esl_student_transfers').collect())
+		).toHaveLength(1);
 	});
 
 	test('leaves HWIS rows and a hybrid user untouched', async () => {

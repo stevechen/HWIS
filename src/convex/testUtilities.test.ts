@@ -237,13 +237,31 @@ describe('test utilities', () => {
 			});
 
 			// Create student
-			await ctx.db.insert('esl_students', {
+			const studentId = await ctx.db.insert('esl_students', {
 				cohortId,
 				englishName: 'Test Student',
 				chineseName: '測試學生',
 				schoolStudentId: '123456',
 				status: 'active',
 				enrolledAt: Date.now()
+			});
+
+			// Create year sign-off and student transfer
+			await ctx.db.insert('esl_year_signoffs', {
+				year: '2025-2026',
+				confirmedAt: Date.now(),
+				confirmedBy: superId
+			});
+			await ctx.db.insert('esl_student_transfers', {
+				studentId,
+				year: '2025-2026',
+				kind: 'homeroom',
+				fromCohortId: cohortId,
+				toCohortId: cohortId,
+				fromChineseClass: '01',
+				toChineseClass: '02',
+				movedBy: superId,
+				movedAt: Date.now()
 			});
 
 			// Create class meeting
@@ -309,6 +327,8 @@ describe('test utilities', () => {
 			semesters: (await ctx.db.query('esl_semesters').collect()).length,
 			events: (await ctx.db.query('esl_events').collect()).length,
 			notes: (await ctx.db.query('teacher_notes').collect()).length,
+			signoffs: (await ctx.db.query('esl_year_signoffs').collect()).length,
+			transfers: (await ctx.db.query('esl_student_transfers').collect()).length,
 			holidayCache: (await ctx.db.query('esl_holiday_cache').collect()).length
 		}));
 
@@ -320,6 +340,8 @@ describe('test utilities', () => {
 		expect(before.semesters).toBe(1);
 		expect(before.events).toBe(1);
 		expect(before.notes).toBe(1);
+		expect(before.signoffs).toBe(1);
+		expect(before.transfers).toBe(1);
 		expect(before.holidayCache).toBe(1);
 
 		// Call clearEslData
@@ -335,6 +357,8 @@ describe('test utilities', () => {
 			semesters: (await ctx.db.query('esl_semesters').collect()).length,
 			events: (await ctx.db.query('esl_events').collect()).length,
 			notes: (await ctx.db.query('teacher_notes').collect()).length,
+			signoffs: (await ctx.db.query('esl_year_signoffs').collect()).length,
+			transfers: (await ctx.db.query('esl_student_transfers').collect()).length,
 			holidayCache: (await ctx.db.query('esl_holiday_cache').collect()).length
 		}));
 
@@ -346,6 +370,8 @@ describe('test utilities', () => {
 		expect(after.semesters).toBe(0);
 		expect(after.events).toBe(0);
 		expect(after.notes).toBe(0);
+		expect(after.signoffs).toBe(0);
+		expect(after.transfers).toBe(0);
 		expect(after.holidayCache).toBe(0);
 	});
 

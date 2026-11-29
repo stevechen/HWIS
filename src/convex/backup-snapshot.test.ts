@@ -271,7 +271,7 @@ describe('department-scoped snapshots', () => {
 				target: 'all',
 				date: '2025-09-01'
 			});
-			await ctx.db.insert('esl_students', {
+			const eslStudentId = await ctx.db.insert('esl_students', {
 				cohortId,
 				chineseName: 'ESL 學生',
 				schoolStudentId: '7001001',
@@ -285,6 +285,23 @@ describe('department-scoped snapshots', () => {
 				text: 'Bring the workbook',
 				updatedAt: 1,
 				updatedBy: eslTeacherId
+			});
+			await ctx.db.insert('esl_year_signoffs', {
+				year,
+				confirmedAt: 10,
+				confirmedBy: hybridId
+			});
+			await ctx.db.insert('esl_student_transfers', {
+				studentId: eslStudentId,
+				year,
+				kind: 'homeroom',
+				fromCohortId: cohortId,
+				toCohortId: cohortId,
+				fromChineseClass: '01',
+				toChineseClass: '02',
+				reason: 'Homeroom change',
+				movedBy: hybridId,
+				movedAt: 20
 			});
 
 			// Excluded from both snapshots.
@@ -330,6 +347,8 @@ describe('department-scoped snapshots', () => {
 		expect(snapshot.eslEvents).toHaveLength(0);
 		expect(snapshot.eslStudents).toHaveLength(0);
 		expect(snapshot.teacherNotes).toHaveLength(0);
+		expect(snapshot.eslYearSignoffs).toHaveLength(0);
+		expect(snapshot.eslStudentTransfers).toHaveLength(0);
 	});
 
 	test('international snapshot keeps legacy staff, students and supers', async () => {
@@ -362,6 +381,8 @@ describe('department-scoped snapshots', () => {
 		expect(snapshot.eslStudents).toHaveLength(1);
 		expect(snapshot.teacherNotes).toHaveLength(1);
 		expect(snapshot.teacherNotes[0].text).toBe('Bring the workbook');
+		expect(snapshot.eslYearSignoffs).toHaveLength(1);
+		expect(snapshot.eslStudentTransfers).toHaveLength(1);
 
 		expect(snapshot.students).toHaveLength(0);
 		expect(snapshot.evaluations).toHaveLength(0);

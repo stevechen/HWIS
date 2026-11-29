@@ -1425,4 +1425,127 @@ describe('department-scoped backup authorization', () => {
 			[international.backupId, esl.backupId].sort()
 		);
 	});
+
+	test('ESL createBackup, clearEslData, and restoreFromBackup round-trip signoffs and transfers', async () => {
+		const t = await convexTest(schema, modules);
+		const superId = await seedUser(t, {
+			authId: 'super-esl-roundtrip',
+			name: 'Super User',
+			role: 'super',
+			status: 'active'
+		});
+		mockAuthUser({
+			_id: superId,
+			authId: 'super-esl-roundtrip',
+			name: 'Super User',
+			role: 'super',
+			status: 'active'
+		});
+
+		// Seed International + ESL records including signoffs and student transfers.
+		await createStudentWithClass(t, {
+			englishName: 'HWIS Survivor',
+			chineseName: '國際生',
+			studentId: 'H9001',
+			grade: 10,
+			classNum: '1',
+			status: 'Enrolled'
+		});
+		await t.run(async (ctx) => {
+			const cohortA = await ctx.db.insert('esl_cohorts', {
+				year: '2026-2027',
+				grade: 7,
+				level: 'Basic',
+				classNumber: '1',
+				status: 'active',
+				createdAt: 1
+			});
+			const cohortB = await ctx.db.insert('esl_cohorts', {
+				year: '2026-2027',
+				grade: 7,
+				level: 'Advanced',
+				classNumber: '2',
+				status: 'active',
+				createdAt: 2
+			});
+			await ctx.db.insert('esl_classes', {
+				cohortId: cohortA,
+				type: 'CLIL',
+				name: 'G7 Basic 1 CLIL',
+				status: 'active',
+				createdAt: 3
+			});
+			const studentId = await ctx.db.insert('esl_students', {
+				cohortId: cohortB,
+				englishName: 'Alice',
+				chineseName: '愛麗絲',
+				schoolStudentId: '1150001',
+				chineseClass: '01',
+				status: 'active',
+				enrolledAt: 4
+			});
+			await ctx.db.insert('esl_year_signoffs', {
+				year: '2026-2027',
+				confirmedAt: 5,
+				confirmedBy: superId
+			});
+			await ctx.db.insert('esl_student_transfers', {
+				studentId,
+				year: '2026-2027',
+				kind: 'level',
+				fromCohortId: cohortA,
+				toCohortId: cohortB,
+				reason: 'Re-levelled',
+				movedBy: superId,
+				movedAt: 6
+			});
+		});
+
+		// ESL backup reports ESL counts rather than hardcoded International zeros.
+		const created = await t.mutation(api.backup.createBackup, {
+			department: 'esl',
+			name: 'Full ESL Roundtrip'
+		});
+		expect(created.message).toBe('Created backup with 1 students, 2 cohorts, 1 classes');
+
+		// Production clearEslData wipes all 10 ESL tables and leaves International intact.
+		await t.mutation(api.backup.clearEslData, {});
+		expect(await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect())).toHaveLength(0);
+		expect(await t.run(async (ctx) => ctx.db.query('esl_students').collect())).toHaveLength(0);
+		expect(await t.run(async (ctx) => ctx.db.query('esl_year_signoffs').collect())).toHaveLength(0);
+		expect(
+			await t.run(async (ctx) => ctx.db.query('esl_student_transfers').collect())
+		).toHaveLength(0);
+		expect(await t.run(async (ctx) => ctx.db.query('students').collect())).toHaveLength(1);
+
+		// Restoring brings back cohorts, students, signoffs, and transfers with live remapped IDs.
+		await t.mutation(api.backup.restoreFromBackup, { backupId: created.backupId });
+		const restoredStudents = await t.run(async (ctx) => ctx.db.query('esl_students').collect());
+		const restoredCohorts = await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect());
+		const restoredSignoffs = await t.run(async (ctx) =>
+			ctx.db.query('esl_year_signoffs').collect()
+		);
+		const restoredTransfers = await t.run(async (ctx) =>
+			ctx.db.query('esl_student_transfers').collect()
+		);
+		expect(restoredStudents).toHaveLength(1);
+		expect(restoredCohorts).toHaveLength(2);
+		expect(restoredSignoffs).toHaveLength(1);
+		expect(restoredSignoffs[0].confirmedBy).toBe(superId);
+		expect(restoredTransfers).toHaveLength(1);
+		expect(restoredTransfers[0].studentId).toBe(restoredStudents[0]._id);
+		expect(restoredTransfers[0].movedBy).toBe(superId);
+		expect(restoredTransfers[0].reason).toBe('Re-levelled');
+		expect(restoredCohorts.some((c) => c._id === restoredTransfers[0].fromCohortId)).toBe(true);
+		expect(restoredCohorts.some((c) => c._id === restoredTransfers[0].toCohortId)).toBe(true);
+	});
+
+	test('api.backup.clearEslData refuses non-super admins', async () => {
+		const t = await convexTest(schema, modules);
+		await signInEslAdmin(t);
+		await expect(t.mutation(api.backup.clearEslData, {})).rejects.toThrow(/Forbidden/);
+
+		await signInInternationalAdmin(t);
+		await expect(t.mutation(api.backup.clearEslData, {})).rejects.toThrow(/Forbidden/);
+	});
 });

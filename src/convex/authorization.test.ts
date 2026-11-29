@@ -29,6 +29,9 @@ import {
 	resolveDepartmentRoles,
 	canAdministerDepartment,
 	canRestoreDepartment,
+	canDownloadBackup,
+	canRenameBackup,
+	canDeleteBackup,
 	type AccessSubject,
 	type Role,
 	type UserStatus
@@ -591,6 +594,52 @@ describe('canAdministerDepartment', () => {
 					canAdministerDepartment(subject, department)
 				);
 			}
+		}
+	});
+});
+
+describe('department-scoped backup predicates', () => {
+	const ownerId = 'users-owner' as Id<'users'>;
+	const ownManual = { creatorId: ownerId, source: 'manual' as const };
+	const systemBackup = { source: 'system_cron' as const };
+
+	it('refuses an International-only admin on ESL backups even for system or owned rows', () => {
+		const intlAdmin = makeUser({ _id: ownerId, role: 'admin' });
+
+		expect(canDownloadBackup(intlAdmin, systemBackup, 'esl')).toBe(false);
+		expect(canDownloadBackup(intlAdmin, ownManual, 'esl')).toBe(false);
+		expect(canRenameBackup(intlAdmin, ownManual, 'esl')).toBe(false);
+		expect(canDeleteBackup(intlAdmin, ownManual, 'esl')).toBe(false);
+
+		expect(canDownloadBackup(intlAdmin, systemBackup, 'international')).toBe(true);
+		expect(canRenameBackup(intlAdmin, ownManual, 'international')).toBe(true);
+		expect(canDeleteBackup(intlAdmin, ownManual, 'international')).toBe(true);
+	});
+
+	it('admits an ESL-only admin on ESL backups and refuses International backups', () => {
+		const eslAdmin = makeUser({
+			_id: ownerId,
+			role: 'teacher',
+			departmentRoles: { esl: 'admin' }
+		});
+
+		expect(canDownloadBackup(eslAdmin, systemBackup, 'esl')).toBe(true);
+		expect(canDownloadBackup(eslAdmin, ownManual, 'esl')).toBe(true);
+		expect(canRenameBackup(eslAdmin, ownManual, 'esl')).toBe(true);
+		expect(canDeleteBackup(eslAdmin, ownManual, 'esl')).toBe(true);
+
+		expect(canDownloadBackup(eslAdmin, systemBackup, 'international')).toBe(false);
+		expect(canRenameBackup(eslAdmin, ownManual, 'international')).toBe(false);
+		expect(canDeleteBackup(eslAdmin, ownManual, 'international')).toBe(false);
+	});
+
+	it('admits a super user across both departments', () => {
+		const superUser = makeUser({ role: 'super' });
+
+		for (const department of ['international', 'esl'] as const) {
+			expect(canDownloadBackup(superUser, systemBackup, department)).toBe(true);
+			expect(canRenameBackup(superUser, systemBackup, department)).toBe(true);
+			expect(canDeleteBackup(superUser, systemBackup, department)).toBe(true);
 		}
 	});
 });

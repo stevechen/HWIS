@@ -332,17 +332,20 @@ export function isSystemBackup(backup?: BackupSubject): boolean {
 }
 
 /**
- * Admin-area authority over a backup: either a global Admin/Super (the legacy
- * gate) or, when the backup's department is known, an Active admin of that
- * department. The latter is what lets an ESL-only admin (base role `teacher`)
- * manage the department's backups without granting International access.
+ * Admin-area authority over a backup: when the backup's department is known,
+ * enforces department-scoped admin authority (`canAdministerDepartment`, which
+ * admits Super and active admins of that department while refusing
+ * cross-department admins). Falls back to the legacy global admin gate only
+ * when no department is supplied.
  */
 function hasBackupAdminAuthority(
 	subject: AccessSubject & { _id?: Id<'users'> },
 	department?: Department
 ): boolean {
-	if (canAccessAdminArea(subject)) return true;
-	return department !== undefined && canAdministerDepartment(subject, department);
+	if (department !== undefined) {
+		return canAdministerDepartment(subject, department);
+	}
+	return canAccessAdminArea(subject);
 }
 
 /** True when the subject may download the backup: Super, backup owner, or any admin if it's a system backup. */

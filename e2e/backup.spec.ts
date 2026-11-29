@@ -180,7 +180,7 @@ test.describe('Backup Management @backup @sequential @hwis', () => {
 		await expect(page.getByText('backup-restore-test.json')).toBeVisible();
 
 		// Verify preview counts
-		const dialog = page.getByRole('heading', { name: 'Restore from JSON Backup' }).locator('..');
+		const dialog = page.getByRole('dialog');
 		await expect(dialog.getByText('1', { exact: true }).first()).toBeVisible();
 
 		// Confirm Restore

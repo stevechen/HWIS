@@ -47,20 +47,25 @@ export const INTERNATIONAL_SNAPSHOT_TABLES = [
 ] as const;
 
 /**
- * Tables captured for the ESL department.
+ * Tables captured for the ESL department, ordered children-first so the same
+ * manifest drives snapshots, restores, and full ESL clears without drift.
  *
  * `teacher_notes` is deliberately listed: it has no `esl_` prefix, and a prefix
  * rule would treat it as an International table and lose every note.
+ * `esl_holiday_cache` is deliberately absent: it is a rebuildable cache owned by
+ * neither department's snapshot/restore.
  */
 export const ESL_SNAPSHOT_TABLES = [
-	'esl_cohorts',
-	'esl_classes',
+	'esl_student_transfers',
+	'teacher_notes',
 	'esl_class_meetings',
-	'esl_teacher_availability',
-	'esl_semesters',
+	'esl_classes',
 	'esl_events',
+	'esl_semesters',
 	'esl_students',
-	'teacher_notes'
+	'esl_cohorts',
+	'esl_teacher_availability',
+	'esl_year_signoffs'
 ] as const;
 
 /**
@@ -92,6 +97,8 @@ export type BackupSnapshot = {
 	eslEvents: Doc<'esl_events'>[];
 	eslStudents: Doc<'esl_students'>[];
 	teacherNotes: Doc<'teacher_notes'>[];
+	eslYearSignoffs: Doc<'esl_year_signoffs'>[];
+	eslStudentTransfers: Doc<'esl_student_transfers'>[];
 };
 
 /**
@@ -130,7 +137,9 @@ export async function buildSnapshot(
 			eslSemesters,
 			eslEvents,
 			eslStudents,
-			teacherNotes
+			teacherNotes,
+			eslYearSignoffs,
+			eslStudentTransfers
 		] = await Promise.all([
 			ctx.db.query('users').collect(),
 			ctx.db.query('esl_cohorts').collect(),
@@ -140,7 +149,9 @@ export async function buildSnapshot(
 			ctx.db.query('esl_semesters').collect(),
 			ctx.db.query('esl_events').collect(),
 			ctx.db.query('esl_students').collect(),
-			ctx.db.query('teacher_notes').collect()
+			ctx.db.query('teacher_notes').collect(),
+			ctx.db.query('esl_year_signoffs').collect(),
+			ctx.db.query('esl_student_transfers').collect()
 		]);
 
 		return {
@@ -162,7 +173,9 @@ export async function buildSnapshot(
 			eslSemesters,
 			eslEvents,
 			eslStudents,
-			teacherNotes
+			teacherNotes,
+			eslYearSignoffs,
+			eslStudentTransfers
 		};
 	}
 
@@ -205,7 +218,9 @@ export async function buildSnapshot(
 		eslSemesters: [],
 		eslEvents: [],
 		eslStudents: [],
-		teacherNotes: []
+		teacherNotes: [],
+		eslYearSignoffs: [],
+		eslStudentTransfers: []
 	};
 }
 
