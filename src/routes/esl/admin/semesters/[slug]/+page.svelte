@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { parseSemesterSlug, semesterStatus } from '$lib/esl-semesters';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -26,7 +27,7 @@
 	let deleting = $state(false);
 	let deleteError = $state('');
 
-	const semestersQuery = useQuery(api.esl.semesters.list, () => ({}));
+	const semestersQuery = useEslQuery(api.esl.semesters.list, () => ({}), 'admin');
 	const semesters = $derived(semestersQuery.data ?? []);
 	// Friendly slug first (`2026-2027-S1`), raw Convex id as fallback so
 	// old bookmarks, e2e links, and wizard handoffs keep working.
@@ -37,8 +38,10 @@
 	);
 	const semesterId = $derived(selected === null ? null : selected._id);
 
-	const eventsQuery = useQuery(api.esl.events.listBySemester, () =>
-		semesterId === null ? 'skip' : { semesterId }
+	const eventsQuery = useEslQuery(
+		api.esl.events.listBySemester,
+		() => (semesterId === null ? 'skip' : { semesterId }),
+		'admin'
 	);
 	const events = $derived(eventsQuery.data ?? []);
 

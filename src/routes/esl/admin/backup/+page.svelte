@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { getContext } from 'svelte';
 	import BackupManager from '$lib/components/backup/BackupManager.svelte';
+	import { useEslAuth } from '$lib/esl/auth.svelte';
 
 	// The ESL department's own gate, provided by `/esl/admin/+layout.svelte`.
 	// Deliberately not the International `adminAuth`: an ESL admin reaches this
 	// page through the department guard, and the manager reads the query gate
 	// from here.
-	const eslAdminAuth = getContext<{ loaded: boolean; allowed: boolean }>('eslAdminAuth');
+	const eslAdminAuth = useEslAuth('admin');
 
 	const auth = {
 		get loaded() {

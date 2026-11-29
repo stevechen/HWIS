@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach, vi } from 'vite-plus/test';
-import { convexTest, modules, seedEslStaff } from '../test.setup';
+import { convexTest, modules, mockAuthUser, seedEslStaff } from '../test.setup';
 import { api } from '../_generated/api';
 import schema from '../schema';
 import { shiftEslDate, suggestedS1EndDate, suggestedS2EndDate } from '../shared/esl';
@@ -176,6 +176,12 @@ describe('esl/semesters derived end', () => {
 		});
 		const semester = await t.query(api.esl.semesters.get, { semesterId });
 		expect(semester?.derivedEnd).toBe('2026-01-22');
+	});
+
+	it('rejects unauthenticated calls to list instead of masking as empty', async () => {
+		const t = await adminContext();
+		mockAuthUser(null);
+		await expect(t.query(api.esl.semesters.list, {})).rejects.toThrow(/Unauthorized/);
 	});
 });
 

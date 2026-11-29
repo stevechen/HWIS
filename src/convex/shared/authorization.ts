@@ -7,8 +7,8 @@ export type StudentStatus = 'Enrolled' | 'Not Enrolled';
 /** Departments a staff member can be assigned to. */
 export type Department = 'international' | 'esl';
 
-/** Department-scoped staff rank. */
-export type DepartmentRole = 'admin' | 'teacher' | 'super';
+/** Department-scoped staff rank. Super is global (see CONTEXT.md), never per-department. */
+export type DepartmentRole = 'admin' | 'teacher';
 
 /**
  * Per-department staff assignment, mirroring the `users.departmentRoles`

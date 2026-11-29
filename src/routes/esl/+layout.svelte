@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { setContext, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import { useViewer } from '$lib/viewer.svelte';
+	import { setEslAuthContext } from '$lib/esl/auth.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -10,7 +11,7 @@
 	const loaded = $derived(session.status !== 'loading' && session.status !== 'signedOut');
 	const allowed = $derived(session.status === 'active' && session.isEslStaff);
 
-	setContext('eslAuth', {
+	setEslAuthContext('staff', {
 		get loaded() {
 			return loaded;
 		},

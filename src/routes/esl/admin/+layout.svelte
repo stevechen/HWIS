@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { setContext, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import { useViewer } from '$lib/viewer.svelte';
+	import { setEslAuthContext } from '$lib/esl/auth.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -22,7 +23,7 @@
 		{ href: '/esl/admin/backup', testId: 'esl-admin.nav.backup', label: 'Backup' }
 	] as const;
 
-	setContext('eslAdminAuth', {
+	setEslAuthContext('admin', {
 		get loaded() {
 			return loaded;
 		},

@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { CalendarClock, CalendarDays } from '@lucide/svelte';
 	import { useViewer } from '$lib/viewer.svelte';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
@@ -30,8 +31,10 @@
 	let selectedYear = $state('');
 	const displayYear = $derived(selectedYear || fallbackYear);
 
-	const profileQuery = useQuery(api.esl.staff.getProfile, () =>
-		userId ? { userId: userId as Id<'users'>, year: displayYear } : 'skip'
+	const profileQuery = useEslQuery(
+		api.esl.staff.getProfile,
+		() => (userId ? { userId: userId as Id<'users'>, year: displayYear } : 'skip'),
+		'admin'
 	);
 	const profile = $derived(profileQuery.data ?? null);
 	const loadFailed = $derived(profileQuery.error !== null && profileQuery.error !== undefined);

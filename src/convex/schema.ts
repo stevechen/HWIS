@@ -17,10 +17,8 @@ export default defineSchema({
 		 */
 		departmentRoles: v.optional(
 			v.object({
-				international: v.optional(
-					v.union(v.literal('admin'), v.literal('teacher'), v.literal('super'))
-				),
-				esl: v.optional(v.union(v.literal('admin'), v.literal('teacher'), v.literal('super')))
+				international: v.optional(v.union(v.literal('admin'), v.literal('teacher'))),
+				esl: v.optional(v.union(v.literal('admin'), v.literal('teacher')))
 			})
 		),
 		/** Registration timestamp (ms) — set once when the profile is created. */

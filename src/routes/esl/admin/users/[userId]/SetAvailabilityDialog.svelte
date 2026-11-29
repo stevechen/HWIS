@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { X } from '@lucide/svelte';
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { humanConvexErrorMessage } from '$lib/convex-error';
@@ -37,7 +38,11 @@
 	 * dialog is open; absence of rows means available everywhere, so an
 	 * unsubscribed or empty payload stages as a fully available grid.
 	 */
-	const blocksQuery = useQuery(api.esl.availability.listByYear, () => (open ? { year } : 'skip'));
+	const blocksQuery = useEslQuery(
+		api.esl.availability.listByYear,
+		() => (open ? { year } : 'skip'),
+		'admin'
+	);
 
 	const saved = $derived<TeacherAvailabilityBlock[]>(
 		selectTeacherBlocks(blocksQuery.data ?? [], teacherId)

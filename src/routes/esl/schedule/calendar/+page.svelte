@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { useViewer } from '$lib/viewer.svelte';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { eslClassShortLabel, shiftEslDate } from '$convex/shared/esl';
 	import { pickDefaultSemester } from '$lib/esl-semesters';
 	import TeacherCalendar from './TeacherCalendar.svelte';
@@ -20,20 +21,6 @@
 	const client = useConvexClient();
 	const teacherId = $derived(session.viewer?._id ?? null);
 
-	// Ensure ESL department role is set for the user (fixes old profiles).
-	// Run at most once per page load to avoid hammering Convex with repeat
-	// mutations on every reactive update.
-	let eslRoleEnsured = $state(false);
-	$effect(() => {
-		if (eslRoleEnsured) return;
-		if (session.status === 'active' && session.viewer !== null && session.isEslStaff) {
-			eslRoleEnsured = true;
-			client.mutation(api.onboarding.ensureEslDepartmentRole, {}).catch(() => {
-				eslRoleEnsured = false;
-			});
-		}
-	});
-
 	// Wall-clock today, reticked every minute so Today/Next markers and past
 	// hatching roll over without a reload (never sent to queries as a range
 	// edge except the finals-TBD clamp, which is inherently a view concern).
@@ -48,7 +35,7 @@
 		`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 	);
 
-	const semestersQuery = useQuery(api.esl.semesters.list, () => ({}));
+	const semestersQuery = useEslQuery(api.esl.semesters.list, () => ({}));
 	const semesters = $derived(semestersQuery.data ?? []);
 	let selectedSemesterId = $state<Id<'esl_semesters'> | ''>('');
 	$effect(() => {
@@ -58,7 +45,7 @@
 	});
 	const semester = $derived(semesters.find((entry) => entry._id === selectedSemesterId) ?? null);
 
-	const classesQuery = useQuery(api.esl.classes.listByTeacher, () =>
+	const classesQuery = useEslQuery(api.esl.classes.listByTeacher, () =>
 		teacherId ? { teacherId } : 'skip'
 	);
 	const teacherClasses = $derived(
@@ -76,7 +63,7 @@
 		if (today >= semester.startDate) return today;
 		return shiftEslDate(semester.startDate, 180);
 	});
-	const daysQuery = useQuery(api.esl.schedule.teacherDays, () =>
+	const daysQuery = useEslQuery(api.esl.schedule.teacherDays, () =>
 		teacherId && semester
 			? {
 					teacherId,
@@ -112,7 +99,7 @@
 	});
 	const selectedOption = $derived(options.find((option) => option.id === selectedClassId) ?? null);
 
-	const rosterQuery = useQuery(api.esl.classes.getRoster, () =>
+	const rosterQuery = useEslQuery(api.esl.classes.getRoster, () =>
 		selectedClassId ? { classId: selectedClassId as Id<'esl_classes'> } : 'skip'
 	);
 	const classes = $derived(
@@ -133,7 +120,7 @@
 
 	// The notes seam degrades to empty boxes: while the query loads (or when
 	// the teacher wrote nothing) every card still renders its note box.
-	const notesQuery = useQuery(api.esl.notes.listByClass, () =>
+	const notesQuery = useEslQuery(api.esl.notes.listByClass, () =>
 		selectedClassId ? { classId: selectedClassId as Id<'esl_classes'> } : 'skip'
 	);
 	const notes = $derived(

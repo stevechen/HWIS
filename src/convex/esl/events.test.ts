@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach, vi } from 'vite-plus/test';
-import { convexTest, modules, seedEslStaff } from '../test.setup';
+import { convexTest, modules, mockAuthUser, seedEslStaff } from '../test.setup';
 import { api } from '../_generated/api';
 import schema from '../schema';
 import type { Id } from '../_generated/dataModel';
@@ -559,6 +559,14 @@ describe('esl exam multi-day creates (#212)', () => {
 		expect(finals.every((event) => event.examGroup === 'Final Exam')).toBe(true);
 		const semester = await t.query(api.esl.semesters.get, { semesterId });
 		expect(semester?.derivedEnd).toBe('2026-01-23');
+	});
+
+	it('rejects unauthenticated calls to listBySemester instead of masking as empty', async () => {
+		const { t, semesterId } = await seededSemester();
+		mockAuthUser(null);
+		await expect(t.query(api.esl.events.listBySemester, { semesterId })).rejects.toThrow(
+			/Unauthorized/
+		);
 	});
 });
 

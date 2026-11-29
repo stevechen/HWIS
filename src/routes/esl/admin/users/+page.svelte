@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { useViewer } from '$lib/viewer.svelte';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
 	import { Badge } from '$lib/components/ui/badge';
 	import UserCard from '$lib/components/users/user-card.svelte';
@@ -12,7 +13,7 @@
 	const client = useConvexClient();
 	const session = useViewer();
 
-	const staffQuery = useQuery(api.esl.staff.list, () => ({}));
+	const staffQuery = useEslQuery(api.esl.staff.list, () => ({}), 'admin');
 
 	const staff = $derived(staffQuery.data ?? []);
 
@@ -36,7 +37,7 @@
 				...person,
 				selected: (overrides[person._id] !== undefined
 					? overrides[person._id]
-					: (person.eslRole ?? 'none')) as 'admin' | 'teacher' | 'super' | 'none'
+					: (person.eslRole ?? 'none')) as 'admin' | 'teacher' | 'none'
 			}))
 	);
 
@@ -46,7 +47,6 @@
 	function roleLabel(role: string): string {
 		if (role === 'admin') return 'ESL Admin';
 		if (role === 'teacher') return 'ESL Teacher';
-		if (role === 'super') return 'Super';
 		return 'No ESL role';
 	}
 
@@ -99,8 +99,6 @@
 			return 'border-emerald-300 dark:border-emerald-700 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300';
 		if (role === 'teacher')
 			return 'border-sky-300 dark:border-sky-700 bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300';
-		if (role === 'super')
-			return 'border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300';
 		return '';
 	}
 
@@ -112,7 +110,7 @@
 		client
 			.mutation(api.esl.staff.setEslRole, {
 				userId: id,
-				eslRole: value === 'none' ? null : (value as 'admin' | 'teacher' | 'super')
+				eslRole: value === 'none' ? null : (value as 'admin' | 'teacher')
 			})
 			.then(() => {
 				notice = `${name} is now ${roleLabel(value).toLowerCase()}`;
@@ -250,7 +248,7 @@
 							<Badge variant="outline" class="text-[10px] {eslBadgeClass(person.selected)}">
 								{roleLabel(person.selected)}
 							</Badge>
-							{#if person.role === 'super' && person.selected !== 'super'}
+							{#if person.role === 'super'}
 								<Badge
 									variant="outline"
 									class="border-amber-300 bg-amber-100 text-[10px] text-amber-700 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
@@ -287,7 +285,6 @@
 									<NativeSelect.Option value="none">No ESL role</NativeSelect.Option>
 									<NativeSelect.Option value="teacher">ESL Teacher</NativeSelect.Option>
 									<NativeSelect.Option value="admin">ESL Admin</NativeSelect.Option>
-									<NativeSelect.Option value="super">Super</NativeSelect.Option>
 								</NativeSelect.Root>
 							</div>
 						{/snippet}

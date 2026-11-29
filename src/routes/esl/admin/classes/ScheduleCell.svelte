@@ -2,9 +2,9 @@
 	import { tick } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import {
 		ESL_DAYS,
 		ESL_DAY_LABELS,
@@ -184,8 +184,10 @@
 	 * the open picker rather than per card, so a page of a hundred cards holds
 	 * no hundred subscriptions.
 	 */
-	const suggestionsQuery = useQuery(api.esl.classes.listRoomSuggestions, () =>
-		expanded ? { cohortId: classRecord.cohortId as Id<'esl_cohorts'> } : 'skip'
+	const suggestionsQuery = useEslQuery(
+		api.esl.classes.listRoomSuggestions,
+		() => (expanded ? { cohortId: classRecord.cohortId as Id<'esl_cohorts'> } : 'skip'),
+		'admin'
 	);
 	const homerooms = $derived(suggestionsQuery.data?.homerooms ?? []);
 	const configuredDepartmentRooms = $derived(suggestionsQuery.data?.department ?? []);

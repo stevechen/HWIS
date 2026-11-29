@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import { useViewer } from '$lib/viewer.svelte';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import TeacherScheduleTable from '$lib/components/esl/TeacherScheduleTable.svelte';
 	import { buildEventNoteMap } from '$lib/esl-schedule-list';
 	import { pickDefaultSemester } from '$lib/esl-semesters';
@@ -10,7 +10,7 @@
 
 	const teacherId = $derived(session.viewer?._id);
 
-	const semestersQuery = useQuery(api.esl.semesters.list, () => ({}));
+	const semestersQuery = useEslQuery(api.esl.semesters.list, () => ({}));
 	const semesters = $derived(semestersQuery.data ?? []);
 
 	const today = new Date().toISOString().slice(0, 10);
@@ -25,7 +25,7 @@
 
 	let pickedClassId = $state<string | null>(null);
 
-	const daysQuery = useQuery(api.esl.schedule.teacherDays, () =>
+	const daysQuery = useEslQuery(api.esl.schedule.teacherDays, () =>
 		teacherId !== undefined && selected !== null
 			? {
 					teacherId,
@@ -36,11 +36,11 @@
 			: 'skip'
 	);
 
-	const classesQuery = useQuery(api.esl.classes.listByTeacher, () =>
+	const classesQuery = useEslQuery(api.esl.classes.listByTeacher, () =>
 		teacherId !== undefined ? { teacherId } : 'skip'
 	);
 
-	const eventsQuery = useQuery(api.esl.events.listBySemester, () =>
+	const eventsQuery = useEslQuery(api.esl.events.listBySemester, () =>
 		selected !== null ? { semesterId: selected._id } : 'skip'
 	);
 

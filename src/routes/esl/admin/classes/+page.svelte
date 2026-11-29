@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Label } from '$lib/components/ui/label';
 	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
@@ -41,10 +42,12 @@
 	 * `active`, so sending nothing keeps one definition of "hidden by default" in
 	 * the query rather than two that can drift apart.
 	 */
-	const cohortsQuery = useQuery(api.esl.cohorts.list, () =>
-		showArchived ? { status: 'archived' as const } : {}
+	const cohortsQuery = useEslQuery(
+		api.esl.cohorts.list,
+		() => (showArchived ? { status: 'archived' as const } : {}),
+		'admin'
 	);
-	const staffQuery = useQuery(api.esl.staff.listAssignable, () => ({}));
+	const staffQuery = useEslQuery(api.esl.staff.listAssignable, () => ({}), 'admin');
 
 	const cohorts = $derived(cohortsQuery.data ?? []);
 	const assignable = $derived(staffQuery.data ?? []);
@@ -131,8 +134,10 @@
 	 * meetings is reported confirmed by the query, so introducing the gate does
 	 * not lock a running year out.
 	 */
-	const readinessQuery = useQuery(api.esl.yearStatus.readiness, () =>
-		scheduleYear && !showArchived ? { year: scheduleYear } : 'skip'
+	const readinessQuery = useEslQuery(
+		api.esl.yearStatus.readiness,
+		() => (scheduleYear && !showArchived ? { year: scheduleYear } : 'skip'),
+		'admin'
 	);
 	const readiness = $derived(
 		readinessQuery.data && Array.isArray(readinessQuery.data.blockers) ? readinessQuery.data : null
@@ -174,8 +179,10 @@
 	}
 
 	// `skip` until there is a year to ask about, rather than querying an empty one.
-	const scheduleQuery = useQuery(api.esl.classes.listScheduleByYear, () =>
-		scheduleYear ? { year: scheduleYear } : 'skip'
+	const scheduleQuery = useEslQuery(
+		api.esl.classes.listScheduleByYear,
+		() => (scheduleYear ? { year: scheduleYear } : 'skip'),
+		'admin'
 	);
 	/**
 	 * The year's teacher blocks, for the picker's gate and the availability dialog.
@@ -185,8 +192,10 @@
 	 * judge against the same blocks — a save refused for a block the dialog does
 	 * not show is unfixable from the UI.
 	 */
-	const availabilityQuery = useQuery(api.esl.availability.listByYear, () =>
-		scheduleYear ? { year: scheduleYear } : 'skip'
+	const availabilityQuery = useEslQuery(
+		api.esl.availability.listByYear,
+		() => (scheduleYear ? { year: scheduleYear } : 'skip'),
+		'admin'
 	);
 	/** Blocked slots by teacher id, so the picker looks up its own and its pair's. */
 	const availabilityByTeacher = $derived.by(() => {

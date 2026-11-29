@@ -203,26 +203,17 @@ export const listAssignable = query({
 		const users = await ctx.db.query('users').take(200);
 
 		return users
-			.filter(
-				(u) =>
-					staffRole(u.role) !== null &&
-					resolveDepartmentRoles(u).esl !== undefined &&
-					canTeachEslClass(u)
-			)
+			.filter((u) => staffRole(u.role) !== null && canTeachEslClass(u))
 			.map((u) => ({ _id: u._id, name: displayStaffName(u.name) }))
 			.sort((a, b) => normalizeStaffName(a.name).localeCompare(normalizeStaffName(b.name)));
 	}
 });
 
 /**
- * Assign (or clear) a user's ESL department role.
+ * Permanently delete a staff user account (Super only).
  *
- * Only the `esl` slot is touched: the International assignment is rewritten
- * from the value already in effect, so saving an ESL role never silently drops
- * a legacy International fallback. Passing `null` removes the ESL assignment,
- * which is how a teacher leaves the department.
- *
- * cost: 1 point read + 1 patch.
+ * Unassigns `teacherId` on any `esl_classes` held by the deleted teacher so
+ * cohorts, timetable meetings, and teacher notes remain intact.
  */
 export const deleteUser = mutation({
 	args: {
@@ -237,18 +228,13 @@ export const deleteUser = mutation({
 		if (!user) throw new Error('User not found');
 		if (staffRole(user.role) === null) throw new Error('Only staff users can be deleted here');
 
-		// Clean up ESL links (classes + meetings assigned to this teacher)
+		// Unassign the teacher from their ESL classes without deleting classes or meetings.
 		const assigned = await ctx.db
 			.query('esl_classes')
 			.withIndex('by_teacherId', (q) => q.eq('teacherId', args.userId))
 			.collect();
 		for (const cls of assigned) {
-			const meetings = await ctx.db
-				.query('esl_class_meetings')
-				.withIndex('by_classId', (q) => q.eq('classId', cls._id))
-				.collect();
-			for (const m of meetings) await ctx.db.delete(m._id);
-			await ctx.db.delete(cls._id);
+			await ctx.db.patch(cls._id, { teacherId: undefined });
 		}
 
 		// Also delete session links to avoid orphaned session rows
@@ -263,16 +249,23 @@ export const deleteUser = mutation({
 	}
 });
 
+/**
+ * Assign (or clear) a user's ESL department role.
+ *
+ * Only the `esl` slot is touched: the International assignment is rewritten
+ * from the value already in effect, so saving an ESL role never silently drops
+ * a legacy International fallback. Passing `null` removes the ESL assignment,
+ * which is how a teacher leaves the department.
+ *
+ * cost: 1 point read + 1 patch.
+ */
 export const setEslRole = mutation({
 	args: {
 		userId: v.id('users'),
-		eslRole: v.union(v.literal('admin'), v.literal('teacher'), v.literal('super'), v.null())
+		eslRole: v.union(v.literal('admin'), v.literal('teacher'), v.null())
 	},
 	handler: async (ctx, args) => {
 		const actor = await requireEslAdmin(ctx);
-		if (args.eslRole === 'super' && !isSuper(actor)) {
-			throw new Error('Only a Super user can assign Super');
-		}
 
 		const user = await ctx.db.get(args.userId);
 		if (!user) throw new Error('User not found');

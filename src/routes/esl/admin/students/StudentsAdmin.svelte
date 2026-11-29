@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { fly } from 'svelte/transition';
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import type { FunctionReturnType } from 'convex/server';
 	import { page } from '$app/state';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { deriveGradeForSchoolYear, normalizeSchoolStudentId } from '$convex/shared/esl_import';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -22,8 +23,10 @@
 	let notice = $state('');
 	let error = $state('');
 
-	const overviewQuery = useQuery(api.esl.yearStatus.overview, () =>
-		selectedYear ? { year: selectedYear } : 'skip'
+	const overviewQuery = useEslQuery(
+		api.esl.yearStatus.overview,
+		() => (selectedYear ? { year: selectedYear } : 'skip'),
+		'admin'
 	);
 	const overview = $derived(overviewQuery.data ?? null);
 	const previousYear = $derived.by(() => {
@@ -37,8 +40,11 @@
 		page.url.hash === '#import' || page.url.searchParams.get('import') === '1'
 	);
 	let readinessOpen = $state(false);
-	const readinessQuery = useQuery(api.esl.yearStatus.readiness, () =>
-		readinessOpen && overview?.hasRoster && !overview.confirmed ? { year: selectedYear } : 'skip'
+	const readinessQuery = useEslQuery(
+		api.esl.yearStatus.readiness,
+		() =>
+			readinessOpen && overview?.hasRoster && !overview.confirmed ? { year: selectedYear } : 'skip',
+		'admin'
 	);
 	const readiness = $derived(readinessQuery.data ?? null);
 	let confirmingRoster = $state(false);
@@ -84,8 +90,11 @@
 	let reactivatingStudentId = $state<Id<'esl_students'> | ''>('');
 	let reactivationError = $state('');
 	let selectedStudentId = $state<Id<'esl_students'> | ''>('');
-	const searchQuery = useQuery(api.esl.transfers.search, () =>
-		searchTerm ? { year: selectedYear, query: searchTerm, limit: 25, includeDisabled } : 'skip'
+	const searchQuery = useEslQuery(
+		api.esl.transfers.search,
+		() =>
+			searchTerm ? { year: selectedYear, query: searchTerm, limit: 25, includeDisabled } : 'skip',
+		'admin'
 	);
 	const searchHits = $derived(searchQuery.data ?? []);
 	const selectedStudent = $derived(searchHits.find((hit) => hit._id === selectedStudentId));
@@ -213,10 +222,13 @@
 			: { kind: 'unknown' as const }
 	);
 	const enrollmentGrade = $derived(gradePlacement.kind === 'grade' ? gradePlacement.grade : null);
-	const enrollmentOptionsQuery = useQuery(api.esl.enrollment.options, () =>
-		enrollDialog && enrollmentGrade !== null
-			? { year: selectedYear, grade: enrollmentGrade }
-			: 'skip'
+	const enrollmentOptionsQuery = useEslQuery(
+		api.esl.enrollment.options,
+		() =>
+			enrollDialog && enrollmentGrade !== null
+				? { year: selectedYear, grade: enrollmentGrade }
+				: 'skip',
+		'admin'
 	);
 	const enrollmentOptions = $derived(enrollmentOptionsQuery.data ?? null);
 	const eligibleEslClasses = $derived(
@@ -288,8 +300,10 @@
 	let moveBusy = $state(false);
 	let targetCohortId = $state<Id<'esl_cohorts'> | ''>('');
 	let newHomeroom = $state('');
-	const bandCohortsQuery = useQuery(api.esl.bands.bandCohorts, () =>
-		pendingMove?.kind === 'level' ? { cohortId: pendingMove.hit.cohortId } : 'skip'
+	const bandCohortsQuery = useEslQuery(
+		api.esl.bands.bandCohorts,
+		() => (pendingMove?.kind === 'level' ? { cohortId: pendingMove.hit.cohortId } : 'skip'),
+		'admin'
 	);
 	const moveTargetCohorts = $derived(
 		(bandCohortsQuery.data ?? []).filter(
@@ -301,8 +315,13 @@
 			? `H1${cohort.classNumber}${cohort.level ?? ''}`
 			: `G${cohort.grade} ${cohort.level ?? ''} ${cohort.classNumber}`.trim();
 	}
-	const homeroomOptionsQuery = useQuery(api.esl.enrollment.options, () =>
-		pendingMove?.kind === 'homeroom' ? { year: selectedYear, grade: pendingMove.hit.grade } : 'skip'
+	const homeroomOptionsQuery = useEslQuery(
+		api.esl.enrollment.options,
+		() =>
+			pendingMove?.kind === 'homeroom'
+				? { year: selectedYear, grade: pendingMove.hit.grade }
+				: 'skip',
+		'admin'
 	);
 	const homeroomOptions = $derived(homeroomOptionsQuery.data?.chineseClasses ?? []);
 
@@ -359,8 +378,10 @@
 		}
 	}
 
-	const historyQuery = useQuery(api.esl.transfers.history, () =>
-		selectedYear ? { year: selectedYear, limit: 20 } : 'skip'
+	const historyQuery = useEslQuery(
+		api.esl.transfers.history,
+		() => (selectedYear ? { year: selectedYear, limit: 20 } : 'skip'),
+		'admin'
 	);
 	const transferHistory = $derived(historyQuery.data ?? []);
 </script>

@@ -115,6 +115,20 @@ describe('esl staff', () => {
 			expect(staff.some((s: { _id: string }) => s._id === adminId)).toBe(true);
 		});
 
+		it('includes active Super users even without an explicit ESL department role', async () => {
+			const t = await asEslTeacher();
+			const superId = await seedUser(t, {
+				authId: 'global-super',
+				name: 'Global Super',
+				role: 'super',
+				status: 'active'
+			});
+
+			const staff = await t.query(api.esl.staff.listAssignable, {});
+
+			expect(staff.some((s: { _id: string }) => s._id === superId)).toBe(true);
+		});
+
 		it('excludes staff who have no ESL assignment', async () => {
 			const t = await asEslTeacher();
 			const intlId = await seedUser(t, {

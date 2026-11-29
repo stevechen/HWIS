@@ -100,14 +100,15 @@ describe('ESL admin users page', () => {
 			.toHaveValue('none');
 	});
 
-	it('offers all four ESL role choices including Super', async () => {
+	it('offers the three ESL department role choices without Super', async () => {
 		await render(UsersPage);
 
 		const select = page.getByRole('combobox', { name: 'ESL role for Theo Teacher' });
 		await expect.element(select).toBeInTheDocument();
-		for (const label of ['No ESL role', 'ESL Teacher', 'ESL Admin', 'Super']) {
+		for (const label of ['No ESL role', 'ESL Teacher', 'ESL Admin']) {
 			await expect.element(select.getByRole('option', { name: label })).toBeInTheDocument();
 		}
+		await expect.element(select.getByRole('option', { name: 'Super' })).not.toBeInTheDocument();
 	});
 
 	it('assigns the ESL admin role', async () => {

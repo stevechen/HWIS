@@ -109,6 +109,44 @@ describe('onboarding.ensureUserProfile', () => {
 		});
 	});
 
+	it('preserves existing role, status, and departmentRoles for non-allowlisted staff', async () => {
+		const t = await convexTest(schema, modules);
+
+		await t.run((ctx) =>
+			ctx.db.insert('users', {
+				authId: 'esl-admin@hwhs.tc.edu.tw',
+				name: 'Old Name',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'admin' }
+			})
+		);
+
+		mockAuthUser({
+			authId: 'esl-admin@hwhs.tc.edu.tw',
+			name: 'Updated Name',
+			email: 'esl-admin@hwhs.tc.edu.tw'
+		});
+
+		const result = await t.mutation(api.onboarding.ensureUserProfile, {});
+
+		expect(result).toEqual({
+			created: false,
+			role: 'teacher',
+			status: 'active',
+			eslRole: 'admin'
+		});
+
+		const users = await t.run((ctx) => ctx.db.query('users').collect());
+		expect(users[0]).toMatchObject({
+			name: 'Old Name',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+		expect(users[0].departmentRoles?.international).toBeUndefined();
+	});
+
 	it('does not create a user profile for a student-domain email', async () => {
 		const t = await convexTest(schema, modules);
 		mockAuthUser({

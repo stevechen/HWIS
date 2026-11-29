@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import {
 		cohortOfGroup,
 		planRosterImport,
@@ -25,7 +26,11 @@
 
 	// The roster this file will be applied to. The same snapshot the server will
 	// read, so the plan below is the plan that will run.
-	const snapshot = useQuery(api.esl.import.rosterSnapshot, () => ({ year, grade: draft.grade }));
+	const snapshot = useEslQuery(
+		api.esl.import.rosterSnapshot,
+		() => ({ year, grade: draft.grade }),
+		'admin'
+	);
 
 	/**
 	 * Name changes the admin has ticked.

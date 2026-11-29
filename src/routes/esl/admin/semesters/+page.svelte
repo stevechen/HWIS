@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { semesterStatus, semesterSlug } from '$lib/esl-semesters';
 	import SemesterStatusChip from '$lib/components/esl/SemesterStatusChip.svelte';
 	import { getContext } from 'svelte';
 
-	const semestersQuery = useQuery(api.esl.semesters.list, () => ({}));
+	const semestersQuery = useEslQuery(api.esl.semesters.list, () => ({}), 'admin');
 	const semesters = $derived(semestersQuery.data ?? []);
 
 	// Lexical `YYYY-MM-DD` compare, the same rule the backend uses — never a
