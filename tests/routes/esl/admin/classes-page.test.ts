@@ -692,10 +692,7 @@ describe('ESL admin cohorts page', () => {
 					room: 'ESL C'
 				})
 			);
-			// And nothing went through the old room-only path.
-			expect(mockMutation.mock.calls.filter(([fn]) => fn === api.esl.classes.setRoom)).toHaveLength(
-				0
-			);
+			expect(mockMutation).toHaveBeenCalledTimes(1);
 		});
 
 		// Chinese homerooms are the exception the department reaches for when it runs

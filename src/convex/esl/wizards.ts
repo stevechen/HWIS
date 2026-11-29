@@ -3,6 +3,7 @@ import { v } from 'convex/values';
 import { normalizeEslCustomRooms, isEslRoomLimit } from '../shared/esl_rooms';
 import type { Doc, Id } from '../_generated/dataModel';
 import { requireEslAdmin } from '../auth';
+import { eslEventTargetValidator } from './_validators';
 import { isValidEslDate, isValidSchoolYear, nextEslDate } from '../shared/esl_dates';
 import {
 	ESL_EVENT_TITLES,
@@ -46,15 +47,7 @@ import {
  * + pure diffing + one transaction of inserts/patches/deletes.
  */
 
-const targetValidator = v.union(
-	v.literal('all'),
-	v.literal('CLIL'),
-	v.literal('Comm'),
-	v.literal('G7'),
-	v.literal('G8'),
-	v.literal('G9'),
-	v.literal('H1')
-);
+const targetValidator = eslEventTargetValidator;
 
 const examLabelValidator = v.union(v.literal('Exam 1'), v.literal('Exam 2'), v.literal('Final'));
 

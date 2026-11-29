@@ -665,3 +665,42 @@ function grade10SectionRank(level: string | undefined): number {
 	const index = ESL_GRADE10_LEVELS.indexOf(level as EslGrade10Level);
 	return index === -1 ? ESL_GRADE10_LEVELS.length : index;
 }
+
+/**
+ * Pure connected-component walk over a grade's cohort→homerooms map (ADR-0028).
+ *
+ * Returns the set of cohort IDs in `sourceId`'s transitive homeroom band
+ * (always including `sourceId`). A cohort with no homerooms stays a singleton
+ * and never bridges two bands.
+ */
+export function connectedBandComponent<Id extends string>(
+	sourceId: Id,
+	homeroomsByCohort: ReadonlyMap<Id, readonly string[]>
+): Set<Id> {
+	const sourceHomerooms = homeroomsByCohort.get(sourceId) ?? [];
+	if (sourceHomerooms.length === 0) return new Set([sourceId]);
+
+	const cohortsByHomeroom = new Map<string, Id[]>();
+	for (const [cohortId, homerooms] of homeroomsByCohort) {
+		for (const homeroom of homerooms) {
+			const bucket = cohortsByHomeroom.get(homeroom);
+			if (bucket) bucket.push(cohortId);
+			else cohortsByHomeroom.set(homeroom, [cohortId]);
+		}
+	}
+
+	const visited = new Set<Id>([sourceId]);
+	const queue: Id[] = [sourceId];
+	while (queue.length > 0) {
+		const current = queue.shift();
+		if (current === undefined) break;
+		for (const homeroom of homeroomsByCohort.get(current) ?? []) {
+			for (const neighbour of cohortsByHomeroom.get(homeroom) ?? []) {
+				if (visited.has(neighbour)) continue;
+				visited.add(neighbour);
+				queue.push(neighbour);
+			}
+		}
+	}
+	return visited;
+}

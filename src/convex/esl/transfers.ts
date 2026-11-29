@@ -5,11 +5,12 @@ import { requireEslAdmin, requireEslStaff } from '../auth';
 import {
 	chineseClassCode,
 	cohortLabel,
+	connectedBandComponent,
 	deriveHomeroom,
 	parseChineseClass
 } from '../shared/esl_cohorts';
 import { displayStaffName } from '../shared/staff_name';
-import { cohortHomeroomSet, findBandCohorts } from './bands';
+import { cohortHomeroomSet, findBandCohorts, loadGradeHomerooms } from './bands';
 
 /** The active cohorts of one school year, bounded by one programme-year. */
 async function activeCohortsForYear(ctx: QueryCtx, year: string) {
@@ -69,15 +70,37 @@ export const search = query({
 					.withIndex('by_year', (q) => q.eq('year', args.year))
 					.take(100)
 			: await activeCohortsForYear(ctx, args.year);
-		const hits: SearchHit[] = [];
-		const bandCohortsById = new Map<Id<'esl_cohorts'>, SearchHit['bandCohorts']>();
+
+		// Read every cohort's roster once, capturing both search matches and the
+		// active homeroom sets needed to resolve each grade's bands in memory.
+		const cohortsById = new Map<Id<'esl_cohorts'>, Doc<'esl_cohorts'>>();
+		const activeByGrade = new Map<number, Doc<'esl_cohorts'>[]>();
+		const homeroomsByGrade = new Map<number, Map<Id<'esl_cohorts'>, string[]>>();
+		const pendingHits: Omit<SearchHit, 'bandCohorts'>[] = [];
 
 		for (const cohort of cohorts) {
+			cohortsById.set(cohort._id, cohort);
 			const label = cohortLabel(cohort);
 			const roster = await ctx.db
 				.query('esl_students')
 				.withIndex('by_cohortId', (q) => q.eq('cohortId', cohort._id))
 				.take(500);
+
+			if (cohort.status === 'active') {
+				const gradeList = activeByGrade.get(cohort.grade) ?? [];
+				gradeList.push(cohort);
+				activeByGrade.set(cohort.grade, gradeList);
+
+				const gradeHomerooms = homeroomsByGrade.get(cohort.grade) ?? new Map();
+				const set = new Set<string>();
+				for (const student of roster) {
+					if (student.status !== 'active') continue;
+					const h = deriveHomeroom(cohort.grade, student.chineseClass ?? '');
+					if (h !== null) set.add(h);
+				}
+				gradeHomerooms.set(cohort._id, [...set].sort());
+				homeroomsByGrade.set(cohort.grade, gradeHomerooms);
+			}
 
 			for (const student of roster) {
 				if ((student.status !== 'active' || cohort.status !== 'active') && !args.includeDisabled)
@@ -98,17 +121,7 @@ export const search = query({
 					.toLowerCase();
 				if (!haystack.includes(needle)) continue;
 
-				let bandCohorts = bandCohortsById.get(cohort._id);
-				if (bandCohorts === undefined) {
-					bandCohorts = (await findBandCohorts(ctx, cohort)).map((bandCohort) => ({
-						_id: bandCohort._id,
-						label: cohortLabel(bandCohort),
-						status: bandCohort.status
-					}));
-					bandCohortsById.set(cohort._id, bandCohorts);
-				}
-
-				hits.push({
+				pendingHits.push({
 					_id: student._id,
 					status: student.status,
 					cohortStatus: cohort.status,
@@ -120,22 +133,39 @@ export const search = query({
 					homeroom,
 					cohortId: cohort._id,
 					cohortLabel: label,
-					grade: cohort.grade,
-					bandCohorts
+					grade: cohort.grade
 				});
 			}
 		}
 
 		// An exact school-ID match is almost always the one the admin wants; after
 		// that, school ID order keeps names from the same class together.
-		hits.sort((a, b) => {
+		pendingHits.sort((a, b) => {
 			const aExact = a.schoolStudentId.toLowerCase() === needle ? 0 : 1;
 			const bExact = b.schoolStudentId.toLowerCase() === needle ? 0 : 1;
 			if (aExact !== bExact) return aExact - bExact;
 			return a.schoolStudentId.localeCompare(b.schoolStudentId);
 		});
 
-		return hits.slice(0, limit);
+		const bandCohortsById = new Map<Id<'esl_cohorts'>, SearchHit['bandCohorts']>();
+		return pendingHits.slice(0, limit).map((hit) => {
+			let bandCohorts = bandCohortsById.get(hit.cohortId);
+			if (bandCohorts === undefined) {
+				const cohort = cohortsById.get(hit.cohortId)!;
+				const gradeHomerooms = homeroomsByGrade.get(cohort.grade) ?? new Map();
+				const active = activeByGrade.get(cohort.grade) ?? [];
+				const component = connectedBandComponent(cohort._id, gradeHomerooms);
+				const members = active.filter((candidate) => component.has(candidate._id));
+				const resolved = members.length > 0 ? members : [cohort];
+				bandCohorts = resolved.map((bandCohort) => ({
+					_id: bandCohort._id,
+					label: cohortLabel(bandCohort),
+					status: bandCohort.status
+				}));
+				bandCohortsById.set(hit.cohortId, bandCohorts);
+			}
+			return { ...hit, bandCohorts };
+		});
 	}
 });
 
@@ -189,25 +219,27 @@ async function levelMoveChangesBand(
 	fromCohort: Doc<'esl_cohorts'>,
 	toCohort: Doc<'esl_cohorts'>
 ): Promise<boolean> {
-	const sourceBand = await findBandCohorts(ctx, fromCohort);
-	const sourceIds = new Set(sourceBand.map((cohort) => cohort._id));
-	if (!sourceIds.has(toCohort._id)) return true;
+	// Read the grade's active rosters once, then check both before and after
+	// removing `student` in memory via pure `connectedBandComponent`.
+	const { homeroomsByCohort } = await loadGradeHomerooms(ctx, fromCohort.year, fromCohort.grade);
+	const sourceBand = connectedBandComponent(fromCohort._id, homeroomsByCohort);
+	if (!sourceBand.has(toCohort._id)) return true;
 
 	const homeroom = deriveHomeroom(fromCohort.grade, student.chineseClass ?? '');
 	if (homeroom === null) return false;
 
-	// The target must already draw from the student's homeroom. If it does not,
-	// the move adds a homeroom to that cohort and can merge two bands.
-	const targetHomerooms = await cohortHomeroomSet(ctx, toCohort);
+	const targetHomerooms = homeroomsByCohort.get(toCohort._id) ?? [];
 	if (!targetHomerooms.includes(homeroom)) return true;
 
-	// And the source must still belong to the same band once this student is
-	// gone. Moving the last J101 in a cohort can split a band even when the
-	// target was a sibling.
-	const sourceAfter = await findBandCohorts(ctx, fromCohort, {
-		excludeStudentId: student._id
-	});
-	return bandMembershipChanged(sourceBand, sourceAfter);
+	// Only `fromCohort`'s homeroom set can change when `student` leaves it.
+	const afterMap = new Map(homeroomsByCohort);
+	afterMap.set(fromCohort._id, await cohortHomeroomSet(ctx, fromCohort, student._id));
+	const sourceAfter = connectedBandComponent(fromCohort._id, afterMap);
+	if (sourceBand.size !== sourceAfter.size) return true;
+	for (const id of sourceBand) {
+		if (!sourceAfter.has(id)) return true;
+	}
+	return false;
 }
 
 /**

@@ -354,12 +354,16 @@ describe('esl staff', () => {
 			mockBetterAuth([{ id: 'profile-teacher', email: 'chan@hwhs.tc.edu.tw' }]);
 			const { classIds } = await createG7(t);
 			await t.mutation(api.esl.classes.assignTeacher, { id: classIds[0], teacherId });
-			await t.mutation(api.esl.classes.setRoom, { classId: classIds[0], room: 'ESL A' });
-			await seedMeetings(t, classIds[0], '2025-2026', [
-				{ day: 'Monday', period: 1 },
-				{ day: 'Wednesday', period: 2 },
-				{ day: 'Friday', period: 3 }
-			]);
+			await t.mutation(api.esl.classes.setSchedule, {
+				classId: classIds[0],
+				year: '2025-2026',
+				meetings: [
+					{ day: 'Monday', period: 1 },
+					{ day: 'Wednesday', period: 2 },
+					{ day: 'Friday', period: 3 }
+				],
+				room: 'ESL A'
+			});
 
 			const profile = await t.query(api.esl.staff.getProfile, {
 				userId: teacherId,

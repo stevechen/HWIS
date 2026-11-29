@@ -2,19 +2,11 @@ import { mutation, query } from '../_generated/server';
 import { v } from 'convex/values';
 import { requireEslAdmin, requireEslStaff } from '../auth';
 import { ESL_PERIODS } from '../shared/esl_timetable';
-
-/** The day validator, mirroring every meeting-shaped argument (Mon–Fri). */
-const dayValidator = v.union(
-	v.literal('Monday'),
-	v.literal('Tuesday'),
-	v.literal('Wednesday'),
-	v.literal('Thursday'),
-	v.literal('Friday')
-);
+import { eslDayValidator } from './_validators';
 
 /** One blocked slot as the dialog stages it. */
 const blockValidator = v.object({
-	day: dayValidator,
+	day: eslDayValidator,
 	period: v.number(),
 	note: v.optional(v.string())
 });

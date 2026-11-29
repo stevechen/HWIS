@@ -9,11 +9,11 @@ import {
 	ESL_GRADE10_MAX_CLASS_NUMBER,
 	ESL_LEVELS,
 	classTypesForCohort,
-	chineseClassCode,
 	cohortCode,
 	compareEslCohorts,
 	cohortLabel,
 	defaultClassName,
+	deriveHomeroom,
 	grade10BaseClass,
 	isGrade10Level,
 	isLevelledGrade,
@@ -140,26 +140,19 @@ export const list = query({
 					.withIndex('by_cohortId', (q) => q.eq('cohortId', cohort._id))
 					.take(500);
 				const activeStudents = students.filter((student) => student.status === 'active');
-				const classNumbers = [
+				const homerooms = [
 					...new Set(
 						activeStudents.flatMap((student) => {
-							const classNumber = student.chineseClass?.trim();
-							if (!classNumber || !/^\d{2}$/.test(classNumber) || Number(classNumber) < 1) {
-								return [];
-							}
-							return [Number(classNumber)];
+							const homeroom = deriveHomeroom(cohort.grade, student.chineseClass ?? '');
+							return homeroom === null ? [] : [homeroom];
 						})
 					)
-				].sort((left, right) => left - right);
+				].sort();
 
 				return {
 					studentCount: activeStudents.length,
 					chineseClassComposition:
-						cohort.grade === 10
-							? []
-							: classNumbers.map((classNumber) =>
-									chineseClassCode(cohort.grade, String(classNumber)).replace(/^J/, '')
-								)
+						cohort.grade === 10 ? [] : homerooms.map((homeroom) => homeroom.replace(/^J/, ''))
 				};
 			})
 		);

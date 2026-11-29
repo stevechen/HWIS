@@ -529,3 +529,121 @@ export function describeScheduleProblem(problem: EslScheduleProblem): string {
 		}
 	}
 }
+
+/** One class participating in a shared-slot group write (G10 pair or G7–G9 mirror band). */
+export type EslScheduleGroupMember<Id extends string = string> = {
+	classId: Id;
+	name: string;
+	type: EslClassType;
+	cohortId: string;
+	teacherId?: string;
+	room?: string;
+	unavailable?: readonly EslUnavailableSlot[];
+};
+
+/**
+ * Evaluate every department rule for a group of classes that share one meeting
+ * week — used identically by `classes.ts` (`writeGrade10Pair`,
+ * `evaluateMirrorGroup`) and the client picker (`ScheduleCell` / `schedule-draft`).
+ *
+ * All members are excluded from `neighbours` so the group is judged against the
+ * rest of the year rather than against its members' stale saved rows, while
+ * intra-group room and teacher collisions are checked explicitly across members.
+ */
+export function findGroupScheduleProblems<Id extends string>(args: {
+	members: readonly EslScheduleGroupMember<Id>[];
+	meetings: readonly EslMeetingInput[];
+	neighbours: readonly (EslScheduleNeighbour & { cohortId: string })[];
+	/** Noun used in intra-group room/teacher conflict messages. */
+	memberNoun?: 'sections' | 'classes';
+}): { classId: Id; name: string; problems: EslScheduleProblemDetail[] }[] {
+	const memberIds = new Set<string>(args.members.map((member) => member.classId));
+	const rest = args.neighbours.filter((neighbour) => !memberIds.has(neighbour.classId));
+	const noun = args.memberNoun ?? 'classes';
+	const single = args.members.length === 1;
+
+	return args.members.map((member) => {
+		const problems: EslScheduleProblemDetail[] = [];
+		const memberRoom = member.room === '' ? undefined : member.room;
+		const memberTeacher = member.teacherId === '' ? undefined : member.teacherId;
+
+		for (const other of args.members) {
+			if (other.classId === member.classId) continue;
+			const otherRoom = other.room === '' ? undefined : other.room;
+			const otherTeacher = other.teacherId === '' ? undefined : other.teacherId;
+			const otherAsNeighbour: EslScheduleNeighbour & { cohortId: string } = {
+				classId: other.classId,
+				className: other.name,
+				cohortId: other.cohortId,
+				teacherId: otherTeacher,
+				room: otherRoom,
+				meetings: args.meetings
+			};
+			if (memberRoom !== undefined && memberRoom === otherRoom) {
+				problems.push({
+					kind: 'room',
+					message: `${member.name} and ${other.name} both meet in ${memberRoom}; the two ${noun} need different rooms.`,
+					otherName: other.name,
+					other: otherAsNeighbour
+				});
+			}
+			if (memberTeacher !== undefined && memberTeacher === otherTeacher) {
+				problems.push({
+					kind: 'cohort-teacher',
+					message: `${member.name} and ${other.name} have the same teacher; the two ${noun} need different ones.`,
+					otherName: other.name,
+					other: otherAsNeighbour
+				});
+			}
+		}
+
+		const gateProblems = findScheduleProblems(
+			{
+				type: member.type,
+				cohortId: member.cohortId,
+				teacherId: memberTeacher,
+				room: memberRoom,
+				meetings: args.meetings
+			},
+			rest,
+			member.unavailable ?? []
+		);
+		problems.push(
+			...(single
+				? gateProblems
+				: gateProblems.map((problem) => ({
+						...problem,
+						message: `${member.name}: ${problem.message}`
+					})))
+		);
+		return { classId: member.classId, name: member.name, problems };
+	});
+}
+
+/**
+ * Flatten per-member group problems into one deduplicated refusal list.
+ * Symmetric intra-group faults (`A and B both meet in X` / `B and A both meet
+ * in X`) collapse onto the first member's phrasing so refusals read once.
+ */
+export function flattenGroupScheduleProblems(
+	evaluated: readonly { classId: string; problems: readonly EslScheduleProblemDetail[] }[]
+): EslScheduleProblemDetail[] {
+	const seen = new Set<string>();
+	const out: EslScheduleProblemDetail[] = [];
+	for (const entry of evaluated) {
+		for (const problem of entry.problems) {
+			const isIntraGroup =
+				problem.day === undefined &&
+				problem.period === undefined &&
+				problem.other !== undefined &&
+				(problem.kind === 'room' || problem.kind === 'cohort-teacher');
+			const key = isIntraGroup
+				? `${problem.kind} ${[entry.classId, problem.other!.classId].sort().join('|')}`
+				: `${problem.kind} ${problem.day ?? ''} ${problem.period ?? ''} ${problem.otherName ?? ''} ${problem.message}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push(problem);
+		}
+	}
+	return out;
+}

@@ -16,6 +16,7 @@ import {
 	type EslReminderKind
 } from '../shared/esl_events';
 import { migrateLegacyEslEvent, migrateToReminderEslEvent } from '../shared/esl_legacy_migrations';
+import { eslEventTargetValidator } from './_validators';
 
 const typeValidator = v.union(
 	v.literal('reminder'),
@@ -35,15 +36,7 @@ const reminderKindValidator = v.union(
 	v.literal('workbook_check')
 );
 
-const targetValidator = v.union(
-	v.literal('all'),
-	v.literal('CLIL'),
-	v.literal('Comm'),
-	v.literal('G7'),
-	v.literal('G8'),
-	v.literal('G9'),
-	v.literal('H1')
-);
+const targetValidator = eslEventTargetValidator;
 
 /**
  * Refuse a write that would break the views' exclusivity or one-partial-per-date

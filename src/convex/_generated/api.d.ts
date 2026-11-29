@@ -22,6 +22,7 @@ import type * as dataFactory from "../dataFactory.js";
 import type * as dedupeLocalUsers from "../dedupeLocalUsers.js";
 import type * as dedupeUsers from "../dedupeUsers.js";
 import type * as driveBackup from "../driveBackup.js";
+import type * as esl__validators from "../esl/_validators.js";
 import type * as esl_admin from "../esl/admin.js";
 import type * as esl_availability from "../esl/availability.js";
 import type * as esl_bands from "../esl/bands.js";
@@ -104,6 +105,7 @@ declare const fullApi: ApiFromModules<{
   dedupeLocalUsers: typeof dedupeLocalUsers;
   dedupeUsers: typeof dedupeUsers;
   driveBackup: typeof driveBackup;
+  "esl/_validators": typeof esl__validators;
   "esl/admin": typeof esl_admin;
   "esl/availability": typeof esl_availability;
   "esl/bands": typeof esl_bands;

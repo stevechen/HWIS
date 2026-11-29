@@ -253,4 +253,20 @@ in the database looking authoritative.
 - **Automatic default slots.** `cohorts.create` writes no meetings, so a new cohort
   starts unscheduled rather than on a fabricated Mon/Wed/Fri. A default would look
   authoritative and be wrong; a blank one is visibly unfinished and gets filled in.
-- **Automatic default slots**, for the reason given above.
+
+## Amendment (2026-11): S1 room-limit enforcement and retirement of `setRoom`
+
+Two later changes tightened room writes and are recorded here so code and ADR agree:
+
+- **S1 owns the year's room vocabulary (`eslRoomLimit` + `eslCustomRooms`).** Rather
+  than storing department rooms in a global `settings` document or accepting arbitrary
+  unlisted room strings, each school year's S1 semester configures `eslRoomLimit`
+  (`D`–`G`, generating `ESL A`–`ESL <limit>`) plus optional `eslCustomRooms`.
+  `setSchedule` enforces `assertRoomAvailable` so a newly assigned room must be in
+  that year's configured department/custom rooms or in the cohort's (or G7–G9 band's)
+  derived Chinese homerooms (existing saved rooms stay readable and editable).
+- **Standalone `api.esl.classes.setRoom` is retired.** All schedule and room writes go
+  through `api.esl.classes.setSchedule` (which accepts an empty `meetings: []` when
+  setting a room before slots are chosen) so every room change runs both
+  `assertRoomAvailable` and the unified multi-class schedule gate
+  (`findGroupScheduleProblems`).

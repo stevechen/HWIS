@@ -18,14 +18,18 @@ import {
 	describeMeetingShapeError,
 	classifySchedule,
 	ESL_ROOM_SUGGESTIONS,
+	findGroupScheduleProblems,
 	findScheduleProblems,
+	flattenGroupScheduleProblems,
 	describeScheduleProblem,
 	type EslDay,
+	type EslScheduleGroupMember,
 	type EslScheduleNeighbour,
 	type EslScheduleProblemDetail,
 	type EslUnavailableSlot
 } from '../shared/esl_timetable';
 import { roomsThrough } from '../shared/esl_rooms';
+import { eslMeetingValidator } from './_validators';
 
 async function configuredRooms(ctx: QueryCtx | MutationCtx, year: string) {
 	const semesterOne = await ctx.db
@@ -38,14 +42,19 @@ async function configuredRooms(ctx: QueryCtx | MutationCtx, year: string) {
 	return { department, custom: semesterOne?.eslCustomRooms ?? [] };
 }
 
-async function cohortRoomOptions(ctx: QueryCtx | MutationCtx, cohort: Doc<'esl_cohorts'>) {
+/** Resolve configured department/custom rooms plus derived cohort/band homerooms once. */
+async function resolveCohortRooms(ctx: QueryCtx | MutationCtx, cohort: Doc<'esl_cohorts'>) {
 	const configured = await configuredRooms(ctx, cohort.year);
 	const homerooms = isLevelledGrade(cohort.grade)
 		? new Set(
 				(await findBandCohortsWithHomerooms(ctx, cohort)).flatMap((member) => member.homerooms)
 			)
 		: new Set(await cohortHomeroomSet(ctx, cohort));
-	return [...new Set([...configured.department, ...configured.custom, ...homerooms])];
+	return {
+		department: configured.department,
+		custom: configured.custom,
+		homerooms: [...homerooms].sort()
+	};
 }
 
 async function assertRoomAvailable(
@@ -55,7 +64,8 @@ async function assertRoomAvailable(
 	currentRoom?: string
 ) {
 	if (room === currentRoom) return;
-	const options = await cohortRoomOptions(ctx, cohort);
+	const { department, custom, homerooms } = await resolveCohortRooms(ctx, cohort);
+	const options = [...new Set([...department, ...custom, ...homerooms])];
 	if (!options.some((option) => option.toLocaleLowerCase() === room.toLocaleLowerCase())) {
 		throw new Error(
 			`${room} is not available for this school year. Choose a listed ESL room or cohort homeroom.`
@@ -63,17 +73,8 @@ async function assertRoomAvailable(
 	}
 }
 
-/** The day validator shared by every meeting argument and return shape. */
-const dayValidator = v.union(
-	v.literal('Monday'),
-	v.literal('Tuesday'),
-	v.literal('Wednesday'),
-	v.literal('Thursday'),
-	v.literal('Friday')
-);
-
 /** One `(day, period)` pair as the client sends and receives it. */
-const meetingValidator = v.object({ day: dayValidator, period: v.number() });
+const meetingValidator = eslMeetingValidator;
 
 /** A class row enriched with its cohort label and teacher display name. */
 type EnrichedClass = Doc<'esl_classes'> & {
@@ -199,36 +200,6 @@ function problemsOfKinds(
 	kinds: readonly EslScheduleProblemDetail['kind'][]
 ): EslScheduleProblemDetail[] {
 	return problems.filter((problem) => kinds.includes(problem.kind));
-}
-
-/**
- * The rules a room change can cause, run against a class's *saved* week.
- *
- * Only `room`. A teacher double-booking does not depend on which room the class
- * is in — it is the same problem before and after — so refusing here would block
- * an unrelated correction.
- */
-async function gateRoomChange(
-	ctx: QueryCtx,
-	classRecord: Doc<'esl_classes'>,
-	room: string | undefined,
-	year: string
-): Promise<void> {
-	const problems = problemsOfKinds(
-		findScheduleProblems(
-			{
-				type: classRecord.type,
-				cohortId: classRecord.cohortId,
-				room,
-				teacherId: classRecord.teacherId ?? undefined,
-				meetings: await meetingsOf(ctx, classRecord._id, year)
-			},
-			await gateNeighbours(ctx, year, [classRecord._id]),
-			[]
-		),
-		['room']
-	);
-	if (problems.length > 0) throw new Error(describeRefusal(problems));
 }
 
 /**
@@ -671,69 +642,10 @@ async function writeGrade10Pair(
 		);
 	}
 
-	// The calling section's room *after* the save — the drafted one when the
-	// picker changed it, the saved one when it did not. The partner check used to
-	// fall back to the saved room unconditionally, which let a save that only
-	// changed the week's room onto a slot another class already holds slip
-	// through: the mate path took over before that rule was asked about, and the
-	// collision the proposal causes would be persisted (ADR-0028).
 	const nextRoom = room === undefined ? (classRecord.room ?? undefined) : room;
-
-	// The pair's own rules. Both sections run at the same slots by construction,
-	// and they live in two different cohorts (one per level, ADR-0023), so the
-	// cohort-slot and cohort-day rules cannot apply between them at all.
-	const problems: EslScheduleProblemDetail[] = [];
-	const asNeighbour = {
-		classId: partner._id,
-		className: partner.name,
-		cohortId: partner.cohortId,
-		teacherId: partner.teacherId,
-		room: partner.room,
-		meetings
-	};
-	if (nextRoom !== undefined && nextRoom === partner.room) {
-		problems.push({
-			kind: 'room',
-			message: `${classRecord.name} and ${partner.name} both meet in ${nextRoom}; the two sections need different rooms.`,
-			otherName: partner.name,
-			other: asNeighbour
-		});
-	}
-	if (classRecord.teacherId !== undefined && classRecord.teacherId === partner.teacherId) {
-		problems.push({
-			kind: 'cohort-teacher',
-			message: `${classRecord.name} and ${partner.name} have the same teacher; the two sections need different ones.`,
-			otherName: partner.name,
-			other: asNeighbour
-		});
-	}
-
-	// Both sections are excluded from each other's neighbour set, so each is gated
-	// only against the rest of the year; the pair's own collisions are above.
-	const neighbours = await gateNeighbours(ctx, year, [classRecord._id, partner._id]);
-	for (const section of [classRecord, partner]) {
-		const sectionProblems = findScheduleProblems(
-			{
-				type: section.type,
-				cohortId: section.cohortId,
-				room: section._id === classRecord._id ? nextRoom : (section.room ?? undefined),
-				teacherId: section.teacherId ?? undefined,
-				meetings
-			},
-			neighbours,
-			await unavailableSlotsFor(ctx, section.teacherId, year)
-		);
-		// Prefixed with the section name: the gate's own sentence names the *other*
-		// class, and two sections produce two lists the admin would otherwise have
-		// to attribute themselves.
-		problems.push(
-			...sectionProblems.map((problem) => ({
-				...problem,
-				message: `${section.name}: ${problem.message}`
-			}))
-		);
-	}
-
+	const members = buildGroupMembers(classRecord, nextRoom, [partner]);
+	const evaluated = await evaluateScheduleGroup(ctx, year, meetings, members, 'sections');
+	const problems = flattenGroupScheduleProblems(evaluated);
 	if (problems.length > 0) throw new Error(describeRefusal(problems));
 
 	const sectionCohorts = await Promise.all([
@@ -762,18 +674,35 @@ function meetingSetsEqual(
 	return b.every((meeting) => keys.has(`${meeting.day} ${meeting.period}`));
 }
 
-/**
- * One class as a mirror week is written to it.
- */
-type MirrorMember = {
-	classId: Doc<'esl_classes'>['_id'];
-	name: string;
-	type: Doc<'esl_classes'>['type'];
+type ScheduleGroupMember = EslScheduleGroupMember<Doc<'esl_classes'>['_id']> & {
 	cohortId: Doc<'esl_classes'>['cohortId'];
-	/** Absent when the class has no teacher, which is not itself a conflict. */
 	teacherId: Doc<'esl_classes'>['teacherId'];
-	room: string | undefined;
 };
+
+function buildGroupMembers(
+	source: Doc<'esl_classes'>,
+	sourceRoom: string | undefined,
+	others: readonly Doc<'esl_classes'>[]
+): ScheduleGroupMember[] {
+	return [
+		{
+			classId: source._id,
+			name: source.name,
+			type: source.type,
+			cohortId: source.cohortId,
+			teacherId: source.teacherId ?? undefined,
+			room: sourceRoom
+		},
+		...others.map((other) => ({
+			classId: other._id,
+			name: other.name,
+			type: other.type,
+			cohortId: other.cohortId,
+			teacherId: other.teacherId ?? undefined,
+			room: other.room ?? undefined
+		}))
+	];
+}
 
 /**
  * The classes a mirrored save also writes to, as one group.
@@ -827,28 +756,16 @@ async function findScheduleMirrorClasses(
 }
 
 /**
- * Judge a mirrored save for every class it would write, before anything is
- * written.
- *
- * Shared by the preview query and the write, so the dialog and the mutation can
- * never disagree about what a save would do — the same one-engine rule the
- * picker and `setSchedule` already observe.
- *
- * Every member runs the full department gate against the rest of the year, with
- * the whole group excluded from the neighbour set: the group meets at identical
- * slots by construction, so its members are no more each other's neighbours
- * than a grade 10 pair's are. What the general gate *cannot* see is a collision
- * *inside* the group — two classes sharing a room or a teacher at identical
- * slots — so those get the pair's own two explicit rules.
- *
- * Each member's gate problems carry its name as a prefix: N classes produce N
- * lists an admin would otherwise have to attribute themselves.
+ * Judge a shared-slot group (G10 pair or G7–G9 mirror band) for every class it
+ * would write, delegating to pure `findGroupScheduleProblems` so `writeGrade10Pair`,
+ * `writeMirrorGroup`, `listScheduleMirrors`, and the client picker share one engine.
  */
-async function evaluateMirrorGroup(
+async function evaluateScheduleGroup(
 	ctx: QueryCtx,
 	year: string,
 	meetings: readonly { day: EslDay; period: number }[],
-	members: readonly MirrorMember[]
+	members: readonly ScheduleGroupMember[],
+	memberNoun: 'sections' | 'classes' = 'classes'
 ): Promise<
 	{
 		classId: Doc<'esl_classes'>['_id'];
@@ -861,53 +778,18 @@ async function evaluateMirrorGroup(
 		year,
 		members.map((member) => member.classId)
 	);
-
-	return Promise.all(
-		members.map(async (member) => {
-			const problems: EslScheduleProblemDetail[] = [];
-			for (const other of members) {
-				if (other.classId === member.classId) continue;
-				const otherAsNeighbour = {
-					classId: other.classId,
-					className: other.name,
-					cohortId: other.cohortId,
-					teacherId: other.teacherId,
-					room: other.room,
-					meetings
-				};
-				if (member.room !== undefined && member.room === other.room) {
-					problems.push({
-						kind: 'room',
-						message: `${member.name} and ${other.name} both meet in ${member.room}; the two classes need different rooms.`,
-						otherName: other.name,
-						other: otherAsNeighbour
-					});
-				}
-				if (member.teacherId !== undefined && member.teacherId === other.teacherId) {
-					problems.push({
-						kind: 'cohort-teacher',
-						message: `${member.name} and ${other.name} have the same teacher; the two classes need different ones.`,
-						otherName: other.name,
-						other: otherAsNeighbour
-					});
-				}
-			}
-			problems.push(
-				...findScheduleProblems(
-					{
-						type: member.type,
-						cohortId: member.cohortId,
-						room: member.room,
-						teacherId: member.teacherId,
-						meetings
-					},
-					neighbours,
-					await unavailableSlotsFor(ctx, member.teacherId, year)
-				).map((problem) => ({ ...problem, message: `${member.name}: ${problem.message}` }))
-			);
-			return { classId: member.classId, name: member.name, problems };
-		})
+	const enrichedMembers = await Promise.all(
+		members.map(async (member) => ({
+			...member,
+			unavailable: await unavailableSlotsFor(ctx, member.teacherId, year)
+		}))
 	);
+	return findGroupScheduleProblems({
+		members: enrichedMembers,
+		meetings,
+		neighbours,
+		memberNoun
+	});
 }
 
 /**
@@ -930,37 +812,9 @@ async function writeMirrorGroup(
 	gateRoom: string | undefined,
 	mirrors: readonly Doc<'esl_classes'>[]
 ): Promise<void> {
-	const members: MirrorMember[] = [
-		{
-			classId: classRecord._id,
-			name: classRecord.name,
-			type: classRecord.type,
-			cohortId: classRecord.cohortId,
-			teacherId: classRecord.teacherId ?? undefined,
-			room: gateRoom
-		},
-		...mirrors.map((mirror) => ({
-			classId: mirror._id,
-			name: mirror.name,
-			type: mirror.type,
-			cohortId: mirror.cohortId,
-			teacherId: mirror.teacherId ?? undefined,
-			room: mirror.room ?? undefined
-		}))
-	];
-
-	const evaluated = await evaluateMirrorGroup(ctx, year, meetings, members);
-	// Deduplicated by sentence: two classes sharing a room each report the same
-	// fault from their own side, and the refusal should read it once.
-	const seen = new Set<string>();
-	const problems = evaluated
-		.flatMap((entry) => entry.problems)
-		.filter((problem) => {
-			const key = `${problem.kind} ${problem.day ?? ''} ${problem.period ?? ''} ${problem.otherName ?? ''} ${problem.message}`;
-			if (seen.has(key)) return false;
-			seen.add(key);
-			return true;
-		});
+	const members = buildGroupMembers(classRecord, gateRoom, mirrors);
+	const evaluated = await evaluateScheduleGroup(ctx, year, meetings, members, 'classes');
+	const problems = flattenGroupScheduleProblems(evaluated);
 	if (problems.length > 0) throw new Error(describeRefusal(problems));
 
 	// Each class's rows carry its own cohort's `e2eTag`, so an end-to-end run can
@@ -1183,64 +1037,11 @@ export const setSchedule = mutation({
 });
 
 /**
- * Assign (or clear) the room a class meets in.
- *
- * Free text by design: the department's rooms vary year to year, and the school
- * adding an `ESL H` next year is not a data error. A rule encoding "the most rooms
- * we have ever had" is exactly the brittle convention ADR-0025 warns against, so
- * nothing here rejects a name — the editor offers `ESL A`–`ESL G` and the year's
- * derived Chinese homerooms as *suggestions* and accepts anything (ADR-0027).
- *
- * cost: 1 point read + 1 patch.
- */
-export const setRoom = mutation({
-	args: {
-		classId: v.id('esl_classes'),
-		room: v.optional(v.string())
-	},
-	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
-		const classRecord = await ctx.db.get(args.classId);
-		if (!classRecord) throw new Error('Class not found');
-
-		// Trimmed, and a blank treated as absent: the field models "no room known
-		// yet", and a whitespace-only value would satisfy `room !== ''` while
-		// reading as a room on the schedule badge.
-		const room = args.room?.trim();
-		const next = room === undefined || room === '' ? undefined : room;
-
-		// Without this the room is the way around the schedule gate entirely: give a
-		// scheduled class a room another class already holds and the conflict exists,
-		// however carefully the slots were chosen. The year comes from the cohort,
-		// which is the only year this class's saved week belongs to.
-		const cohort = await ctx.db.get(classRecord.cohortId);
-		if (cohort !== null) {
-			await gateRoomChange(ctx, classRecord, next, cohort.year);
-		}
-
-		await ctx.db.patch(args.classId, { room: next });
-
-		return {
-			success: true,
-			classId: args.classId,
-			room: next ?? null
-		};
-	}
-});
-
-/**
  * The rooms a class can meet in, as the schedule picker's room grid shows them.
  *
  * Two vocabularies, kept separate so the grid can order and label them: the
- * department's own rooms first, then the Chinese homerooms the cohort's
- * students come from. The homerooms are derived from the cohort's *active*
- * roster on every read and never stored — a transferred student's old
- * homeroom is history, not a suggestion, and an empty roster yields no
- * homeroom section at all rather than a fabricated one.
- *
- * A suggestion list, never a whitelist: `setSchedule` and `setRoom` accept any
- * string, and the picker's Other field exists for the rest.
+ * department's own rooms (bounded by S1's `eslRoomLimit` + `eslCustomRooms`)
+ * first, then the Chinese homerooms the cohort's active students come from.
  *
  * cost: 1 point read of the cohort + 1 indexed cohort-range read and one
  * indexed roster take per cohort for G7–G9, or one roster take otherwise.
@@ -1253,21 +1054,7 @@ export const listRoomSuggestions = query({
 		const cohort = await ctx.db.get(args.cohortId);
 		if (!cohort) throw new Error('Cohort not found');
 
-		const configured = await configuredRooms(ctx, cohort.year);
-		const homerooms = isLevelledGrade(cohort.grade)
-			? new Set(
-					(await findBandCohortsWithHomerooms(ctx, cohort)).flatMap((member) => member.homerooms)
-				)
-			: new Set(await cohortHomeroomSet(ctx, cohort));
-
-		return {
-			/** The year-configured department rooms, in corridor order. */
-			department: configured.department,
-			/** Additional rooms configured with the year's S1 semester. */
-			custom: configured.custom,
-			/** The cohort's G7–G9 band homerooms, ascending. */
-			homerooms: [...homerooms].sort()
-		};
+		return resolveCohortRooms(ctx, cohort);
 	}
 });
 
@@ -1328,26 +1115,14 @@ export const listScheduleMirrors = query({
 					? undefined
 					: args.room.trim();
 
-		const members: MirrorMember[] = [
-			{
-				classId: classRecord._id,
-				name: classRecord.name,
-				type: classRecord.type,
-				cohortId: classRecord.cohortId,
-				teacherId: classRecord.teacherId ?? undefined,
-				room: nextRoom
-			},
-			...mirrors.map((mirror) => ({
-				classId: mirror._id,
-				name: mirror.name,
-				type: mirror.type,
-				cohortId: mirror.cohortId,
-				teacherId: mirror.teacherId ?? undefined,
-				room: mirror.room ?? undefined
-			}))
-		];
-
-		const evaluated = await evaluateMirrorGroup(ctx, args.year, args.meetings, members);
+		const members = buildGroupMembers(classRecord, nextRoom, mirrors);
+		const evaluated = await evaluateScheduleGroup(
+			ctx,
+			args.year,
+			args.meetings,
+			members,
+			'classes'
+		);
 		const problemsByClassId = new Map(evaluated.map((entry) => [entry.classId, entry.problems]));
 
 		const cohorts = await Promise.all(mirrors.map((mirror) => ctx.db.get(mirror.cohortId)));

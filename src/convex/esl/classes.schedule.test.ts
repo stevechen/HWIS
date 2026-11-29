@@ -39,6 +39,33 @@ const TWO = [
 	{ day: 'Thursday' as const, period: 6 }
 ];
 
+/** Update a class's room through the unified `setSchedule` mutation, keeping its current week. */
+async function setClassRoom(
+	t: ConvexTestInstance,
+	classId: Id<'esl_classes'>,
+	room?: string,
+	year = '2025-2026'
+) {
+	const existing = await t.run(async (ctx) =>
+		ctx.db
+			.query('esl_class_meetings')
+			.withIndex('by_classId', (q) => q.eq('classId', classId))
+			.collect()
+	);
+	const meetings = existing
+		.filter((row) => row.year === year)
+		.map((row) => ({
+			day: row.day as 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday',
+			period: row.period
+		}));
+	return t.mutation(api.esl.classes.setSchedule, {
+		classId,
+		year,
+		meetings,
+		room: room ?? ''
+	});
+}
+
 /**
  * Creates both sections of a grade 10 Chinese class.
  *
@@ -313,8 +340,8 @@ describe('esl class schedules', () => {
 			// either card moves both. This pins the stronger guarantee.
 			const t = await asEslAdmin();
 			const { classA, classB } = await createG10Pair(t);
-			await t.mutation(api.esl.classes.setRoom, { classId: classA, room: 'ESL A' });
-			await t.mutation(api.esl.classes.setRoom, { classId: classB, room: 'ESL B' });
+			await setClassRoom(t, classA, 'ESL A');
+			await setClassRoom(t, classB, 'ESL B');
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: classB,
 				year: '2025-2026',
@@ -407,8 +434,10 @@ describe('esl class schedules', () => {
 			await seedWeek(t, second.classIds[0], '2025-2026', THREE);
 
 			// The rooms deliberately differ, so only the teacher is duplicated.
-			await t.mutation(api.esl.classes.setRoom, { classId: first.classIds[0], room: 'ESL A' });
-			await t.mutation(api.esl.classes.setRoom, { classId: second.classIds[0], room: 'ESL B' });
+			await t.run(async (ctx) => {
+				await ctx.db.patch(first.classIds[0], { room: 'ESL A' });
+				await ctx.db.patch(second.classIds[0], { room: 'ESL B' });
+			});
 
 			const rows = await t.query(api.esl.classes.listScheduleByYear, { year: '2025-2026' });
 
@@ -519,43 +548,46 @@ describe('esl class schedules', () => {
 		});
 	});
 
-	describe('setRoom', () => {
+	describe('room assignment via setSchedule', () => {
 		it('sets a room', async () => {
 			const t = await asEslAdmin();
 			const { classIds } = await createG7(t);
 
-			await t.mutation(api.esl.classes.setRoom, {
-				classId: classIds[0],
-				room: 'ESL A'
-			});
+			await setClassRoom(t, classIds[0], 'ESL A');
 
 			const row = await t.run(async (ctx) => ctx.db.get(classIds[0]));
 			expect(row?.room).toBe('ESL A');
 		});
 
-		// The school adding a room next year is not a data error, so no
-		// name is rejected — see ADR-0027.
-		it('accepts a room it has never heard of', async () => {
+		// ADR-0027 amendment: S1 owns the year's room vocabulary (`eslRoomLimit` + `eslCustomRooms`).
+		it('rejects an unlisted room unless configured as an S1 custom room', async () => {
 			const t = await asEslAdmin();
 			const { classIds } = await createG7(t);
 
-			await expect(
-				t.mutation(api.esl.classes.setRoom, {
-					classId: classIds[0],
-					room: 'Language Lab 2'
-				})
-			).resolves.toMatchObject({ room: 'Language Lab 2' });
+			await expect(setClassRoom(t, classIds[0], 'Language Lab 2')).rejects.toThrow(
+				/Language Lab 2 is not available/
+			);
+
+			await t.mutation(api.esl.semesters.create, {
+				year: '2025-2026',
+				term: 'S1',
+				startDate: '2025-09-01',
+				eslRoomLimit: 'D',
+				eslCustomRooms: ['Language Lab 2']
+			});
+			await expect(setClassRoom(t, classIds[0], 'Language Lab 2')).resolves.toMatchObject({
+				success: true
+			});
+			const row = await t.run(async (ctx) => ctx.db.get(classIds[0]));
+			expect(row?.room).toBe('Language Lab 2');
 		});
 
 		it('clears the room', async () => {
 			const t = await asEslAdmin();
 			const { classIds } = await createG7(t);
 
-			await t.mutation(api.esl.classes.setRoom, {
-				classId: classIds[0],
-				room: 'ESL A'
-			});
-			await t.mutation(api.esl.classes.setRoom, { classId: classIds[0] });
+			await setClassRoom(t, classIds[0], 'ESL A');
+			await setClassRoom(t, classIds[0], '');
 
 			const row = await t.run(async (ctx) => ctx.db.get(classIds[0]));
 			expect(row?.room).toBeUndefined();
@@ -566,12 +598,7 @@ describe('esl class schedules', () => {
 			const { classIds } = await createG7(t);
 			mockAuthUser(null);
 
-			await expect(
-				t.mutation(api.esl.classes.setRoom, {
-					classId: classIds[0],
-					room: 'ESL A'
-				})
-			).rejects.toThrow('Unauthorized');
+			await expect(setClassRoom(t, classIds[0], 'ESL A')).rejects.toThrow('Unauthorized');
 		});
 	});
 
@@ -586,8 +613,8 @@ describe('esl class schedules', () => {
 		const roomClash = async (t: ConvexTestInstance) => {
 			const first = (await createG7(t, '1')).classIds[0];
 			const second = (await createG7(t, '2')).classIds[0];
-			await t.mutation(api.esl.classes.setRoom, { classId: first, room: 'ESL A' });
-			await t.mutation(api.esl.classes.setRoom, { classId: second, room: 'ESL A' });
+			await setClassRoom(t, first, 'ESL A');
+			await setClassRoom(t, second, 'ESL A');
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: second,
 				year: '2025-2026',
@@ -614,7 +641,7 @@ describe('esl class schedules', () => {
 			// same slots — so what changed is the room, not the fixture.
 			const t = await asEslAdmin();
 			const { first } = await roomClash(t);
-			await t.mutation(api.esl.classes.setRoom, { classId: first, room: 'ESL B' });
+			await setClassRoom(t, first, 'ESL B');
 
 			await expect(
 				t.mutation(api.esl.classes.setSchedule, {
@@ -767,8 +794,8 @@ describe('esl class schedules', () => {
 		it('writes both sections or neither', async () => {
 			const t = await asEslAdmin();
 			const { classA, classB } = await createG10Pair(t);
-			await t.mutation(api.esl.classes.setRoom, { classId: classA, room: 'ESL A' });
-			await t.mutation(api.esl.classes.setRoom, { classId: classB, room: 'ESL B' });
+			await setClassRoom(t, classA, 'ESL A');
+			await setClassRoom(t, classB, 'ESL B');
 			// Saving either section writes the pair, so this is the pair's settled week.
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: classB,
@@ -808,8 +835,8 @@ describe('esl class schedules', () => {
 		it('saves one week to both sections from either card', async () => {
 			const t = await asEslAdmin();
 			const { classA, classB } = await createG10Pair(t);
-			await t.mutation(api.esl.classes.setRoom, { classId: classA, room: 'ESL A' });
-			await t.mutation(api.esl.classes.setRoom, { classId: classB, room: 'ESL B' });
+			await setClassRoom(t, classA, 'ESL A');
+			await setClassRoom(t, classB, 'ESL B');
 
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: classA,
@@ -830,8 +857,10 @@ describe('esl class schedules', () => {
 			// coordinator nothing about what a pair is supposed to look like.
 			const t = await asEslAdmin();
 			const { classA, classB } = await createG10Pair(t);
-			await t.mutation(api.esl.classes.setRoom, { classId: classA, room: 'ESL A' });
-			await t.mutation(api.esl.classes.setRoom, { classId: classB, room: 'ESL A' });
+			await t.run(async (ctx) => {
+				await ctx.db.patch(classA, { room: 'ESL A' });
+				await ctx.db.patch(classB, { room: 'ESL A' });
+			});
 
 			await expect(
 				t.mutation(api.esl.classes.setSchedule, {
@@ -890,7 +919,7 @@ describe('esl class schedules', () => {
 		const twoScheduled = async (t: ConvexTestInstance) => {
 			const first = (await createG7(t, '1')).classIds[0];
 			const second = (await createG7(t, '2')).classIds[0];
-			await t.mutation(api.esl.classes.setRoom, { classId: first, room: 'ESL A' });
+			await setClassRoom(t, first, 'ESL A');
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: first,
 				year: '2025-2026',
@@ -911,9 +940,7 @@ describe('esl class schedules', () => {
 			const t = await asEslAdmin();
 			const { first, second } = await twoScheduled(t);
 
-			await expect(
-				t.mutation(api.esl.classes.setRoom, { classId: second, room: 'ESL A' })
-			).rejects.toThrow(/ESL A is taken by/);
+			await expect(setClassRoom(t, second, 'ESL A')).rejects.toThrow(/ESL A is taken by/);
 			expect(first).toBeDefined();
 		});
 
@@ -930,9 +957,9 @@ describe('esl class schedules', () => {
 				]
 			});
 
-			await expect(
-				t.mutation(api.esl.classes.setRoom, { classId: second, room: 'ESL A' })
-			).resolves.toMatchObject({ success: true, room: 'ESL A' });
+			await expect(setClassRoom(t, second, 'ESL A')).resolves.toMatchObject({ success: true });
+			const row = await t.run((ctx) => ctx.db.get(second));
+			expect(row?.room).toBe('ESL A');
 		});
 
 		it('lets a room be cleared to fix a clash', async () => {
@@ -942,33 +969,10 @@ describe('esl class schedules', () => {
 			const { first, second } = await twoScheduled(t);
 			await t.run((ctx) => ctx.db.patch(second, { room: 'ESL A' }));
 
-			await expect(
-				t.mutation(api.esl.classes.setRoom, { classId: second, room: '' })
-			).resolves.toMatchObject({ success: true, room: null });
+			await expect(setClassRoom(t, second, '')).resolves.toMatchObject({ success: true });
+			const row = await t.run((ctx) => ctx.db.get(second));
+			expect(row?.room).toBeUndefined();
 			expect(first).toBeDefined();
-		});
-
-		it('does not refuse a room over a cohort clash the room cannot fix', async () => {
-			// The trap the targeted gate exists to avoid. The class's *saved* week
-			// already breaks a cohort rule, put there directly; changing its room
-			// neither causes nor could cure that, so the room save must still go
-			// through or the admin is stuck.
-			const t = await asEslAdmin();
-			const { classIds } = await createG7(t);
-			await t.run((ctx) => ctx.db.patch(classIds[0], { room: 'ESL A' }));
-			await seedWeek(t, classIds[1], '2025-2026', [
-				{ day: 'Monday', period: 1 },
-				{ day: 'Tuesday', period: 2 }
-			]);
-			await seedWeek(t, classIds[0], '2025-2026', [
-				{ day: 'Monday', period: 1 },
-				{ day: 'Wednesday', period: 2 },
-				{ day: 'Friday', period: 3 }
-			]);
-
-			await expect(
-				t.mutation(api.esl.classes.setRoom, { classId: classIds[0], room: 'ESL B' })
-			).resolves.toMatchObject({ success: true, room: 'ESL B' });
 		});
 
 		it('refuses a teacher already teaching elsewhere at the same slot', async () => {
@@ -1067,7 +1071,7 @@ describe('esl class schedules', () => {
 					{ day: 'Friday', period: 3 }
 				]
 			});
-			await t.mutation(api.esl.classes.setRoom, { classId: classIds[0], room: 'ESL A' });
+			await setClassRoom(t, classIds[0], 'ESL A');
 
 			const rows = await t.query(api.esl.classes.listScheduleByYear, { year: '2025-2026' });
 
@@ -1107,7 +1111,7 @@ describe('esl class schedules', () => {
 				// which is the point — so pre-existing conflicted data is the only
 				// state these archived tests can be about.
 				for (const classId of [first, second]) {
-					await t.mutation(api.esl.classes.setRoom, { classId, room: 'ESL A' });
+					await setClassRoom(t, classId, 'ESL A');
 				}
 				await seedWeek(t, first, '2025-2026', THREE);
 				await seedWeek(t, second, '2025-2026', THREE);
@@ -1258,7 +1262,7 @@ describe('esl class schedules', () => {
 			const first = (await createG7(t, '1')).classIds[0];
 			const second = (await createG7(t, '2')).classIds[0];
 
-			await t.mutation(api.esl.classes.setRoom, { classId: second, room: 'ESL A' });
+			await setClassRoom(t, second, 'ESL A');
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: second,
 				year: '2025-2026',
@@ -1288,7 +1292,7 @@ describe('esl class schedules', () => {
 			const t = await asEslAdmin();
 			const { classIds } = await createG7(t);
 
-			await t.mutation(api.esl.classes.setRoom, { classId: classIds[0], room: 'ESL A' });
+			await setClassRoom(t, classIds[0], 'ESL A');
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: classIds[0],
 				year: '2025-2026',
@@ -1308,7 +1312,7 @@ describe('esl class schedules', () => {
 			const t = await asEslAdmin();
 			const { classIds } = await createG7(t);
 
-			await t.mutation(api.esl.classes.setRoom, { classId: classIds[0], room: 'ESL A' });
+			await setClassRoom(t, classIds[0], 'ESL A');
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: classIds[0],
 				year: '2025-2026',
@@ -1328,8 +1332,8 @@ describe('esl class schedules', () => {
 			// by H101B".
 			const t = await asEslAdmin();
 			const { classA, classB } = await createG10Pair(t);
-			await t.mutation(api.esl.classes.setRoom, { classId: classA, room: 'ESL A' });
-			await t.mutation(api.esl.classes.setRoom, { classId: classB, room: 'ESL B' });
+			await setClassRoom(t, classA, 'ESL A');
+			await setClassRoom(t, classB, 'ESL B');
 
 			await expect(
 				t.mutation(api.esl.classes.setSchedule, {
@@ -1347,7 +1351,7 @@ describe('esl class schedules', () => {
 			// from this card.
 			const t = await asEslAdmin();
 			const { classA, classB } = await createG10Pair(t);
-			await t.mutation(api.esl.classes.setRoom, { classId: classB, room: 'ESL B' });
+			await setClassRoom(t, classB, 'ESL B');
 
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: classA,
@@ -1370,8 +1374,8 @@ describe('esl class schedules', () => {
 			// the draft room, so a refusal must persist neither.
 			const t = await asEslAdmin();
 			const { classA, classB } = await createG10Pair(t);
-			await t.mutation(api.esl.classes.setRoom, { classId: classA, room: 'ESL A' });
-			await t.mutation(api.esl.classes.setRoom, { classId: classB, room: 'ESL B' });
+			await setClassRoom(t, classA, 'ESL A');
+			await setClassRoom(t, classB, 'ESL B');
 			await t.mutation(api.esl.classes.setSchedule, {
 				classId: classB,
 				year: '2025-2026',

@@ -1,7 +1,8 @@
 import { query } from '../_generated/server';
 import { v } from 'convex/values';
 import { requireEslAdmin } from '../auth';
-import { cohortLabel, deriveHomeroom } from '../shared/esl_cohorts';
+import { cohortLabel } from '../shared/esl_cohorts';
+import { cohortHomeroomSet } from './bands';
 
 /** Existing Chinese classes and ESL cohorts for one grade in one school year. */
 export const options = query({
@@ -25,22 +26,10 @@ export const options = query({
 		).filter((cohort) => cohort.status === 'active');
 
 		const cohortClasses = await Promise.all(
-			cohorts.map(async (cohort) => {
-				const students = await ctx.db
-					.query('esl_students')
-					.withIndex('by_cohortId', (q) => q.eq('cohortId', cohort._id))
-					.take(500);
-				return {
-					cohort,
-					homerooms: new Set(
-						students.flatMap((student) => {
-							if (student.status !== 'active') return [];
-							const homeroom = deriveHomeroom(args.grade, student.chineseClass ?? '');
-							return homeroom === null ? [] : [homeroom];
-						})
-					)
-				};
-			})
+			cohorts.map(async (cohort) => ({
+				cohort,
+				homerooms: new Set(await cohortHomeroomSet(ctx, cohort))
+			}))
 		);
 		const chineseClasses = [
 			...new Set(cohortClasses.flatMap(({ homerooms }) => [...homerooms]))

@@ -3,7 +3,7 @@ import { query } from '../_generated/server';
 import type { QueryCtx } from '../_generated/server';
 import type { Doc, Id } from '../_generated/dataModel';
 import { requireEslAdmin } from '../auth';
-import { deriveHomeroom } from '../shared/esl_cohorts';
+import { connectedBandComponent, deriveHomeroom } from '../shared/esl_cohorts';
 
 /**
  * The Chinese homerooms a cohort's active roster draws from, ascending.
@@ -57,16 +57,24 @@ export async function cohortHomeroomSet(
  * cost: 1 indexed take of the year+grade cohorts, then 1 roster take per active
  * cohort in that grade. Bounded by one grade of one year.
  */
-export async function findBandCohortsWithHomerooms(
+/**
+ * Load every active cohort in `(year, grade)` and its active homeroom set in
+ * one bounded pass — shared by band resolution and transfer impact checks so
+ * grade rosters are never queried more than once per operation.
+ */
+export async function loadGradeHomerooms(
 	ctx: QueryCtx,
-	cohort: Doc<'esl_cohorts'>,
+	year: string,
+	grade: number,
 	options: { excludeStudentId?: Id<'esl_students'> } = {}
-) {
+): Promise<{
+	active: Doc<'esl_cohorts'>[];
+	homeroomsByCohort: Map<Id<'esl_cohorts'>, string[]>;
+}> {
 	const candidates = await ctx.db
 		.query('esl_cohorts')
-		.withIndex('by_year_grade', (q) => q.eq('year', cohort.year).eq('grade', cohort.grade))
+		.withIndex('by_year_grade', (q) => q.eq('year', year).eq('grade', grade))
 		.collect();
-
 	const active = candidates.filter((candidate) => candidate.status === 'active');
 	const homeroomsByCohort = new Map<Id<'esl_cohorts'>, string[]>();
 	for (const candidate of active) {
@@ -75,50 +83,37 @@ export async function findBandCohortsWithHomerooms(
 			await cohortHomeroomSet(ctx, candidate, options.excludeStudentId)
 		);
 	}
+	return { active, homeroomsByCohort };
+}
 
-	const sourceHomerooms = homeroomsByCohort.get(cohort._id) ?? [];
-	if (sourceHomerooms.length === 0) {
-		return [
-			{
-				cohort,
-				homerooms:
-					homeroomsByCohort.get(cohort._id) ??
-					(await cohortHomeroomSet(ctx, cohort, options.excludeStudentId))
-			}
-		];
+export async function findBandCohortsWithHomerooms(
+	ctx: QueryCtx,
+	cohort: Doc<'esl_cohorts'>,
+	options: { excludeStudentId?: Id<'esl_students'> } = {}
+) {
+	const { active, homeroomsByCohort } = await loadGradeHomerooms(
+		ctx,
+		cohort.year,
+		cohort.grade,
+		options
+	);
+	if (!homeroomsByCohort.has(cohort._id)) {
+		homeroomsByCohort.set(
+			cohort._id,
+			await cohortHomeroomSet(ctx, cohort, options.excludeStudentId)
+		);
 	}
-
-	// Index homerooms to the cohorts that draw from them, then walk the
-	// connected component from the source.
-	const cohortsByHomeroom = new Map<string, Id<'esl_cohorts'>[]>();
-	for (const candidate of active) {
-		for (const homeroom of homeroomsByCohort.get(candidate._id) ?? []) {
-			const bucket = cohortsByHomeroom.get(homeroom);
-			if (bucket) bucket.push(candidate._id);
-			else cohortsByHomeroom.set(homeroom, [candidate._id]);
-		}
-	}
-
-	const visited = new Set<Id<'esl_cohorts'>>([cohort._id]);
-	const queue: Id<'esl_cohorts'>[] = [cohort._id];
-	while (queue.length > 0) {
-		const current = queue.shift();
-		if (current === undefined) break;
-		for (const homeroom of homeroomsByCohort.get(current) ?? []) {
-			for (const neighbour of cohortsByHomeroom.get(homeroom) ?? []) {
-				if (visited.has(neighbour)) continue;
-				visited.add(neighbour);
-				queue.push(neighbour);
-			}
-		}
-	}
-
-	return active
+	const visited = connectedBandComponent(cohort._id, homeroomsByCohort);
+	const matched = active
 		.filter((candidate) => visited.has(candidate._id))
 		.map((candidate) => ({
 			cohort: candidate,
 			homerooms: homeroomsByCohort.get(candidate._id) ?? []
 		}));
+	if (matched.length === 0) {
+		return [{ cohort, homerooms: homeroomsByCohort.get(cohort._id) ?? [] }];
+	}
+	return matched;
 }
 
 /** The active cohorts in a cohort's sibling band, including the cohort itself. */
