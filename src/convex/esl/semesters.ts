@@ -3,7 +3,7 @@ import { v } from 'convex/values';
 import type { Doc } from '../_generated/dataModel';
 import { requireEslAdmin, requireEslStaff } from '../auth';
 import { isValidEslDate, isValidSchoolYear } from '../shared/esl_dates';
-import { deriveSemesterEnd } from '../shared/esl_events';
+import { deriveEffectiveSemesterEnd } from '../shared/esl_events';
 import { normalizeEslCustomRooms } from '../shared/esl_rooms';
 
 const termValidator = v.union(v.literal('S1'), v.literal('S2'));
@@ -28,8 +28,7 @@ async function withDerivedEnd(
 		.query('esl_events')
 		.withIndex('by_semester', (q) => q.eq('semesterId', semester._id))
 		.collect();
-	const examDates = events.filter((event) => event.type === 'exam').map((event) => event.date);
-	return { ...semester, derivedEnd: deriveSemesterEnd(examDates) };
+	return { ...semester, derivedEnd: deriveEffectiveSemesterEnd(semester.term, events) };
 }
 
 /**

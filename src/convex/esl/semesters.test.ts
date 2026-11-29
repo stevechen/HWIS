@@ -132,6 +132,31 @@ describe('esl/semesters derived end', () => {
 		expect(semester?.derivedEnd).toBe('2026-01-22');
 	});
 
+	it('extends S2 derivedEnd to a post-final graduation ceremony so views never truncate G9 rows', async () => {
+		const t = await adminContext();
+		const semesterId = await t.mutation(api.esl.semesters.create, {
+			year: YEAR,
+			term: 'S2',
+			startDate: '2026-02-11'
+		});
+		await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'exam',
+			title: 'Final Exam',
+			date: '2026-06-16'
+		});
+		await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'no_class',
+			title: 'No class',
+			target: 'G9',
+			date: '2026-06-24',
+			note: 'Graduation'
+		});
+		const semester = await t.query(api.esl.semesters.get, { semesterId });
+		expect(semester?.derivedEnd).toBe('2026-06-24');
+	});
+
 	it('rejects unauthenticated calls to list instead of masking as empty', async () => {
 		const t = await adminContext();
 		mockAuthUser(null);

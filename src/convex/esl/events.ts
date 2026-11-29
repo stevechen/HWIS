@@ -4,16 +4,13 @@ import type { Doc, Id } from '../_generated/dataModel';
 import { requireEslAdmin, requireEslStaff } from '../auth';
 import {
 	EXAM_SEED_WEEKDAYS,
-	assertValidEslEvent,
-	assertValidEslTarget,
-	assertValidEslTitle,
-	defaultTargetForEventType,
-	describeEslEventError,
 	expandExamDays,
+	findEventExclusivityError,
 	g9MockDates,
 	isEslEventType,
 	isNoteHiddenForEventType,
 	isProtectedSeedEvent,
+	validateEslEventWrite,
 	type EslEventTarget,
 	type EslEventType,
 	type EslReminderKind
@@ -49,85 +46,45 @@ const targetValidator = v.union(
 );
 
 /**
- * Dates an event occupies, inclusive. Ranged due-types span date..endDate;
- * every other type occupies its single date. Lexical stepping is safe: all
- * dates are zero-padded YYYY-MM-DD, so string order is calendar order.
- */
-function occupiedDates(args: { date: string; endDate?: string }): string[] {
-	if (args.endDate === undefined || args.endDate === args.date) return [args.date];
-	const dates: string[] = [];
-	let current = args.date;
-	while (current <= args.endDate) {
-		dates.push(current);
-		const [year, month, day] = current.split('-').map(Number);
-		current = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
-	}
-	return dates;
-}
-
-/**
- * Refuse a write that would break the views' exclusivity invariant: no-school
- * and exam days are exclusive — no other event may share one of their dates,
- * and no no-school/exam may land on an occupied date. Ranges are checked date
- * by date, so a due window crossing an exam day is refused with the date named.
+ * Refuse a write that would break the views' exclusivity or one-partial-per-date
+ * invariant: no-school and exam days are exclusive (including against ranged
+ * reminder endpoints; interior dates allow no-school but refuse exams), and at
+ * most one partial may sit on any date.
  *
- * cost: 1 `by_semester_date` lookup per occupied date — the event's own span
- * (days), not the table.
- *
- * Exported for the seed service, which writes drafts under the same invariant
- * (a mutation cannot call another mutation, so the seed reuses the guard
- * rather than the `create` entry point).
+ * cost: 1 indexed take of the semester's events (tens of rows), checked in
+ * memory through `findEventExclusivityError` so ranged endpoints are checked
+ * symmetrically in both directions.
  */
 export async function assertExclusive(
 	ctx: MutationCtx,
 	args: {
 		semesterId: Doc<'esl_semesters'>['_id'];
 		type: EslEventType;
+		title?: string;
 		date: string;
 		endDate?: string;
 		/** The row being edited — its own dates never collide with itself. */
 		excludeId?: Id<'esl_events'>;
 	}
 ): Promise<void> {
-	const exclusive = args.type === 'no_school' || args.type === 'exam';
-	const spanned = occupiedDates(args);
-	for (const date of spanned) {
-		// A ranged reminder is a "give teachers this window" marker, not a set
-		// of classes: a quiz spans a whole Mon–Fri week, so it necessarily
-		// covers the non-class days (Tue/Thu) and very often a public holiday
-		// inside that week. Refusing it because a no-school day fell between
-		// its first and last date made most weeks unusable. So for a range we
-		// only require the ENDPOINTS to be clear, plus every date to be clear
-		// of an EXAM — an exam is real teaching time and a reminder running
-		// through one is never intended.
-		const interior = date !== args.date && date !== spanned[spanned.length - 1];
-		const skipNoSchoolCheck = !exclusive && interior;
-		const occupants = await ctx.db
-			.query('esl_events')
-			.withIndex('by_semester_date', (q) => q.eq('semesterId', args.semesterId).eq('date', date))
-			.collect();
-		const others =
-			args.excludeId === undefined
-				? occupants
-				: occupants.filter((event) => event._id !== args.excludeId);
-		if (others.length === 0) continue;
-		const collision = exclusive
-			? others[0]
-			: others.find((event) =>
-					skipNoSchoolCheck
-						? event.type === 'exam'
-						: event.type === 'no_school' || event.type === 'exam'
-				);
-		if (collision) {
-			const cause =
-				collision.type === 'no_school'
-					? `a no-school day (${collision.title})`
-					: `an exam (${collision.title})`;
-			throw new Error(
-				`${date} already holds ${cause}. No-school and exam days are exclusive — move one of them first.`
-			);
-		}
-	}
+	const existing = await ctx.db
+		.query('esl_events')
+		.withIndex('by_semester', (q) => q.eq('semesterId', args.semesterId))
+		.collect();
+	const others =
+		args.excludeId === undefined
+			? existing
+			: existing.filter((event) => event._id !== args.excludeId);
+	const error = findEventExclusivityError(
+		{
+			type: args.type,
+			title: args.title ?? args.type,
+			date: args.date,
+			...(args.endDate === undefined ? {} : { endDate: args.endDate })
+		},
+		others
+	);
+	if (error !== null) throw new Error(error);
 }
 
 /**
@@ -302,37 +259,16 @@ export const create = mutation({
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found');
 
-		const title = args.title.trim();
-		const titleError = assertValidEslTitle(args.type, title, args.reminderKind);
-		if (titleError) throw new Error(describeEslEventError(titleError));
-
-		// The locked target is also the default, so a write that names the
-		// wrong one still refuses rather than silently retargeting.
-		const target = args.target ?? defaultTargetForEventType(args.type, args.reminderKind);
-		const targetError = assertValidEslTarget(args.type, target, args.reminderKind);
-		if (targetError) throw new Error(describeEslEventError(targetError));
-
-		const fieldError = assertValidEslEvent({
+		const { title, target } = validateEslEventWrite({
 			type: args.type,
+			title: args.title,
+			target: args.target,
 			date: args.date,
 			endDate: args.endDate,
 			...(args.classPeriods === undefined ? {} : { classPeriods: args.classPeriods }),
 			...(args.reminderKind === undefined ? {} : { reminderKind: args.reminderKind }),
 			...(args.isBanner === undefined ? {} : { isBanner: args.isBanner })
 		});
-		if (fieldError) throw new Error(describeEslEventError(fieldError));
-
-		if (args.type === 'partial') {
-			const sameDay = await ctx.db
-				.query('esl_events')
-				.withIndex('by_semester_date', (q) =>
-					q.eq('semesterId', args.semesterId).eq('date', args.date)
-				)
-				.collect();
-			if (sameDay.some((event) => event.type === 'partial')) {
-				throw new Error(`${args.date} already has a partial day. Only one partial per date.`);
-			}
-		}
 
 		// Banner-only types carry no note (#211, #216) — a client-supplied note is
 		// dropped, never stored. Task-kind reminders keep their optional note.
@@ -444,14 +380,6 @@ export const update = mutation({
 				? undefined
 				: ((args.reminderKind ?? event.reminderKind) as EslReminderKind | undefined);
 		const isBanner = args.isBanner ?? event.isBanner;
-		const title = args.title === undefined ? event.title : args.title.trim();
-		const titleError = assertValidEslTitle(type, title, reminderKind);
-		if (titleError) throw new Error(describeEslEventError(titleError));
-
-		const target = args.target ?? event.target;
-		const targetError = assertValidEslTarget(type, target, reminderKind);
-		if (targetError) throw new Error(describeEslEventError(targetError));
-
 		const date = args.date ?? event.date;
 		const endDate = args.clearEndDate === true ? undefined : (args.endDate ?? event.endDate);
 		// A row retyped off `partial` drops its stale period list instead of
@@ -461,29 +389,21 @@ export const update = mutation({
 				? undefined
 				: (args.classPeriods ?? event.classPeriods);
 
-		const fieldError = assertValidEslEvent({
+		const { title, target } = validateEslEventWrite({
 			type,
+			title: args.title === undefined ? event.title : args.title,
+			target: args.target ?? event.target,
 			date,
 			endDate,
 			...(classPeriods === undefined ? {} : { classPeriods }),
 			...(reminderKind === undefined ? {} : { reminderKind }),
 			...(type === 'reminder' && isBanner !== undefined ? { isBanner } : {})
 		});
-		if (fieldError) throw new Error(describeEslEventError(fieldError));
-
-		if (type === 'partial') {
-			const sameDay = await ctx.db
-				.query('esl_events')
-				.withIndex('by_semester_date', (q) => q.eq('semesterId', event.semesterId).eq('date', date))
-				.collect();
-			if (sameDay.some((other) => other._id !== args.eventId && other.type === 'partial')) {
-				throw new Error(`${date} already has a partial day. Only one partial per date.`);
-			}
-		}
 
 		await assertExclusive(ctx, {
 			semesterId: event.semesterId,
 			type,
+			title,
 			date,
 			endDate,
 			excludeId: args.eventId

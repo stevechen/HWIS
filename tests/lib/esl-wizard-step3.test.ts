@@ -1,7 +1,7 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
-import Step3Panel from '$lib/components/esl/wizard/Step3Panel.svelte';
+import Step3Harness from '$src/../tests/lib/components/esl/wizard-step-3.harness.svelte';
 import type { WizardState } from '$lib/components/esl/wizard/wizard-state';
 import { createInitialWizardState } from '$lib/components/esl/wizard/wizard-state';
 
@@ -31,54 +31,41 @@ describe('Step 3: Exam Dates', () => {
 		vi.clearAllMocks();
 	});
 
-	it('renders step 3 panel with exam tabs', async () => {
-		const state = makeState({
+	it('renders step 3 sticky toolbar with exam slot buttons and active prompt', async () => {
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
 			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
 			step3: { exams: [] }
 		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, { initialState });
 
 		await expect.element(page.getByTestId('wizard.step-3-panel')).toBeInTheDocument();
-		await expect.element(page.getByTestId('wizard.step-3-tab-exam-1')).toBeInTheDocument();
-		await expect.element(page.getByTestId('wizard.step-3-tab-exam-2')).toBeInTheDocument();
-		await expect.element(page.getByTestId('wizard.step-3-tab-final')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.step-3-toolbar')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-1'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-2'))
+			.toHaveAttribute('aria-pressed', 'false');
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-final'))
+			.toHaveAttribute('aria-pressed', 'false');
+		await expect
+			.element(page.getByTestId('wizard.step-3-active-prompt'))
+			.toMatchTextContent('Click a class day to place Exam 1 (2 class days)');
 	});
 
-	it('shows ExamRangePicker for active exam', async () => {
-		const state = makeState({
-			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
-			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
-			step3: { exams: [] }
-		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
-
-		await expect.element(page.getByTestId('wizard.step-3-picker')).toBeInTheDocument();
-		await expect
-			.element(page.getByTestId('wizard.step-3-picker.title'))
-			.toMatchTextContent('Exam 1 (2 class days)');
-		// When no dates set, shows "Not set yet" inside the picker's own status
-		// card. Scoped to the picker: the exam list repeats the same wording for
-		// every unset slot, so an unscoped getByText would be ambiguous.
-		await expect
-			.element(page.getByTestId('wizard.step-3-picker'))
-			.toMatchTextContent('Not set yet');
-	});
-
-	it('highlights N class days on hover, skipping weekends and off days', async () => {
+	it('highlights N class days on hover with active exam badge, skipping weekends and off days', async () => {
 		const offDays = [
 			{ date: '2026-09-07', name: 'Labor Day' }, // Monday off
 			{ date: '2026-10-12', name: 'Columbus Day' } // Monday off
 		];
-		const state = makeState({
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
 			step2: { endDate: '2027-01-20', offDays, holidaysImported: true },
 			step3: { exams: [] }
 		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, { initialState });
 
 		// Friday Sep 4 + Monday Sep 7 (off) -> 2 class days = Fri Sep 4 and Tue Sep 8
 		const friCell = page.getByTestId('wizard.step-3-calendar.date-2026-09-04');
@@ -86,72 +73,158 @@ describe('Step 3: Exam Dates', () => {
 
 		await expect.element(friCell).toHaveClass(/ring-emerald-600/);
 		await expect
+			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-04.preview-label'))
+			.toHaveTextContent('Exam 1');
+		await expect
 			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-08'))
 			.toHaveClass(/ring-emerald-600/);
+		await expect
+			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-08.preview-label'))
+			.toHaveTextContent('Exam 1');
 		await expect
 			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-07'))
 			.not.toHaveClass(/ring-emerald-600/);
 	});
 
-	it('clicks a date to set exam range, shows confirm dialog with computed range', async () => {
-		const state = makeState({
+	it('places Exam 1 immediately on click without a dialog, auto-advances to Exam 2, and shows handoff notice', async () => {
+		let latestState: WizardState | null = null;
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
-			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
+			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: true },
 			step3: { exams: [] }
 		});
-		const updateFn = vi.fn((mutate: (draft: WizardState) => void) => mutate(state));
-		await render(Step3Panel, { state, update: updateFn });
-
-		const callsBeforeConfirm = updateFn.mock.calls.length;
-		const dateCell = page.getByTestId('wizard.step-3-calendar.date-2026-08-31');
-		await dateCell.click();
-
-		await expect.element(page.getByTestId('wizard.step-3-confirm-dialog')).toBeInTheDocument();
-		await expect
-			.element(page.getByTestId('wizard.step-3-confirm-dialog.message'))
-			.toMatchTextContent('Set Exam 1: Mon Aug 31 – Tue Sep 1');
-
-		await page.getByTestId('wizard.step-3-confirm-dialog.confirm').click();
-
-		expect(updateFn).toHaveBeenCalledTimes(callsBeforeConfirm + 1);
-		expect(state.step3.exams).toContainEqual({
-			label: 'Exam 1',
-			dates: ['2026-08-31', '2026-09-01']
+		await render(Step3Harness, {
+			initialState,
+			onUpdate: (next: WizardState) => {
+				latestState = next;
+			}
 		});
+
+		await page.getByTestId('wizard.step-3-calendar.date-2026-10-05').click();
+
+		// Dialog-free placement
+		await expect.element(page.getByTestId('wizard.step-3-confirm-dialog')).not.toBeInTheDocument();
+
+		// Exam 1 is saved and active slot auto-advanced to Exam 2
+		expect(latestState!.step3.exams).toContainEqual({
+			label: 'Exam 1',
+			dates: ['2026-10-05', '2026-10-06']
+		});
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-2'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(page.getByTestId('wizard.step-3-handoff-notice'))
+			.toMatchTextContent('Exam 1 set (Mon Oct 5 – Tue Oct 6) → Now placing Exam 2');
+
+		// Days on or before Exam 1 are immediately disabled for Exam 2
+		await expect.element(page.getByTestId('wizard.step-3-calendar.date-2026-10-02')).toBeDisabled();
+
+		// Hovering a later day now shows the Exam 2 preview badge
+		await page.getByTestId('wizard.step-3-calendar.date-2026-11-02').hover();
+		await expect
+			.element(page.getByTestId('wizard.step-3-calendar.date-2026-11-02.preview-label'))
+			.toHaveTextContent('Exam 2');
+
+		// Clicking sets Exam 2 without needing to click any tab, and does not advance to already-set Final
+		await page.getByTestId('wizard.step-3-calendar.date-2026-11-02').click();
+		expect(latestState!.step3.exams).toContainEqual({
+			label: 'Exam 2',
+			dates: ['2026-11-02', '2026-11-03']
+		});
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-2'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect.element(page.getByTestId('wizard.step-3-handoff-notice')).not.toBeInTheDocument();
 	});
 
-	it('retains imported holidays after confirming Exam 1 and Exam 2', async () => {
+	it('initializes active slot to Exam 2 when Exam 1 is already set in a restored draft', async () => {
+		const initialState = makeState({
+			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
+			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: true },
+			step3: { exams: [{ label: 'Exam 1', dates: ['2026-10-05', '2026-10-06'] }] }
+		});
+		await render(Step3Harness, { initialState });
+
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-2'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(page.getByTestId('wizard.step-3-exam-exam-2-empty'))
+			.toHaveAttribute('data-active', 'true');
+	});
+
+	it('re-placing Exam 1 while Exam 2 is unset auto-advances back to Exam 2', async () => {
+		let latestState: WizardState | null = null;
+		const initialState = makeState({
+			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
+			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: true },
+			step3: { exams: [{ label: 'Exam 1', dates: ['2026-10-05', '2026-10-06'] }] }
+		});
+		await render(Step3Harness, {
+			initialState,
+			onUpdate: (next: WizardState) => {
+				latestState = next;
+			}
+		});
+
+		// Click Exam 1 in the sidebar to switch back and move it
+		await page.getByTestId('wizard.step-3-exam-exam-1-select').click();
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-1'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(page.getByTestId('wizard.step-3-exam-exam-1'))
+			.toHaveAttribute('data-active', 'true');
+
+		await page.getByTestId('wizard.step-3-calendar.date-2026-10-08').click();
+
+		expect(latestState!.step3.exams).toContainEqual({
+			label: 'Exam 1',
+			dates: ['2026-10-08', '2026-10-09']
+		});
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-2'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(page.getByTestId('wizard.step-3-handoff-notice'))
+			.toMatchTextContent('Exam 1 set (Thu Oct 8 – Fri Oct 9) → Now placing Exam 2');
+	});
+
+	it('retains imported holidays after setting Exam 1 and Exam 2', async () => {
 		const offDays = [
 			{ date: '2026-09-07', name: 'Teachers’ Day' },
 			{ date: '2026-09-28', name: 'Confucius Birthday' }
 		];
-		const state = makeState({
+		let latestState: WizardState | null = null;
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
 			step2: { endDate: '2027-01-20', offDays, holidaysImported: true },
 			step3: { exams: [] }
 		});
-		const updateFn = vi.fn((mutate: (draft: WizardState) => void) => mutate(state));
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, {
+			initialState,
+			onUpdate: (next: WizardState) => {
+				latestState = next;
+			}
+		});
 
 		await page.getByTestId('wizard.step-3-calendar.date-2026-08-31').click();
-		await page.getByTestId('wizard.step-3-confirm-dialog.confirm').click();
-		await page.getByTestId('wizard.step-3-tab-exam-2').click();
 		await page.getByTestId('wizard.step-3-calendar.date-2026-10-05').click();
-		await page.getByTestId('wizard.step-3-confirm-dialog.confirm').click();
 
-		expect(state.step2.offDays).toEqual(offDays);
+		expect(latestState!.step2.offDays).toEqual(offDays);
 		await expect
 			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-07'))
 			.toHaveAttribute('title', 'Teachers’ Day');
 	});
 
 	it('does not substitute mock holidays after a successful empty import', async () => {
-		const state = makeState({
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
 			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: true },
 			step3: { exams: [] }
 		});
-		await render(Step3Panel, { state, update: vi.fn() });
+		await render(Step3Harness, { initialState });
 
 		await expect
 			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-09'))
@@ -159,36 +232,35 @@ describe('Step 3: Exam Dates', () => {
 	});
 
 	it('enforces order gate: Exam 1 < Exam 2 < Final', async () => {
-		const state = makeState({
+		const onUpdate = vi.fn();
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
-			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false }, // Skip Final auto-default
+			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
 			step3: { exams: [{ label: 'Exam 2', dates: ['2026-10-12', '2026-10-13'] }] }
 		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, { initialState, onUpdate });
 
-		// Switch to Exam 1 tab
-		await page.getByTestId('wizard.step-3-tab-exam-1').click();
+		// Exam 1 is unset so it is active by default
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-1'))
+			.toHaveAttribute('aria-pressed', 'true');
 
-		// The date that would violate order should be disabled
+		// A date after Exam 2 violates order and is disabled
 		const dateCell = page.getByTestId('wizard.step-3-calendar.date-2026-10-14');
 		await expect.element(dateCell).toBeDisabled();
 
-		// Should quietly refuse (no state update beyond initial render)
-		const initialCalls = updateFn.mock.calls.length;
-		// Try to click the disabled date (should not trigger update)
+		const initialCalls = onUpdate.mock.calls.length;
 		await dateCell.click({ force: true });
-		expect(updateFn).toHaveBeenCalledTimes(initialCalls);
+		expect(onUpdate).toHaveBeenCalledTimes(initialCalls);
 	});
 
 	it('shows live exam dates on right panel', async () => {
-		const state = makeState({
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
 			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
 			step3: { exams: [{ label: 'Exam 1', dates: ['2026-08-31', '2026-09-01'] }] }
 		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, { initialState });
 
 		await expect.element(page.getByTestId('wizard.step-3-exam-list')).toBeInTheDocument();
 		await expect
@@ -203,7 +275,7 @@ describe('Step 3: Exam Dates', () => {
 	});
 
 	it('enables Confirm button when all required exams are set', async () => {
-		const state = makeState({
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
 			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
 			step3: {
@@ -214,55 +286,73 @@ describe('Step 3: Exam Dates', () => {
 				]
 			}
 		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, { initialState });
 
 		const confirmButton = page.getByTestId('wizard.step-3-confirm');
 		await expect.element(confirmButton).not.toBeDisabled();
 	});
 
 	it('disables Confirm button when required exams are missing', async () => {
-		const state = makeState({
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
 			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
 			step3: { exams: [{ label: 'Exam 1', dates: ['2026-08-31', '2026-09-01'] }] }
 		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, { initialState });
 
 		const confirmButton = page.getByTestId('wizard.step-3-confirm');
 		await expect.element(confirmButton).toBeDisabled();
 	});
 
 	it('overflow start dates are disabled (fan-out would exceed endDate)', async () => {
-		const state = makeState({
+		const onUpdate = vi.fn();
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
 			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
 			step3: { exams: [] }
 		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, { initialState, onUpdate });
 
-		// The date that would overflow (endDate) should be disabled
 		const dateCell = page.getByTestId('wizard.step-3-calendar.date-2027-01-20');
 		await expect.element(dateCell).toBeDisabled();
 
-		// Should quietly refuse (no state update beyond initial render)
-		const initialCalls = updateFn.mock.calls.length;
+		const initialCalls = onUpdate.mock.calls.length;
 		await dateCell.click({ force: true });
-		expect(updateFn).toHaveBeenCalledTimes(initialCalls);
+		expect(onUpdate).toHaveBeenCalledTimes(initialCalls);
 	});
 
-	it('can clear an exam range', async () => {
-		const state = makeState({
+	it('clearing or removing an exam switches the active slot to that cleared exam', async () => {
+		let latestState: WizardState | null = null;
+		const initialState = makeState({
 			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
-			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
+			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: true },
 			step3: { exams: [{ label: 'Exam 1', dates: ['2026-08-31', '2026-09-01'] }] }
 		});
-		const updateFn = vi.fn();
-		await render(Step3Panel, { state, update: updateFn });
+		await render(Step3Harness, {
+			initialState,
+			onUpdate: (next: WizardState) => {
+				latestState = next;
+			}
+		});
 
-		await page.getByTestId('wizard.step-3-picker.clear').click();
-		expect(updateFn).toHaveBeenCalled();
+		// Initially active on Exam 2 (first unset slot)
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-2'))
+			.toHaveAttribute('aria-pressed', 'true');
+
+		// Clicking Remove on Exam 1 removes it and switches active slot to Exam 1
+		await page.getByTestId('wizard.step-3-exam-exam-1-remove').click();
+		expect(latestState!.step3.exams.some((exam) => exam.label === 'Exam 1')).toBe(false);
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-exam-1'))
+			.toHaveAttribute('aria-pressed', 'true');
+
+		// Selecting Final and clicking the sticky toolbar's Clear button removes Final and keeps Final active
+		await page.getByTestId('wizard.step-3-tab-final').click();
+		await page.getByTestId('wizard.step-3-clear-active').click();
+		expect(latestState!.step3.exams.some((exam) => exam.label === 'Final')).toBe(false);
+		await expect
+			.element(page.getByTestId('wizard.step-3-tab-final'))
+			.toHaveAttribute('aria-pressed', 'true');
 	});
 });

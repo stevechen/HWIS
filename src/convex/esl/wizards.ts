@@ -1,9 +1,9 @@
-import { action, internalMutation, internalQuery } from '../_generated/server';
+import { mutation } from '../_generated/server';
 import { v } from 'convex/values';
 import { normalizeEslCustomRooms, isEslRoomLimit } from '../shared/esl_rooms';
-import { api, internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
-import { isValidEslDate } from '../shared/esl_dates';
+import { requireEslAdmin } from '../auth';
+import { isValidEslDate, isValidSchoolYear, nextEslDate } from '../shared/esl_dates';
 import {
 	ESL_EVENT_TITLES,
 	ESL_LOCKED_NOTES,
@@ -11,15 +11,13 @@ import {
 	ESL_START_SCHOOL_CLASS_PERIODS,
 	ESL_START_SCHOOL_TITLE,
 	EXAM_SEED_WEEKDAYS,
-	assertValidEslEvent,
-	assertValidEslTarget,
-	assertValidEslTitle,
+	assertEventSetExclusivity,
 	defaultTargetForEventType,
-	describeEslEventError,
 	expandExamDays,
 	g9MockDates,
 	isNoteHiddenForEventType,
 	isProtectedSeedEvent,
+	validateEslEventWrite,
 	type EslEventTarget,
 	type EslEventType,
 	type EslReminderKind
@@ -180,17 +178,6 @@ export type WizardSavePayload = {
 	customs: WizardSaveCustom[];
 };
 
-/** Duplicate-semester guard: runs before the first write. */
-export const findByYearTerm = internalQuery({
-	args: { year: v.string(), term: v.union(v.literal('S1'), v.literal('S2')) },
-	handler: async (ctx, args): Promise<Doc<'esl_semesters'> | null> => {
-		return await ctx.db
-			.query('esl_semesters')
-			.withIndex('by_year_term', (q) => q.eq('year', args.year).eq('term', args.term))
-			.first();
-	}
-});
-
 type EventWrite = {
 	type: 'reminder' | 'no_school' | 'no_class' | 'partial' | 'exam' | 'g9_mock';
 	title: string;
@@ -350,7 +337,7 @@ function buildWizardWrites(payload: WizardSavePayload): DesiredRow[] {
 		if (end < extra.startDate) {
 			throw new Error(`The extra break end ${end} is before its start ${extra.startDate}.`);
 		}
-		for (let date = extra.startDate; date <= end; date = nextCalendarDate(date)) {
+		for (let date = extra.startDate; date <= end; date = nextEslDate(date)) {
 			writes.push({
 				type: 'no_school',
 				title: ESL_EVENT_TITLES.no_school,
@@ -448,85 +435,63 @@ function buildWizardWrites(payload: WizardSavePayload): DesiredRow[] {
 }
 
 /**
- * Deterministic mapping errors fail before any write — `events.create`
- * re-checks every row at insert, but by then the semester would already
- * exist. (Exclusivity against the DB needs no pre-check on create: the
- * semester is brand new, so only intra-batch collisions matter, and the
- * wizard gates forbid those at pick time. The reconcile validates the
- * merged final state separately.)
+ * Atomic semester creation for the setup wizard: validates the semester + all
+ * expanded event writes and checks exclusivity across the full set before any
+ * database insert, then writes the semester row and every event in one
+ * transaction.
  */
-function assertWizardWritesValid(writes: EventWrite[]): void {
-	for (const event of writes) {
-		const titleError = assertValidEslTitle(event.type, event.title, event.reminderKind);
-		if (titleError !== null) throw new Error(describeEslEventError(titleError));
-		const target = event.target ?? defaultTargetForEventType(event.type, event.reminderKind);
-		const targetError = assertValidEslTarget(event.type, target, event.reminderKind);
-		if (targetError !== null) throw new Error(describeEslEventError(targetError));
-		const fieldError = assertValidEslEvent({
-			type: event.type,
-			date: event.date,
-			...(event.endDate === undefined ? {} : { endDate: event.endDate }),
-			...(event.classPeriods === undefined ? {} : { classPeriods: event.classPeriods }),
-			...(event.reminderKind === undefined ? {} : { reminderKind: event.reminderKind })
-		});
-		if (fieldError !== null) throw new Error(describeEslEventError(fieldError));
-	}
-}
-
-export const saveSemester = action({
+export const saveSemester = mutation({
 	args: { ...semesterPayloadArgs, e2eTag: v.optional(v.string()) },
 	handler: async (
 		ctx,
 		args
 	): Promise<{ semesterId: Id<'esl_semesters'>; eventIds: Id<'esl_events'>[] }> => {
-		await ctx.runQuery(internal.esl.admin.checkEslAdmin, {});
+		await requireEslAdmin(ctx);
 
-		const duplicate = await ctx.runQuery(internal.esl.wizards.findByYearTerm, {
-			year: args.year,
-			term: args.term
-		});
+		if (!isValidSchoolYear(args.year)) {
+			throw new Error('Year must be in YYYY-YYYY form');
+		}
+		if (!isValidEslDate(args.startDate)) {
+			throw new Error(`${args.startDate} is not a valid date. Use YYYY-MM-DD.`);
+		}
+
+		const duplicate = await ctx.db
+			.query('esl_semesters')
+			.withIndex('by_year_term', (q) => q.eq('year', args.year).eq('term', args.term))
+			.first();
 		if (duplicate !== null) {
 			throw new Error(`${args.year} ${args.term} already exists.`);
 		}
+
+		let customRooms: string[] = [];
 		if (args.term === 'S1') {
 			if (!isEslRoomLimit(args.eslRoomLimit)) {
 				throw new Error('Choose the highest ESL room letter for Semester 1.');
 			}
-			normalizeEslCustomRooms(args.eslCustomRooms ?? []);
+			customRooms = normalizeEslCustomRooms(args.eslCustomRooms ?? []);
 		}
 
-		const writes: EventWrite[] = buildWizardWrites(args).map(eventOf);
-		assertWizardWritesValid(writes);
+		// Plan against an empty existing set so create and update run the exact
+		// same validation, exam/mock fan-out, and exclusivity checks.
+		const plan = planReconcile([], args, args.e2eTag);
 
-		const semesterId = await ctx.runMutation(api.esl.semesters.create, {
+		const semesterId = await ctx.db.insert('esl_semesters', {
 			year: args.year,
 			term: args.term,
 			startDate: args.startDate,
-			...(args.term === 'S1'
-				? { eslRoomLimit: args.eslRoomLimit, eslCustomRooms: args.eslCustomRooms ?? [] }
+			...(args.term === 'S1' && args.eslRoomLimit !== undefined
+				? { eslRoomLimit: args.eslRoomLimit, eslCustomRooms: customRooms }
 				: {}),
 			...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
 		});
 
 		const eventIds: Id<'esl_events'>[] = [];
-		for (const event of writes) {
-			const created = await ctx.runMutation(api.esl.events.create, {
-				semesterId,
-				...event,
-				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
-			});
-			if (Array.isArray(created)) eventIds.push(...created);
-			else eventIds.push(created);
+		for (const row of plan.inserts) {
+			eventIds.push(await ctx.db.insert('esl_events', { semesterId, ...row }));
 		}
 		return { semesterId, eventIds };
 	}
 });
-
-/** Step a `YYYY-MM-DD` date forward one calendar day (weekends count — a break is a break). */
-function nextCalendarDate(date: string): string {
-	const [year, month, day] = date.split('-').map(Number);
-	return new Date(Date.UTC(year, month - 1, day + 1, 12)).toISOString().slice(0, 10);
-}
 
 function customWrite(custom: WizardSaveCustom): EventWrite {
 	const text = (custom.note ?? custom.bannerText ?? '').trim();
@@ -567,20 +532,6 @@ function customWrite(custom: WizardSaveCustom): EventWrite {
 		date: custom.date,
 		note: text,
 		...(custom.classPeriods !== undefined ? { classPeriods: custom.classPeriods } : {})
-	};
-}
-
-/** Strip the reconcile-only family tag back to a plain `events.create` write. */
-function eventOf(row: DesiredRow): EventWrite {
-	return {
-		type: row.type,
-		...(row.reminderKind === undefined ? {} : { reminderKind: row.reminderKind }),
-		title: row.title,
-		...(row.target === undefined ? {} : { target: row.target }),
-		date: row.date,
-		...(row.endDate === undefined ? {} : { endDate: row.endDate }),
-		...(row.note === undefined ? {} : { note: row.note }),
-		...(row.classPeriods === undefined ? {} : { classPeriods: row.classPeriods })
 	};
 }
 
@@ -847,64 +798,9 @@ function desiredToNewRow(row: DesiredRow, e2eTag: string | undefined): NewEventR
 }
 
 /**
- * The exclusivity invariant over the merged final state, checked in one
- * pass instead of per write: no-school and exam days are exclusive (no
- * other row may share their date), reminders may only run their interior
- * over non-exam days, and partials stay one per date. Same refusals
- * `assertExclusive` raises on sequential writes — a wizard row moved onto
- * an occupied date fails loudly naming the date.
- */
-function assertReconciledStateValid(
-	rows: {
-		type: EslEventType;
-		reminderKind?: EslReminderKind;
-		title: string;
-		date: string;
-		endDate?: string;
-	}[]
-): void {
-	const byDate = new Map<string, typeof rows>();
-	for (const row of rows) {
-		const group = byDate.get(row.date) ?? [];
-		group.push(row);
-		byDate.set(row.date, group);
-	}
-	for (const [date, group] of byDate) {
-		const exclusive = group.find((row) => row.type === 'no_school' || row.type === 'exam');
-		if (exclusive !== undefined && group.length > 1) {
-			throw new Error(
-				`${date} already holds ${exclusive.type === 'no_school' ? 'a no-school day' : 'an exam'} (${exclusive.title}). No-school and exam days are exclusive — move one of them first.`
-			);
-		}
-		if (group.filter((row) => row.type === 'partial').length > 1) {
-			throw new Error(`${date} already has a partial day. Only one partial per date.`);
-		}
-	}
-	// A reminder's interior dates may hold no exam (endpoints are already
-	// covered by the exclusivity rule above).
-	for (const row of rows) {
-		if (row.type !== 'reminder' || row.endDate === undefined || row.endDate === row.date) {
-			continue;
-		}
-		for (
-			let cursor = nextCalendarDate(row.date);
-			cursor < row.endDate;
-			cursor = nextCalendarDate(cursor)
-		) {
-			const occupant = byDate.get(cursor)?.find((other) => other.type === 'exam');
-			if (occupant !== undefined) {
-				throw new Error(
-					`${cursor} already holds an exam (${occupant.title}). No-school and exam days are exclusive — move one of them first.`
-				);
-			}
-		}
-	}
-}
-
-/**
  * Diff the desired event set against the existing rows. Pure: reads
- * nothing, writes nothing — the internal mutation feeds it the semester's
- * rows and applies the plan.
+ * nothing, writes nothing — both `saveSemester` and `updateSemester` feed it
+ * the semester's rows and apply the plan in one transaction.
  */
 function planReconcile(
 	existing: Doc<'esl_events'>[],
@@ -912,6 +808,17 @@ function planReconcile(
 	e2eTag: string | undefined
 ): ReconcilePlan {
 	const desired = buildWizardWrites(payload);
+	for (const row of desired) {
+		validateEslEventWrite({
+			type: row.type,
+			title: row.title,
+			target: row.target,
+			date: row.date,
+			...(row.endDate === undefined ? {} : { endDate: row.endDate }),
+			...(row.classPeriods === undefined ? {} : { classPeriods: row.classPeriods }),
+			...(row.reminderKind === undefined ? {} : { reminderKind: row.reminderKind })
+		});
+	}
 
 	// One group per exam title is the invariant; a duplicated label in the
 	// payload would otherwise silently merge two groups into one family.
@@ -1026,7 +933,7 @@ function planReconcile(
 	// Validate the merged final state before anything is written.
 	const deleteIds = new Set(deletes.map((deleteRow) => deleteRow.id));
 	const patchFieldsById = new Map(patches.map((patch) => [patch.id, patch.fields]));
-	assertReconciledStateValid([
+	assertEventSetExclusivity([
 		...existing
 			.filter((row) => !deleteIds.has(row._id))
 			.map((row) => ({ ...row, ...(patchFieldsById.get(row._id) ?? {}) })),
@@ -1062,11 +969,12 @@ function summarize(
 }
 
 /**
- * The reconcile itself: read the semester's rows, diff, and apply — all in
- * one transaction, so a refused save writes nothing. Gated by the public
- * action's `checkEslAdmin` (internal mutations carry no user context).
+ * Update an existing semester from the edit wizard: same payload shape as
+ * `saveSemester` plus `semesterId`, reconciled in one atomic transaction.
+ * Pass `dryRun: true` for the change summary the confirm step shows — it
+ * validates and reports without writing.
  */
-export const reconcileSemester = internalMutation({
+export const updateSemester = mutation({
 	args: {
 		...semesterPayloadArgs,
 		semesterId: v.id('esl_semesters'),
@@ -1074,12 +982,17 @@ export const reconcileSemester = internalMutation({
 		dryRun: v.optional(v.boolean())
 	},
 	handler: async (ctx, args): Promise<ReconcileSummary> => {
+		await requireEslAdmin(ctx);
+
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found');
 		if (semester.year !== args.year || semester.term !== args.term) {
 			throw new Error(
 				`${args.year} ${args.term} does not match this semester (${semester.year} ${semester.term}). Year and term are fixed once created.`
 			);
+		}
+		if (!isValidEslDate(args.startDate)) {
+			throw new Error(`${args.startDate} is not a valid date. Use YYYY-MM-DD.`);
 		}
 
 		const existing = await ctx.db
@@ -1121,24 +1034,5 @@ export const reconcileSemester = internalMutation({
 			}
 		}
 		return summarize(plan, startDateChanged, false);
-	}
-});
-
-/**
- * Update an existing semester from the edit wizard: same payload shape as
- * `saveSemester` plus the `semesterId`, reconciled instead of replaced.
- * Pass `dryRun: true` for the change summary the confirm step shows — it
- * validates and reports without writing.
- */
-export const updateSemester = action({
-	args: {
-		...semesterPayloadArgs,
-		semesterId: v.id('esl_semesters'),
-		e2eTag: v.optional(v.string()),
-		dryRun: v.optional(v.boolean())
-	},
-	handler: async (ctx, args): Promise<ReconcileSummary> => {
-		await ctx.runQuery(internal.esl.admin.checkEslAdmin, {});
-		return await ctx.runMutation(internal.esl.wizards.reconcileSemester, args);
 	}
 });

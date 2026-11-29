@@ -7,6 +7,7 @@ import {
 	blockDueDateDefaults,
 	weekdayOf,
 	monthRuns,
+	nextUnsetExamSlot,
 	schoolYearForTerm,
 	startPickerMondays,
 	suggestSemester,
@@ -424,5 +425,33 @@ describe('evenQuizDefaults', () => {
 			q4: [],
 			q6: []
 		});
+	});
+});
+
+describe('nextUnsetExamSlot', () => {
+	const exam1 = { label: 'Exam 1' as const, dates: ['2026-10-05', '2026-10-06'] };
+	const exam2 = { label: 'Exam 2' as const, dates: ['2026-11-02', '2026-11-03'] };
+	const finalExam = { label: 'Final' as const, dates: ['2027-01-18', '2027-01-19', '2027-01-20'] };
+
+	it('starts on the first unset slot in order when `after` is omitted', () => {
+		expect(nextUnsetExamSlot([])).toBe('Exam 1');
+		expect(nextUnsetExamSlot([finalExam])).toBe('Exam 1');
+		expect(nextUnsetExamSlot([exam1, finalExam])).toBe('Exam 2');
+		expect(nextUnsetExamSlot([exam1, exam2])).toBe('Final');
+		expect(nextUnsetExamSlot([exam1, exam2, finalExam])).toBeNull();
+	});
+
+	it('advances from Exam 1 to Exam 2 and never advances into an already-set Final', () => {
+		expect(nextUnsetExamSlot([exam1, finalExam], 'Exam 1')).toBe('Exam 2');
+		expect(nextUnsetExamSlot([exam1, exam2, finalExam], 'Exam 2')).toBeNull();
+	});
+
+	it('wraps around to an earlier unset slot when later slots are already set', () => {
+		expect(nextUnsetExamSlot([exam2, finalExam], 'Exam 2')).toBe('Exam 1');
+		expect(nextUnsetExamSlot([exam2, finalExam], 'Final')).toBe('Exam 1');
+	});
+
+	it('advances to Final when Final was explicitly cleared', () => {
+		expect(nextUnsetExamSlot([exam1, exam2], 'Exam 2')).toBe('Final');
 	});
 });

@@ -132,6 +132,26 @@ export const EXAM_SLOT_CLASS_DAYS: Readonly<Record<ExamSlot, 2 | 3>> = {
  */
 export const EXAM_SLOT_ORDER: readonly ExamSlot[] = ['Exam 1', 'Exam 2', 'Final'];
 
+/**
+ * Next unset exam slot to focus in `EXAM_SLOT_ORDER` (`Exam 1 → Exam 2 → Final`).
+ * When `after` is given (e.g. right after placing an exam), prefers the first
+ * unset slot strictly after `after`, wrapping around to earlier unset slots if
+ * none follow. Returns `null` when every slot already has at least one date.
+ */
+export function nextUnsetExamSlot(
+	exams: readonly { label: ExamSlot; dates: readonly string[] }[],
+	after?: ExamSlot
+): ExamSlot | null {
+	const isSet = (slot: ExamSlot) =>
+		exams.some((exam) => exam.label === slot && exam.dates.length > 0);
+	const startIdx = after === undefined ? 0 : EXAM_SLOT_ORDER.indexOf(after) + 1;
+	for (let offset = 0; offset < EXAM_SLOT_ORDER.length; offset++) {
+		const candidate = EXAM_SLOT_ORDER[(startIdx + offset) % EXAM_SLOT_ORDER.length];
+		if (candidate !== undefined && !isSet(candidate)) return candidate;
+	}
+	return null;
+}
+
 export interface ExamRangeBound {
 	label: ExamSlot;
 	first: string;

@@ -217,13 +217,19 @@ describe('buildSavePayload', () => {
 
 	it('re-anchors an edited exam at save time', () => {
 		const state = s1State();
-		state.step5.eventEdits = [{ eventKey: 'step3:exams:Exam 1', date: '2026-10-05' }];
+		state.step5.eventEdits = [{ eventKey: 'step3:exams:Exam 1', date: '2026-10-19' }];
 		const payload = buildSavePayload(state);
 
 		expect(payload.exams[0]).toEqual({
 			label: 'Exam 1',
-			dates: ['2026-10-05', '2026-10-06']
+			dates: ['2026-10-19', '2026-10-20']
 		});
+	});
+
+	it('refuses re-anchoring an exam directly onto an existing reminder window', () => {
+		const state = s1State();
+		state.step5.eventEdits = [{ eventKey: 'step3:exams:Exam 1', date: '2026-10-05' }];
+		expect(() => buildSavePayload(state)).toThrow(/Quiz 1 window crosses 2026-10-05/);
 	});
 
 	it('lets a reminder window step over an off day', () => {
@@ -299,5 +305,28 @@ describe('buildSavePayload #290 classPeriods', () => {
 		state.step5.eventEdits = [];
 		const payload = buildSavePayload(state);
 		expect(payload.customs[0].classPeriods).toEqual([3, 4]);
+	});
+
+	it('applies inline endDate edits identically across buildPreviewRows and buildSavePayload', () => {
+		const state = s1State();
+		state.step4.ranges.q1 = ['2026-10-05', '2026-10-07', '2026-10-09'];
+		state.step4.pairs.mock1 = ['2026-10-15', '2026-10-16'];
+		state.step5.eventEdits = [
+			{ eventKey: 'step4:ranges:q1', endDate: '2026-10-12' },
+			{ eventKey: 'step4:pairs:mock1', endDate: '2026-10-19' }
+		];
+
+		const preview = buildPreviewRows(state);
+		const payload = buildSavePayload(state);
+
+		const q1Preview = preview.find((row) => row.key === 'step4:ranges:q1');
+		expect(q1Preview?.date).toBe('2026-10-05');
+		expect(q1Preview?.endDate).toBe('2026-10-12');
+		expect(payload.ranges.q1).toEqual(['2026-10-05', '2026-10-07', '2026-10-12']);
+
+		const mockPreview = preview.find((row) => row.key === 'step4:pairs:mock1');
+		expect(mockPreview?.date).toBe('2026-10-15');
+		expect(mockPreview?.endDate).toBe('2026-10-19');
+		expect(payload.pairs.mock1).toEqual(['2026-10-15', '2026-10-19']);
 	});
 });

@@ -9,11 +9,12 @@
 	import { Button } from '$lib/components/ui/button';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
 	import CalendarPreview from './CalendarPreview.svelte';
+	import PeriodPicker from './PeriodPicker.svelte';
 	import { EVEN_QUIZ_KEYS, evenQuizDefaults, type EvenQuizKey } from './even-quiz';
+	import { applyExamDerivedDefaults } from './exam-defaults';
 	import {
 		EXAM_SLOT_CLASS_DAYS,
 		addDays,
-		blockDueDateDefaults,
 		buildPreviewWeeks,
 		clilQuizWindow,
 		collectClassDays,
@@ -78,21 +79,22 @@
 	);
 
 	/**
-	 * Create mode only: fill the even quizzes whenever all three exam ranges
-	 * are present — a restored session, or the older five-step flow where the
-	 * exams were placed before this panel mounted. Edit mode never writes on
-	 * open, so a saved semester's windows stay exactly as loaded.
+	 * Create mode only: fill exam-derived defaults (dues, even/odd quizzes,
+	 * Passport/Workbook Checks) whenever all three exam ranges are present — a
+	 * restored session, or the older five-step flow where the exams were placed
+	 * before this panel mounted. Edit mode never writes on open, so a saved
+	 * semester's windows stay exactly as loaded.
 	 */
-	let evenQuizSyncSignature = '';
+	let examDefaultsSyncSignature = '';
 	$effect(() => {
 		if (mode === 'edit' || !examsComplete) return;
 		const signature = [...exams]
 			.map((exam) => `${exam.label}:${exam.dates.join(',')}`)
 			.sort()
 			.join('|');
-		if (signature === evenQuizSyncSignature) return;
-		evenQuizSyncSignature = signature;
-		update((draft) => applyEvenQuizDefaults(draft, draft.step3.exams));
+		if (signature === examDefaultsSyncSignature) return;
+		examDefaultsSyncSignature = signature;
+		update((draft) => applyExamDerivedDefaults(draft, draft.step3.exams));
 	});
 	const optionalSchoolEvents = [
 		{ key: 'annivOn', label: 'School Anniversary' },
@@ -507,31 +509,6 @@
 		if (event !== null) cancelSchoolEvent(event);
 	}
 
-	/**
-	 * Write the derived even quizzes, preserving hand-placed windows the same
-	 * way the due dates are preserved: a row is only rewritten while it is
-	 * empty or still equals the previous derivation. When a default row is
-	 * re-derived, its stale edit override is dropped with it.
-	 */
-	function applyEvenQuizDefaults(draft: WizardState, previousExams: WizardState['step3']['exams']) {
-		const start = draft.step1.startDate;
-		if (!start) return;
-		const offDayDates = draft.step2?.offDays.map((day) => day.date) ?? [];
-		const next = evenQuizDefaults(start, draft.step3.exams, offDayDates);
-		const old = evenQuizDefaults(start, previousExams, offDayDates);
-		for (const key of EVEN_QUIZ_KEYS) {
-			const current = draft.step4.ranges[key];
-			const stillDefault =
-				current === null || (old[key].length > 0 && current.join('|') === old[key].join('|'));
-			if (!stillDefault) continue;
-			const nextDates = next[key];
-			draft.step4.ranges[key] = nextDates.length > 0 ? [...nextDates] : null;
-			draft.step5.eventEdits = draft.step5.eventEdits.filter(
-				(edit) => edit.eventKey !== `step4:ranges:${key}`
-			);
-		}
-	}
-
 	function blockWindowForEvent(key: string) {
 		if (!startDate || !endDate) return null;
 		const exam1 = exams.find((exam) => exam.label === 'Exam 1')?.dates ?? [];
@@ -746,49 +723,7 @@
 				{ label, dates }
 			].sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
 			draft.step5.eventEdits = draft.step5.eventEdits.filter((edit) => edit.eventKey !== eventKey);
-			if (!draft.step1.startDate) return;
-			const oldDefaults = blockDueDateDefaults(
-				draft.step1.startDate,
-				previousExams,
-				draft.step2.offDays.map((day) => day.date)
-			);
-			const nextDefaults = blockDueDateDefaults(
-				draft.step1.startDate,
-				draft.step3.exams,
-				draft.step2.offDays.map((day) => day.date)
-			);
-			const passportKeys = ['pd1', 'pd2', 'pd3'] as const;
-			const recordingKeys = ['rd1', 'rd2', 'rd3'] as const;
-			for (let index = 0; index < 3; index++) {
-				const passportKey = passportKeys[index];
-				const recordingKey = recordingKeys[index];
-				const oldDue = oldDefaults[index];
-				const nextDue = nextDefaults[index];
-				if (!passportKey || !recordingKey || !nextDue) continue;
-				const passportEventKey = `step4:ranges:${passportKey}`;
-				const recordingEventKey = `step4:ranges:${recordingKey}`;
-				const currentPassport = draft.step4.ranges[passportKey];
-				const currentRecording = draft.step4.ranges[recordingKey];
-				if (
-					currentPassport === null ||
-					(oldDue && currentPassport.join('|') === oldDue.passport.join('|'))
-				) {
-					draft.step4.ranges[passportKey] = nextDue.passport;
-					draft.step5.eventEdits = draft.step5.eventEdits.filter(
-						(edit) => edit.eventKey !== passportEventKey
-					);
-				}
-				if (
-					currentRecording === null ||
-					(oldDue && currentRecording.join('|') === oldDue.recording.join('|'))
-				) {
-					draft.step4.ranges[recordingKey] = nextDue.recording;
-					draft.step5.eventEdits = draft.step5.eventEdits.filter(
-						(edit) => edit.eventKey !== recordingEventKey
-					);
-				}
-			}
-			applyEvenQuizDefaults(draft, previousExams);
+			applyExamDerivedDefaults(draft, previousExams);
 		});
 		return true;
 	}
@@ -992,7 +927,7 @@
 
 		try {
 			const payload = buildSavePayload(wizardState, e2eTagFromUrl());
-			const result = await client.action(api.esl.wizards.saveSemester, payload);
+			const result = await client.mutation(api.esl.wizards.saveSemester, payload);
 
 			// Clear wizard state on success; the notice below links onward.
 			const storage = typeof window !== 'undefined' ? window.sessionStorage : null;
@@ -1055,7 +990,7 @@
 		editStatus = 'checking';
 		editError = null;
 		try {
-			editSummary = await client.action(api.esl.wizards.updateSemester, {
+			editSummary = await client.mutation(api.esl.wizards.updateSemester, {
 				...editPayload(semesterId),
 				dryRun: true
 			});
@@ -1076,7 +1011,7 @@
 		editStatus = 'saving';
 		editError = null;
 		try {
-			await client.action(api.esl.wizards.updateSemester, {
+			await client.mutation(api.esl.wizards.updateSemester, {
 				...editPayload(semesterId),
 				dryRun: false
 			});
@@ -1643,115 +1578,10 @@
 								<span class="text-muted-foreground mb-1 block text-xs font-medium"
 									>Class Periods</span
 								>
-								<div class="grid grid-cols-5 gap-2">
-									<button
-										type="button"
-										onclick={() => {
-											const morning = [1, 2, 3, 4];
-											const hasAll = morning.every((p) => customClassPeriods.includes(p));
-											if (hasAll)
-												customClassPeriods = customClassPeriods.filter((p) => !morning.includes(p));
-											else {
-												const next = [...new Set([...customClassPeriods, ...morning])].sort(
-													(a, b) => a - b
-												);
-												if (next.length <= 7) {
-													customClassPeriods = next;
-													customPeriodWarning = false;
-												} else {
-													customPeriodWarning = true;
-												}
-											}
-										}}
-										class="rounded border px-1.5 py-0.5 text-[10px] font-medium {customClassPeriods.length ===
-											4 && [1, 2, 3, 4].every((p) => customClassPeriods.includes(p))
-											? 'border-emerald-700 bg-emerald-700 text-white'
-											: 'border-border bg-card text-foreground hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}"
-										>Morning</button
-									>
-									{#each [1, 2, 3, 4] as p (p)}
-										<button
-											type="button"
-											onclick={() => {
-												const idx = customClassPeriods.indexOf(p);
-												if (idx >= 0) {
-													customClassPeriods = customClassPeriods.toSpliced(idx, 1);
-													customPeriodWarning = false;
-												} else if (customClassPeriods.length < 7) {
-													customClassPeriods = [...customClassPeriods, p].sort((a, b) => a - b);
-													customPeriodWarning = false;
-												} else {
-													customPeriodWarning = true;
-												}
-											}}
-											class="rounded border px-1 py-0.5 text-[10px] font-semibold {customClassPeriods.includes(
-												p
-											)
-												? 'border-emerald-700 bg-emerald-700 text-white'
-												: 'border-border bg-card text-foreground hover:bg-muted'}"
-										>
-											P{p}
-										</button>
-									{/each}
-									<button
-										type="button"
-										onclick={() => {
-											const afternoon = [5, 6, 7, 8];
-											const hasAll = afternoon.every((p) => customClassPeriods.includes(p));
-											if (hasAll)
-												customClassPeriods = customClassPeriods.filter(
-													(p) => !afternoon.includes(p)
-												);
-											else {
-												const next = [...new Set([...customClassPeriods, ...afternoon])].sort(
-													(a, b) => a - b
-												);
-												if (next.length <= 7) {
-													customClassPeriods = next;
-													customPeriodWarning = false;
-												} else {
-													customPeriodWarning = true;
-												}
-											}
-										}}
-										class="rounded border px-1.5 py-0.5 text-[10px] font-medium {customClassPeriods.length ===
-											4 && [5, 6, 7, 8].every((p) => customClassPeriods.includes(p))
-											? 'border-emerald-700 bg-emerald-700 text-white'
-											: 'border-border bg-card text-foreground hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}"
-										>Afternoon</button
-									>
-									{#each [5, 6, 7, 8] as p (p)}
-										<button
-											type="button"
-											onclick={() => {
-												const idx = customClassPeriods.indexOf(p);
-												if (idx >= 0) {
-													customClassPeriods = customClassPeriods.toSpliced(idx, 1);
-													customPeriodWarning = false;
-												} else if (customClassPeriods.length < 7) {
-													customClassPeriods = [...customClassPeriods, p].sort((a, b) => a - b);
-													customPeriodWarning = false;
-												} else {
-													customPeriodWarning = true;
-												}
-											}}
-											class="rounded border px-1 py-0.5 text-[10px] font-semibold {customClassPeriods.includes(
-												p
-											)
-												? 'border-emerald-700 bg-emerald-700 text-white'
-												: 'border-border bg-card text-foreground hover:bg-muted'}"
-										>
-											P{p}
-										</button>
-									{/each}
-								</div>
-								<div class="mt-1 flex gap-1">
-									{#if customPeriodWarning}
-										<span class="text-[10px] text-red-600"
-											>A partial day needs 1–7 periods (not 0 or 8).</span
-										>
-									{/if}
-								</div>
+								<PeriodPicker
+									bind:periods={customClassPeriods}
+									bind:warning={customPeriodWarning}
+								/>
 							</div>
 						{/if}
 					</div>
@@ -1924,101 +1754,11 @@
 					     is fixed at P3 (#293), so it carries no picker. -->
 					<div>
 						<span class="text-muted-foreground mb-1 block text-xs font-medium">Class Periods</span>
-						<div class="grid grid-cols-5 gap-1">
-							<button
-								type="button"
-								onclick={() => {
-									const morning = [1, 2, 3, 4];
-									const hasAll = morning.every((p) => editClassPeriods.includes(p));
-									if (hasAll)
-										editClassPeriods = editClassPeriods.filter((p) => !morning.includes(p));
-									else {
-										const next = [...new Set([...editClassPeriods, ...morning])].sort(
-											(a, b) => a - b
-										);
-										if (next.length <= 7) {
-											editClassPeriods = next;
-											editPeriodWarning = false;
-										} else {
-											editPeriodWarning = true;
-										}
-									}
-								}}
-								class="rounded border px-1.5 py-0.5 text-[10px] font-medium {editClassPeriods.length ===
-									4 && [1, 2, 3, 4].every((p) => editClassPeriods.includes(p))
-									? 'border-emerald-700 bg-emerald-700 text-white'
-									: 'border-border bg-card text-foreground hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}"
-								>Morning</button
-							>
-							{#each [1, 2, 3, 4] as p (p)}
-								<button
-									type="button"
-									onclick={() => {
-										const idx = editClassPeriods.indexOf(p);
-										if (idx >= 0) editClassPeriods = editClassPeriods.toSpliced(idx, 1);
-										else if (editClassPeriods.length < 7)
-											editClassPeriods = [...editClassPeriods, p].sort((a, b) => a - b);
-									}}
-									class="rounded border px-1 py-0.5 text-[10px] font-semibold {editClassPeriods.includes(
-										p
-									)
-										? 'border-emerald-700 bg-emerald-700 text-white'
-										: 'border-border bg-card text-foreground hover:bg-muted'}"
-								>
-									P{p}
-								</button>
-							{/each}
-							<button
-								type="button"
-								onclick={() => {
-									const afternoon = [5, 6, 7, 8];
-									const hasAll = afternoon.every((p) => editClassPeriods.includes(p));
-									if (hasAll)
-										editClassPeriods = editClassPeriods.filter((p) => !afternoon.includes(p));
-									else {
-										const next = [...new Set([...editClassPeriods, ...afternoon])].sort(
-											(a, b) => a - b
-										);
-										if (next.length <= 7) {
-											editClassPeriods = next;
-											editPeriodWarning = false;
-										} else {
-											editPeriodWarning = true;
-										}
-									}
-								}}
-								class="rounded border px-1.5 py-0.5 text-[10px] font-medium {editClassPeriods.length ===
-									4 && [5, 6, 7, 8].every((p) => editClassPeriods.includes(p))
-									? 'border-emerald-700 bg-emerald-700 text-white'
-									: 'border-border bg-card text-foreground hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}"
-								>Afternoon</button
-							>
-							{#each [5, 6, 7, 8] as p (p)}
-								<button
-									type="button"
-									onclick={() => {
-										const idx = editClassPeriods.indexOf(p);
-										if (idx >= 0) editClassPeriods = editClassPeriods.toSpliced(idx, 1);
-										else if (editClassPeriods.length < 7)
-											editClassPeriods = [...editClassPeriods, p].sort((a, b) => a - b);
-									}}
-									class="rounded border px-1 py-0.5 text-[10px] font-semibold {editClassPeriods.includes(
-										p
-									)
-										? 'border-emerald-700 bg-emerald-700 text-white'
-										: 'border-border bg-card text-foreground hover:bg-muted'}"
-								>
-									P{p}
-								</button>
-							{/each}
-						</div>
-						<div class="mt-1 flex gap-1">
-							{#if editPeriodWarning}
-								<span class="text-[10px] text-red-600"
-									>A partial day needs 1–7 periods (not 0 or 8).</span
-								>
-							{/if}
-						</div>
+						<PeriodPicker
+							bind:periods={editClassPeriods}
+							bind:warning={editPeriodWarning}
+							gapClass="gap-1"
+						/>
 					</div>
 				{/if}
 				<div class="flex justify-end gap-2 pt-1">
@@ -2053,7 +1793,7 @@
 	 * `@property`-registered Tailwind vars (`--tw-border-style`,
 	 * `--tw-shadow`, …) while a `@position-try` rule is active — which erased
 	 * the border and shadow exactly in the flipped state. See ADR-0031 and the
-	 * same rule documented in src/routes/esl/admin/classes/AnchoredPanel.
+	 * same rule documented in src/lib/components/esl/AnchoredPanel.svelte.
 	 */
 	.edit-popover {
 		position-anchor: --esl-edit-anchor;

@@ -60,12 +60,15 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 	/**
 	 * Ensure an exam range is set in Step3Panel, picking the `fraction`al enabled
 	 * start (0 = earliest block, 1 = latest). Skips slots that are already set.
+	 * Relies on Step3Panel's auto-advance when the slot is already active.
 	 */
 	async function ensureExam(page: Page, slot: 'exam-1' | 'exam-2' | 'final', fraction: number) {
 		if ((await page.getByTestId(`wizard.step-3-exam-${slot}`).count()) > 0) return;
 		const tab = page.getByTestId(`wizard.step-3-tab-${slot}`);
 		if (slot === 'final' && (await tab.getAttribute('disabled')) !== null) return;
-		await tab.click();
+		if ((await tab.getAttribute('aria-pressed')) !== 'true') {
+			await tab.click();
+		}
 
 		const cells = stepCalendarCells(page, 'wizard.step-3-calendar');
 		await expect(cells.first()).toBeVisible({ timeout: 10000 });
@@ -73,17 +76,20 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 		expect(count).toBeGreaterThan(0);
 		await cells.nth(Math.min(count - 1, Math.floor(count * fraction))).click();
 
-		await expect(page.getByTestId('wizard.step-3-confirm-dialog')).toBeVisible({
-			timeout: 5000
-		});
-		await page.getByTestId('wizard.step-3-confirm-dialog.confirm').click();
-		// Confirming Exam 2 completes all 3 exams (Final is auto-suggested), so
+		// Placing Exam 2 completes all 3 exams (Final is auto-suggested), so
 		// SemesterSetupFlow immediately unmounts Step3Panel and opens Step5Panel.
 		if (slot === 'exam-2') return;
 		const row = page.getByTestId(`wizard.step-3-exam-${slot}`);
 		await expect(row).toBeVisible({ timeout: 5000 });
 		const commas = ((await row.textContent()) ?? '').split(',').length - 1;
 		expect(commas).toBe(slot === 'final' ? 2 : 1);
+		if (slot === 'exam-1') {
+			// Setting Exam 1 auto-advances directly to Exam 2 without scrolling back up.
+			await expect(page.getByTestId('wizard.step-3-tab-exam-2')).toHaveAttribute(
+				'aria-pressed',
+				'true'
+			);
+		}
 	}
 
 	/**
@@ -173,20 +179,20 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 			await expect(list).toContainText('Start of school');
 			await expect(list).toContainText('Exam 1');
 			await expect(list).toContainText('Exam 2');
+			await expect(list).toContainText('Quiz 1');
 			await expect(list).toContainText('Quiz 2');
+			await expect(list).toContainText('Quiz 3');
+			await expect(list).toContainText('Quiz 5');
+			await expect(list).toContainText('Passport Check');
+			await expect(list).toContainText('Workbook Check');
 
-			// Place odd quizzes, G9 mocks, and end-of-term checks required before save.
-			await placeStep5Event(page, 'Quiz 1', 0.15);
-			await placeStep5Event(page, 'Quiz 3', 0.4);
-			await placeStep5Event(page, 'Quiz 5', 0.7);
+			// Place G9 mocks and Sports Day (quizzes and end-of-term checks auto-select from exams).
 			for (let m = 1; m <= mockCount; m++) {
 				await placeStep5Event(page, `G9 Mock ${m}`, m * 0.2);
 			}
-			await placeStep5Event(page, 'Passport Check', 0.8);
-			await placeStep5Event(page, 'Workbook Check', 0.85);
 			await placeStep5Event(page, 'Sports Day', 0.2);
 
-			await expect(list).toContainText('Quiz 1');
+			await expect(list).toContainText('G9 Mock 1');
 
 			// Inline edit: change Sports Day note and verify it persists in popover.
 			await page.getByRole('button', { name: 'Edit details for Sports Day' }).click();

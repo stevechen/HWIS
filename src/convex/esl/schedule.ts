@@ -2,6 +2,7 @@ import { query } from '../_generated/server';
 import { v } from 'convex/values';
 import { requireEslStaff } from '../auth';
 import { isValidEslDate } from '../shared/esl_dates';
+import { deriveEffectiveSemesterEnd } from '../shared/esl_events';
 import { type EslDay } from '../shared/esl_timetable';
 import {
 	buildTeacherDayRows,
@@ -93,36 +94,7 @@ export const teacherDays = query({
 			...(event.isBanner === undefined ? {} : { isBanner: event.isBanner })
 		}));
 
-		const examDates = events
-			.filter((event) => event.type === 'exam')
-			.map((event) => event.date)
-			.sort();
-		// In S2 the term outlives the last exam: G9 counts toward the
-		// graduation ceremony, so the read window runs to the ceremony when
-		// one names the cutoff.
-		const ceremonyDates =
-			semester.term === 'S2'
-				? events
-						.filter(
-							(event) =>
-								event.type === 'no_class' &&
-								(event.target === 'G9' || event.target === 'all') &&
-								/graduation|ceremony/i.test(`${event.title} ${event.note ?? ''}`)
-						)
-						.map((event) => event.date)
-						.sort()
-				: [];
-		const ceremonyDate =
-			ceremonyDates.length > 0 ? ceremonyDates[ceremonyDates.length - 1] : undefined;
-		const lastExam = examDates.length > 0 ? examDates[examDates.length - 1] : null;
-		// Spec: end derives from the last exam; in S2 the graduation
-		// ceremony may outlive it (G9 counts to graduation), so the window
-		// runs to whichever anchor is later.
-		const anchors: string[] = [];
-		if (lastExam !== null) anchors.push(lastExam);
-		if (ceremonyDate !== undefined) anchors.push(ceremonyDate);
-		anchors.sort();
-		const semesterEnd = anchors.length > 0 ? anchors[anchors.length - 1] : null;
+		const semesterEnd = deriveEffectiveSemesterEnd(semester.term, events);
 
 		return buildTeacherDayRows({
 			meetings,

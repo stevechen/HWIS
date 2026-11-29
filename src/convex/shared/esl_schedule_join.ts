@@ -9,6 +9,7 @@ import { ESL_PERIOD_NUMBERS, type EslDay } from './esl_timetable';
 import {
 	ESL_START_SCHOOL_TITLE,
 	eventReachesClass,
+	findGraduationCeremony,
 	type EslEventTarget,
 	type EslEventType,
 	type EslReminderKind,
@@ -361,15 +362,7 @@ function resolveEslDayStatus(args: {
  * rows seeded before the gate keep their G9 target — either anchors.
  */
 function g9CeremonyOf(events: readonly ScheduleEventInput[]): ScheduleEventInput | null {
-	const ceremony = events
-		.filter(
-			(event) =>
-				event.type === 'no_class' &&
-				(event.target === 'G9' || event.target === 'all') &&
-				/graduation|ceremony/i.test(`${event.title} ${event.note ?? ''}`)
-		)
-		.sort((a, b) => a.date.localeCompare(b.date))[0];
-	return ceremony ?? null;
+	return findGraduationCeremony(events);
 }
 
 /** Count active meetings of one class inside `[from, to]`. */

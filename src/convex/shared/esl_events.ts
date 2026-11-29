@@ -436,6 +436,198 @@ export function describeEslEventError(error: EslEventValidationError): string {
 }
 
 /**
+ * Validate title, target, and fields for an ESL event write in one pass,
+ * throwing the admin-facing sentence on failure and returning the trimmed
+ * title + defaulted target.
+ */
+export function validateEslEventWrite(input: {
+	type: EslEventType;
+	title: string;
+	target?: EslEventTarget;
+	date: string;
+	endDate?: string;
+	classPeriods?: readonly number[];
+	reminderKind?: EslReminderKind;
+	isBanner?: boolean;
+}): { title: string; target: EslEventTarget } {
+	const title = input.title.trim();
+	const titleError = assertValidEslTitle(input.type, title, input.reminderKind);
+	if (titleError !== null) throw new Error(describeEslEventError(titleError));
+
+	const target = input.target ?? defaultTargetForEventType(input.type, input.reminderKind);
+	const targetError = assertValidEslTarget(input.type, target, input.reminderKind);
+	if (targetError !== null) throw new Error(describeEslEventError(targetError));
+
+	const fieldError = assertValidEslEvent({
+		type: input.type,
+		date: input.date,
+		...(input.endDate === undefined ? {} : { endDate: input.endDate }),
+		...(input.classPeriods === undefined ? {} : { classPeriods: [...input.classPeriods] }),
+		...(input.reminderKind === undefined ? {} : { reminderKind: input.reminderKind }),
+		...(input.isBanner === undefined ? {} : { isBanner: input.isBanner })
+	});
+	if (fieldError !== null) throw new Error(describeEslEventError(fieldError));
+
+	return { title, target };
+}
+
+/** Minimal event shape required for exclusivity and one-partial-per-date checks. */
+export type EslExclusivityEvent = {
+	type: EslEventType;
+	title: string;
+	date: string;
+	endDate?: string;
+};
+
+/** Inclusive calendar dates occupied by an event (`date`..`endDate`, or `[date]`). */
+export function occupiedEslEventDates(event: { date: string; endDate?: string }): string[] {
+	if (event.endDate === undefined || event.endDate <= event.date) return [event.date];
+	const dates: string[] = [];
+	for (let cursor = event.date; cursor <= event.endDate; cursor = nextEslDate(cursor)) {
+		dates.push(cursor);
+	}
+	return dates;
+}
+
+function isExclusiveEventType(type: EslEventType): boolean {
+	return type === 'no_school' || type === 'exam';
+}
+
+function exclusivityMessage(date: string, occupant: EslExclusivityEvent): string {
+	const cause =
+		occupant.type === 'no_school'
+			? `a no-school day (${occupant.title})`
+			: occupant.type === 'exam'
+				? `an exam (${occupant.title})`
+				: occupant.title;
+	return `${date} already holds ${cause}. No-school and exam days are exclusive — move one of them first.`;
+}
+
+function eventEndDate(event: EslExclusivityEvent): string {
+	return event.endDate && event.endDate > event.date ? event.endDate : event.date;
+}
+
+/**
+ * Pure exclusivity + one-partial-per-date check for inserting or updating
+ * `candidate` against `existing` rows of the same semester.
+ *
+ * Rules:
+ * - At most one `partial` event per date.
+ * - `exam` may not share a date with any event or fall anywhere inside/at the
+ *   endpoints of a ranged event.
+ * - `no_school` may not share a start date with any existing event, but may
+ *   land inside or at the end of an existing ranged reminder (off-wins
+ *   collapse: a typhoon/holiday collapses the due to an earlier class day).
+ * - Planning a new/edited non-exclusive event (`reminder`, `no_class`, etc.)
+ *   refuses endpoints on `no_school`/`exam` and any interior date on `exam`.
+ */
+export function findEventExclusivityError(
+	candidate: EslExclusivityEvent,
+	existing: readonly EslExclusivityEvent[]
+): string | null {
+	const candidateEnd = eventEndDate(candidate);
+	for (const other of existing) {
+		if (candidate.type === 'partial' && other.type === 'partial' && candidate.date === other.date) {
+			return `${candidate.date} already has a partial day. Only one partial per date.`;
+		}
+		if (candidate.type === 'exam') {
+			const otherEnd = eventEndDate(other);
+			if (candidate.date >= other.date && candidate.date <= otherEnd) {
+				return exclusivityMessage(candidate.date, other);
+			}
+			continue;
+		}
+		if (candidate.type === 'no_school') {
+			if (other.date === candidate.date) {
+				return exclusivityMessage(candidate.date, other);
+			}
+			continue;
+		}
+		if (other.type === 'exam') {
+			if (other.date >= candidate.date && other.date <= candidateEnd) {
+				return exclusivityMessage(other.date, other);
+			}
+		} else if (other.type === 'no_school') {
+			if (other.date === candidate.date || other.date === candidateEnd) {
+				return exclusivityMessage(other.date, other);
+			}
+		}
+	}
+	return null;
+}
+
+/**
+ * Validate exclusivity and one-partial-per-date across an entire merged set of
+ * semester events (used by atomic wizard saves and reconciles).
+ */
+export function assertEventSetExclusivity(rows: readonly EslExclusivityEvent[]): void {
+	for (let i = 0; i < rows.length; i += 1) {
+		const row = rows[i];
+		for (let j = i + 1; j < rows.length; j += 1) {
+			const other = rows[j];
+			if (row.type === 'partial' && other.type === 'partial' && row.date === other.date) {
+				throw new Error(`${row.date} already has a partial day. Only one partial per date.`);
+			}
+			if (row.date === other.date) {
+				if (isExclusiveEventType(row.type)) {
+					throw new Error(exclusivityMessage(row.date, row));
+				}
+				if (isExclusiveEventType(other.type)) {
+					throw new Error(exclusivityMessage(other.date, other));
+				}
+			}
+			// Exams may never fall anywhere inside or at the end of a ranged event.
+			if (row.type === 'exam') {
+				const otherEnd = eventEndDate(other);
+				if (row.date >= other.date && row.date <= otherEnd) {
+					throw new Error(exclusivityMessage(row.date, row));
+				}
+			}
+			if (other.type === 'exam') {
+				const rowEnd = eventEndDate(row);
+				if (other.date >= row.date && other.date <= rowEnd) {
+					throw new Error(exclusivityMessage(other.date, other));
+				}
+			}
+		}
+	}
+}
+
+/**
+ * Whether an event is the S2 G9 graduation ceremony anchor.
+ * Matches `no_class` rows targeting G9 or All (or legacy untargeted rows)
+ * whose title or note mentions graduation/ceremony.
+ */
+export function isGraduationCeremonyEvent(event: {
+	type: EslEventType;
+	title: string;
+	target?: EslEventTarget;
+	note?: string;
+}): boolean {
+	return (
+		event.type === 'no_class' &&
+		(event.target === 'G9' || event.target === 'all' || event.target === undefined) &&
+		/graduation|ceremony/i.test(`${event.title} ${event.note ?? ''}`)
+	);
+}
+
+/** The earliest graduation ceremony row in `events`, or `null` if none exists. */
+export function findGraduationCeremony<
+	T extends {
+		type: EslEventType;
+		title: string;
+		target?: EslEventTarget;
+		note?: string;
+		date: string;
+	}
+>(events: readonly T[]): T | null {
+	const ceremonies = events
+		.filter(isGraduationCeremonyEvent)
+		.sort((a, b) => a.date.localeCompare(b.date));
+	return ceremonies[0] ?? null;
+}
+
+/**
  * The derived semester end: the max date of its exam-type events, or null
  * before the first final is entered (the "finals TBD" state, when views clamp
  * to startDate..today).
@@ -443,6 +635,32 @@ export function describeEslEventError(error: EslEventValidationError): string {
 export function deriveSemesterEnd(examDates: readonly string[]): string | null {
 	if (examDates.length === 0) return null;
 	return examDates.reduce((max, date) => (date > max ? date : max));
+}
+
+/**
+ * Effective end of a semester across both `semesters` and `schedule` reads:
+ * the latest exam date, extended to the graduation ceremony date in S2 when
+ * the ceremony lands after the final exam.
+ */
+export function deriveEffectiveSemesterEnd(
+	term: EslSemesterTerm,
+	events: readonly {
+		type: EslEventType;
+		title: string;
+		target?: EslEventTarget;
+		note?: string;
+		date: string;
+	}[]
+): string | null {
+	const anchors: string[] = [];
+	for (const event of events) {
+		if (event.type === 'exam') {
+			anchors.push(event.date);
+		} else if (term === 'S2' && isGraduationCeremonyEvent(event)) {
+			anchors.push(event.date);
+		}
+	}
+	return deriveSemesterEnd(anchors);
 }
 
 /**
@@ -585,17 +803,7 @@ export function isProtectedSeedEvent(event: {
 	target?: EslEventTarget;
 	note?: string;
 }): boolean {
-	if (event.type === 'exam') return true;
-	// The S2 G9 cutoff — the same anchor `teacherDays` reads through
-	// `/graduation|ceremony/i` on no_class rows (title or note: titles
-	// are locked, so the ceremony names itself in the note). No-class
-	// days are open-targeted (#229): Graduation saves at G9 while older
-	// ceremony rows keep their All target — both stay protected.
-	return (
-		event.type === 'no_class' &&
-		(event.target === 'G9' || event.target === 'all' || event.target === undefined) &&
-		/graduation|ceremony/i.test(`${event.title} ${event.note ?? ''}`)
-	);
+	return event.type === 'exam' || isGraduationCeremonyEvent(event);
 }
 
 /** A draft's inclusive window: the shape both unit and quiz drafts share. */

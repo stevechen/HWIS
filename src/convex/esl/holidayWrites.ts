@@ -11,7 +11,11 @@ import { v } from 'convex/values';
 import type { Doc } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { isValidEslDate, isWeekendEslDate } from '../shared/esl_dates';
-import { ESL_EVENT_TITLES } from '../shared/esl_events';
+import {
+	ESL_EVENT_TITLES,
+	findEventExclusivityError,
+	type EslExclusivityEvent
+} from '../shared/esl_events';
 import { translateHolidayCaption, type HolidayCsvRow } from '../shared/esl_holidays';
 
 /**
@@ -170,7 +174,12 @@ export async function stampOffDayEvents(
 		.query('esl_events')
 		.withIndex('by_semester', (q) => q.eq('semesterId', semester._id))
 		.collect();
-	const taken = new Set(existing.map((event) => event.date));
+	const occupied: EslExclusivityEvent[] = existing.map((event) => ({
+		type: event.type,
+		title: event.title,
+		date: event.date,
+		...(event.endDate === undefined ? {} : { endDate: event.endDate })
+	}));
 
 	let inserted = 0;
 	let skippedTaken = 0;
@@ -189,7 +198,12 @@ export async function stampOffDayEvents(
 			continue;
 		}
 		const { date } = classified;
-		if (taken.has(date)) {
+		const candidate: EslExclusivityEvent = {
+			type: 'no_school',
+			title: ESL_EVENT_TITLES.no_school,
+			date
+		};
+		if (findEventExclusivityError(candidate, occupied) !== null) {
 			skippedTaken++;
 			continue;
 		}
@@ -202,7 +216,7 @@ export async function stampOffDayEvents(
 			date,
 			note: english
 		});
-		taken.add(date);
+		occupied.push(candidate);
 		inserted++;
 		insertedDays.push({ date, name: english });
 		if (needsTranslation) needsReview.push(`${date} ${row.caption}`);

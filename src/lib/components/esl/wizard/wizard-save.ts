@@ -5,6 +5,8 @@ import type {
 	WizardStep4State
 } from './wizard-state';
 import { collectClassDays, EXAM_SLOT_CLASS_DAYS } from './wizard-dates';
+import type { WizardSavePayload } from '$convex/esl/wizards';
+import { shiftEslDate } from '$convex/shared/esl_dates';
 import {
 	ESL_START_SCHOOL_CLASS_PERIODS,
 	defaultTargetForEventType,
@@ -53,56 +55,9 @@ export interface PreviewRow {
 	classPeriods?: number[];
 }
 
-export interface SaveExamRange {
-	label: 'Exam 1' | 'Exam 2' | 'Final';
-	dates: string[];
-}
+export type SaveExamRange = WizardSavePayload['exams'][number];
 
-export interface SavePayload {
-	year: string;
-	term: 'S1' | 'S2';
-	startDate: string;
-	eslRoomLimit?: 'D' | 'E' | 'F' | 'G';
-	eslCustomRooms?: string[];
-	offDays: { date: string; name: string }[];
-	exams: SaveExamRange[];
-	singles: {
-		anniv: string | null;
-		makeup: string | null;
-		sports: string | null;
-		grad: string | null;
-		bbq: string | null;
-	};
-	sportsOn: boolean;
-	// Named extra no-school days (folded from the seed #229): spring-break
-	// ranges, ad-hoc days off, and explicit lunar fallbacks when the gov
-	// import has no row. Expanded per calendar day at save.
-	extras: { name: string; startDate: string; endDate?: string }[];
-	pairs: {
-		mock1: string[] | null;
-		mock2: string[] | null;
-		mock3: string[] | null;
-	};
-	ranges: Record<
-		| 'q1'
-		| 'q2'
-		| 'q3'
-		| 'q4'
-		| 'q5'
-		| 'q6'
-		| 'pd1'
-		| 'pd2'
-		| 'pd3'
-		| 'rd1'
-		| 'rd2'
-		| 'rd3'
-		| 'pcheck'
-		| 'wcheck',
-		string[] | null
-	>;
-	customs: WizardCustomEvent[];
-	e2eTag?: string;
-}
+export type SavePayload = WizardSavePayload & { e2eTag?: string };
 
 interface RowDescriptor {
 	key: string;
@@ -132,17 +87,12 @@ function dayDiffDays(from: string, to: string): number {
  * reminder windows qualify.
  */
 function straddlesBlocked(first: string, last: string, blocked: Set<string>): string | null {
-	let cursor = addDaysLocal(first, 1);
+	let cursor = shiftEslDate(first, 1);
 	while (cursor < last) {
 		if (blocked.has(cursor)) return cursor;
-		cursor = addDaysLocal(cursor, 1);
+		cursor = shiftEslDate(cursor, 1);
 	}
 	return null;
-}
-
-function addDaysLocal(date: string, n: number): string {
-	const [year, month, day] = date.split('-').map(Number);
-	return new Date(Date.UTC(year, month - 1, day + n, 12)).toISOString().slice(0, 10);
 }
 
 /** Shift a date array so its first day lands on `newFirst`, preserving shape. */
@@ -150,7 +100,7 @@ function shiftDates(dates: string[], newFirst: string): string[] {
 	const first = dates[0];
 	if (first === undefined || first === newFirst) return [...dates];
 	const delta = dayDiffDays(first, newFirst);
-	return dates.map((date) => addDaysLocal(date, delta));
+	return dates.map((date) => shiftEslDate(date, delta));
 }
 
 function singleDescriptors(state: WizardState): RowDescriptor[] {
@@ -441,8 +391,12 @@ function examFan(state: WizardState, label: string, start: string): string[] {
 	);
 }
 
-/** Display rows for the Step 5 calendar + event list (edits applied). */
-export function buildPreviewRows(state: WizardState): PreviewRow[] {
+/**
+ * Single post-edit descriptor pass shared by `buildPreviewRows` and
+ * `buildSavePayload` so inline edits (including `endDate`, `note`, `target`,
+ * `classPeriods`, and exam re-anchoring) can never drift between preview and save.
+ */
+function buildResolvedDescriptors(state: WizardState): RowDescriptor[] {
 	const rows: RowDescriptor[] = [
 		...singleDescriptors(state),
 		...examDescriptors(state),
@@ -452,7 +406,12 @@ export function buildPreviewRows(state: WizardState): PreviewRow[] {
 		...customDescriptors(state.step5.customEvents)
 	];
 	const refanExam = (label: string, start: string): string[] => examFan(state, label, start);
-	return applyEdits(rows, state.step5.eventEdits, refanExam).map((row) => ({
+	return applyEdits(rows, state.step5.eventEdits, refanExam);
+}
+
+/** Display rows for the Step 5 calendar + event list (edits applied). */
+export function buildPreviewRows(state: WizardState): PreviewRow[] {
+	return buildResolvedDescriptors(state).map((row) => ({
 		key: row.key,
 		type: row.type,
 		...(row.reminderKind === undefined ? {} : { reminderKind: row.reminderKind }),
@@ -469,102 +428,59 @@ export function buildPreviewRows(state: WizardState): PreviewRow[] {
 	}));
 }
 
-/** Action payload for `esl.wizards.saveSemester` (edits applied). */
-export function buildSavePayload(
-	state: WizardState,
-	e2eTag?: string
-): {
-	year: string;
-	term: 'S1' | 'S2';
-	startDate: string;
-	eslRoomLimit?: 'D' | 'E' | 'F' | 'G';
-	eslCustomRooms?: string[];
-	offDays: { date: string; name: string }[];
-	exams: SaveExamRange[];
-	singles: SavePayload['singles'];
-	extras: SavePayload['extras'];
-	sportsOn: boolean;
-	pairs: SavePayload['pairs'];
-	ranges: SavePayload['ranges'];
-	customs: WizardCustomEvent[];
-	e2eTag?: string;
-} {
-	const edited = (
-		key: string,
-		fallback: {
-			date?: string;
-			endDate?: string;
-			note?: string;
-			classPeriods?: number[];
-			target?: EslEventTarget;
-		}
-	): {
-		date?: string;
-		endDate?: string;
-		note?: string;
-		classPeriods?: number[];
-		target?: EslEventTarget;
-	} => {
-		const edit = state.step5.eventEdits.find((e) => e.eventKey === key);
-		if (edit === undefined) return fallback;
-		return {
-			date: edit.date ?? fallback.date,
-			endDate: edit.endDate ?? fallback.endDate,
-			note: edit.note ?? fallback.note,
-			classPeriods: edit.classPeriods ?? fallback.classPeriods,
-			target: edit.target ?? fallback.target
-		};
-	};
+/** Mutation payload for `esl.wizards.saveSemester` / `updateSemester` (edits applied). */
+export function buildSavePayload(state: WizardState, e2eTag?: string): SavePayload {
+	const resolved = buildResolvedDescriptors(state);
+	const byKey = new Map(resolved.map((row) => [row.key, row]));
 
-	const startEdit = edited('step1:startDate', { date: state.step1.startDate ?? undefined });
+	const startDate = byKey.get('step1:startDate')?.dates[0] ?? state.step1.startDate ?? '';
 	const offDays = state.step2.offDays.map((day, index) => {
-		const override = edited(`step2:offDays:${index}`, { date: day.date, note: day.name });
-		return { date: override.date ?? day.date, name: override.note ?? day.name };
+		const row = byKey.get(`step2:offDays:${index}`);
+		return {
+			date: row?.dates[0] ?? day.date,
+			name: row?.note ?? day.name
+		};
 	});
 	const exams: SaveExamRange[] = state.step3.exams.map((exam) => {
-		// A date edit on an exam re-anchors the whole range (labels stay);
-		// the save re-fans from the anchor, matching the preview re-fan.
-		const override = edited(`step3:exams:${exam.label}`, {});
-		const anchor = override.date ?? exam.dates[0] ?? '';
-		return { label: exam.label, dates: anchor === '' ? [] : examFan(state, exam.label, anchor) };
+		const row = byKey.get(`step3:exams:${exam.label}`);
+		return { label: exam.label, dates: row ? [...row.dates] : [...exam.dates] };
 	});
 	const single = (id: keyof WizardStep4State['singles']): string | null => {
-		const current = state.step4.singles[id];
-		if (current === null) return null;
-		return (edited(`step4:singles:${id}`, { date: current }).date ?? current) as string;
+		const row = byKey.get(`step4:singles:${id}`);
+		return row?.dates[0] ?? null;
 	};
 	const pair = (id: keyof WizardStep4State['pairs']): string[] | null => {
-		const current = state.step4.pairs[id];
-		if (current === null || current.length === 0) return current;
-		const override = edited(`step4:pairs:${id}`, {});
-		if (override.date === undefined) return [...current];
-		return shiftDates(current, override.date);
+		const row = byKey.get(`step4:pairs:${id}`);
+		return row && row.dates.length > 0 ? [...row.dates] : null;
 	};
 	const range = (id: keyof WizardStep4State['ranges']): string[] | null => {
-		const current = state.step4.ranges[id];
-		if (current === null || current.length === 0) return current;
-		const override = edited(`step4:ranges:${id}`, {});
-		if (override.date === undefined) return [...current];
-		return shiftDates(current, override.date);
+		const row = byKey.get(`step4:ranges:${id}`);
+		return row && row.dates.length > 0 ? [...row.dates] : null;
 	};
-	const rangeRecord = (
-		ids: ReadonlyArray<keyof WizardStep4State['ranges']>
-	): Record<string, string[] | null> => Object.fromEntries(ids.map((id) => [id, range(id)]));
 
 	const rangeIds = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'] as const;
 	const ranges: SavePayload['ranges'] = {
-		...rangeRecord(['q1', 'q2', 'q3', 'q4', 'q5', 'q6']),
-		...rangeRecord(['pd1', 'pd2', 'pd3']),
-		...rangeRecord(['rd1', 'rd2', 'rd3']),
-		...rangeRecord(['pcheck', 'wcheck'])
-	} as SavePayload['ranges'];
+		q1: range('q1'),
+		q2: range('q2'),
+		q3: range('q3'),
+		q4: range('q4'),
+		q5: range('q5'),
+		q6: range('q6'),
+		pd1: range('pd1'),
+		pd2: range('pd2'),
+		pd3: range('pd3'),
+		rd1: range('rd1'),
+		rd2: range('rd2'),
+		rd3: range('rd3'),
+		pcheck: range('pcheck'),
+		wcheck: range('wcheck')
+	};
 
 	// Ranged reminders must not straddle an exam (the save would refuse it
-	// naming the date). Interior no-school days are fine: `events.create`
-	// lets a reminder step over a holiday, and a quiz window reaches past one
-	// for its third class. Endpoints must still land on a school day.
-	const examDays = new Set(state.step3.exams.flatMap((exam) => exam.dates));
-	const blockedEndpoints = new Set([...state.step2.offDays.map((day) => day.date), ...examDays]);
+	// naming the date). Interior no-school days are fine: a quiz window reaches
+	// past a holiday for its third class. Endpoints must still land on a school day.
+	const examDays = new Set(exams.flatMap((exam) => exam.dates));
+	const blockedEndpoints = new Set([...offDays.map((day) => day.date), ...examDays]);
 	for (const [id, label] of [
 		...rangeIds.map((rangeId, i) => [rangeId, `Quiz ${i + 1}`] as const),
 		...(['pd1', 'pd2', 'pd3'] as const).map(
@@ -591,52 +507,45 @@ export function buildSavePayload(
 		}
 	}
 
+	const editByKey = new Map(state.step5.eventEdits.map((edit) => [edit.eventKey, edit]));
 	const customs = state.step5.customEvents.map((custom) => {
-		const override = edited(`custom:${custom.id}`, {});
-		if (
-			override.date === undefined &&
-			override.endDate === undefined &&
-			override.note === undefined &&
-			override.classPeriods === undefined &&
-			override.target === undefined
-		) {
-			return { ...custom };
-		}
-		const next = { ...custom };
+		const key = `custom:${custom.id}`;
+		const edit = editByKey.get(key);
+		const row = byKey.get(key);
+		if (row === undefined || edit === undefined) return { ...custom };
+		const next: WizardCustomEvent = { ...custom };
 		if (custom.type === 'banner') {
-			if (override.date !== undefined) next.startDate = override.date;
-			if (override.endDate !== undefined) next.endDate = override.endDate;
-		} else if (override.date !== undefined) {
-			next.date = override.date;
-		}
-		if (override.note !== undefined) {
-			if (custom.type === 'banner') next.bannerText = override.note;
-			else next.note = override.note;
-		}
-		// Target is only editable on custom rows; banners keep 'all'.
-		if (override.target !== undefined && custom.type !== 'banner') next.target = override.target;
-		// `classPeriods` is a meeting-kind flag (per-day periods), not part of
-		// banner text. Edits on a banner row carry it through only when the
-		// edit explicitly sets one — otherwise the overlay keeps the stored
-		// value and the wizard-state default so preview stays stable.
-		if (custom.type === 'banner') {
-			if (override.classPeriods !== undefined) next.classPeriods = undefined;
+			if (row.dates[0] !== undefined) next.startDate = row.dates[0];
+			if (row.dates.length > 1) next.endDate = row.dates[row.dates.length - 1];
+			if (row.note !== undefined) next.bannerText = row.note;
+			if (edit.classPeriods !== undefined) next.classPeriods = undefined;
 		} else {
-			next.classPeriods = override.classPeriods ?? custom.classPeriods;
+			if (row.dates[0] !== undefined) next.date = row.dates[0];
+			if (row.note !== undefined) next.note = row.note;
+			if (edit.target !== undefined) next.target = row.target;
+			if (edit.classPeriods !== undefined) next.classPeriods = row.classPeriods;
 		}
 		return next;
 	});
 
 	const extras = state.step4.extras
 		.filter((e) => e.start)
-		.map((e) => ({ name: e.name, startDate: e.start, endDate: e.end ?? undefined }));
-	const anniversaryOn = state.step4.annivOn ?? state.step4.singles.anniv !== null;
-	const bbqOn = state.step4.bbqOn ?? state.step4.singles.bbq !== null;
+		.map((e) => {
+			const row = byKey.get(`step4:extra:${e.id}`);
+			const start = row?.dates[0] ?? e.start;
+			const end =
+				row && row.dates.length > 1 ? row.dates[row.dates.length - 1] : (e.end ?? undefined);
+			return {
+				name: row?.note ?? e.name,
+				startDate: start,
+				endDate: end
+			};
+		});
 
 	return {
 		year: state.step1.schoolYear ?? '',
 		term: state.step1.term ?? 'S1',
-		startDate: startEdit.date ?? state.step1.startDate ?? '',
+		startDate,
 		...(state.step1.term === 'S1' && state.step1.eslRoomLimit !== null
 			? {
 					eslRoomLimit: state.step1.eslRoomLimit,
@@ -646,11 +555,11 @@ export function buildSavePayload(
 		offDays,
 		exams,
 		singles: {
-			anniv: anniversaryOn ? single('anniv') : null,
-			makeup: anniversaryOn ? single('makeup') : null,
-			sports: state.step4.sportsOn ? single('sports') : null,
+			anniv: single('anniv'),
+			makeup: single('makeup'),
+			sports: single('sports'),
 			grad: single('grad'),
-			bbq: bbqOn ? single('bbq') : null
+			bbq: single('bbq')
 		},
 		sportsOn: state.step4.sportsOn,
 		pairs: { mock1: pair('mock1'), mock2: pair('mock2'), mock3: pair('mock3') },

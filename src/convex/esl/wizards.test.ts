@@ -65,7 +65,7 @@ describe('esl/wizards.saveSemester', () => {
 		const t = await convexTest(schema, modules);
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
 
-		const result = await t.action(api.esl.wizards.saveSemester, await saveArgs());
+		const result = await t.mutation(api.esl.wizards.saveSemester, await saveArgs());
 
 		const semester = await t.query(api.esl.semesters.get, { semesterId: result.semesterId });
 		expect(semester).toMatchObject({ year: YEAR, term: 'S1', startDate: '2026-08-31' });
@@ -89,7 +89,7 @@ describe('esl/wizards.saveSemester', () => {
 		const t = await convexTest(schema, modules);
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
 
-		const result = await t.action(api.esl.wizards.saveSemester, await saveArgs());
+		const result = await t.mutation(api.esl.wizards.saveSemester, await saveArgs());
 		const rows = await t.query(api.esl.events.listBySemester, {
 			semesterId: result.semesterId
 		});
@@ -110,7 +110,7 @@ describe('esl/wizards.saveSemester', () => {
 		const t = await convexTest(schema, modules);
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
 
-		const result = await t.action(api.esl.wizards.saveSemester, await saveArgs());
+		const result = await t.mutation(api.esl.wizards.saveSemester, await saveArgs());
 		const rows = await t.query(api.esl.events.listBySemester, {
 			semesterId: result.semesterId
 		});
@@ -125,8 +125,8 @@ describe('esl/wizards.saveSemester', () => {
 		const t = await convexTest(schema, modules);
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
 
-		await t.action(api.esl.wizards.saveSemester, await saveArgs());
-		await expect(t.action(api.esl.wizards.saveSemester, await saveArgs())).rejects.toThrow(
+		await t.mutation(api.esl.wizards.saveSemester, await saveArgs());
+		await expect(t.mutation(api.esl.wizards.saveSemester, await saveArgs())).rejects.toThrow(
 			'already exists'
 		);
 
@@ -140,7 +140,7 @@ describe('esl/wizards.saveSemester', () => {
 
 		const bad = await saveArgs();
 		await expect(
-			t.action(api.esl.wizards.saveSemester, {
+			t.mutation(api.esl.wizards.saveSemester, {
 				...bad,
 				customs: [
 					{
@@ -163,7 +163,7 @@ describe('esl/wizards.saveSemester', () => {
 		const t = await convexTest(schema, modules);
 		await seedEslStaff(t, { authId: 'esl-teacher', eslRole: 'teacher' });
 
-		await expect(t.action(api.esl.wizards.saveSemester, await saveArgs())).rejects.toThrow();
+		await expect(t.mutation(api.esl.wizards.saveSemester, await saveArgs())).rejects.toThrow();
 	});
 
 	it('refuses a custom event without text and stamps e2eTag on writes', async () => {
@@ -172,7 +172,7 @@ describe('esl/wizards.saveSemester', () => {
 
 		const bad = await saveArgs();
 		await expect(
-			t.action(api.esl.wizards.saveSemester, {
+			t.mutation(api.esl.wizards.saveSemester, {
 				...bad,
 				customs: [
 					{
@@ -188,7 +188,7 @@ describe('esl/wizards.saveSemester', () => {
 		).rejects.toThrow(/text/i);
 
 		const tagged = await saveArgs('wizard-e2e');
-		const result = await t.action(api.esl.wizards.saveSemester, tagged);
+		const result = await t.mutation(api.esl.wizards.saveSemester, tagged);
 		const rows = await t.query(api.esl.events.listBySemester, {
 			semesterId: result.semesterId
 		});
@@ -283,7 +283,7 @@ describe('esl/wizards.saveSemester', () => {
 		};
 
 		const payload = buildSavePayload(state);
-		const saved = await t.action(api.esl.wizards.saveSemester, payload);
+		const saved = await t.mutation(api.esl.wizards.saveSemester, payload);
 		const semester = await t.query(api.esl.semesters.get, { semesterId: saved.semesterId });
 		const rows = await t.query(api.esl.events.listBySemester, { semesterId: saved.semesterId });
 
@@ -382,5 +382,21 @@ describe('esl/wizards.saveSemester', () => {
 		});
 		const after = await t.query(api.esl.semesters.get, { semesterId: s1Id });
 		expect(after?.derivedEnd).toBe('2099-02-15');
+	});
+
+	it('rolls back atomically (no semester or events written) when an event collides', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+
+		const args = await saveArgs();
+		// Put an off day directly on the semester start date (which already holds Start at P3 partial).
+		args.offDays = [...args.offDays, { date: args.startDate, name: 'Collision Holiday' }];
+
+		await expect(t.mutation(api.esl.wizards.saveSemester, args)).rejects.toThrow(
+			/already holds a no-school day/
+		);
+
+		const semesters = await t.query(api.esl.semesters.list, {});
+		expect(semesters).toHaveLength(0);
 	});
 });

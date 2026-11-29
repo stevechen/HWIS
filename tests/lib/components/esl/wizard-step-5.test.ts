@@ -14,7 +14,7 @@ vi.mock('$app/navigation', () => ({
 
 vi.mock('convex-svelte', () => ({
 	useConvexClient: vi.fn(() => ({
-		action: actionMock
+		mutation: actionMock
 	}))
 }));
 
@@ -541,8 +541,116 @@ describe('Step 5 Panel (even quizzes)', () => {
 
 		expect(mockUpdate).not.toHaveBeenCalled();
 		expect(mockState.step4.ranges.q2).toBeNull();
+		expect(mockState.step4.ranges.q3).toBeNull();
 		expect(mockState.step4.ranges.q4).toBeNull();
+		expect(mockState.step4.ranges.q5).toBeNull();
 		expect(mockState.step4.ranges.q6).toBeNull();
+		expect(mockState.step4.ranges.pcheck).toBeNull();
+		expect(mockState.step4.ranges.wcheck).toBeNull();
+	});
+
+	it('derives odd quizzes and Passport/Workbook Checks on open while preserving existing values', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await vi.waitFor(() => {
+			// Pre-populated q1 in mockState is preserved untouched.
+			expect(mockState.step4.ranges.q1).toEqual(['2026-10-19', '2026-10-20', '2026-10-21']);
+			// Empty odd quizzes derive to the school-day-equalizing week in their blocks.
+			expect(mockState.step4.ranges.q3).toEqual([
+				'2026-10-12',
+				'2026-10-13',
+				'2026-10-14',
+				'2026-10-15',
+				'2026-10-16'
+			]);
+			expect(mockState.step4.ranges.q5).toEqual([
+				'2026-12-07',
+				'2026-12-08',
+				'2026-12-09',
+				'2026-12-10',
+				'2026-12-11'
+			]);
+			// Passport Check = 3 weeks before Final (Jan 18), Workbook Check = 2 weeks before Final.
+			expect(mockState.step4.ranges.pcheck).toEqual([
+				'2026-12-28',
+				'2026-12-29',
+				'2026-12-30',
+				'2026-12-31',
+				'2027-01-01'
+			]);
+			expect(mockState.step4.ranges.wcheck).toEqual([
+				'2027-01-04',
+				'2027-01-05',
+				'2027-01-06',
+				'2027-01-07',
+				'2027-01-08'
+			]);
+		});
+	});
+
+	it('re-derives untouched odd quizzes and checks when an exam moves, but not when an even quiz is moved manually', async () => {
+		mockState.step4.ranges.q1 = null;
+		mockState.step4.ranges.q2 = [
+			'2026-09-28',
+			'2026-09-29',
+			'2026-09-30',
+			'2026-10-01',
+			'2026-10-02'
+		];
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await vi.waitFor(() => {
+			expect(mockState.step4.ranges.q1).toEqual([
+				'2026-09-07',
+				'2026-09-08',
+				'2026-09-09',
+				'2026-09-10',
+				'2026-09-11'
+			]);
+		});
+
+		// Manually moving Quiz 2 leaves Quiz 1 anchored where it is.
+		await page.getByRole('button', { name: 'Set or move dates for Quiz 2' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-09-23').click();
+		expect(mockState.step4.ranges.q2).toEqual(['2026-09-21', '2026-09-23', '2026-09-25']);
+		expect(mockState.step4.ranges.q1).toEqual([
+			'2026-09-07',
+			'2026-09-08',
+			'2026-09-09',
+			'2026-09-10',
+			'2026-09-11'
+		]);
+
+		// Moving Exam 1 later to Wed Oct 14 shifts Block 1's odd quiz from Sep 7–11 to Sep 14–18.
+		await page.getByRole('button', { name: 'Set or move dates for Exam 1' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
+
+		expect(mockState.step4.ranges.q1).toEqual([
+			'2026-09-14',
+			'2026-09-15',
+			'2026-09-16',
+			'2026-09-17',
+			'2026-09-18'
+		]);
+
+		// Moving Final earlier to Mon Jan 11 shifts Passport Check and Workbook Check back 1 week.
+		await page.getByRole('button', { name: 'Set or move dates for Final' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2027-01-11').click();
+
+		expect(mockState.step4.ranges.pcheck).toEqual([
+			'2026-12-21',
+			'2026-12-22',
+			'2026-12-23',
+			'2026-12-24',
+			'2026-12-25'
+		]);
+		expect(mockState.step4.ranges.wcheck).toEqual([
+			'2026-12-28',
+			'2026-12-29',
+			'2026-12-30',
+			'2026-12-31',
+			'2027-01-01'
+		]);
 	});
 });
 

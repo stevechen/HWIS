@@ -1,31 +1,34 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import CalendarPreview from './CalendarPreview.svelte';
-	import ExamRangePicker from './ExamRangePicker.svelte';
+	import { applyExamDerivedDefaults } from './exam-defaults';
 	import type { WizardState } from './wizard-state';
 	import {
 		EXAM_SLOT_CLASS_DAYS,
+		EXAM_SLOT_ORDER,
 		type ExamSlot,
+		addDays,
 		buildPreviewWeeks,
 		collectClassDays,
 		collectClassDaysBackward,
-		blockDueDateDefaults,
 		examOrderViolation,
 		isWeekend,
-		mockOffDays,
+		nextUnsetExamSlot,
+		weekdayLabel,
 		type MockOffDay
 	} from './wizard-dates';
 
 	/**
 	 * Step 3 of the semester-setup wizard (ticket #221, spec #215 stories
-	 * 16–20): click-to-set exam ranges on the semester calendar.
+	 * 16–20): dialog-free click-to-set exam ranges on the semester calendar.
 	 *
 	 * - Exam 1: 2 class days (required)
 	 * - Exam 2: 2 class days (required)
-	 * - Final: 3 class days (required)
+	 * - Final: 3 class days (required, auto-suggested from the end date)
 	 *
-	 * Uses the same dialog-free click-to-set model as the prototype:
-	 * hover a free day → preview fan-out; click → confirm dialog → sets range.
+	 * Hovering a free class day previews the fan-out with the active exam badge;
+	 * clicking sets the range immediately and auto-advances to the next unset
+	 * exam slot (e.g. Exam 1 → Exam 2, skipping an already-set Final).
 	 * Order gate (Exam 1 < Exam 2 < Final) and overflow gate (range must stay
 	 * inside [startDate, endDate]) are enforced by disabling violating starts.
 	 */
@@ -40,27 +43,36 @@
 		showConfirm?: boolean;
 	} = $props();
 
-	const term = $derived(wizardState.step1.term);
-	const schoolYear = $derived(wizardState.step1.schoolYear);
 	const startDate = $derived(wizardState.step1.startDate);
 	const endDate = $derived(wizardState.step2?.endDate);
-	const step2OffDays = $derived(wizardState.step2?.offDays ?? []);
+	const offDays = $derived<MockOffDay[]>(wizardState.step2?.offDays ?? []);
 	const exams = $derived(wizardState.step3?.exams ?? []);
-
-	// Seed demo days only before the official import completes. An empty
-	// successful import is still authoritative and must not be replaced by mocks.
-	const offDays = $derived<MockOffDay[]>(
-		wizardState.step2.holidaysImported
-			? step2OffDays
-			: term && schoolYear && startDate && endDate
-				? mockOffDays(term, schoolYear, startDate, endDate)
-				: []
-	);
 	const offDates = $derived(new Set(offDays.map((day) => day.date)));
 
-	// Active exam slot being configured
-	let activeExam = $state<ExamSlot>('Exam 1');
+	// Active exam slot: defaults to the first unset exam on mount (e.g. Exam 2 if
+	// Exam 1 is already present in a restored draft) and updates on click/auto-advance.
+	let selectedExam = $state<ExamSlot | null>(null);
+	const activeExam = $derived<ExamSlot>(selectedExam ?? nextUnsetExamSlot(exams) ?? 'Exam 1');
 	const rangeLength = $derived(EXAM_SLOT_CLASS_DAYS[activeExam]);
+
+	// Brief inline handoff message shown right after placing an exam auto-advances
+	// to the next unset slot; clears when the user switches slots, clears an exam,
+	// or finishes placing all slots.
+	let handoffNotice = $state<{
+		placedLabel: ExamSlot;
+		placedRange: string;
+		nextLabel: ExamSlot;
+	} | null>(null);
+
+	function slotSlug(slot: ExamSlot): string {
+		return slot.toLowerCase().replace(' ', '-');
+	}
+
+	function selectExam(slot: ExamSlot): void {
+		selectedExam = slot;
+		hoverStart = null;
+		handoffNotice = null;
+	}
 
 	// Derived: confirmed dates of other exams (for blocking)
 	const blockedDates = $derived.by(() =>
@@ -143,9 +155,8 @@
 	const activeExamDates = $derived(exams.find((exam) => exam.label === activeExam)?.dates ?? []);
 
 	// All required exams set?
-	const requiredSlots: ExamSlot[] = ['Exam 1', 'Exam 2', 'Final'];
 	const allRequiredSet = $derived(
-		requiredSlots.every((slot) =>
+		EXAM_SLOT_ORDER.every((slot) =>
 			exams.some((exam) => exam.label === slot && exam.dates.length > 0)
 		)
 	);
@@ -165,8 +176,6 @@
 	// Final auto-default (recomputes until user touches Final)
 	let finalTouched = $state(false);
 
-	// Watch for step changes to reset finalTouched when re-entering step 3
-	// (In real wizard, this would be handled by the shell's forward flow)
 	$effect(() => {
 		if (!startDate || !endDate || startDate > endDate) return;
 		if (finalTouched) return;
@@ -204,24 +213,13 @@
 		if (current !== undefined && current.dates.join(',') === wanted.join(',')) return;
 
 		update((draft) => {
+			const finalExam: { label: ExamSlot; dates: string[] } = { label: 'Final', dates: wanted };
 			draft.step3.exams = [
 				...draft.step3.exams.filter((exam) => exam.label !== 'Final'),
-				{ label: 'Final' as ExamSlot, dates: wanted }
+				finalExam
 			].sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
 		});
 	});
-
-	function addDays(date: string, n: number): string {
-		const DAY_MS = 86_400_000;
-		return new Date(new Date(`${date}T00:00:00Z`).getTime() + n * DAY_MS)
-			.toISOString()
-			.slice(0, 10);
-	}
-
-	function weekdayLabel(date: string): string {
-		const labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-		return labels[new Date(`${date}T00:00:00Z`).getUTCDay()];
-	}
 
 	function formatDateRange(dates: string[]): string {
 		if (dates.length === 0) return '';
@@ -248,9 +246,6 @@
 		return `${weekdayLabel(dates[0])} ${formatOne(dates[0])} – ${weekdayLabel(dates[dates.length - 1])} ${formatOne(dates[dates.length - 1])}`;
 	}
 
-	// Confirm dialog state
-	let confirmDialog = $state<{ show: boolean; dates: string[] } | null>(null);
-
 	function setExamDate(date: string): void {
 		// Guards (also enforced by disabled dates, but defense in depth)
 		if (blockedDates.includes(date)) return;
@@ -261,14 +256,16 @@
 		if (dates.length === 0 || dates.some((d) => blockedDates.includes(d))) return;
 		if (dates[0] < startDate || dates[dates.length - 1] > endDate) return;
 
+		const currentExam = activeExam;
+
 		// Order gate
 		if (
 			examOrderViolation(
-				activeExam,
+				currentExam,
 				dates[0],
 				dates[dates.length - 1],
 				exams
-					.filter((exam) => exam.label !== activeExam && exam.dates.length > 0)
+					.filter((exam) => exam.label !== currentExam && exam.dates.length > 0)
 					.map((exam) => ({
 						label: exam.label,
 						first: exam.dates[0],
@@ -278,50 +275,43 @@
 		)
 			return;
 
-		// Show confirm dialog
-		confirmDialog = { show: true, dates };
-	}
+		const nextExamsSnapshot = [
+			...exams.filter((exam) => exam.label !== currentExam),
+			{ label: currentExam, dates }
+		].sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
 
-	function confirmSetExam(): void {
-		if (!confirmDialog) return;
-		const { dates } = confirmDialog;
 		update((draft) => {
+			const previousExams = draft.step3.exams;
 			const nextExams = [
-				...draft.step3.exams.filter((exam) => exam.label !== activeExam),
-				{ label: activeExam, dates }
+				...previousExams.filter((exam) => exam.label !== currentExam),
+				{ label: currentExam, dates }
 			].sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
 			draft.step3.exams = nextExams;
-			if (draft.step1.startDate === null) return;
-			const defaults = blockDueDateDefaults(
-				draft.step1.startDate,
-				nextExams,
-				draft.step2.offDays.map((day) => day.date)
-			);
-			if (defaults.length === 3) {
-				const passportKeys = ['pd1', 'pd2', 'pd3'] as const;
-				const recordingKeys = ['rd1', 'rd2', 'rd3'] as const;
-				for (const [index, due] of defaults.entries()) {
-					const passportKey = passportKeys[index];
-					const recordingKey = recordingKeys[index];
-					if (passportKey !== undefined && draft.step4.ranges[passportKey] === null) {
-						draft.step4.ranges[passportKey] = due.passport;
-					}
-					if (recordingKey !== undefined && draft.step4.ranges[recordingKey] === null) {
-						draft.step4.ranges[recordingKey] = due.recording;
-					}
-				}
-			}
+			applyExamDerivedDefaults(draft, previousExams);
 		});
-		if (activeExam === 'Final') finalTouched = true;
-		confirmDialog = null;
-	}
 
-	function cancelConfirm(): void {
-		confirmDialog = null;
+		if (currentExam === 'Final') finalTouched = true;
+		hoverStart = null;
+
+		const nextSlot = nextUnsetExamSlot(nextExamsSnapshot, currentExam);
+		if (nextSlot !== null) {
+			selectedExam = nextSlot;
+			handoffNotice = {
+				placedLabel: currentExam,
+				placedRange: formatDateRange(dates),
+				nextLabel: nextSlot
+			};
+		} else {
+			selectedExam = currentExam;
+			handoffNotice = null;
+		}
 	}
 
 	function removeExam(label: ExamSlot): void {
 		if (label === 'Final') finalTouched = true;
+		selectedExam = label;
+		hoverStart = null;
+		handoffNotice = null;
 		update((draft) => {
 			draft.step3.exams = draft.step3.exams.filter((exam) => exam.label !== label);
 		});
@@ -335,51 +325,79 @@
 </script>
 
 <div data-testid="wizard.step-3-panel" class="space-y-4">
-	{#if wizardState.step2.holidaysImported && step2OffDays.length === 0}
+	{#if wizardState.step2.holidaysImported && offDays.length === 0}
 		<p class="text-muted-foreground rounded border p-2 text-sm" role="status">
 			The official holiday calendars loaded, but no named weekday holidays fall within this
 			semester.
 		</p>
 	{/if}
-	<!-- Exam tabs -->
-	<div class="flex flex-wrap items-center gap-2">
-		<span class="text-foreground text-sm font-medium">Setting:</span>
-		{#each ['Exam 1', 'Exam 2', 'Final'] as slot (slot)}
-			{@const done = exams.some((exam) => exam.label === slot && exam.dates.length > 0)}
-			<Button
-				size="sm"
-				variant={activeExam === slot ? 'default' : 'outline'}
-				onclick={() => {
-					activeExam = slot as 'Exam 1' | 'Exam 2' | 'Final';
-					hoverStart = null;
-				}}
-				data-testid={`wizard.step-3-tab-${slot.toLowerCase().replace(' ', '-')}`}
+
+	<!-- Compact sticky exam switcher & status bar -->
+	<div
+		data-testid="wizard.step-3-toolbar"
+		class="bg-card/95 supports-backdrop-filter:bg-card/85 sticky top-14 z-20 space-y-1.5 rounded-lg border px-3 py-2 shadow-sm backdrop-blur-sm"
+	>
+		<div class="flex flex-wrap items-center gap-2">
+			<span class="text-foreground text-sm font-medium">Setting:</span>
+			<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Exam slot">
+				{#each EXAM_SLOT_ORDER as slot (slot)}
+					{@const done = exams.some((exam) => exam.label === slot && exam.dates.length > 0)}
+					<Button
+						size="sm"
+						variant={activeExam === slot ? 'default' : 'outline'}
+						aria-pressed={activeExam === slot}
+						onclick={() => selectExam(slot)}
+						data-testid={`wizard.step-3-tab-${slotSlug(slot)}`}
+					>
+						{slot}{done ? ' ✓' : ''}
+					</Button>
+				{/each}
+			</div>
+
+			<span data-testid="wizard.step-3-active-prompt" class="text-muted-foreground text-xs sm:ml-1">
+				{#if activeExamDates.length > 0}
+					Click a class day to move <strong class="text-foreground">{activeExam}</strong>
+					({rangeLength} class days)
+				{:else}
+					Click a class day to place <strong class="text-foreground">{activeExam}</strong>
+					({rangeLength} class days)
+				{/if}
+			</span>
+
+			{#if activeExamDates.length > 0}
+				<Button
+					size="sm"
+					variant="outline"
+					onclick={() => removeExam(activeExam)}
+					data-testid="wizard.step-3-clear-active"
+					class="ml-auto"
+				>
+					Clear {activeExam}
+				</Button>
+			{/if}
+		</div>
+
+		{#if handoffNotice}
+			<p
+				data-testid="wizard.step-3-handoff-notice"
+				role="status"
+				aria-live="polite"
+				class="text-xs font-medium text-emerald-800 dark:text-emerald-200"
 			>
-				{slot}{done ? ' ✓' : ''}
-			</Button>
-		{/each}
+				{handoffNotice.placedLabel} set ({handoffNotice.placedRange}) → Now placing
+				<strong>{handoffNotice.nextLabel}</strong>
+			</p>
+		{/if}
 	</div>
 
-	<!-- ExamRangePicker status card -->
-	<ExamRangePicker
-		examLabel={activeExam}
-		{rangeLength}
-		currentDates={activeExamDates}
-		onClear={() => removeExam(activeExam)}
-		testId="wizard.step-3-picker"
-	/>
-
-	<!-- Calendar + Exam list side by side -->
-	<div class="grid gap-4 lg:grid-cols-[1fr_280px]">
+	<!-- Calendar + Sticky exam list side by side -->
+	<div class="grid gap-4 lg:grid-cols-[1fr_280px] lg:items-start">
 		<div>
-			<h2 class="text-foreground mb-2 text-sm font-semibold">
-				Click a class day to set the {activeExam} range ({rangeLength} class days) — reselect anytime
-				to move it
-			</h2>
 			<CalendarPreview
 				{weeks}
 				interactive
 				highlighted={hoverHighlight}
+				highlightLabel={activeExam}
 				disabledDates={examDisabledDates}
 				disabledTooltips={examDisabledTooltips}
 				onDateClick={setExamDate}
@@ -388,91 +406,78 @@
 			/>
 		</div>
 
-		<aside class="space-y-2">
+		<aside class="space-y-2 lg:sticky lg:top-36">
 			<h2 class="text-foreground text-sm font-semibold">Exam dates</h2>
-			{#if exams.length === 0}
-				<p data-testid="wizard.step-3-exams-empty" class="text-muted-foreground text-sm">
-					No exams set yet.
-				</p>
-			{:else}
-				<ul data-testid="wizard.step-3-exam-list" class="space-y-2">
-					{#each ['Exam 1', 'Exam 2', 'Final'] as slot (slot)}
-						{@const confirmed = exams.find((exam) => exam.label === slot)}
-						<li>
-							{#if confirmed !== undefined}
-								<div
-									data-testid={`wizard.step-3-exam-${slot.toLowerCase().replace(' ', '-')}`}
-									class="rounded border border-red-200 bg-red-50 p-2 text-sm dark:border-red-800 dark:bg-red-950/30"
+			<ul data-testid="wizard.step-3-exam-list" class="space-y-2">
+				{#each EXAM_SLOT_ORDER as slot (slot)}
+					{@const confirmed = exams.find((exam) => exam.label === slot)}
+					{@const isActive = activeExam === slot}
+					<li>
+						{#if confirmed !== undefined}
+							<div
+								data-testid={`wizard.step-3-exam-${slotSlug(slot)}`}
+								data-active={isActive ? 'true' : 'false'}
+								class="flex items-start justify-between gap-2 rounded border p-2 text-sm transition-colors {isActive
+									? 'border-emerald-600 bg-red-50 ring-2 ring-emerald-500/40 dark:border-emerald-400 dark:bg-red-950/30'
+									: 'border-red-200 bg-red-50 hover:border-red-400 dark:border-red-800 dark:bg-red-950/30 dark:hover:border-red-600'}"
+							>
+								<button
+									type="button"
+									onclick={() => selectExam(slot)}
+									aria-pressed={isActive}
+									data-testid={`wizard.step-3-exam-${slotSlug(slot)}-select`}
+									class="min-w-0 flex-1 cursor-pointer text-left"
 								>
-									<div class="flex items-center justify-between gap-2">
+									<div class="flex items-center gap-1.5">
 										<strong class="text-red-900 dark:text-red-100">{confirmed.label}</strong>
-										<button
-											type="button"
-											onclick={() => removeExam(confirmed.label)}
-											data-testid={`wizard.step-3-exam-${slot.toLowerCase().replace(' ', '-')}-remove`}
-											class="text-xs font-medium text-red-700 hover:underline dark:text-red-300"
-										>
-											Remove
-										</button>
+										{#if isActive}
+											<span
+												class="rounded bg-emerald-700 px-1.5 py-px text-[10px] font-semibold text-white"
+												>Active</span
+											>
+										{/if}
 									</div>
 									<div class="text-red-800 dark:text-red-200">
 										{confirmed.dates.join(', ')}
 									</div>
-								</div>
-							{:else}
-								<div
-									data-testid={`wizard.step-3-exam-${slot.toLowerCase().replace(' ', '-')}-empty`}
-									class="border-border bg-muted text-muted-foreground rounded border p-2 text-sm"
+								</button>
+								<button
+									type="button"
+									onclick={() => removeExam(confirmed.label)}
+									data-testid={`wizard.step-3-exam-${slotSlug(slot)}-remove`}
+									class="shrink-0 cursor-pointer text-xs font-medium text-red-700 hover:underline dark:text-red-300"
 								>
-									<strong>{slot}</strong> — not set yet.
+									Remove
+								</button>
+							</div>
+						{:else}
+							<button
+								type="button"
+								onclick={() => selectExam(slot)}
+								aria-pressed={isActive}
+								data-testid={`wizard.step-3-exam-${slotSlug(slot)}-empty`}
+								data-active={isActive ? 'true' : 'false'}
+								class="w-full cursor-pointer rounded border p-2 text-left text-sm transition-colors {isActive
+									? 'border-emerald-600 bg-emerald-50/70 text-emerald-950 ring-2 ring-emerald-500/40 dark:border-emerald-400 dark:bg-emerald-950/30 dark:text-emerald-100'
+									: 'border-border bg-muted text-muted-foreground hover:border-emerald-500/60'}"
+							>
+								<div class="flex items-center gap-1.5">
+									<strong>{slot}</strong>
+									{#if isActive}
+										<span
+											class="rounded bg-emerald-700 px-1.5 py-px text-[10px] font-semibold text-white"
+											>Setting</span
+										>
+									{/if}
 								</div>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			{/if}
+								<div class="text-xs opacity-80">Not set yet — click a day on the calendar.</div>
+							</button>
+						{/if}
+					</li>
+				{/each}
+			</ul>
 		</aside>
 	</div>
-
-	<!-- Confirm dialog for exam range -->
-	{#if confirmDialog}
-		<div
-			role="dialog"
-			aria-modal="true"
-			aria-label={`Confirm ${activeExam} range`}
-			data-testid="wizard.step-3-confirm-dialog"
-			class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-		>
-			<div class="bg-card w-full max-w-md space-y-3 rounded-lg p-4 shadow-xl">
-				<h3
-					class="text-base font-semibold text-emerald-900 dark:text-emerald-100"
-					data-testid="wizard.step-3-confirm-dialog.title"
-				>
-					Confirm {activeExam} range
-				</h3>
-				<p class="text-foreground text-sm" data-testid="wizard.step-3-confirm-dialog.message">
-					Set {activeExam}: {formatDateRange(confirmDialog.dates)}
-				</p>
-				<div class="flex justify-end gap-2">
-					<Button
-						size="sm"
-						variant="outline"
-						onclick={cancelConfirm}
-						data-testid="wizard.step-3-confirm-dialog.cancel"
-					>
-						Cancel
-					</Button>
-					<Button
-						size="sm"
-						onclick={confirmSetExam}
-						data-testid="wizard.step-3-confirm-dialog.confirm"
-					>
-						Set {activeExam}
-					</Button>
-				</div>
-			</div>
-		</div>
-	{/if}
 
 	<!-- Navigation -->
 	{#if showConfirm}

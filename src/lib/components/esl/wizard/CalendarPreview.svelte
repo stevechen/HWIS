@@ -57,6 +57,7 @@
 		interactive = false,
 		clickableChips = false,
 		highlighted = [],
+		highlightLabel = null,
 		oldHighlighted = [],
 		disabledDates = [],
 		disabledTooltips = {},
@@ -73,6 +74,8 @@
 		 */
 		clickableChips?: boolean;
 		highlighted?: string[];
+		/** Optional ghost badge rendered inside highlighted free cells (e.g. active exam slot). */
+		highlightLabel?: string | null;
 		oldHighlighted?: string[];
 		disabledDates?: string[];
 		disabledTooltips?: Record<string, string>;
@@ -143,7 +146,7 @@
 		'flex items-center justify-center py-0.5 text-[11px] font-bold tracking-widest uppercase';
 </script>
 
-{#snippet cellBody(day: PreviewDay)}
+{#snippet cellBody(day: PreviewDay, isPreviewHighlight = false)}
 	<span class="self-end text-right text-xs font-semibold tracking-tight">{dayNum(day.date)}</span>
 	{#if day.examLabel !== null}
 		<span
@@ -153,6 +156,12 @@
 	{:else if day.offName !== null}
 		<span class="wrap-break-words mt-0.5 max-w-full text-center text-[10px]"
 			>🎉 {day.offName.replace('Mock: ', '')}</span
+		>
+	{:else if isPreviewHighlight && highlightLabel}
+		<span
+			data-testid={`${testId}.date-${day.date}.preview-label`}
+			class="wrap-break-words mt-0.5 max-w-full rounded border border-dashed border-emerald-700 bg-emerald-600/15 px-1 py-px text-center text-[10px] font-bold text-emerald-900 dark:border-emerald-400 dark:bg-emerald-500/25 dark:text-emerald-100"
+			>{highlightLabel}</span
 		>
 	{:else if !day.inRange}
 		<span class="text-[10px]">·</span>
@@ -268,7 +277,7 @@
 									? 'ring-1 ring-emerald-200'
 									: ''}"
 						>
-							{@render cellBody(day)}
+							{@render cellBody(day, isHighlighted && !isDisabled)}
 						</button>
 					{:else}
 						<div
@@ -278,7 +287,7 @@
 							style={placement}
 							class="{box} border-r border-b"
 						>
-							{@render cellBody(day)}
+							{@render cellBody(day, false)}
 						</div>
 					{/if}
 				{/each}

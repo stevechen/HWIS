@@ -59,7 +59,7 @@ function saveArgs() {
 type SemesterId = Id<'esl_semesters'>;
 
 async function saveSemester(t: Awaited<ReturnType<typeof convexTest>>): Promise<SemesterId> {
-	const result = await t.action(api.esl.wizards.saveSemester, saveArgs());
+	const result = await t.mutation(api.esl.wizards.saveSemester, saveArgs());
 	return result.semesterId;
 }
 
@@ -189,7 +189,7 @@ describe('esl/wizards.updateSemester', () => {
 		await t.mutation(api.esl.events.update, { eventId: created, date: '2026-09-28' });
 		const before = await snapshotRows(t, semesterId);
 
-		const summary = await t.action(api.esl.wizards.updateSemester, {
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
 			...saveArgs(),
 			semesterId
 		});
@@ -205,7 +205,7 @@ describe('esl/wizards.updateSemester', () => {
 		const semesterId = await saveSemester(t);
 		const before = await snapshotRows(t, semesterId);
 
-		const summary = await t.action(api.esl.wizards.updateSemester, {
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
 			...saveArgs(),
 			semesterId,
 			ranges: { ...RANGES, q2: ['2026-10-26', '2026-10-27', '2026-10-28'] }
@@ -231,7 +231,7 @@ describe('esl/wizards.updateSemester', () => {
 		const semesterId = await saveSemester(t);
 		const before = await snapshotRows(t, semesterId);
 
-		const summary = await t.action(api.esl.wizards.updateSemester, {
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
 			...saveArgs(),
 			semesterId,
 			ranges: { ...RANGES, q6: null }
@@ -255,7 +255,7 @@ describe('esl/wizards.updateSemester', () => {
 
 		const args = saveArgs();
 		await expect(
-			t.action(api.esl.wizards.updateSemester, {
+			t.mutation(api.esl.wizards.updateSemester, {
 				...args,
 				exams: args.exams.filter((exam) => exam.label !== 'Exam 2'),
 				semesterId
@@ -268,14 +268,14 @@ describe('esl/wizards.updateSemester', () => {
 	it('refuses to remove the graduation row with the protected-row error', async () => {
 		const t = await convexTest(schema, modules);
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
-		const created = await t.action(api.esl.wizards.saveSemester, {
+		const created = await t.mutation(api.esl.wizards.saveSemester, {
 			...saveArgs(),
 			singles: { ...SINGLES, grad: '2027-01-29' }
 		});
 		const before = await snapshotRows(t, created.semesterId);
 
 		await expect(
-			t.action(api.esl.wizards.updateSemester, { ...saveArgs(), semesterId: created.semesterId })
+			t.mutation(api.esl.wizards.updateSemester, { ...saveArgs(), semesterId: created.semesterId })
 		).rejects.toThrow(/protected/i);
 
 		expect(await snapshotRows(t, created.semesterId)).toEqual(before);
@@ -286,7 +286,7 @@ describe('esl/wizards.updateSemester', () => {
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
 		const semesterId = await saveSemester(t);
 
-		const summary = await t.action(api.esl.wizards.updateSemester, {
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
 			...saveArgs(),
 			semesterId,
 			offDays: [{ date: '2026-11-10', name: 'Renamed Off Day' }],
@@ -315,12 +315,12 @@ describe('esl/wizards.updateSemester', () => {
 	it('preserves e2eTag on updated rows and stamps inserted ones', async () => {
 		const t = await convexTest(schema, modules);
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
-		const created = await t.action(api.esl.wizards.saveSemester, {
+		const created = await t.mutation(api.esl.wizards.saveSemester, {
 			...saveArgs(),
 			e2eTag: 'wizard-e2e'
 		});
 
-		const summary = await t.action(api.esl.wizards.updateSemester, {
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
 			...saveArgs(),
 			semesterId: created.semesterId,
 			e2eTag: 'wizard-e2e',
@@ -352,7 +352,7 @@ describe('esl/wizards.updateSemester', () => {
 		const semesterId = await saveSemester(t);
 		const before = await snapshotRows(t, semesterId);
 
-		const summary = await t.action(api.esl.wizards.updateSemester, {
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
 			...saveArgs(),
 			semesterId,
 			dryRun: true,
@@ -378,7 +378,7 @@ describe('esl/wizards.updateSemester', () => {
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
 		const semesterId = await saveSemester(t);
 
-		const summary = await t.action(api.esl.wizards.updateSemester, {
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
 			...saveArgs(),
 			semesterId,
 			startDate: '2026-09-01'
@@ -400,7 +400,7 @@ describe('esl/wizards.updateSemester', () => {
 		const semesterId = await saveSemester(t);
 		const before = await snapshotRows(t, semesterId);
 
-		const summary = await t.action(api.esl.wizards.updateSemester, {
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
 			...saveArgs(),
 			semesterId,
 			ranges: { ...RANGES, pd3: null }
@@ -417,7 +417,7 @@ describe('esl/wizards.updateSemester', () => {
 		await seedEslStaff(t, { authId: 'esl-teacher', eslRole: 'teacher' });
 
 		await expect(
-			t.action(api.esl.wizards.updateSemester, { ...saveArgs(), semesterId })
+			t.mutation(api.esl.wizards.updateSemester, { ...saveArgs(), semesterId })
 		).rejects.toThrow();
 	});
 });
@@ -456,7 +456,7 @@ describe('esl/wizards.updateSemester — loader-driven no-op', () => {
 			ranges: emptyRanges,
 			pairs: { mock1: null, mock2: null, mock3: null }
 		};
-		const { semesterId } = await t.action(api.esl.wizards.saveSemester, base);
+		const { semesterId } = await t.mutation(api.esl.wizards.saveSemester, base);
 
 		await t.run(async (ctx) => {
 			// Checklist off-day drafts: translated captions plus a caption-less
@@ -577,14 +577,14 @@ describe('esl/wizards.updateSemester — loader-driven no-op', () => {
 		const payload = buildSavePayload(loaded.state);
 		const before = await snapshotRows(t, semesterId);
 
-		const dryRun = await t.action(api.esl.wizards.updateSemester, {
+		const dryRun = await t.mutation(api.esl.wizards.updateSemester, {
 			...payload,
 			semesterId,
 			dryRun: true
 		});
 		expect(dryRun).toMatchObject({ added: 0, changed: 0, removed: 0 });
 
-		const saved = await t.action(api.esl.wizards.updateSemester, { ...payload, semesterId });
+		const saved = await t.mutation(api.esl.wizards.updateSemester, { ...payload, semesterId });
 		expect(saved).toMatchObject({ added: 0, changed: 0, removed: 0 });
 		expect(await snapshotRows(t, semesterId)).toEqual(before);
 	});

@@ -779,6 +779,38 @@ describe('holidays.importGovOffDays', () => {
 		expect(second.events).toMatchObject({ inserted: 0, skippedTaken: 1 });
 	});
 
+	it('skips and counts gov off days colliding with an occupied date while allowing interior holidays', async () => {
+		const { t, semesterId } = await semesterHarness();
+		// Quiz window Mon 2026-09-28 .. Wed 2026-09-30:
+		// - 2026-09-28 is occupied by the quiz start date (skipped & counted in skippedTaken)
+		// - 2026-09-29 is strictly interior (allowed for a no_school holiday)
+		await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'reminder',
+			reminderKind: 'quiz',
+			title: 'Quiz 1',
+			date: '2026-09-28',
+			endDate: '2026-09-30'
+		});
+		const csv = `西元日期,星期,是否放假,備註
+20260928,一,2,教師節
+20260929,二,2,中秋節`;
+		stubGovFetch({ 'aaa.csv': csv });
+
+		const report = await t.action(api.esl.holidays.importGovOffDays, {
+			semesterId,
+			rocYears: ['115']
+		});
+		expect(report.events).toMatchObject({
+			inserted: 1,
+			skippedTaken: 1
+		});
+		const offDates = (await t.query(api.esl.events.listBySemester, { semesterId }))
+			.filter((event) => event.type === 'no_school')
+			.map((event) => event.date);
+		expect(offDates).toEqual(['2026-09-29']);
+	});
+
 	it('refuses a picked year with no listed file', async () => {
 		const { t, semesterId } = await semesterHarness();
 		stubGovFetch({ 'aaa.csv': GOV_CSV_115 });
