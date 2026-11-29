@@ -101,13 +101,12 @@ describe('esl layout auth gate', () => {
 		await expect.element(page.getByTestId('esl.nav.admin')).not.toBeInTheDocument();
 	});
 
-	it('renders the ESL shell for a super user', async () => {
+	it('renders the ESL shell for a super user without explicit departmentRoles', async () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(
 			viewerFor({
 				role: 'super',
-				status: 'active',
-				departmentRoles: { esl: 'admin', international: 'admin' }
+				status: 'active'
 			})
 		);
 

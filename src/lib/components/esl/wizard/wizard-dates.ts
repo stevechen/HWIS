@@ -532,6 +532,39 @@ export function blockDueWeekDates(
 	);
 }
 
+export interface ExamBlockRange {
+	start: string;
+	end: string;
+}
+
+/**
+ * The three exam-anchored block windows, shared by the setup screen's
+ * hand-placed quiz fit rule and the derived even-quiz windows: a block runs
+ * from the semester start (or the day after the previous exam's last day)
+ * to the day before its own exam starts. Null until all three exams exist —
+ * the block structure waits for them.
+ */
+export function examBlockRanges(
+	startDate: string,
+	exams: readonly { label: ExamSlot; dates: readonly string[] }[]
+): { block1: ExamBlockRange; block2: ExamBlockRange; block3: ExamBlockRange } | null {
+	const bounds = (label: ExamSlot) => {
+		const dates = [...(exams.find((exam) => exam.label === label)?.dates ?? [])].sort();
+		const first = dates[0];
+		const last = dates[dates.length - 1];
+		return first === undefined || last === undefined ? null : { first, last };
+	};
+	const exam1 = bounds('Exam 1');
+	const exam2 = bounds('Exam 2');
+	const final = bounds('Final');
+	if (exam1 === null || exam2 === null || final === null) return null;
+	return {
+		block1: { start: startDate, end: addDays(exam1.first, -1) },
+		block2: { start: addDays(exam1.last, 1), end: addDays(exam2.first, -1) },
+		block3: { start: addDays(exam2.last, 1), end: addDays(final.first, -1) }
+	};
+}
+
 /**
  * Passport (week 3) and recording homework (week 4) defaults for the three
  * exam-anchored blocks. Blocks 2 and 3 begin the day after the prior exam;
@@ -545,7 +578,8 @@ export function blockDueDateDefaults(
 ): { passport: string[]; recording: string[] }[] {
 	const examEnd = (label: ExamSlot) => {
 		const dates = exams.find((exam) => exam.label === label)?.dates ?? [];
-		return [...dates].sort().at(-1) ?? null;
+		const sortedDates = [...dates].sort();
+		return sortedDates[sortedDates.length - 1] ?? null;
 	};
 	const exam1End = examEnd('Exam 1');
 	const exam2End = examEnd('Exam 2');

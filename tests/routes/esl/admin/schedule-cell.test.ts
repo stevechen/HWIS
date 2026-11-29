@@ -1257,9 +1257,9 @@ describe('ClassCard', () => {
 		await expect.element(page.getByTestId('esl-admin-classes.students')).toMatchTextContent('22');
 	});
 
-	it('shows the whole class name, wrapping rather than truncating', async () => {
-		// `truncate` was cutting `G7 Pre-Elementary 1 CLIL` to `G7 Pre-Elementary 1
-		// Co…`, which removes exactly the part that tells two classes apart.
+	it('shows the abbreviated class name, wrapping rather than truncating', async () => {
+		// `ClassCard` shortens `Elementary` → `Ele` and wraps instead of truncating,
+		// so the trailing lesson type (`CLIL` / `Comm`) stays visible.
 		const longest = 'G7 Pre-Elementary 1 CLIL';
 		await render(ClassCard, {
 			props: cardProps({
@@ -1277,7 +1277,7 @@ describe('ClassCard', () => {
 			.element()
 			.querySelector('h4');
 
-		expect(heading?.textContent?.trim()).toBe(longest);
+		expect(heading?.textContent?.trim()).toBe('G7 Pre-Ele 1 CLIL');
 		expect(heading?.className).not.toContain('truncate');
 	});
 });

@@ -15,8 +15,8 @@ import { api } from '../src/convex/_generated/api';
 import { cleanupByTag, useRole } from './convex-client';
 import { getTestSuffix } from './helpers';
 
-/** The real current school year, so the live badge evaluates rather than hides. */
-const YEAR = '2099-2100';
+/** Dedicated school year (distinct from esl-availability-na-flow's 2099-2100 to prevent parallel races). */
+const YEAR = '2098-2099';
 
 const e2eTag = `e2e-teacher-profile_${getTestSuffix('esl')}`;
 

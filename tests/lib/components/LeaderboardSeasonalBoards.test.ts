@@ -4,7 +4,6 @@ import { render } from 'vitest-browser-svelte';
 import LeaderboardChristmasWorkshop from '$lib/components/LeaderboardChristmasWorkshop.svelte';
 import LeaderboardCnyLanternRow from '$lib/components/LeaderboardCnyLanternRow.svelte';
 
-// TEMPORARY validation for the promoted seasonal boards (deleted after use).
 const CATEGORIES = ['Academics', 'Service', 'Athletics', 'Citizenship'];
 
 const HOUSES = [

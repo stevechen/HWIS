@@ -1,9 +1,10 @@
 import { page } from 'vite-plus/test/browser';
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 
 const gotoMock = vi.fn();
 const beforeNavigateMock = vi.fn();
+const actionMock = vi.fn();
 
 vi.mock('$app/navigation', () => ({
 	goto: (...args: unknown[]) => gotoMock(...args),
@@ -12,7 +13,11 @@ vi.mock('$app/navigation', () => ({
 
 vi.mock('convex-svelte', () => ({
 	useQuery: vi.fn(() => ({ data: undefined, isLoading: false, error: null })),
-	useConvexClient: vi.fn(() => ({ action: vi.fn(), mutation: vi.fn(), query: vi.fn() }))
+	useConvexClient: vi.fn(() => ({
+		action: (...args: unknown[]) => actionMock(...args),
+		mutation: vi.fn(),
+		query: vi.fn()
+	}))
 }));
 
 import WizardPage from '$src/routes/esl/admin/semesters/new/wizard/+page.svelte';
@@ -23,110 +28,111 @@ function stored(): string | null {
 	return sessionStorage.getItem(STORAGE_KEY);
 }
 
-/** The S1 gate — pick the room letter when the panel offers it. */
-async function chooseRoomLimitIfPresent(): Promise<void> {
+/** S1 is deterministic because Date is pinned to August (S1 window). */
+async function chooseRoomLimit(): Promise<void> {
 	const select = page.getByTestId('wizard.step-1-room-limit');
-	try {
-		// S1 only: the room-settings block disappears on S2 setup.
-		await expect.element(select).toBeVisible();
-		await select.selectOptions('E');
-	} catch {
-		// S2 setup has no room-limit section.
-	}
+	await expect.element(select).toBeVisible();
+	await select.selectOptions('E');
 }
 
 describe('ESL semester wizard route', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		sessionStorage.clear();
+		actionMock.mockResolvedValue({
+			years: [{ rocYear: '115', fileName: '115.csv', status: 'ok', days: 2, holidays: 1 }],
+			days: [{ date: '2026-10-09', name: 'National Day', needsReview: false }],
+			skippedTaken: 0,
+			outOfRange: 0,
+			plainWeekends: 0,
+			weekendHolidays: 0
+		});
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-08-15T12:00:00Z'));
 	});
 
-	it('renders the wizard shell on the route with the step 1 panel', async () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('renders the single-screen wizard shell and opens the semester dates dialog', async () => {
 		await render(WizardPage);
 
 		await expect.element(page.getByTestId('wizard.root')).toBeInTheDocument();
-		await expect.element(page.getByTestId('wizard.progress')).toMatchTextContent('Step 1 of 5');
-		await expect.element(page.getByTestId('wizard.step-1')).toBeInTheDocument();
-		await expect.element(page.getByTestId('wizard.step-1-panel')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.semester-setup-flow')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.semester-dates-dialog')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.progress')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.step-1-tab')).not.toBeInTheDocument();
 	});
 
-	it('hands the seeded state down to the step 1 panel', async () => {
+	it('hands the seeded S1 state down into the semester dates dialog', async () => {
 		await render(WizardPage);
 
-		// The shell seeds the suggestion; the panel shows what it was handed.
-		// The route runs at wall-clock date, so only the shapes are pinned.
-		const suggestion = page.getByTestId('wizard.step-1-suggestion');
-		await expect.element(suggestion).toMatchTextContent(/Suggested: (S1|S2) \d{4}-\d{4}/);
+		const dialog = page.getByTestId('wizard.semester-dates-dialog');
+		await expect.element(dialog.getByTestId('wizard.step-1-term-S1')).toBeInTheDocument();
 		await expect
-			.element(page.getByTestId('wizard.step-1-start-date'))
-			.toMatchTextContent(/Start Date: \d{4}-\d{2}-\d{2}/);
-		await expect.element(page.getByTestId('wizard.step-1-picker.row-1')).toBeInTheDocument();
+			.element(dialog.getByTestId('wizard.step-1-school-year'))
+			.toMatchTextContent('2026-2027');
+		await expect
+			.element(dialog.getByTestId('wizard.step-1-start-date'))
+			.toMatchTextContent('2026-08-31');
+		await expect.element(dialog.getByTestId('wizard.step-1-picker.row-1')).toBeInTheDocument();
+		await expect.element(dialog.getByTestId('wizard.step-2-end-picker')).toBeInTheDocument();
 	});
 
-	it('advances to the step 2 slot and persists the step', async () => {
+	it('requires ESL room limit for S1 before saving dates and persists confirmed state', async () => {
 		await render(WizardPage);
 
-		await chooseRoomLimitIfPresent();
-		await page.getByRole('button', { name: 'Next' }).click();
+		const saveButton = page.getByTestId('wizard.semester-dates-save');
+		await expect.element(saveButton).toBeDisabled();
 
-		await expect.element(page.getByTestId('wizard.step-1-placeholder')).not.toBeInTheDocument();
-		await expect.element(page.getByTestId('wizard.step-2')).toBeInTheDocument();
-		// Step2Panel renders with testId "wizard.step-2" (the panel wrapper)
-		// Check for content specific to Step2Panel
-		await expect.element(page.getByTestId('wizard.step-2-end-picker')).toBeInTheDocument();
+		await chooseRoomLimit();
+		await expect.element(saveButton).toBeEnabled();
+		await saveButton.click();
+
+		await expect.element(page.getByTestId('wizard.semester-dates-dialog')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('heading', { name: 'Choose exam dates' }))
+			.toBeInTheDocument();
 		await vi.waitFor(() => {
-			expect(stored()).toContain('"currentStep":2');
+			expect(stored()).toContain('"setupDatesConfirmed":true');
 		});
 	});
 
-	it('walks the stepper to any completed step', async () => {
+	it('allows saving S2 dates without classroom setup', async () => {
 		await render(WizardPage);
 
-		await page.getByTestId('wizard.step-2-tab').click();
-
+		await page.getByTestId('wizard.step-1-term-S2').click();
 		await expect
-			.element(page.getByTestId('wizard.step-2-tab'))
-			.toHaveAttribute('aria-current', 'step');
-		// Step2Panel renders with testId "wizard.step-2"
-		await expect.element(page.getByTestId('wizard.step-2')).toBeInTheDocument();
-		await vi.waitFor(() => {
-			expect(stored()).toContain('"currentStep":2');
-		});
-
-		await page.getByTestId('wizard.step-1-tab').click();
-
-		await expect.element(page.getByTestId('wizard.step-1-panel')).toBeInTheDocument();
+			.element(page.getByText('No classroom setup is needed for S2.'))
+			.toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.semester-dates-save')).toBeEnabled();
 	});
 
-	it('keeps the steps behind their prerequisites locked', async () => {
-		await render(WizardPage);
-
-		await expect.element(page.getByTestId('wizard.step-3-tab')).toBeDisabled();
-		await expect.element(page.getByTestId('wizard.step-4-tab')).toBeDisabled();
-		await expect.element(page.getByTestId('wizard.step-5-tab')).toBeDisabled();
-	});
-
-	it('resumes the stored step after a refresh', async () => {
+	it('resumes confirmed wizard state after a refresh without reopening the dates dialog', async () => {
 		const first = await render(WizardPage);
-		await chooseRoomLimitIfPresent();
-		await page.getByRole('button', { name: 'Next' }).click();
-		await vi.waitFor(() => {
-			expect(stored()).toContain('"currentStep":2');
-		});
+		await chooseRoomLimit();
+		await page.getByTestId('wizard.semester-dates-save').click();
+		await expect
+			.element(page.getByRole('heading', { name: 'Choose exam dates' }))
+			.toBeInTheDocument();
 		await first.unmount();
 
 		await render(WizardPage);
 
-		await expect.element(page.getByTestId('wizard.step-2')).toBeInTheDocument();
 		await expect.element(page.getByTestId('wizard.resumed')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.semester-dates-dialog')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('heading', { name: 'Choose exam dates' }))
+			.toBeInTheDocument();
 	});
 
 	it('cancels by discarding the stored state and leaving the wizard', async () => {
 		await render(WizardPage);
-		await chooseRoomLimitIfPresent();
-		await page.getByRole('button', { name: 'Next' }).click();
+		await chooseRoomLimit();
+		await page.getByTestId('wizard.semester-dates-save').click();
 		await vi.waitFor(() => {
-			expect(stored()).toContain('"currentStep":2');
+			expect(stored()).toContain('"setupDatesConfirmed":true');
 		});
 
 		await page.getByRole('button', { name: 'Cancel' }).click();

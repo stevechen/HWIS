@@ -1,8 +1,5 @@
 import { type PlaywrightTestConfig, devices } from '@playwright/test';
-import fs from 'fs';
-import path from 'path';
 
-const hasSuperAuth = fs.existsSync(path.join(process.cwd(), 'e2e/.auth/super.json'));
 const runCrossBrowser = process.env.E2E_CROSS_BROWSER === '1';
 const isCI = !!process.env.CI;
 
@@ -98,49 +95,47 @@ projects.push({
 // Note: evaluations.spec.ts already sets teacher storageState at describe level,
 // so a dedicated "authenticated" project is unnecessary.
 
-// Super admin tests
-if (hasSuperAuth || process.env.CI) {
+// Super admin tests (setup always creates e2e/.auth/super.json before this project runs)
+projects.push({
+	name: 'chromium-super',
+	use: {
+		...devices['Desktop Chrome'],
+		storageState: 'e2e/.auth/super.json'
+	},
+	testMatch: 'e2e/audit.spec.ts',
+	dependencies: isTaggedRun
+		? ['setup']
+		: runCrossBrowser
+			? [
+					'setup',
+					'chromium-parallel',
+					'webkit-parallel',
+					'chromium-sequential',
+					'webkit-sequential'
+				]
+			: ['setup', 'chromium-parallel', 'chromium-sequential'],
+	workers: 1
+});
+
+if (runCrossBrowser) {
 	projects.push({
-		name: 'chromium-super',
+		name: 'webkit-super',
 		use: {
-			...devices['Desktop Chrome'],
+			...devices['Desktop Safari'],
 			storageState: 'e2e/.auth/super.json'
 		},
 		testMatch: 'e2e/audit.spec.ts',
 		dependencies: isTaggedRun
 			? ['setup']
-			: runCrossBrowser
-				? [
-						'setup',
-						'chromium-parallel',
-						'webkit-parallel',
-						'chromium-sequential',
-						'webkit-sequential'
-					]
-				: ['setup', 'chromium-parallel', 'chromium-sequential'],
+			: [
+					'setup',
+					'chromium-parallel',
+					'webkit-parallel',
+					'chromium-sequential',
+					'webkit-sequential'
+				],
 		workers: 1
 	});
-
-	if (runCrossBrowser) {
-		projects.push({
-			name: 'webkit-super',
-			use: {
-				...devices['Desktop Safari'],
-				storageState: 'e2e/.auth/super.json'
-			},
-			testMatch: 'e2e/audit.spec.ts',
-			dependencies: isTaggedRun
-				? ['setup']
-				: [
-						'setup',
-						'chromium-parallel',
-						'webkit-parallel',
-						'chromium-sequential',
-						'webkit-sequential'
-					],
-			workers: 1
-		});
-	}
 }
 
 // Cleanup should run after all other projects

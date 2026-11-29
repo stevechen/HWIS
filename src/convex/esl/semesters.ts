@@ -164,6 +164,43 @@ export const get = query({
 });
 
 /**
+ * Remove a semester and its event rows. Classes and meetings belong to the
+ * school year, so they intentionally remain intact.
+ */
+export const remove = mutation({
+	args: { semesterId: v.id('esl_semesters') },
+	returns: v.object({ deletedEvents: v.number() }),
+	handler: async (ctx, args) => {
+		await requireEslAdmin(ctx);
+
+		const semester = await ctx.db.get(args.semesterId);
+		if (semester === null) throw new Error('Semester not found');
+		if (semester.term === 'S1') {
+			const secondSemester = await ctx.db
+				.query('esl_semesters')
+				.withIndex('by_year_term', (q) => q.eq('year', semester.year).eq('term', 'S2'))
+				.first();
+			if (secondSemester !== null) {
+				throw new Error('Delete S2 first. S1 stores the classroom settings shared with S2.');
+			}
+		}
+
+		const events = await ctx.db
+			.query('esl_events')
+			.withIndex('by_semester', (q) => q.eq('semesterId', args.semesterId))
+			.take(200);
+		if (events.length === 200) {
+			throw new Error('This semester has too many events to delete safely. Contact support.');
+		}
+
+		for (const event of events) await ctx.db.delete(event._id);
+		await ctx.db.delete(semester._id);
+
+		return { deletedEvents: events.length };
+	}
+});
+
+/**
  * Every semester, newest year first, each with its derived end.
  *
  * cost: 1 indexed take (descending years) + 1 events take per semester.

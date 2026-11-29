@@ -1,7 +1,11 @@
 import { describe, expect, it, afterEach, vi } from 'vite-plus/test';
 import { convexTest, modules, seedEslStaff } from '../test.setup';
 import { api } from '../_generated/api';
+import type { Id } from '../_generated/dataModel';
 import schema from '../schema';
+import { buildSavePayload } from '$lib/components/esl/wizard/wizard-save';
+import { loadWizardState } from '$lib/components/esl/wizard/wizard-load';
+import type { WizardState } from '$lib/components/esl/wizard/wizard-state';
 
 const YEAR = '2026-2027';
 
@@ -194,5 +198,189 @@ describe('esl/wizards.saveSemester', () => {
 		}
 		const semester = await t.query(api.esl.semesters.get, { semesterId: result.semesterId });
 		expect(semester?.e2eTag).toBe('wizard-e2e');
+	});
+
+	it('round-trips buildSavePayload → saveSemester → listBySemester → loadWizardState', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+
+		const state: WizardState = {
+			currentStep: 5,
+			semesterId: null,
+			step1: {
+				term: 'S1',
+				schoolYear: YEAR,
+				startDate: '2026-08-31',
+				eslRoomLimit: 'D',
+				eslCustomRooms: []
+			},
+			step2: {
+				endDate: '2027-01-20',
+				offDays: [{ date: '2026-10-09', name: 'Peace Memorial Day (observed)' }],
+				holidaysImported: true
+			},
+			step3: {
+				exams: [
+					{ label: 'Exam 1', dates: ['2026-11-02', '2026-11-03'] },
+					{ label: 'Exam 2', dates: ['2026-12-07', '2026-12-08'] },
+					{ label: 'Final', dates: ['2027-01-18', '2027-01-19', '2027-01-20'] }
+				]
+			},
+			step4: {
+				singles: {
+					anniv: '2026-09-25',
+					makeup: null,
+					sports: '2026-10-07',
+					grad: null,
+					bbq: '2026-10-30'
+				},
+				pairs: {
+					mock1: ['2026-10-12', '2026-10-13'],
+					mock2: ['2026-11-16', '2026-11-17'],
+					mock3: null
+				},
+				ranges: {
+					q1: ['2026-09-28', '2026-09-30', '2026-10-02'],
+					q2: ['2026-10-19', '2026-10-21', '2026-10-23'],
+					q3: ['2026-11-09', '2026-11-11', '2026-11-13'],
+					q4: null,
+					q5: null,
+					q6: null,
+					pd1: ['2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29', '2026-10-30'],
+					pd2: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27'],
+					pd3: null,
+					rd1: ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'],
+					rd2: null,
+					rd3: null,
+					pcheck: ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08'],
+					wcheck: null
+				},
+				annivOn: true,
+				bbqOn: true,
+				sportsOn: true,
+				extras: [{ id: 'extra-1', name: 'Winter break', start: '2026-12-24', end: '2026-12-25' }]
+			},
+			step5: {
+				customEvents: [
+					{
+						id: 'custom-1',
+						type: 'banner',
+						startDate: '2026-09-14',
+						endDate: '2026-09-18',
+						bannerText: 'Club week'
+					},
+					{
+						id: 'custom-2',
+						type: 'meeting',
+						date: '2026-10-16',
+						target: 'CLIL',
+						subType: 'task',
+						note: 'Collect permission slips'
+					}
+				],
+				eventEdits: []
+			}
+		};
+
+		const payload = buildSavePayload(state);
+		const saved = await t.action(api.esl.wizards.saveSemester, payload);
+		const semester = await t.query(api.esl.semesters.get, { semesterId: saved.semesterId });
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId: saved.semesterId });
+
+		const loaded = loadWizardState(
+			{
+				id: saved.semesterId,
+				year: semester!.year,
+				term: semester!.term,
+				startDate: semester!.startDate
+			},
+			rows.map((r) => ({
+				id: r._id,
+				type: r.type,
+				title: r.title,
+				target: r.target,
+				date: r.date,
+				endDate: r.endDate,
+				note: r.note,
+				examGroup: r.examGroup,
+				reminderKind: r.reminderKind,
+				classPeriods: r.classPeriods
+			}))
+		);
+
+		expect(loaded.state.step1.term).toBe('S1');
+		expect(loaded.state.step1.startDate).toBe('2026-08-31');
+		expect(loaded.state.step3.exams).toEqual(state.step3.exams);
+		expect(loaded.state.step4.singles).toEqual(state.step4.singles);
+		expect(loaded.state.step4.pairs).toEqual(state.step4.pairs);
+		expect(loaded.state.step4.ranges).toEqual(state.step4.ranges);
+		expect(loaded.state.step5.customEvents).toHaveLength(2);
+	});
+
+	it('refuses placing a day-chip event on an off day and shifts derived end only when Final moves', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+
+		const s1Id = await t.mutation(api.esl.semesters.create, {
+			year: '2098-2099',
+			term: 'S1',
+			startDate: '2098-08-31',
+			eslRoomLimit: 'D'
+		});
+		await t.mutation(api.esl.semesters.create, {
+			year: '2098-2099',
+			term: 'S2',
+			startDate: '2099-02-11'
+		});
+		await t.mutation(api.esl.events.create, {
+			semesterId: s1Id,
+			type: 'no_school',
+			title: 'Off',
+			target: 'all',
+			date: '2098-10-05',
+			note: 'Collision probe'
+		});
+
+		await expect(
+			t.mutation(api.esl.events.create, {
+				semesterId: s1Id,
+				type: 'no_class',
+				title: 'No class',
+				target: 'all',
+				date: '2098-10-05',
+				note: 'Collision probe'
+			})
+		).rejects.toThrow(/already holds a no-school day/);
+
+		const finalIds = (await t.mutation(api.esl.events.create, {
+			semesterId: s1Id,
+			type: 'exam',
+			title: 'Final Exam',
+			target: 'all',
+			date: '2099-01-18'
+		})) as Id<'esl_events'>[];
+		const before = await t.query(api.esl.semesters.get, { semesterId: s1Id });
+		expect(before?.derivedEnd).not.toBeNull();
+
+		const exam1Ids = (await t.mutation(api.esl.events.create, {
+			semesterId: s1Id,
+			type: 'exam',
+			title: 'Exam 1',
+			target: 'all',
+			date: '2098-11-02'
+		})) as Id<'esl_events'>[];
+		await t.mutation(api.esl.events.update, {
+			eventId: exam1Ids[exam1Ids.length - 1],
+			date: '2098-11-20'
+		});
+		const mid = await t.query(api.esl.semesters.get, { semesterId: s1Id });
+		expect(mid?.derivedEnd).toBe(before?.derivedEnd);
+
+		await t.mutation(api.esl.events.update, {
+			eventId: finalIds[finalIds.length - 1],
+			date: '2099-02-15'
+		});
+		const after = await t.query(api.esl.semesters.get, { semesterId: s1Id });
+		expect(after?.derivedEnd).toBe('2099-02-15');
 	});
 });

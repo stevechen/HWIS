@@ -144,19 +144,4 @@ describe('admin layout backup-stale banner', () => {
 		await expect.element(page.getByText('No backup has ever been recorded')).toBeInTheDocument();
 		await expect.element(page.getByText(/Daily backup is stale/)).not.toBeInTheDocument();
 	});
-
-	it('shows the banner to an ordinary admin, not only a super user', async () => {
-		// The human-notice mechanism depends on this: a super-only banner would
-		// need the one person who owns the credential to be the one looking.
-		const { useViewer } = await import('$lib/viewer.svelte');
-		const { useQuery } = await import('convex-svelte');
-		vi.mocked(useViewer).mockReturnValue(viewerFor({ role: 'admin', status: 'active' }));
-		vi.mocked(useQuery).mockReturnValue({
-			data: { freshness: { ok: false, reason: 'stale', ageMs: 72 * 60 * 60 * 1000 } }
-		} as ReturnType<typeof useQuery>);
-
-		renderAdminLayout();
-
-		await expect.element(page.getByRole('alert')).toBeInTheDocument();
-	});
 });

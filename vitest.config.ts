@@ -1,32 +1,66 @@
 import { fileURLToPath } from 'node:url';
+import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite-plus';
+
+const sharedAlias = {
+	$src: fileURLToPath(new URL('./src', import.meta.url)),
+	$lib: fileURLToPath(new URL('./src/lib', import.meta.url)),
+	$convex: fileURLToPath(new URL('./src/convex', import.meta.url)),
+	$components: fileURLToPath(new URL('./src/lib/components', import.meta.url))
+};
 
 export default defineConfig({
 	resolve: {
-		// The same aliases SvelteKit configures, so a test may reach a route module
-		// and the shared module it imports. The workbook-reading tests need both:
-		// `workbook.ts` is under `src/routes` and imports from `$convex`.
-		alias: {
-			$src: fileURLToPath(new URL('./src', import.meta.url)),
-			$convex: fileURLToPath(new URL('./src/convex', import.meta.url))
-		}
+		alias: sharedAlias
 	},
 	test: {
-		// Vitest v4 compatibility: preserve mock call history.
-		// Remove after tests no longer rely on calls from setup or earlier tests.
-		// https://viteplus.dev/guide/vitest-v5#remove-unneeded-compatibility-settings
-		// https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
-		clearMocks: false,
-		include: ['src/convex/**/*.test.ts'],
-		exclude: ['**/node_modules/**'],
-		environment: 'edge-runtime',
-		server: {
-			deps: { inline: ['convex-test'] }
-		},
+		expect: { requireAssertions: true },
+		restoreMocks: true,
+		projects: [
+			{
+				resolve: { alias: sharedAlias },
+				test: {
+					name: 'convex',
+					include: ['src/convex/**/*.test.ts'],
+					exclude: ['**/node_modules/**'],
+					environment: 'edge-runtime',
+					server: {
+						deps: { inline: ['convex-test'] }
+					}
+				}
+			},
+			{
+				plugins: [sveltekit()],
+				resolve: {
+					alias: sharedAlias,
+					conditions: ['browser']
+				},
+				test: {
+					name: 'unit',
+					include: ['tests/unit/**/*.test.ts'],
+					exclude: ['**/node_modules/**'],
+					environment: 'node'
+				}
+			},
+			{
+				resolve: { alias: sharedAlias },
+				test: {
+					name: 'scripts',
+					include: ['scripts/**/*.test.ts'],
+					exclude: ['**/node_modules/**'],
+					environment: 'node'
+				}
+			}
+		],
 		coverage: {
 			provider: 'istanbul',
-			include: ['src/convex/**/*.{ts,js}'],
-			exclude: ['src/convex/_generated/**', 'src/convex/**/*.test.ts', 'node_modules/**'],
+			include: ['src/convex/**/*.{ts,js}', 'src/lib/**/*.{ts,js}'],
+			exclude: [
+				'src/convex/_generated/**',
+				'src/convex/**/*.test.ts',
+				'src/lib/components/ui/**',
+				'node_modules/**'
+			],
 			reportsDirectory: 'coverage/convex'
 		}
 	}

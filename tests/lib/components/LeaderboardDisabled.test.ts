@@ -34,6 +34,8 @@ describe('LeaderboardDisabled', () => {
 
 	it('renders ambient motion hidden from assistive tech', async () => {
 		await render(LeaderboardDisabled, { boardLabel: 'House Points', theme: 'christmas' });
-		await expect.element(page.getByTestId('leaderboard-disabled-motes')).toBeInTheDocument();
+		const motes = page.getByTestId('leaderboard-disabled-motes');
+		await expect.element(motes).toBeInTheDocument();
+		await expect.element(motes).toHaveAttribute('aria-hidden', 'true');
 	});
 });

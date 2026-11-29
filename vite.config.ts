@@ -2,7 +2,6 @@ import devtoolsJson from 'vite-plugin-devtools-json';
 import tailwindcss from '@tailwindcss/vite';
 import IstanbulPlugin from 'vite-plugin-istanbul';
 import { defineConfig } from 'vite-plus';
-import { playwright } from 'vite-plus/test/browser-playwright';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { resolve } from 'path';
 import type { PluginOption } from 'vite-plus';
@@ -1388,61 +1387,5 @@ export default defineConfig({
 		// Ensure a single instance of @internationalized/date, otherwise instanceof
 		// checks in bits-ui (e.g. getDateValueType) fail with "Unknown date type".
 		dedupe: ['@internationalized/date']
-	},
-
-	test: {
-		// Vitest v4 compatibility: preserve mock call history.
-		// Remove after tests no longer rely on calls from setup or earlier tests.
-		// https://viteplus.dev/guide/vitest-v5#remove-unneeded-compatibility-settings
-		// https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
-		clearMocks: false,
-		// Vitest v4 compatibility: keep separate Vite servers for inline projects.
-		// Remove when plugins and config hooks can run once for shared projects.
-		// https://viteplus.dev/guide/vitest-v5#remove-unneeded-compatibility-settings
-		// https://vitest.dev/guide/migration/#inline-projects-share-the-vite-server-by-default
-		sharedViteServer: false,
-		expect: { requireAssertions: true },
-		testTimeout: 20000,
-		hookTimeout: 20000,
-		projects: [
-			{
-				extends: './vite.config.ts',
-
-				test: {
-					name: 'client',
-
-					browser: {
-						enabled: true,
-						provider: playwright(),
-						instances: [{ browser: 'chromium', headless: true }]
-					},
-
-					include: ['tests/**/*.test.ts'],
-					exclude: ['tests/e2e/**', 'tests/lib/server/**', 'src/convex/**', 'src/lib/**'],
-					setupFiles: ['./vitest-setup-client.ts']
-				}
-			},
-
-			{
-				extends: './vite.config.ts',
-
-				test: {
-					name: 'server',
-					environment: 'node',
-					include: ['src/convex/**/*.{test,spec}.{js,ts}'],
-					exclude: ['src/**/*.svelte.{test,spec}.{js,ts}', 'tests/**']
-				}
-			},
-
-			{
-				extends: './vite.config.ts',
-
-				test: {
-					name: 'scripts',
-					environment: 'node',
-					include: ['scripts/**/*.test.ts']
-				}
-			}
-		]
 	}
 });

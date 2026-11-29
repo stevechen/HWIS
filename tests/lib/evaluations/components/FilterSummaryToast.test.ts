@@ -5,11 +5,6 @@ import FilterSummaryToast from '$lib/evaluations/components/FilterSummaryToast.s
 
 describe('FilterSummaryToast Component', () => {
 	describe('Visibility', () => {
-		it('shows when show is true', async () => {
-			await render(FilterSummaryToast, { show: true, count: 5 });
-			await expect.element(page.getByText(/Showing/)).toBeInTheDocument();
-		});
-
 		it('hides when show is false', async () => {
 			await render(FilterSummaryToast, { show: false, count: 5 });
 			await expect.element(page.getByText(/Showing/)).not.toBeInTheDocument();
@@ -17,7 +12,7 @@ describe('FilterSummaryToast Component', () => {
 	});
 
 	describe('Count Display', () => {
-		it('shows count only when no total provided', async () => {
+		it('shows plural "evaluations" for count > 1', async () => {
 			await render(FilterSummaryToast, { show: true, count: 5 });
 			await expect.element(page.getByText('Showing 5 evaluations')).toBeInTheDocument();
 		});
@@ -25,11 +20,6 @@ describe('FilterSummaryToast Component', () => {
 		it('shows singular "evaluation" for count of 1', async () => {
 			await render(FilterSummaryToast, { show: true, count: 1 });
 			await expect.element(page.getByText('Showing 1 evaluation')).toBeInTheDocument();
-		});
-
-		it('shows plural "evaluations" for count > 1', async () => {
-			await render(FilterSummaryToast, { show: true, count: 3 });
-			await expect.element(page.getByText('Showing 3 evaluations')).toBeInTheDocument();
 		});
 	});
 
@@ -91,7 +81,9 @@ describe('FilterSummaryToast Component', () => {
 
 		it('shows singular with filter value', async () => {
 			await render(FilterSummaryToast, { show: true, count: 1, filterValue: 'Alice' });
-			await expect.element(page.getByText(/matching.*"Alice"/)).toBeInTheDocument();
+			await expect
+				.element(page.getByText(/Showing 1 evaluation matching.*"Alice"/))
+				.toBeInTheDocument();
 		});
 
 		it('passes testId to container', async () => {

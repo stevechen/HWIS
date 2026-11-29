@@ -156,6 +156,7 @@ test.describe('Student Timeline Edit Dialog @timeline-longpress @sequential @hwi
 		await timelinePage.clickPointButton(2);
 		await timelinePage.clickSave();
 		await timelinePage.expectEditDialogHidden();
+		await expect(timelinePage.getFirstEvaluationCard()).toContainText('+2');
 	});
 
 	test('can delete evaluation via long-press', async () => {

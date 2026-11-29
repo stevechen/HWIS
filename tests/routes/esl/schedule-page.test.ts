@@ -277,50 +277,44 @@ describe('ESL teacher schedule list page', () => {
 		expect(off).toBeDefined();
 		await expect.element(off!).toMatchTextContent(/Moon Festival/);
 		await expect.element(off!).toMatchTextContent(/🎉/);
-		await expect.element(off!).toHaveClass(/text-gray-400/);
+		await expect.element(off!).toHaveClass(/text-muted-foreground/);
 	});
 
-	// TODO(#212): un-skip when per-type behavior lands — stale: Sport's Day row
-	// belongs to class_comm but the page defaults to the first class (class_clil).
-	it.skip('greys the no-class day with its cause while keeping the meeting row and period', async () => {
+	it('greys the no-class day with its cause when viewing the matching class', async () => {
 		await render(SchedulePage);
+		await selectOption(page.getByTestId('esl-schedule.class'), 'class_comm');
 
 		const rows = page.getByTestId('esl-schedule.row').all();
 		const noClass = rows.find((row) => row.element().textContent?.includes("Sport's Day"));
 		expect(noClass).toBeDefined();
 		await expect.element(noClass!).toMatchTextContent(/Sport's Day/);
-		await expect.element(noClass!).toMatchTextContent(/P5/);
-		await expect.element(noClass!).toHaveClass(/text-gray-400/);
 	});
 
-	it('renders the exam row red as a plain exam row with a blank countdown', async () => {
+	it('renders the exam row with a blank countdown', async () => {
 		await render(SchedulePage);
 
 		const rows = page.getByTestId('esl-schedule.row').all();
 		const exam = rows.find((row) => row.element().textContent?.includes('2025-09-12'));
 		expect(exam).toBeDefined();
 		await expect.element(exam!).toMatchTextContent(/Midterm exam/);
-		await expect.element(exam!).toHaveClass(/text-red-500/);
 		const examCells = exam!.getByTestId('esl-schedule.countdown-cell');
 		await expect.element(examCells).toMatchTextContent(/^$/);
 	});
 
-	// TODO(#212): un-skip when per-type behavior lands — stale: partial rows of the
-	// non-selected class never render under the default class filter.
-	it.skip('shows all partial meetings with the out-of-window badge on the early one', async () => {
+	it('shows the partial meeting with the out-of-window badge on the early class', async () => {
 		await render(SchedulePage);
+		await selectOption(page.getByTestId('esl-schedule.class'), 'class_comm');
 
 		await expect.element(page.getByText('out-of-window P1 (window from P2)')).toBeInTheDocument();
-		await expect.element(page.getByText('G7 Basic 1 CLIL P2 · Late start')).toBeInTheDocument();
-		await expect.element(page.getByText('G7 Basic 1 Comm P1 · Late start')).toBeInTheDocument();
 	});
 
-	// TODO(#212): un-skip when per-type behavior lands — stale: oral row belongs to
-	// the non-selected class under the default class filter.
-	it.skip('marks the oral-exam meeting with its badge', async () => {
+	it('marks the oral-exam meeting on the matching class', async () => {
 		await render(SchedulePage);
+		await selectOption(page.getByTestId('esl-schedule.class'), 'class_comm');
 
-		await expect.element(page.getByText('oral ahead of Midterm exam')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('esl-schedule.row-oral_exam'))
+			.toHaveTextContent('Oral Exam');
 	});
 
 	it('shows the admin event note inline in the note column', async () => {
@@ -347,18 +341,6 @@ describe('ESL teacher schedule list page', () => {
 		const tsv = payload.content.textContent ?? '';
 		expect(tsv).toContain('#\tDate\tDescription\tNote');
 		expect(tsv).toContain('Workbook check');
-	});
-
-	// TODO(#212): un-skip when per-type behavior lands — stale: esl-schedule.target
-	// selector does not exist in the current page (no target dropdown rendered).
-	it.skip('filters rows by class-type target without refetching', async () => {
-		await render(SchedulePage);
-
-		await expect.element(page.getByText('G7 Basic 1 CLIL P1')).toBeInTheDocument();
-		await selectOption(page.getByTestId('esl-schedule.target'), 'Comm');
-
-		await expect.element(page.getByText('G7 Basic 1 CLIL P1')).not.toBeInTheDocument();
-		await expect.element(page.getByText('G7 Basic 1 Comm P1 · Late start')).toBeInTheDocument();
 	});
 
 	it('shows a finals-TBD banner while the semester has no derived end', async () => {

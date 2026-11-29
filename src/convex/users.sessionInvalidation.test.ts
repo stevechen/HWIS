@@ -89,15 +89,15 @@ describe('session invalidation', () => {
 		expect(sessionAfter).toBeNull();
 	});
 
-	it('does NOT delete sessions when only name changes', async () => {
+	it('does NOT delete sessions when updating status to active without a role change', async () => {
 		const t = await convexTest(schema, modules);
 
-		// Create a user
+		// Create a user with pending status
 		const userId = await t.run(async (ctx) => {
 			return await ctx.db.insert('users', {
 				name: 'Test User',
 				role: 'teacher',
-				status: 'active'
+				status: 'pending'
 			});
 		});
 
@@ -118,11 +118,10 @@ describe('session invalidation', () => {
 		});
 		expect(sessionBefore).not.toBeNull();
 
-		// Update only the name (no status or role change)
-		await t.run(async (ctx) => {
-			await ctx.db.patch(userId as Id<'users'>, {
-				name: 'Updated Name'
-			});
+		// Activate the user through the real mutation (neither pending nor role change)
+		await t.mutation(api.users.update, {
+			id: userId as Id<'users'>,
+			status: 'active'
 		});
 
 		// Verify session still exists

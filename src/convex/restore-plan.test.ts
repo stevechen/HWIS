@@ -356,7 +356,7 @@ describe('restore plan', () => {
 		});
 	});
 
-	test('inserted user receives payload department roles', async () => {
+	test('skips authId-less users in payload', async () => {
 		const t = await convexTest(schema, modules);
 
 		const payload: RestorePayload = {

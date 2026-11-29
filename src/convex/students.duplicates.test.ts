@@ -1,226 +1,156 @@
-import { expect, test, describe } from 'vite-plus/test';
+import { expect, test, describe, afterEach, vi } from 'vite-plus/test';
 import { convexTest, modules, mockAuthUser, seedUser } from './test.setup';
 import schema from './schema';
 import { api } from './_generated/api';
 
+type ImportStudent = {
+	studentId: string;
+	englishName: string;
+	chineseName: string;
+	grade: number;
+	class?: string;
+	note?: string;
+};
+
+async function setupAdmin() {
+	const t = await convexTest(schema, modules);
+	await seedUser(t, { authId: 'import-admin', name: 'Import Admin', role: 'admin' });
+	mockAuthUser({ authId: 'import-admin', name: 'Import Admin', role: 'admin', status: 'active' });
+	return t;
+}
+
 describe('checkStudentIdExists query', () => {
-	test('returns { exists: true } for existing student ID', async () => {
-		const t = await convexTest(schema, modules);
+	afterEach(() => vi.restoreAllMocks());
 
-		await t.run(async (ctx) => {
-			const classId = await ctx.db.insert('classes', { grade: 9, class: '1' });
-			await ctx.db.insert('students', {
-				englishName: 'Test Student',
-				chineseName: '測試學生',
-				studentId: 'EXIST001',
-				classId,
-				status: 'Enrolled',
-				note: ''
-			});
+	test('returns { exists: true } for existing student ID and { exists: false } when absent', async () => {
+		const t = await setupAdmin();
+
+		await t.mutation(api.students.create, {
+			englishName: 'Test Student',
+			chineseName: '測試學生',
+			studentId: '7001001',
+			grade: 9,
+			status: 'Enrolled'
 		});
 
-		const result = await t.run(async (ctx) => {
-			return await ctx.db
-				.query('students')
-				.filter((q) => q.eq(q.field('studentId'), 'EXIST001'))
-				.first();
-		});
+		await expect(
+			t.query(api.students.checkStudentIdExists, { studentId: '7001001' })
+		).resolves.toEqual({ exists: true });
 
-		expect(result).not.toBeNull();
-		expect(result?.studentId).toBe('EXIST001');
+		await expect(
+			t.query(api.students.checkStudentIdExists, { studentId: '7009999' })
+		).resolves.toEqual({ exists: false });
 	});
 
-	test('returns { exists: false } for non-existing student ID', async () => {
-		const t = await convexTest(schema, modules);
+	test('excludes the student being edited via excludeId', async () => {
+		const t = await setupAdmin();
 
-		const result = await t.run(async (ctx) => {
-			return await ctx.db
-				.query('students')
-				.filter((q) => q.eq(q.field('studentId'), 'NONEXISTENT'))
-				.first();
+		const studentId = await t.mutation(api.students.create, {
+			englishName: 'Edit Test',
+			chineseName: '編輯測試',
+			studentId: '7001002',
+			grade: 10,
+			status: 'Enrolled'
 		});
 
-		expect(result).toBeNull();
-	});
-
-	test('excludes specific student ID when checking during edit', async () => {
-		const t = await convexTest(schema, modules);
-
-		await t.run(async (_ctx) => {
-			const classId = await _ctx.db.insert('classes', { grade: 10, class: '1' });
-			await _ctx.db.insert('students', {
-				englishName: 'Edit Test',
-				chineseName: '編輯測試',
-				studentId: 'EDIT001',
-				classId,
-				status: 'Enrolled',
-				note: ''
-			});
-		});
-
-		const existing = await t.run(async (ctx) => {
-			const all = await ctx.db.query('students').collect();
-			return all.find((s) => s.studentId === 'EDIT001');
-		});
-
-		expect(existing).not.toBeUndefined();
-		expect(existing?.studentId).toBe('EDIT001');
+		await expect(
+			t.query(api.students.checkStudentIdExists, {
+				studentId: '7001002',
+				excludeId: studentId
+			})
+		).resolves.toEqual({ exists: false });
 	});
 });
 
-describe('bulkImportWithDuplicateCheck mutation - batch duplicates', () => {
-	test('detects duplicates within the same import batch', async () => {
-		const t = await convexTest(schema, modules);
+describe('bulkImportWithDuplicateCheck mutation', () => {
+	afterEach(() => vi.restoreAllMocks());
 
-		const result = await t.run(async (ctx) => {
-			return await ctx.db
-				.query('students')
-				.filter((q) => q.eq(q.field('studentId'), 'BATCH001'))
-				.collect();
+	test('imports new students when no duplicates exist and persists note defaults', async () => {
+		const t = await setupAdmin();
+
+		const result = await t.mutation(api.students.bulkImportWithDuplicateCheck, {
+			mode: 'halt',
+			students: [
+				{
+					studentId: '7001234',
+					englishName: 'Note Test',
+					chineseName: '註記測試',
+					grade: 7,
+					class: '1',
+					note: 'Special accommodations required'
+				},
+				{
+					studentId: '7001235',
+					englishName: 'No Note Test',
+					chineseName: '無註記測試',
+					grade: 7,
+					class: '1'
+				}
+			]
 		});
 
-		expect(result).toHaveLength(0);
+		expect(result.created).toEqual(['7001234', '7001235']);
+		expect(result.skipped).toEqual([]);
+		expect(result.updated).toEqual([]);
+
+		const students = await t.run((ctx) => ctx.db.query('students').collect());
+		expect(students).toHaveLength(2);
+		expect(students.find((s) => s.studentId === '7001234')?.note).toBe(
+			'Special accommodations required'
+		);
+		expect(students.find((s) => s.studentId === '7001235')?.note).toBe('');
 	});
 
-	test('detects duplicates against existing database records', async () => {
-		const t = await convexTest(schema, modules);
+	test('detects duplicates within the same batch and skips them in skip mode', async () => {
+		const t = await setupAdmin();
 
-		await t.run(async (ctx) => {
-			const classId = await ctx.db.insert('classes', { grade: 11, class: '1' });
-			await ctx.db.insert('students', {
-				englishName: 'Existing Student',
-				chineseName: '現有學生',
-				studentId: 'DBDUP001',
-				classId,
-				status: 'Enrolled',
-				note: ''
-			});
-		});
-
-		const existing = await t.run(async (ctx) => {
-			return await ctx.db
-				.query('students')
-				.filter((q) => q.eq(q.field('studentId'), 'DBDUP001'))
-				.first();
-		});
-
-		expect(existing).not.toBeNull();
-		expect(existing?.englishName).toBe('Existing Student');
-	});
-
-	test('returns batch duplicate information with row numbers', async () => {
-		const seenIds = new Set<string>();
-		const batchDuplicates: { studentId: string; rowNumber: number }[] = [];
-
-		const testStudents = [
-			{ studentId: 'ROW001' },
-			{ studentId: 'ROW002' },
-			{ studentId: 'ROW001' },
-			{ studentId: 'ROW003' }
+		const batch: ImportStudent[] = [
+			{ studentId: '7002001', englishName: 'First', chineseName: '一', grade: 8 },
+			{ studentId: '7002002', englishName: 'Second', chineseName: '二', grade: 8 },
+			{ studentId: '7002001', englishName: 'Dup First', chineseName: '重一', grade: 8 }
 		];
 
-		testStudents.forEach((student, index) => {
-			if (seenIds.has(student.studentId)) {
-				batchDuplicates.push({ studentId: student.studentId, rowNumber: index + 2 });
-			}
-			seenIds.add(student.studentId);
+		const result = await t.mutation(api.students.bulkImportWithDuplicateCheck, {
+			mode: 'skip',
+			students: batch
 		});
 
-		expect(batchDuplicates).toHaveLength(1);
-		expect(batchDuplicates[0].studentId).toBe('ROW001');
-		expect(batchDuplicates[0].rowNumber).toBe(4);
-	});
-});
-
-describe('bulkImportWithDuplicateCheck mutation - integration', () => {
-	test('imports new students when no duplicates exist', async () => {
-		const t = await convexTest(schema, modules);
-
-		const allStudents = await t.run(async (ctx) => {
-			return await ctx.db.query('students').collect();
-		});
-
-		expect(allStudents).toHaveLength(0);
+		expect(result.created).toEqual(['7002002']);
+		expect(result.skipped).toEqual(['7002001']);
 	});
 
-	test('handles mix of new and existing students correctly', async () => {
-		const t = await convexTest(schema, modules);
+	test('skips existing DB students in skip mode and updates them in update mode', async () => {
+		const t = await setupAdmin();
 
-		await t.run(async (ctx) => {
-			const classId = await ctx.db.insert('classes', { grade: 9, class: '1' });
-			await ctx.db.insert('students', {
-				englishName: 'Already Exists',
-				chineseName: '已經存在',
-				studentId: 'MIX001',
-				classId,
-				status: 'Enrolled',
-				note: ''
-			});
+		await t.mutation(api.students.create, {
+			englishName: 'Existing Student',
+			chineseName: '現有學生',
+			studentId: '7003001',
+			grade: 11,
+			status: 'Enrolled'
 		});
 
-		const existing = await t.run(async (ctx) => {
-			return await ctx.db
-				.query('students')
-				.filter((q) => q.eq(q.field('studentId'), 'MIX001'))
-				.first();
+		const incoming: ImportStudent[] = [
+			{ studentId: '7003001', englishName: 'Updated Name', chineseName: '更新學生', grade: 11 },
+			{ studentId: '7003002', englishName: 'Brand New', chineseName: '新學生', grade: 11 }
+		];
+
+		const skipRes = await t.mutation(api.students.bulkImportWithDuplicateCheck, {
+			mode: 'skip',
+			students: incoming
 		});
+		expect(skipRes.created).toEqual(['7003002']);
+		expect(skipRes.skipped).toEqual(['7003001']);
 
-		expect(existing).not.toBeNull();
-	});
-});
-
-describe('bulkImportWithDuplicateCheck mutation - note field', () => {
-	type ImportStudent = {
-		studentId: string;
-		englishName: string;
-		chineseName: string;
-		grade: number;
-		class?: string;
-		note?: string;
-	};
-
-	async function importAsAdmin(students: ImportStudent[]) {
-		const t = await convexTest(schema, modules);
-		await seedUser(t, { authId: 'import-admin', name: 'Import Admin', role: 'admin' });
-		mockAuthUser({ authId: 'import-admin', name: 'Import Admin', role: 'admin', status: 'active' });
-
-		await t.mutation(api.students.bulkImportWithDuplicateCheck, {
-			mode: 'halt',
-			students
+		const updateRes = await t.mutation(api.students.bulkImportWithDuplicateCheck, {
+			mode: 'update',
+			students: [
+				{ studentId: '7003001', englishName: 'Updated Name', chineseName: '更新學生', grade: 11 }
+			]
 		});
+		expect(updateRes.updated).toEqual(['7003001']);
 
-		return t.run(async (ctx) => {
-			return await ctx.db.query('students').collect();
-		});
-	}
-
-	test('persists note from CSV import', async () => {
-		const students = await importAsAdmin([
-			{
-				studentId: '7001234',
-				englishName: 'Note Test',
-				chineseName: '註記測試',
-				grade: 7,
-				class: '1',
-				note: 'Special accommodations required'
-			}
-		]);
-
-		expect(students).toHaveLength(1);
-		expect(students[0].note).toBe('Special accommodations required');
-	});
-
-	test('defaults note to empty string when not provided', async () => {
-		const students = await importAsAdmin([
-			{
-				studentId: '7001235',
-				englishName: 'No Note Test',
-				chineseName: '無註記測試',
-				grade: 7,
-				class: '1'
-			}
-		]);
-
-		expect(students[0].note).toBe('');
+		const students = await t.run((ctx) => ctx.db.query('students').collect());
+		expect(students.find((s) => s.studentId === '7003001')?.englishName).toBe('Updated Name');
 	});
 });

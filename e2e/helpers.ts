@@ -50,14 +50,6 @@ export function getTestSuffix(testName: string): string {
 	return `${testName}_${browserId}_${workerId}_${timestamp}_${random}`;
 }
 
-export function getStudentId(suffix: string): string {
-	return `${suffix}`;
-}
-
-export function getCategoryName(suffix: string): string {
-	return `Category_${suffix}`;
-}
-
 /**
  * Generate unique e2e tag for test data cleanup.
  * Format: {prefix}_{browser}_{worker}_{timestamp}_{random}

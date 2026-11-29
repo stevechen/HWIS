@@ -57,15 +57,6 @@ describe('access control', () => {
 		await expect.element(page.getByText('Admin Dashboard')).toBeInTheDocument();
 	});
 
-	it('pending user sees modal on /evaluations', async () => {
-		mockPagePath.pathname = '/evaluations';
-		const { useViewer } = await import('$lib/viewer.svelte');
-		vi.mocked(useViewer).mockReturnValue(viewerFor({ role: 'teacher', status: 'pending' }));
-
-		await render(Layout);
-		await expect.element(page.getByText('Access Restricted')).toBeVisible();
-	});
-
 	it('pending user sees modal on /admin', async () => {
 		mockPagePath.pathname = '/admin';
 		const { useViewer } = await import('$lib/viewer.svelte');

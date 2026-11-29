@@ -38,8 +38,14 @@ test.describe('Users Page @users @hwis', () => {
 		// Seeded staff users (e2e/setup.spec.ts) carry BetterAuth emails; the Admin
 		// Users page should enrich and render them rather than falling back to "No email".
 		// Regression guard for #57 (email BA-join keyed only on id).
-		await expect(usersPage.page.getByText('super@hwis.test')).toBeVisible();
-		await expect(usersPage.page.getByText('No email')).toHaveCount(0);
+		for (const email of [
+			'super@hwis.test',
+			'admin@hwis.test',
+			'teacher@hwis.test',
+			'esladmin@hwis.test'
+		]) {
+			await expect(usersPage.page.getByText(email, { exact: true })).toBeVisible();
+		}
 	});
 });
 
@@ -57,11 +63,7 @@ test.describe('Users Page - Super User @users @hwis', () => {
 	test('super option is visible for super users', async () => {
 		await usersPage.goToTab('Active');
 		const targetDropdown = usersPage.enabledRoleDropdowns().first();
-
-		if ((await targetDropdown.count()) === 0) {
-			test.skip();
-			return;
-		}
+		await expect(targetDropdown).toBeVisible();
 
 		await targetDropdown.click();
 

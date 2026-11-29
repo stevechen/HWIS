@@ -100,13 +100,12 @@ describe('ESL admin users page', () => {
 			.toHaveValue('none');
 	});
 
-	it('offers exactly the three ESL role choices', async () => {
+	it('offers all four ESL role choices including Super', async () => {
 		await render(UsersPage);
 
 		const select = page.getByRole('combobox', { name: 'ESL role for Theo Teacher' });
 		await expect.element(select).toBeInTheDocument();
-		// Scoped to one select: every row carries the same three options.
-		for (const label of ['No ESL role', 'ESL Teacher', 'ESL Admin']) {
+		for (const label of ['No ESL role', 'ESL Teacher', 'ESL Admin', 'Super']) {
 			await expect.element(select.getByRole('option', { name: label })).toBeInTheDocument();
 		}
 	});
@@ -175,5 +174,33 @@ describe('ESL admin users page', () => {
 		await page.getByTestId('esl-admin-users.search').fill('nobody');
 
 		await expect.element(page.getByTestId('esl-admin-users.empty')).toBeInTheDocument();
+	});
+
+	it('hides delete buttons for non-super ESL admins', async () => {
+		await render(UsersPage);
+
+		await expect.element(page.getByTestId('esl-admin-users.delete')).not.toBeInTheDocument();
+	});
+
+	it('allows super users to open the delete dialog and confirm deletion', async () => {
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(buildViewerSession({ role: 'super', status: 'active' }));
+
+		await render(UsersPage);
+
+		await page.getByRole('button', { name: 'Delete Theo Teacher' }).click();
+		await expect.element(page.getByTestId('esl-admin-users.delete-dialog')).toBeInTheDocument();
+		await page.getByTestId('esl-admin-users.delete-dialog.cancel').click();
+		await expect.element(page.getByTestId('esl-admin-users.delete-dialog')).not.toBeInTheDocument();
+		expect(mockMutation).not.toHaveBeenCalled();
+
+		await page.getByRole('button', { name: 'Delete Theo Teacher' }).click();
+		await page.getByTestId('esl-admin-users.delete-dialog.delete').click();
+
+		await vi.waitFor(() =>
+			expect(mockMutation).toHaveBeenCalledWith(api.esl.staff.deleteUser, {
+				userId: 'user_teacher'
+			})
+		);
 	});
 });

@@ -2,17 +2,11 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 
-const gotoMock = vi.fn();
-
-vi.mock('$app/navigation', () => ({
-	goto: (...args: unknown[]) => gotoMock(...args),
-	beforeNavigate: vi.fn()
-}));
-
-import WizardPage from '$src/routes/esl/admin/semesters/new/wizard/+page.svelte';
-import { WIZARD_STATE_VERSION, WIZARD_STORAGE_KEY } from '$lib/components/esl/wizard/wizard-state';
-
-const STORAGE_KEY = WIZARD_STORAGE_KEY;
+import WizardStep4Harness from './wizard-step-4.harness.svelte';
+import {
+	createInitialWizardState,
+	type WizardState
+} from '$lib/components/esl/wizard/wizard-state';
 
 interface PinnedExam {
 	label: 'Exam 1' | 'Exam 2' | 'Final';
@@ -20,36 +14,57 @@ interface PinnedExam {
 }
 
 /**
- * Pin the wizard to a fixed Step 4 state so the calendar, the fan-out and
- * the gates are deterministic no matter what day the suite runs on.
+ * Build a deterministic Step 4 state so the calendar, the fan-out and
+ * the gates do not depend on wall-clock date.
  * Window: Mon 2026-08-31 → Wed 2027-01-20, S1 2026-2027, with two imported no_school days.
  * Exams: Exam 1 = Nov 2-3, Exam 2 = Dec 7-8, Final = Jan 18-20.
- * Block 2 (Nov 4 → Dec 6) is wide enough to hold two 3-day quizzes, which
- * the batch-fill test needs (Quizzes 3–4 both live in Block 2).
+ * Block 2 (Nov 4 → Dec 6) is wide enough to hold two 3-day quizzes.
  */
-function pinStep4(
-	exams: PinnedExam[] = [
-		{ label: 'Exam 1', dates: ['2026-11-02', '2026-11-03'] },
-		{ label: 'Exam 2', dates: ['2026-12-07', '2026-12-08'] },
-		{ label: 'Final', dates: ['2027-01-18', '2027-01-19', '2027-01-20'] }
-	],
-	endDate = '2027-01-20',
-	offDays: Array<{ date: string; name: string }> = [
-		{ date: '2026-11-10', name: 'National Day' },
-		{ date: '2026-12-25', name: 'Christmas bridge' }
-	]
-): string {
-	return JSON.stringify({
-		version: WIZARD_STATE_VERSION,
-		state: {
-			currentStep: 4,
-			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
-			step2: { endDate, offDays, holidaysImported: true },
-			step3: { exams },
-			step4: {},
-			step5: {}
-		}
-	});
+function buildStep4State(options?: {
+	term?: 'S1' | 'S2';
+	startDate?: string;
+	endDate?: string;
+	exams?: PinnedExam[];
+	offDays?: Array<{ date: string; name: string }>;
+}): WizardState {
+	const term = options?.term ?? 'S1';
+	const base = createInitialWizardState('2026-08-15');
+	const isS2 = term === 'S2';
+	base.currentStep = 4;
+	base.step1 = {
+		...base.step1,
+		term,
+		schoolYear: '2026-2027',
+		startDate: options?.startDate ?? (isS2 ? '2027-02-11' : '2026-08-31')
+	};
+	base.step2 = {
+		endDate: options?.endDate ?? (isS2 ? '2027-06-30' : '2027-01-20'),
+		offDays:
+			options?.offDays ??
+			(isS2
+				? []
+				: [
+						{ date: '2026-11-10', name: 'National Day' },
+						{ date: '2026-12-25', name: 'Christmas bridge' }
+					]),
+		holidaysImported: true
+	};
+	base.step3 = {
+		exams:
+			options?.exams ??
+			(isS2
+				? [
+						{ label: 'Exam 1', dates: ['2027-04-12', '2027-04-13'] },
+						{ label: 'Exam 2', dates: ['2027-05-17', '2027-05-18'] },
+						{ label: 'Final', dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
+					]
+				: [
+						{ label: 'Exam 1', dates: ['2026-11-02', '2026-11-03'] },
+						{ label: 'Exam 2', dates: ['2026-12-07', '2026-12-08'] },
+						{ label: 'Final', dates: ['2027-01-18', '2027-01-19', '2027-01-20'] }
+					])
+	};
+	return base;
 }
 
 async function start(
@@ -57,20 +72,26 @@ async function start(
 	endDate?: string,
 	offDays?: Array<{ date: string; name: string }>
 ): Promise<void> {
-	sessionStorage.setItem(STORAGE_KEY, pinStep4(exams, endDate, offDays));
-	await render(WizardPage);
+	await render(WizardStep4Harness, {
+		initialState: buildStep4State({ exams, endDate, offDays })
+	});
+}
+
+async function startS2(): Promise<void> {
+	await render(WizardStep4Harness, {
+		initialState: buildStep4State({ term: 'S2' })
+	});
 }
 
 describe('wizard step 4 — events tabs (School / ESL)', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		sessionStorage.clear();
 	});
 
 	it('renders the School and ESL tabs', async () => {
 		await start();
 
-		await expect.element(page.getByTestId('wizard.step-4')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.step-4-panel')).toBeInTheDocument();
 		await expect.element(page.getByTestId('wizard-step4.tab-school')).toBeInTheDocument();
 		await expect.element(page.getByTestId('wizard-step4.tab-esl')).toBeInTheDocument();
 	});
@@ -162,32 +183,7 @@ describe('wizard step 4 — events tabs (School / ESL)', () => {
 		});
 
 		it('Anniversary and Makeup same-date gate — both directions', async () => {
-			// Switch to S2 to test Anniversary pair
-			sessionStorage.setItem(
-				STORAGE_KEY,
-				JSON.stringify({
-					version: WIZARD_STATE_VERSION,
-					state: {
-						currentStep: 4,
-						step1: { term: 'S2', schoolYear: '2026-2027', startDate: '2027-02-11' },
-						step2: {
-							endDate: '2027-06-30',
-							offDays: [],
-							holidaysImported: true
-						},
-						step3: {
-							exams: [
-								{ label: 'Exam 1', dates: ['2027-04-12', '2027-04-13'] },
-								{ label: 'Exam 2', dates: ['2027-05-17', '2027-05-18'] },
-								{ label: 'Final', dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
-							]
-						},
-						step4: {},
-						step5: {}
-					}
-				})
-			);
-			await render(WizardPage);
+			await startS2();
 
 			await expect.element(page.getByTestId('wizard-step4.row-anniv-pair')).toBeInTheDocument();
 
@@ -715,31 +711,7 @@ describe('wizard step 4 — events tabs (School / ESL)', () => {
 
 	describe('S2-specific behavior', () => {
 		it('shows Anniversary pair in S2', async () => {
-			sessionStorage.setItem(
-				STORAGE_KEY,
-				JSON.stringify({
-					version: WIZARD_STATE_VERSION,
-					state: {
-						currentStep: 4,
-						step1: { term: 'S2', schoolYear: '2026-2027', startDate: '2027-02-11' },
-						step2: {
-							endDate: '2027-06-30',
-							offDays: [],
-							holidaysImported: true
-						},
-						step3: {
-							exams: [
-								{ label: 'Exam 1', dates: ['2027-04-12', '2027-04-13'] },
-								{ label: 'Exam 2', dates: ['2027-05-17', '2027-05-18'] },
-								{ label: 'Final', dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
-							]
-						},
-						step4: {},
-						step5: {}
-					}
-				})
-			);
-			await render(WizardPage);
+			await startS2();
 
 			await expect.element(page.getByTestId('wizard-step4.row-anniv-pair')).toBeInTheDocument();
 			// Anniversary + Sports Day. The makeup follows Anniversary, so it
@@ -750,97 +722,25 @@ describe('wizard step 4 — events tabs (School / ESL)', () => {
 		});
 
 		it('shows Graduation in S2 (after Exam 2 gate)', async () => {
-			sessionStorage.setItem(
-				STORAGE_KEY,
-				JSON.stringify({
-					version: WIZARD_STATE_VERSION,
-					state: {
-						currentStep: 4,
-						step1: { term: 'S2', schoolYear: '2026-2027', startDate: '2027-02-11' },
-						step2: {
-							endDate: '2027-06-30',
-							offDays: [],
-							holidaysImported: true
-						},
-						step3: {
-							exams: [
-								{ label: 'Exam 1', dates: ['2027-04-12', '2027-04-13'] },
-								{ label: 'Exam 2', dates: ['2027-05-17', '2027-05-18'] },
-								{ label: 'Final', dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
-							]
-						},
-						step4: {},
-						step5: {}
-					}
-				})
-			);
-			await render(WizardPage);
+			await startS2();
 
 			await expect.element(page.getByTestId('wizard-step4.row-grad')).toBeInTheDocument();
 		});
 
-		it('shows only 2 Passport Dues and 2 Recording Dues in S2', async () => {
-			sessionStorage.setItem(
-				STORAGE_KEY,
-				JSON.stringify({
-					version: WIZARD_STATE_VERSION,
-					state: {
-						currentStep: 4,
-						step1: { term: 'S2', schoolYear: '2026-2027', startDate: '2027-02-11' },
-						step2: {
-							endDate: '2027-06-30',
-							offDays: [],
-							holidaysImported: true
-						},
-						step3: {
-							exams: [
-								{ label: 'Exam 1', dates: ['2027-04-12', '2027-04-13'] },
-								{ label: 'Exam 2', dates: ['2027-05-17', '2027-05-18'] },
-								{ label: 'Final', dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
-							]
-						},
-						step4: {},
-						step5: {}
-					}
-				})
-			);
-			await render(WizardPage);
+		it('shows 3 Passport Dues and 3 Recording Dues in S2', async () => {
+			await startS2();
 
 			await page.getByTestId('wizard-step4.tab-esl').click();
 			await expect.element(page.getByTestId('wizard-step4.row-pd1')).toBeInTheDocument();
 			await expect.element(page.getByTestId('wizard-step4.row-pd2')).toBeInTheDocument();
-			await expect.element(page.getByTestId('wizard-step4.row-pd3')).not.toBeInTheDocument();
+			await expect.element(page.getByTestId('wizard-step4.row-pd3')).toBeInTheDocument();
 			await expect.element(page.getByTestId('wizard-step4.row-rd1')).toBeInTheDocument();
 			await expect.element(page.getByTestId('wizard-step4.row-rd2')).toBeInTheDocument();
-			await expect.element(page.getByTestId('wizard-step4.row-rd3')).not.toBeInTheDocument();
+			await expect.element(page.getByTestId('wizard-step4.row-rd3')).toBeInTheDocument();
 		});
 
 		it('Graduation date must be after Exam 2', async () => {
-			sessionStorage.setItem(
-				STORAGE_KEY,
-				JSON.stringify({
-					version: WIZARD_STATE_VERSION,
-					state: {
-						currentStep: 4,
-						step1: { term: 'S2', schoolYear: '2026-2027', startDate: '2027-02-11' },
-						step2: {
-							endDate: '2027-06-30',
-							offDays: [],
-							holidaysImported: true
-						},
-						step3: {
-							exams: [
-								{ label: 'Exam 1', dates: ['2027-04-12', '2027-04-13'] },
-								{ label: 'Exam 2', dates: ['2027-05-17', '2027-05-18'] },
-								{ label: 'Final', dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
-							]
-						},
-						step4: {},
-						step5: {}
-					}
-				})
-			);
-			await render(WizardPage);
+			await startS2();
 
 			await page
 				.getByTestId('wizard-step4.row-grad')

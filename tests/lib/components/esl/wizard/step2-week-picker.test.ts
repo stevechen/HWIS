@@ -119,4 +119,26 @@ describe('WeekPicker — Step 2 end date', () => {
 			.element(page.getByTestId('wizard.step-2-end-picker.date-2027-01-22'))
 			.toMatchTextContent('1/22');
 	});
+
+	it('snaps any clicked weekday to Monday by default (step 1 usage)', async () => {
+		const onPick = vi.fn();
+		await render(WeekPicker, {
+			mondays: ['2026-08-31', '2026-09-07'],
+			selectedDate: '2026-08-31',
+			onPick
+		});
+
+		await expect
+			.element(page.getByTestId('week-picker.date-2026-08-31'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(page.getByTestId('week-picker.date-2026-09-01'))
+			.toHaveAttribute('aria-pressed', 'false');
+
+		await page.getByTestId('week-picker.date-2026-09-10').click();
+		expect(onPick).toHaveBeenCalledWith('2026-09-07');
+
+		await page.getByTestId('week-picker.date-2026-08-31').click();
+		expect(onPick).toHaveBeenCalledWith('2026-08-31');
+	});
 });

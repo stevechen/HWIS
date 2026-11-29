@@ -3251,9 +3251,10 @@ export function checklistCacheYears(term: 'S1' | 'S2', startDate: string): strin
  * #213 advisory checklist consumes with one-click create.
  *
  * Model: 6 units per semester (S1 = U1–6, S2 = U7–12), each paired with
- * one quiz. Even-numbered units sit in the exact 7 calendar days before
- * their exam (`examStart−7d … examStart−1d`, no weekend shifting — the
- * views ignore non-teaching days on their own). Odd-numbered units are
+ * one quiz. Even-numbered units sit in the week before their exam plus the
+ * exam week's leading days (`Mon(week of examStart) − 7d … examStart−1d`,
+ * no weekend shifting — the views ignore non-teaching days on their own).
+ * Odd-numbered units are
  * the Mon–Fri week holding the median class meeting of their term
  * (`start→exam1`, `exam1→exam2`, `exam2→final`). Quiz drafts are ranged
  * `quiz` rows (fixed title `Quiz`, CLIL-only per #212) over their unit's
@@ -3263,8 +3264,9 @@ export function checklistCacheYears(term: 'S1' | 'S2', startDate: string): strin
  * is fixed by the admin editing titles forward; nothing is locked.
  *
  * Every generated range spans at least one school week: even ranges are
- * exactly 7 calendar days, odd ranges are always a full Mon–Fri week
- * (never clipped to a term edge).
+ * the week before the exam (7 calendar days when the exam starts on a
+ * Monday, more when it starts mid-week), odd ranges are always a full
+ * Mon–Fri week (never clipped to a term edge).
  */
 
 /** A draft's inclusive window: the shape both unit and quiz drafts share. */
@@ -3277,13 +3279,18 @@ function checkUnitQuizDate(date: string): void {
 }
 
 /**
- * The even unit before an exam: the exact 7 calendar days
- * `examStart−7d … examStart−1d`. Calendar arithmetic — weekends stay
- * inside the range and the views skip them, so the draft never shifts.
+ * The even unit before an exam: the week before the exam's first day plus
+ * whatever exam-week days lead up to it — `Mon(week of examStart) − 7d …
+ * examStart−1d`. A Monday exam is exactly the previous week; a mid-week
+ * exam reaches into the exam week's leading days, so the revision quiz
+ * still covers the days immediately before it. Calendar arithmetic — the
+ * views skip weekends, holidays and other exams on their own, so the
+ * draft never shifts.
  */
 export function evenUnitRange(examStart: string): UnitQuizRange {
 	checkUnitQuizDate(examStart);
-	return { date: shiftEslDate(examStart, -7), endDate: shiftEslDate(examStart, -1) };
+	const mondayBefore = shiftEslDate(mondayOfWeekContaining(examStart), -7);
+	return { date: mondayBefore, endDate: shiftEslDate(examStart, -1) };
 }
 
 /**
@@ -3552,7 +3559,8 @@ export function examGroupStarts(
  *
  * Odd positions take the Mon–Fri week holding the median class meeting of
  * their term window (`start→exam1`, `exam1→exam2`, `exam2→final`);
- * even positions take the exact 7 calendar days before their exam. A
+ * even positions take the week before their exam plus the exam week's
+ * leading days. A
  * window with no countable meetings — or a missing anchor — falls back to
  * a 7-day placeholder stepping back from `fallbackEnd`, so every generated
  * draft still spans at least one school week (#214 duration rule) and stays

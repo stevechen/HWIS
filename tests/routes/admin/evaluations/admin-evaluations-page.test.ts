@@ -87,56 +87,17 @@ describe('Admin Evaluations Page', () => {
 		});
 	});
 
-	describe('Static Structure', () => {
-		it('renders student filter input with correct aria-label', async () => {
-			await render(AdminEvaluationsPage);
-			await expect
-				.element(page.getByRole('textbox', { name: 'Filter by student name' }))
-				.toBeInTheDocument();
-		});
-
-		it('renders teacher filter input with correct aria-label', async () => {
-			await render(AdminEvaluationsPage);
-			await expect
-				.element(page.getByRole('textbox', { name: 'Filter by teacher' }))
-				.toBeInTheDocument();
-		});
-
-		it('renders sort toggle button', async () => {
-			await render(AdminEvaluationsPage);
-			await expect.element(page.getByRole('button', { name: 'Newest First' })).toBeInTheDocument();
-		});
-
-		it('renders show unenrolled toggle', async () => {
-			await render(AdminEvaluationsPage);
-			await expect
-				.element(page.getByRole('button', { name: 'Show unenrolled students' }))
-				.toBeInTheDocument();
-		});
-
-		it('renders show details toggle', async () => {
-			await render(AdminEvaluationsPage);
-			await expect.element(page.getByRole('button', { name: 'Show Details' })).toBeInTheDocument();
-		});
-	});
-
-	describe('Filter Functionality', () => {
-		it('student filter input accepts text', async () => {
+	describe('Filter & Toggle Controls', () => {
+		it('accepts filter text in student and teacher inputs', async () => {
 			await render(AdminEvaluationsPage);
 			const studentFilter = page.getByRole('textbox', { name: 'Filter by student name' });
-			await studentFilter.fill('Alice');
-			await expect.element(studentFilter).toHaveValue('Alice');
-		});
-
-		it('teacher filter input accepts text', async () => {
-			await render(AdminEvaluationsPage);
 			const teacherFilter = page.getByRole('textbox', { name: 'Filter by teacher' });
+			await studentFilter.fill('Alice');
 			await teacherFilter.fill('Johnson');
+			await expect.element(studentFilter).toHaveValue('Alice');
 			await expect.element(teacherFilter).toHaveValue('Johnson');
 		});
-	});
 
-	describe('Toggle Controls', () => {
 		it('sort toggle changes aria-label', async () => {
 			await render(AdminEvaluationsPage);
 			const sortButton = page.getByRole('button', { name: 'Newest First' });
@@ -164,7 +125,6 @@ describe('Admin Evaluations Page', () => {
 	describe('Empty State', () => {
 		it('shows empty state when no evaluations', async () => {
 			await render(AdminEvaluationsPage);
-			// With empty data, should show empty state
 			await expect.element(page.getByText('No evaluations found')).toBeInTheDocument();
 		});
 	});
@@ -186,16 +146,6 @@ describe('Admin Evaluations Page', () => {
 
 			await render(AdminEvaluationsPage);
 			await expect.element(page.getByText(/Error loading evaluations/)).toBeInTheDocument();
-		});
-	});
-
-	describe('Accessibility', () => {
-		it('all filter inputs have accessible labels', async () => {
-			await render(AdminEvaluationsPage);
-			const studentFilter = page.getByRole('textbox', { name: 'Filter by student name' });
-			const teacherFilter = page.getByRole('textbox', { name: 'Filter by teacher' });
-			await expect.element(studentFilter).toBeInTheDocument();
-			await expect.element(teacherFilter).toBeInTheDocument();
 		});
 	});
 });

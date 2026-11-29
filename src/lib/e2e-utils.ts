@@ -97,6 +97,8 @@ export interface CreateEslSemesterOptions {
 	year: string;
 	term: EslTerm;
 	startDate: string;
+	eslRoomLimit?: 'D' | 'E' | 'F' | 'G';
+	eslCustomRooms?: string[];
 	e2eTag?: string;
 }
 
@@ -587,7 +589,10 @@ export function getE2EUtils(): E2EUtils {
 		},
 
 		async createEslSemester(opts: CreateEslSemesterOptions) {
-			return await c.mutation(api.esl.semesters.create, { ...opts });
+			return await c.mutation(api.esl.semesters.create, {
+				...opts,
+				eslRoomLimit: opts.eslRoomLimit ?? (opts.term === 'S1' ? 'E' : undefined)
+			});
 		},
 
 		async createEslCohort(opts: CreateEslCohortOptions) {

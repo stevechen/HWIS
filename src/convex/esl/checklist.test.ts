@@ -301,7 +301,8 @@ describe('esl/checklist.createMissing', () => {
 		const events = await t.query(api.esl.events.listBySemester, { semesterId });
 		const unit = (title: string) =>
 			events.find((e) => e.type === 'reminder' && e.reminderKind === 'task' && e.title === title);
-		// Even units sit in the exact 7 calendar days before their exam.
+		// Even units sit in the week before their exam; these exams start on
+		// a Monday, so that is exactly the previous calendar week.
 		expect(unit('Unit 2')).toMatchObject({ date: '2025-10-06', endDate: '2025-10-12' });
 		expect(unit('Unit 4')).toMatchObject({ date: '2025-11-10', endDate: '2025-11-16' });
 		expect(unit('Unit 6')).toMatchObject({ date: '2025-12-08', endDate: '2025-12-14' });

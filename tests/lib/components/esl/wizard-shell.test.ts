@@ -16,7 +16,6 @@ vi.mock('$app/environment', () => ({
 
 import WizardShellHarness from './wizard-shell.harness.svelte';
 import type { WizardState } from '$lib/components/esl/wizard/wizard-state';
-import type { InferredReport } from '$lib/components/esl/wizard/wizard-load';
 
 const STORAGE_KEY = 'hwis:esl-wizard';
 
@@ -434,50 +433,10 @@ describe('wizard shell (edit mode)', () => {
 			.toHaveAttribute('title', 'Jump to step 3');
 	});
 
-	it('shows the inferred entries that surface on the current step, inline', async () => {
-		const props: EditOptions & { inferred?: InferredReport } = {
-			mode: 'edit',
-			initialState: editState(),
-			inferred: {
-				entries: [
-					{
-						kind: 'reminder-ordinal',
-						eventKey: 'step4:ranges:q1',
-						detail: 'Window ordinals are not stored — numbered by first-date order on reload.'
-					},
-					{
-						kind: 'custom-event',
-						eventKey: 'custom:custom-1',
-						detail: 'Best-effort reverse mapping from a reminder row.'
-					},
-					{
-						kind: 'unmatched-event',
-						detail: 'reminder row "Stray" on 2026-10-01 fits no wizard slot.'
-					}
-				]
-			}
-		};
-		await render(WizardShellHarness, props);
+	it('does not show reconstruction details in edit mode', async () => {
+		await render(WizardShellHarness, { mode: 'edit', initialState: editState() });
 
-		const region = page.getByTestId('wizard.inferred');
-		// Step 5 surfaces custom + unmatched, not the step-4 ordinal tag.
-		await expect
-			.element(region)
-			.toMatchTextContent('Best-effort reverse mapping from a reminder row.');
-		await expect
-			.element(region)
-			.toMatchTextContent('reminder row "Stray" on 2026-10-01 fits no wizard slot.');
-		await expect.element(region).not.toMatchTextContent('Window ordinals are not stored');
-
-		// Step 4 surfaces the ordinal tag plus the always-visible unmatched row.
-		await page.getByTestId('wizard.step-4-tab').click();
-		await expect
-			.element(page.getByTestId('wizard.inferred'))
-			.toMatchTextContent('Window ordinals are not stored');
-		await expect.element(page.getByTestId('wizard.inferred')).toMatchTextContent('"Stray"');
-		await expect
-			.element(page.getByTestId('wizard.inferred'))
-			.not.toMatchTextContent('Best-effort reverse mapping');
+		await expect.element(page.getByTestId('wizard.inferred')).not.toBeInTheDocument();
 	});
 
 	it('shows no inferred region in create mode', async () => {

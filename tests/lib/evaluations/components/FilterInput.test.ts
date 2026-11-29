@@ -37,19 +37,13 @@ describe('FilterInput Component', () => {
 		});
 	});
 
-	describe('Two-way Binding', () => {
-		it('displays the bound value', async () => {
-			await render(FilterInput, { value: 'test value' });
+	describe('Input Interaction', () => {
+		it('displays initial value and updates as the user types', async () => {
+			await render(FilterInput, { value: 'initial' });
 			const input = page.getByRole('textbox');
-			await expect.element(input).toHaveValue('test value');
-		});
-	});
-
-	describe('Styling', () => {
-		it('applies custom class to wrapper', async () => {
-			await render(FilterInput, { value: '', class: 'my-custom-class' });
-			const wrapper = page.getByRole('textbox').element().closest('.relative');
-			expect(wrapper?.classList.contains('my-custom-class')).toBe(true);
+			await expect.element(input).toHaveValue('initial');
+			await input.fill('Alice');
+			await expect.element(input).toHaveValue('Alice');
 		});
 	});
 

@@ -1,9 +1,28 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
-import { setupConvexMocks, setupAuthMocks, resetMockOptions } from '../mocks/convex-mocks';
+import { createConvexQueryRouter, queryResult } from '../mocks/convex';
 
 const mockPagePath = { pathname: '/evaluations' };
+const mockUseQuery = vi.fn();
+
+vi.mock('convex-svelte', () => ({
+	setupConvex: vi.fn(),
+	useQuery: (...args: unknown[]) => mockUseQuery(...args),
+	useConvexClient: vi.fn(() => ({
+		mutation: vi.fn().mockResolvedValue(undefined),
+		query: vi.fn().mockResolvedValue({})
+	}))
+}));
+
+vi.mock('@mmailaender/convex-better-auth-svelte/svelte', () => ({
+	createSvelteAuthClient: vi.fn(),
+	useAuth: vi.fn(() => ({
+		isLoading: false,
+		isAuthenticated: true,
+		data: { user: { name: 'Test Pending', role: 'teacher', status: 'pending' } }
+	}))
+}));
 
 vi.mock('$app/stores', async () => {
 	const actual = await vi.importActual('$app/stores');
@@ -20,12 +39,12 @@ vi.mock('$app/stores', async () => {
 
 vi.mock('$lib/auth-client', () => ({
 	authClient: {
-		signOut: (async () => ({ error: null })) as unknown as () => Promise<{ error: null }>
+		signOut: vi.fn().mockResolvedValue({ error: null })
 	}
 }));
 
 vi.mock('$app/navigation', () => ({
-	goto: () => {}
+	goto: vi.fn()
 }));
 
 const pendingUser = {
@@ -38,21 +57,17 @@ import Layout from '$src/routes/+layout.svelte';
 
 describe('access modal', () => {
 	beforeEach(() => {
-		resetMockOptions();
+		vi.clearAllMocks();
 		mockPagePath.pathname = '/evaluations';
-		setupConvexMocks({ data: { user: pendingUser, actor: { kind: 'staff' }, capabilities: {} } });
-		setupAuthMocks({
-			isAuthenticated: true,
-			user: { name: 'Test Pending', role: 'teacher', status: 'pending' }
-		});
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				{},
+				queryResult({ user: pendingUser, actor: { kind: 'staff' }, capabilities: {} })
+			)
+		);
 	});
 
-	it('modal appears for pending users', async () => {
-		await render(Layout);
-		await expect.element(page.getByText('Access Restricted')).toBeVisible();
-	});
-
-	it('modal has correct message', async () => {
+	it('renders the Access Restricted modal with message and Sign In Again action for pending users', async () => {
 		await render(Layout);
 		await expect
 			.element(page.getByRole('heading', { name: 'Access Restricted' }))
@@ -60,10 +75,6 @@ describe('access modal', () => {
 		await expect
 			.element(page.getByText('Your account access has been changed. Please sign in again.'))
 			.toBeInTheDocument();
-	});
-
-	it('modal sign in again button is visible', async () => {
-		await render(Layout);
 		await expect.element(page.getByRole('button', { name: 'Sign In Again' })).toBeVisible();
 	});
 });

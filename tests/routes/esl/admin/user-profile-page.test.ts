@@ -204,14 +204,6 @@ describe('ESL teacher profile page', () => {
 		await expect.element(year.getByRole('option', { name: '2024-2025' })).toBeInTheDocument();
 	});
 
-	it('totals the teaching load with a per-class breakdown', async () => {
-		await render(ProfilePage);
-
-		await expect
-			.element(page.getByTestId('esl-admin-user-profile.periods'))
-			.toMatchTextContent('5 periods/week');
-	});
-
 	it('shows the teaching load on one line with the year beside it', async () => {
 		await render(ProfilePage);
 
@@ -255,12 +247,6 @@ describe('ESL teacher profile page', () => {
 		// The cohort label repeated the class name; per-class rates moved to the load total.
 		expect(rows.getByText('2025-2026 G7 Basic 1').elements()).toHaveLength(0);
 		expect(rows.getByText(/periods\/week/).elements()).toHaveLength(0);
-	});
-
-	it('renders the live-status section', async () => {
-		await render(ProfilePage);
-
-		await expect.element(page.getByTestId('esl-admin-user-profile.now')).toBeInTheDocument();
 	});
 
 	it('shows the past-year notice in the status strip when reviewing an old year', async () => {

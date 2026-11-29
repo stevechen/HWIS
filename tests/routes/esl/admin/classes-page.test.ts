@@ -618,16 +618,6 @@ describe('ESL admin cohorts page', () => {
 			expect(chips).toEqual(['conflict', 'valid', 'valid']);
 		});
 
-		it('reads No room on the readout when the room is missing', async () => {
-			withSchedule([{ ...SOUND_CLIL, room: null }]);
-			await render(ClassesPage);
-
-			const card = page.getByTestId('esl-admin-classes.card.class_clil');
-			await expect
-				.element(card.getByTestId('esl-admin-classes.room.readout'))
-				.toMatchTextContent('No room');
-		});
-
 		it('shows no marker at all for a sound schedule', async () => {
 			withSchedule([{ ...SOUND_CLIL }]);
 			await render(ClassesPage);

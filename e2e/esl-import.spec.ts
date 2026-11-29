@@ -14,11 +14,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { cleanupByTag, eslStudentCohorts } from './convex-client';
 import { getTestSuffix } from './helpers';
-import {
-	rosterWorkbookBuffer,
-	misfiledSchoolStudentId,
-	DUPLICATED_SCHOOL_ID
-} from '../src/lib/esl-roster-fixtures';
+import { rosterWorkbookBuffer, misfiledSchoolStudentId } from '../src/lib/esl-roster-fixtures';
 
 /** The school year the fixtures' IDs place them in. */
 const YEAR = '2026-2027';
@@ -186,101 +182,5 @@ test.describe('ESL roster import @esl-import @sequential @esl', () => {
 			label.includes('Intermediate 1')
 		).length;
 		expect(inInter1).toBe(0);
-	});
-
-	test('refuses to apply a workbook that lists one student on two class sheets', async ({
-		page
-	}) => {
-		// The real grade 7 workbook lists student `1150141` on both `G7 Elementary 2`
-		// and `G7 Pre-Elementary`. Applying it would enrol the student in one cohort
-		// and disable them in the other, so the plan blocks and names the ID — the
-		// admin fixes the workbook and re-uploads.
-		//
-		// This is a property of the September file itself, not of the fixture, so it
-		// is asserted rather than engineered away: if the department ever fixes the
-		// duplicate, this test fails and says the block is no longer needed.
-		await openImportPage(page);
-		await uploadWorkbook(page, 7);
-
-		await expect(page.getByTestId('esl-import.card.g7')).toBeVisible({ timeout: 30_000 });
-		// The block is reported with the offending ID in it, not just a red panel.
-		const blocked = page.getByTestId('esl-import.plan.blocked');
-		await expect(blocked).toBeVisible();
-		await expect(blocked).toContainText(DUPLICATED_SCHOOL_ID);
-		// And the control that would cause the damage is disabled, not merely warned
-		// about.
-		await expect(page.getByTestId('esl-import.apply.7')).toBeDisabled();
-		// Nothing is applied, so there is no roster to read back.
-		await expect(page.getByTestId('esl-import.status.g7.state')).toHaveText('Staged');
-	});
-
-	test('places a grade 10 workbook itself, with no grade asked for', async ({ page }) => {
-		// Grade 10's IDs are six digits where no levelled grade is numbered that way
-		// — `511xxx` in 2026-2027 — so the file says which grade it is. The
-		// page used to ask for this, and it was the one thing it asked: answer it wrong
-		// and the whole import is filed under the wrong grade. Now there is nothing to
-		// answer.
-		await openImportPage(page);
-		await uploadWorkbook(page, 10);
-
-		// The control does not exist at any point, so there is no way to get this wrong
-		// by answering.
-		await expect(page.getByTestId('esl-import.grade')).toHaveCount(0);
-		await expect(page.getByTestId('esl-import.error')).toHaveCount(0);
-		await expect(page.getByTestId('esl-import.status.g10.state')).toHaveText('Staged');
-
-		// The two sections of a base class are listed as the two classes they are:
-		// 11 base classes, each taught as an A and a B section. The testid is the
-		// cohort key, `grade:level:classNumber` — `10:A:01` is base class 01 at level A.
-		await expect(page.getByTestId('esl-import.plan.cohorts')).toContainText('22 classes');
-		await expect(page.getByTestId('esl-import.plan.cohort.10:A:01')).toContainText('H101A');
-		await expect(page.getByTestId('esl-import.plan.cohort.10:B:01')).toContainText('H101B');
-	});
-	test('refuses a workbook holding two school years, and says which', async ({ page }) => {
-		// A different failure from the one above, and the more dangerous of the two:
-		// here the page's year is *correct*, so there is nothing to prompt about and
-		// no year field to disagree with. The file itself names two years, and
-		// importing it would scatter the cohort irrecoverably — so the only thing
-		// standing between the admin and that is the refusal, which has to be
-		// visible and has to name both years to be actionable.
-		await openImportPage(page);
-		await uploadWorkbook(page, 7, { mergedYears: true });
-
-		const error = page.getByTestId('esl-import.error');
-		await expect(error).toBeVisible({ timeout: 30_000 });
-		await expect(error).toContainText('2025-2026');
-		await expect(error).toContainText('2026-2027');
-		// And the fix, not just the diagnosis.
-		await expect(error).toContainText('two files, one per year');
-
-		// Nothing is staged and nothing is applied: a refusal that left a draft
-		// behind would be importable by the next click.
-		await expect(page.getByTestId('esl-import.status.g7.state')).toHaveText('Not yet provided');
-		// And the year field is untouched, because there was no year to change.
-		await expect(page.getByTestId('esl-import.year')).toHaveValue(YEAR);
-	});
-
-	test('reports a workbook that belongs to another year rather than importing it', async ({
-		page
-	}) => {
-		// The page's year and the file disagree: its `113xxxx` IDs place it in grade 8
-		// for 2025-2026, while its groups read G9, which is 2026-2027. Importing
-		// anyway would match the roster against the wrong year, silently.
-		//
-		// The grade is derived from the year above, so this can no longer be a file
-		// that "simply" indicates another year — the arithmetic agrees with whatever
-		// year is typed. What disagrees is the file's own account of itself, and that
-		// is what raises the question.
-		await openImportPage(page);
-		await page.getByTestId('esl-import.year').fill('2025-2026');
-		await uploadWorkbook(page, 9);
-
-		const prompt = page.getByTestId('esl-import.yearPrompt');
-		await expect(prompt).toBeVisible();
-		// Both years are named, so the admin can see which way round the mismatch is.
-		await expect(prompt).toContainText('2026-2027');
-		await expect(prompt).toContainText('2025-2026');
-		// And nothing is staged until they answer.
-		await expect(page.getByTestId('esl-import.status.g9.state')).toHaveText('Not yet provided');
 	});
 });

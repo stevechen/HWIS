@@ -1,7 +1,29 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
-import { setupConvexMocks, setupAuthMocks, resetMockOptions } from '../../../mocks/convex-mocks';
+import { createConvexQueryRouter, queryResult } from '../../../mocks/convex';
+
+const mockUseQuery = vi.fn();
+const mockMutation = vi.fn().mockResolvedValue(undefined);
+const mockQuery = vi.fn().mockResolvedValue({});
+
+vi.mock('convex-svelte', () => ({
+	setupConvex: vi.fn(),
+	useQuery: (...args: unknown[]) => mockUseQuery(...args),
+	useConvexClient: vi.fn(() => ({
+		mutation: mockMutation,
+		query: mockQuery
+	}))
+}));
+
+vi.mock('@mmailaender/convex-better-auth-svelte/svelte', () => ({
+	createSvelteAuthClient: vi.fn(),
+	useAuth: vi.fn(() => ({
+		isLoading: false,
+		isAuthenticated: true,
+		data: { user: { name: 'Test User' } }
+	}))
+}));
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn()
@@ -9,11 +31,35 @@ vi.mock('$app/navigation', () => ({
 
 import HousesPage from '$src/routes/admin/houses/+page.svelte';
 
+function setupConvexMocks(
+	options: {
+		data?: unknown;
+		isLoading?: boolean;
+		error?: Error | null;
+		customMutation?: (...args: unknown[]) => unknown;
+	} = {}
+) {
+	mockUseQuery.mockImplementation(
+		createConvexQueryRouter(
+			{},
+			queryResult(options.data ?? [], {
+				isLoading: options.isLoading ?? false,
+				error: options.error ?? null
+			})
+		)
+	);
+	if (options.customMutation) {
+		mockMutation.mockImplementation(options.customMutation);
+	}
+	return { useQuery: mockUseQuery, mutation: mockMutation, query: mockQuery };
+}
+
 describe('Houses Page', () => {
 	beforeEach(() => {
-		resetMockOptions();
+		vi.clearAllMocks();
+		mockMutation.mockReset();
+		mockMutation.mockResolvedValue(undefined);
 		setupConvexMocks();
-		setupAuthMocks();
 	});
 
 	describe('Structure', () => {

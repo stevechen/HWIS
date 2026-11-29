@@ -279,7 +279,7 @@ export const createMissing = mutation({
 			}));
 			// The six #214 ranges, aligned with the term's unit numbers:
 			// odd positions from each term window's median week, even
-			// positions from the 7 days before each exam start.
+			// positions from the week before each exam plus its leading days.
 			const unitNumbers = unitNumbersForSemesterTerm(semester.term);
 			const unitRanges = planUnitQuizRanges({
 				term: semester.term,

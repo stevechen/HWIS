@@ -1,14 +1,11 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
-import { getFunctionName } from 'convex/server';
-import { useQuery } from 'convex-svelte';
 import type { WizardState } from '$lib/components/esl/wizard/wizard-state';
 import { buildPreviewSections } from '$lib/components/esl/wizard/wizard-blocks';
 import { buildPreviewRows } from '$lib/components/esl/wizard/wizard-save';
 
 const actionMock = vi.fn();
-const mutationMock = vi.fn();
 const gotoMock = vi.fn();
 
 vi.mock('$app/navigation', () => ({
@@ -16,14 +13,7 @@ vi.mock('$app/navigation', () => ({
 }));
 
 vi.mock('convex-svelte', () => ({
-	useQuery: vi.fn(() => ({
-		data: [],
-		loading: false,
-		error: null
-	})),
 	useConvexClient: vi.fn(() => ({
-		mutation: mutationMock,
-		query: vi.fn().mockResolvedValue({}),
 		action: actionMock
 	}))
 }));
@@ -52,11 +42,20 @@ const mockState: WizardState = {
 		exams: [
 			{ label: 'Exam 1' as const, dates: ['2026-10-05', '2026-10-06'] },
 			{ label: 'Exam 2' as const, dates: ['2026-11-02', '2026-11-03'] },
-			{ label: 'Final' as const, dates: ['2027-01-18', '2027-01-19', '2027-01-20'] }
+			{
+				label: 'Final' as const,
+				dates: ['2027-01-18', '2027-01-19', '2027-01-20']
+			}
 		]
 	},
 	step4: {
-		singles: { anniv: null, makeup: null, sports: '2026-10-07', grad: null, bbq: null },
+		singles: {
+			anniv: null,
+			makeup: null,
+			sports: '2026-10-07',
+			grad: null,
+			bbq: null
+		},
 		pairs: { mock1: ['2026-10-12', '2026-10-13'], mock2: null, mock3: null },
 		ranges: {
 			q1: ['2026-10-19', '2026-10-20', '2026-10-21'],
@@ -139,11 +138,13 @@ describe('Step 5 Panel', () => {
 		expect(text).not.toMatch(/\b(Mon|Tue|Wed|Thu|Fri)\b/);
 	});
 
-	it('shows Save and Cancel buttons', async () => {
+	it('labels an incomplete semester save as a draft', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		await expect.element(page.getByRole('button', { name: 'Save semester' })).toBeInTheDocument();
-		await expect.element(page.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Save semester draft' }))
+			.toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.step-5-cancel')).toBeInTheDocument();
 	});
 
 	it('shows Add Custom Event button', async () => {
@@ -188,21 +189,45 @@ describe('Step 5 Panel', () => {
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
 	});
 
-	it('sets a quiz window from its placeholder row using three CLIL class days', async () => {
+	it('sets an odd quiz window from its placeholder row using three CLIL class days', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		await page.getByRole('button', { name: 'Quiz 2', exact: true }).click();
-		await page.getByTestId('wizard.step-5-calendar.date-2026-09-02').click();
+		// Quiz 3 closes Block 2 (10/7 – 11/1), so click a week inside it.
+		await page.getByRole('button', { name: 'Quiz 3', exact: true }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
 
-		expect(mockState.step4.ranges.q2).toEqual(['2026-08-31', '2026-09-02', '2026-09-04']);
-		await expect.element(page.getByRole('status')).toMatchTextContent('Quiz 2 dates set');
+		expect(mockState.step4.ranges.q3).toEqual(['2026-10-12', '2026-10-14', '2026-10-16']);
+		await expect.element(page.getByRole('status')).toMatchTextContent('Quiz 3 dates set');
+	});
+
+	it('refuses G9 Mock starts whose second consecutive day lands on a weekend or exam/off day', async () => {
+		// In mockState: Mock 1 is Mon 10/12–Tue 10/13, Exam 2 is Mon 11/2–Tue 11/3.
+		// Add a Wed 10/28 off day so Tue 10/27's second day collides with an off day.
+		mockState.step2.offDays.push({ date: '2026-10-28', name: 'School Holiday' });
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await page.getByRole('button', { name: 'G9 Mock 2', exact: true }).click();
+		// Friday 10/16 → second consecutive calendar day is Saturday 10/17: refused.
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-16').click();
+		expect(mockState.step4.pairs.mock2).toBeNull();
+
+		// Tuesday 10/27 → second consecutive calendar day is off day 10/28: refused.
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-27').click();
+		expect(mockState.step4.pairs.mock2).toBeNull();
+
+		// Tuesday 10/20 → Tue 10/20 + Wed 10/21 are both clear weekdays: accepted.
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-20').click();
+		expect(mockState.step4.pairs.mock2).toEqual(['2026-10-20', '2026-10-21']);
 	});
 
 	it('saves through the saveSemester action and links the semester', async () => {
-		actionMock.mockResolvedValue({ semesterId: 'sem123', eventIds: ['e1', 'e2'] });
+		actionMock.mockResolvedValue({
+			semesterId: 'sem123',
+			eventIds: ['e1', 'e2']
+		});
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		await page.getByRole('button', { name: 'Save semester' }).click();
+		await page.getByRole('button', { name: 'Save semester draft' }).click();
 
 		await expect.element(page.getByTestId('wizard.step-5-save-success')).toBeInTheDocument();
 		await expect
@@ -257,7 +282,10 @@ describe('Step 5 Panel', () => {
 			mockState.step2.endDate
 		);
 		expect(sections.sections.find((section) => section.key === 'block-1')?.events).toContainEqual(
-			expect.objectContaining({ key: 'step4:singles:anniv', date: '2026-09-02' })
+			expect.objectContaining({
+				key: 'step4:singles:anniv',
+				date: '2026-09-02'
+			})
 		);
 		await expect.element(eventList).toMatchTextContent('School Events');
 	});
@@ -320,10 +348,201 @@ describe('Step 5 Panel', () => {
 		actionMock.mockRejectedValueOnce(new Error('Semester explode'));
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		await page.getByRole('button', { name: 'Save semester' }).click();
+		await page.getByRole('button', { name: 'Save semester draft' }).click();
 
 		await expect.element(page.getByText(/Semester explode/)).toBeInTheDocument();
 		await expect.element(page.getByTestId('wizard.step-5-save-success')).not.toBeInTheDocument();
+	});
+});
+
+/**
+ * Even quizzes (ticket #298): Quiz 2/4/6 derive their window from the exam
+ * that closes their block. Expectations are hand-worked literals from the
+ * spec, never recomputed through the helper under test.
+ */
+describe('Step 5 Panel (even quizzes)', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		Object.assign(mockState, structuredClone(initialMockState));
+	});
+
+	it('shows even quizzes as set from exam dates while the exams are unset', async () => {
+		mockState.step3.exams = [];
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		for (const key of ['q2', 'q4', 'q6'] as const) {
+			await expect
+				.element(page.getByTestId(`wizard.step-5-even-quiz-${key}-status`))
+				.toMatchTextContent('Set from exam dates');
+			await expect
+				.element(page.getByRole('button', { name: `Quiz ${key.slice(1)}`, exact: true }))
+				.toBeDisabled();
+		}
+	});
+
+	it('derives Quiz 2, 4 and 6 from the exam dates on open', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await vi.waitFor(() => {
+			expect(mockState.step4.ranges.q2).toEqual([
+				'2026-09-28',
+				'2026-09-29',
+				'2026-09-30',
+				'2026-10-01',
+				'2026-10-02'
+			]);
+			expect(mockState.step4.ranges.q4).toEqual([
+				'2026-10-26',
+				'2026-10-27',
+				'2026-10-28',
+				'2026-10-29',
+				'2026-10-30'
+			]);
+			expect(mockState.step4.ranges.q6).toEqual([
+				'2027-01-11',
+				'2027-01-12',
+				'2027-01-13',
+				'2027-01-14',
+				'2027-01-15'
+			]);
+		});
+	});
+
+	it('renders a derived window as an ordinary row and highlights its class days', async () => {
+		// The derived values become ordinary ranges, so seed them to render
+		// the same row a saved semester would show (the test harness state is
+		// not reactive; the mount sync still runs and keeps these values).
+		mockState.step4.ranges.q2 = [
+			'2026-09-28',
+			'2026-09-29',
+			'2026-09-30',
+			'2026-10-01',
+			'2026-10-02'
+		];
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		const list = page.getByTestId('wizard.step-5-event-list');
+		await expect.element(list).toMatchTextContent('9/28–10/2');
+
+		await page.getByRole('button', { name: 'Set or move dates for Quiz 2' }).hover();
+
+		for (const date of ['2026-09-28', '2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02']) {
+			await expect
+				.element(page.getByTestId(`wizard.step-5-calendar.date-${date}`))
+				.toHaveClass(/ring-emerald-600/);
+		}
+		// No exam day leaks into the quiz window.
+		await expect
+			.element(page.getByTestId('wizard.step-5-calendar.date-2026-10-05'))
+			.not.toHaveClass(/ring-emerald-600/);
+	});
+
+	it('extends a mid-week exam quiz through the exam week days before it', async () => {
+		mockState.step3.exams = [
+			{ label: 'Exam 1', dates: ['2026-09-30', '2026-10-01'] },
+			{ label: 'Exam 2', dates: ['2026-11-02', '2026-11-03'] },
+			{ label: 'Final', dates: ['2027-01-18', '2027-01-19', '2027-01-20'] }
+		];
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await vi.waitFor(() =>
+			expect(mockState.step4.ranges.q2).toEqual([
+				'2026-09-21',
+				'2026-09-22',
+				'2026-09-23',
+				'2026-09-24',
+				'2026-09-25',
+				'2026-09-28',
+				'2026-09-29'
+			])
+		);
+	});
+
+	it('re-derives an untouched quiz when its exam moves, skipping off days', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+		await vi.waitFor(() =>
+			expect(mockState.step4.ranges.q2).toEqual([
+				'2026-09-28',
+				'2026-09-29',
+				'2026-09-30',
+				'2026-10-01',
+				'2026-10-02'
+			])
+		);
+
+		// Move Exam 1 to Wed 10-14: the window grows into the exam week and
+		// drops National Day (10-09) from the stored class days.
+		await page.getByRole('button', { name: 'Set or move dates for Exam 1' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
+
+		expect(mockState.step4.ranges.q2).toEqual([
+			'2026-10-05',
+			'2026-10-06',
+			'2026-10-07',
+			'2026-10-08',
+			'2026-10-12',
+			'2026-10-13'
+		]);
+	});
+
+	it('keeps a hand-placed quiz when its exam moves', async () => {
+		mockState.step4.ranges.q2 = ['2026-09-14', '2026-09-16', '2026-09-18'];
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+		await vi.waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+
+		await page.getByRole('button', { name: 'Set or move dates for Exam 1' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-09-30').click();
+
+		expect(mockState.step4.ranges.q2).toEqual(['2026-09-14', '2026-09-16', '2026-09-18']);
+	});
+
+	it('lets the admin override a derived quiz by arming and clicking a week', async () => {
+		// Seed the derived window so the row is present, then replace it with
+		// the same manual three-CLIL-class window odd quizzes use.
+		mockState.step4.ranges.q2 = [
+			'2026-09-28',
+			'2026-09-29',
+			'2026-09-30',
+			'2026-10-01',
+			'2026-10-02'
+		];
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await page.getByRole('button', { name: 'Set or move dates for Quiz 2' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-09-16').click();
+
+		expect(mockState.step4.ranges.q2).toEqual(['2026-09-14', '2026-09-16', '2026-09-18']);
+	});
+
+	it('leaves the quiz unset with a notice when the block has no room', async () => {
+		// Exam 1 ends Fri 10-30 and Exam 2 starts Mon 11-02, so Block 2 is
+		// one weekend long: no class day remains for Quiz 4.
+		mockState.step3.exams = [
+			{ label: 'Exam 1', dates: ['2026-10-29', '2026-10-30'] },
+			{ label: 'Exam 2', dates: ['2026-11-02', '2026-11-03'] },
+			{ label: 'Final', dates: ['2027-01-18', '2027-01-19', '2027-01-20'] }
+		];
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+		await vi.waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+
+		expect(mockState.step4.ranges.q4).toBeNull();
+		await expect
+			.element(page.getByTestId('wizard.step-5-even-quiz-q4-status'))
+			.toMatchTextContent('No room before this exam — place it manually');
+	});
+
+	it('does not rewrite saved quiz windows when an edit-mode semester opens', async () => {
+		await render(Step5Panel, {
+			state: { ...mockState, semesterId: 'sem_s1' },
+			update: mockUpdate,
+			mode: 'edit'
+		});
+		await expect.element(page.getByTestId('wizard.step-5-panel')).toBeInTheDocument();
+
+		expect(mockUpdate).not.toHaveBeenCalled();
+		expect(mockState.step4.ranges.q2).toBeNull();
+		expect(mockState.step4.ranges.q4).toBeNull();
+		expect(mockState.step4.ranges.q6).toBeNull();
 	});
 });
 
@@ -363,83 +582,20 @@ describe('Step 5 Panel (edit mode)', () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		Object.assign(mockState, structuredClone(initialMockState));
 	});
 
 	function editState() {
 		return { ...mockState, semesterId: 'sem_s1' };
 	}
 
-	const STATUS = {
-		window: { start: '2026-08-31', end: '2027-01-20' },
-		off: { expected: [], present: [], missing: [], ok: true },
-		quiz: { expected: 6, present: 4 },
-		units: { expected: 6, present: 6 },
-		passport: { expected: 3, present: 3 },
-		recording: { expected: 3, present: 3 },
-		g9mock: { expectedStarts: 2, expectedRows: 4, presentRows: 4 }
-	};
-
-	function mockChecklistStatus() {
-		vi.mocked(useQuery).mockImplementation(((query: unknown) => {
-			if (getFunctionName(query as never) === 'esl/checklist:status') {
-				return { data: STATUS, isLoading: false, error: null };
-			}
-			return { data: null, isLoading: false, error: null };
-		}) as never);
-	}
-
-	it('shows the advisory checklist panel on the summary', async () => {
-		mockChecklistStatus();
-		await render(Step5Panel, { state: editState(), update: mockUpdate, mode: 'edit' });
-
-		await expect.element(page.getByTestId('checklist-panel')).toBeInTheDocument();
-		await expect
-			.element(page.getByTestId('checklist-panel.group-unit-quiz'))
-			.toMatchTextContent('4/6');
-	});
-
-	it('keys the checklist status query to the loaded semester', async () => {
-		mockChecklistStatus();
-		await render(Step5Panel, { state: editState(), update: mockUpdate, mode: 'edit' });
-
-		const call = vi
-			.mocked(useQuery)
-			.mock.calls.find(([query]) => getFunctionName(query as never) === 'esl/checklist:status');
-		expect(call).toBeDefined();
-		if (call === undefined) return;
-		const args = (call[1] as () => Record<string, unknown>)();
-		expect(args).toMatchObject({ semesterId: 'sem_s1' });
-		expect(typeof args.today).toBe('string');
-	});
-
-	it('creates missing checklist drafts from the summary', async () => {
-		mockChecklistStatus();
-		mutationMock.mockResolvedValue({ created: ['Unit 5 Quiz Due'], skipped: [] });
-		await render(Step5Panel, { state: editState(), update: mockUpdate, mode: 'edit' });
-
-		await page.getByTestId('checklist-panel.create-quiz').click();
-
-		await vi.waitFor(() => {
-			expect(mutationMock).toHaveBeenCalledTimes(1);
-		});
-		const call = mutationMock.mock.calls[0];
-		expect(call).toBeDefined();
-		if (call === undefined) return;
-		expect(getFunctionName(call[0] as never)).toBe('esl/checklist:createMissing');
-		expect(call[1]).toMatchObject({ semesterId: 'sem_s1', group: 'quiz' });
-		await expect.element(page.getByTestId('wizard.step-5-checklist-notice')).toBeInTheDocument();
-	});
-
-	it('does not render the checklist panel while creating a semester', async () => {
-		mockChecklistStatus();
-		await render(Step5Panel, { state: mockState, update: mockUpdate });
-
-		await expect.element(page.getByTestId('checklist-panel')).not.toBeInTheDocument();
-	});
-
 	it('Save changes runs dry-run first and shows the change summary', async () => {
 		actionMock.mockResolvedValue(SUMMARY_NO_REMOVAL);
-		await render(Step5Panel, { state: editState(), update: mockUpdate, mode: 'edit' });
+		await render(Step5Panel, {
+			state: editState(),
+			update: mockUpdate,
+			mode: 'edit'
+		});
 
 		await page.getByRole('button', { name: 'Save changes' }).click();
 
@@ -493,7 +649,11 @@ describe('Step 5 Panel (edit mode)', () => {
 		actionMock
 			.mockResolvedValueOnce(SUMMARY_WITH_REMOVAL) // dry-run
 			.mockResolvedValueOnce(SUMMARY_WITH_REMOVAL); // real save
-		await render(Step5Panel, { state: editState(), update: mockUpdate, mode: 'edit' });
+		await render(Step5Panel, {
+			state: editState(),
+			update: mockUpdate,
+			mode: 'edit'
+		});
 
 		await page.getByRole('button', { name: 'Save changes' }).click();
 		await expect.element(page.getByTestId('wizard.step-5-edit-summary')).toBeInTheDocument();
@@ -520,7 +680,11 @@ describe('Step 5 Panel (edit mode)', () => {
 
 	it('Keep editing abandons the review without touching the backend', async () => {
 		actionMock.mockResolvedValue(SUMMARY_WITH_REMOVAL);
-		await render(Step5Panel, { state: editState(), update: mockUpdate, mode: 'edit' });
+		await render(Step5Panel, {
+			state: editState(),
+			update: mockUpdate,
+			mode: 'edit'
+		});
 
 		await page.getByRole('button', { name: 'Save changes' }).click();
 		await expect.element(page.getByTestId('wizard.step-5-edit-summary')).toBeInTheDocument();
@@ -536,7 +700,11 @@ describe('Step 5 Panel (edit mode)', () => {
 		actionMock.mockRejectedValueOnce(
 			new Error('Exam rows cannot be removed — move the exam in Step 3 instead.')
 		);
-		await render(Step5Panel, { state: editState(), update: mockUpdate, mode: 'edit' });
+		await render(Step5Panel, {
+			state: editState(),
+			update: mockUpdate,
+			mode: 'edit'
+		});
 
 		await page.getByRole('button', { name: 'Save changes' }).click();
 

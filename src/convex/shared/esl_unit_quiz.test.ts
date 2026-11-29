@@ -17,12 +17,28 @@ import {
 	type TermClassMeeting
 } from './esl';
 
-describe('even units: exact 7 calendar days before the exam', () => {
-	it('spans examStart−7d … examStart−1d for a Monday exam', () => {
+describe('even units: the week before the exam plus the exam week days before it', () => {
+	it('spans the whole previous week for a Monday exam', () => {
 		// Mon 2025-10-13: the week before, Monday to Sunday.
 		expect(evenUnitRange('2025-10-13')).toEqual({
 			date: '2025-10-06',
 			endDate: '2025-10-12'
+		});
+	});
+
+	it('takes the week before plus the exam week days before a mid-week exam', () => {
+		// Wed 2025-10-15: Mon 10-06 (the week before) … Tue 10-14.
+		expect(evenUnitRange('2025-10-15')).toEqual({
+			date: '2025-10-06',
+			endDate: '2025-10-14'
+		});
+	});
+
+	it('extends through the leading exam-week days for a Friday exam', () => {
+		// Fri 2025-10-17: Mon 10-06 (the week before) … Thu 10-16.
+		expect(evenUnitRange('2025-10-17')).toEqual({
+			date: '2025-10-06',
+			endDate: '2025-10-16'
 		});
 	});
 
@@ -259,7 +275,8 @@ describe('units and quizzes: six per semester', () => {
 	});
 
 	it('keeps every generated range at least one school week long', () => {
-		// Even: exact 7 calendar days. Odd: always a full Mon–Fri week.
+		// Even: the week before the exam (a Monday exam gives exactly 7
+		// calendar days). Odd: always a full Mon–Fri week.
 		const even = evenUnitRange('2025-10-13');
 		expect(even).toEqual({ date: '2025-10-06', endDate: '2025-10-12' });
 		const odd = oddUnitRange('2025-09-17');

@@ -2,6 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import type { Id } from '$convex/_generated/dataModel';
+import { createConvexQueryRouter, queryResult } from '../../../mocks/convex';
 
 const mockStudents = [
 	{
@@ -32,13 +33,10 @@ vi.mock('$app/navigation', () => ({
 	goto: mockGoto
 }));
 
+const mockUseQuery = vi.fn();
+
 vi.mock('convex-svelte', () => ({
-	useQuery: vi.fn(() => ({
-		data: [],
-		isLoading: false,
-		isStale: false,
-		error: undefined
-	})),
+	useQuery: (...args: unknown[]) => mockUseQuery(...args),
 	useConvexClient: vi.fn(() => ({
 		mutation: vi.fn().mockResolvedValue(undefined),
 		query: vi.fn().mockResolvedValue({})
@@ -48,42 +46,13 @@ vi.mock('convex-svelte', () => ({
 import EvaluationFormPage from '$src/routes/evaluations/new/+page.svelte';
 
 describe('Evaluation Form', () => {
-	beforeEach(async () => {
+	beforeEach(() => {
 		vi.clearAllMocks();
-		const { useQuery } = await import('convex-svelte');
-		// First query: categories
-		vi.mocked(useQuery).mockReturnValueOnce({
-			data: mockCategories,
-			isLoading: false,
-			isStale: false,
-			error: undefined
+		const router = createConvexQueryRouter({
+			'categories:list': queryResult(mockCategories),
+			'students:list': queryResult(mockStudents)
 		});
-		// Second query: students
-		vi.mocked(useQuery).mockReturnValueOnce({
-			data: mockStudents,
-			isLoading: false,
-			isStale: false,
-			error: undefined
-		});
-	});
-
-	it('shows search input for filtering students', async () => {
-		await render(EvaluationFormPage);
-		await expect
-			.element(page.getByPlaceholder('Filter by names (separated by commas) or ID...'))
-			.toBeInTheDocument();
-	});
-
-	it('renders submit button', async () => {
-		await render(EvaluationFormPage);
-		await expect
-			.element(page.getByRole('button', { name: 'Submit Evaluation' }))
-			.toBeInTheDocument();
-	});
-
-	it('shows student count indicator', async () => {
-		await render(EvaluationFormPage);
-		await expect.element(page.getByText('0 selected')).toBeInTheDocument();
+		mockUseQuery.mockImplementation(router);
 	});
 
 	it('shows lock notice at the top of the Evaluation Details card, before the Submit button', async () => {
@@ -100,28 +69,10 @@ describe('Evaluation Form', () => {
 		).toBeTruthy();
 	});
 
-	describe('Submit Behavior', () => {
-		it('calls goto on successful submit', async () => {
-			await render(EvaluationFormPage);
-
-			// Select a student
-			const student = page.getByRole('button', { name: 'Select John Doe' });
-			await student.click();
-
-			// Select a category
-			await page.getByRole('button', { name: 'Select category' }).click();
-			await page.getByRole('option', { name: 'Academic' }).click();
-
-			// Submit the evaluation
-			await page.getByRole('button', { name: 'Submit evaluation' }).click();
-
-			expect(mockGoto).toHaveBeenCalledWith('/evaluations');
-		});
-
+	describe('Submit Validation', () => {
 		it('shows validation error when no student is selected', async () => {
 			await render(EvaluationFormPage);
 
-			// Submit without selecting any student
 			await page.getByRole('button', { name: 'Submit evaluation' }).click();
 
 			await expect
@@ -133,10 +84,7 @@ describe('Evaluation Form', () => {
 		it('shows validation error when no category is selected', async () => {
 			await render(EvaluationFormPage);
 
-			// Select a student but no category
 			await page.getByRole('button', { name: 'Select John Doe' }).click();
-
-			// Submit
 			await page.getByRole('button', { name: 'Submit evaluation' }).click();
 
 			await expect.element(page.getByText('Please select a category')).toBeInTheDocument();

@@ -157,7 +157,7 @@ describe('unit/quiz range planning (#213+#214 wiring)', () => {
 		{ classId: 'c1', type: 'G9', cohortGrade: 9, day: 'Thursday', period: 2 }
 	] as const;
 
-	it('anchors even units on the 7 days before each exam start', () => {
+	it('anchors even units on the week before each exam plus its leading days', () => {
 		const ranges = planUnitQuizRanges({
 			term: 'S1',
 			semesterStart: '2025-09-01',
@@ -167,10 +167,25 @@ describe('unit/quiz range planning (#213+#214 wiring)', () => {
 			fallbackEnd: '2025-10-31'
 		});
 		expect(ranges).toHaveLength(6);
-		// U2/U4/U6 sit in the exact 7 calendar days before their exam.
+		// Monday exams: exactly the previous week.
 		expect(ranges[1]).toEqual({ date: '2025-10-06', endDate: '2025-10-12' });
 		expect(ranges[3]).toEqual({ date: '2025-11-10', endDate: '2025-11-16' });
 		expect(ranges[5]).toEqual({ date: '2026-01-12', endDate: '2026-01-18' });
+	});
+
+	it('extends a mid-week exam unit through the exam week days before it', () => {
+		const ranges = planUnitQuizRanges({
+			term: 'S1',
+			semesterStart: '2025-09-01',
+			examStarts: ['2025-10-15', '2025-11-19', '2026-01-21'],
+			meetings: [...meetings],
+			events: [],
+			fallbackEnd: '2025-10-31'
+		});
+		// Wed 2025-10-15: Mon 10-06 (week before) … Tue 10-14.
+		expect(ranges[1]).toEqual({ date: '2025-10-06', endDate: '2025-10-14' });
+		expect(ranges[3]).toEqual({ date: '2025-11-10', endDate: '2025-11-18' });
+		expect(ranges[5]).toEqual({ date: '2026-01-12', endDate: '2026-01-20' });
 	});
 
 	it('takes odd units from the median week of each term window', () => {

@@ -1,6 +1,7 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
+import { createRawSnippet } from 'svelte';
 import EvaluationStates from '$lib/evaluations/components/EvaluationStates.svelte';
 
 describe('EvaluationStates', () => {
@@ -59,8 +60,13 @@ describe('EvaluationStates', () => {
 		});
 
 		it('renders children when provided', async () => {
-			await render(EvaluationStates, { state: 'empty', message: 'Empty' });
-			await expect.element(page.getByText('Empty')).toBeInTheDocument();
+			await render(EvaluationStates, {
+				state: 'empty',
+				message: 'Empty',
+				children: createRawSnippet(() => ({ render: () => '<span>Extra empty action</span>' }))
+			});
+			await expect.element(page.getByText('Empty', { exact: true })).toBeInTheDocument();
+			await expect.element(page.getByText('Extra empty action')).toBeInTheDocument();
 		});
 
 		it('passes testId to container', async () => {

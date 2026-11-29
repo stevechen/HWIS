@@ -38,21 +38,28 @@ After completing the code, ask the user if they want a playground link. Only cal
 
 ## Testing
 
-### Browser Unit Tests (vitest-browser-svelte)
+### Pure Unit Tests (Node / Vitest)
 
-Tests run in real Chromium using semantic locators:
+Pure TypeScript and DOM-free unit tests live under `tests/unit/` (mirroring `lib/` and `routes/`), alongside `scripts/**/*.test.ts` and `src/convex/**/*.test.ts`. They run in Node / edge-runtime via `vitest.config.ts` without booting Chromium:
+
+```bash
+bun run test:unit
+```
+
+### Browser Component Tests (vitest-browser-svelte)
+
+Svelte component and route tests live under `tests/` (excluding `tests/unit/`) and run in real Chromium via `vitest.component.config.ts`:
 
 ```typescript
-import { page } from 'vitest/browser';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { page } from 'vite-plus/test/browser';
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
+import { createConvexQueryRouter, queryResult } from '$src/../tests/mocks/convex';
+
+const mockUseQuery = vi.fn();
 
 vi.mock('convex-svelte', () => ({
-	useQuery: vi.fn(() => ({
-		data: [],
-		loading: false,
-		error: null
-	})),
+	useQuery: (...args: unknown[]) => mockUseQuery(...args),
 	useConvexClient: vi.fn(() => ({
 		mutation: vi.fn().mockResolvedValue(undefined),
 		query: vi.fn().mockResolvedValue({})
@@ -64,46 +71,28 @@ import StudentsPage from '$src/routes/admin/students/+page.svelte';
 describe('Students Page', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockUseQuery.mockImplementation(createConvexQueryRouter({ 'students:list': queryResult([]) }));
 	});
 
-	it('renders page title as heading', async () => {
-		render(StudentsPage);
-		await expect
-			.element(page.getByRole('heading', { name: 'Student Management' }))
-			.toBeInTheDocument();
-	});
-
-	it('shows back to admin button', async () => {
-		render(StudentsPage);
-		await expect.element(page.getByRole('button', { name: 'Back to Admin' })).toBeInTheDocument();
-	});
-
-	it('renders search input', async () => {
-		render(StudentsPage);
-		const searchInput = page.getByPlaceholder('Search by name or student ID...');
-		await expect.element(searchInput).toBeInTheDocument();
-	});
-
-	it('renders filter dropdowns', async () => {
-		render(StudentsPage);
-		const gradeFilter = page.getByRole('combobox', { name: /filter by grade/i });
-		await expect.element(gradeFilter).toBeInTheDocument();
+	it('filters students and submits mutations', async () => {
+		await render(StudentsPage);
+		// Assert real behavior: auth gates, query wiring, filtering, dialogs, and mutations
 	});
 });
 ```
 
 **Key principles:**
 
-1. Use semantic locators: `getByRole()`, `getByPlaceholder()`, `getByText()`
-2. Always await assertions: `await expect.element(locator).toBeInTheDocument()`
-3. Test static structure only (headers, buttons, forms) - not Convex-dynamic content
-4. Mock Convex with `loading: false` to prevent hydration issues
-5. Use `isLoading: true` for pages with auth redirects
+1. Use semantic locators (`getByRole()`, `getByPlaceholder()`, `getByText()`, `getByTestId()`) and await browser assertions (`await expect.element(...).toBeInTheDocument()`)
+2. Test real behavior — auth gates, query routing, filtering, dialogs, and mutations — not pure "heading/button exists" static smoke checks
+3. Route mocked Convex queries by function name using `createConvexQueryRouter` from `tests/mocks/convex.ts` instead of positional `mockReturnValueOnce`
+4. Keep pure-TS / DOM-free tests in `tests/unit/` so they run in Node instead of Chromium
+5. Prefer semantic/ARIA/state assertions over raw Tailwind utility class checks
 
 **Running:**
 
 ```bash
-bunx vitest run --config vite.config.ts
+bun run test:component
 ```
 
 ### Server Unit Tests (convex-test)

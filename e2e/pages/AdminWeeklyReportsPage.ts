@@ -38,32 +38,12 @@ export class AdminWeeklyReportsPage {
 		await expect(this.page.getByTestId('weekly-reports.dialog')).not.toBeVisible();
 	}
 
-	async fillFilterId(id: string) {
-		await this.page.getByTestId('weekly-reports.dialog.filter-id').fill(id);
-	}
-
-	async fillFilterName(name: string) {
-		await this.page.getByTestId('weekly-reports.dialog.filter-name').fill(name);
-	}
-
-	async selectFilterGrade(grade: string) {
-		await this.page.getByTestId('weekly-reports.dialog.filter-grade').selectOption(grade);
-	}
-
 	async sortByName() {
 		await this.page.getByTestId('weekly-reports.dialog.sort-name').click();
 	}
 
 	async sortByGrade() {
 		await this.page.getByTestId('weekly-reports.dialog.sort-grade').click();
-	}
-
-	async sortByStudentId() {
-		await this.page.getByTestId('weekly-reports.dialog.sort-id').click();
-	}
-
-	async exportToCsv() {
-		await this.page.getByTestId('weekly-reports.dialog.export-button').click();
 	}
 
 	async closeWithXButton() {
@@ -78,18 +58,10 @@ export class AdminWeeklyReportsPage {
 		await this.page.keyboard.press('Escape');
 	}
 
-	async expectStudentNameColumnVisible() {
-		await expect(this.page.getByTestId('weekly-reports.dialog.sort-name')).toBeVisible();
-	}
-
 	// Navigate to evaluation form to create an evaluation
 	async gotoNewEvaluation() {
 		await this.page.goto('/evaluations/new');
 		await this.page.waitForSelector('body.hydrated');
 		return new NewEvaluationPage(this.page);
-	}
-
-	async expectLoadingHidden() {
-		await expect(this.page.getByTestId('weekly-reports.loading')).toBeHidden();
 	}
 }

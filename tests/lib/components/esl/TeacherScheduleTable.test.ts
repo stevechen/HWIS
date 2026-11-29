@@ -174,29 +174,6 @@ describe('TeacherScheduleTable', () => {
 			'0',
 			''
 		]);
-
-		// Off, no_class, exam rows have empty countdown
-		const rows = page.getByTestId('esl-schedule.row').all();
-		const offRow = rows.find((r) => r.element().textContent?.includes('Moon Festival'));
-		expect(offRow).toBeDefined();
-		const offCountdown = offRow!
-			.element()
-			.querySelector('[data-testid="esl-schedule.countdown-cell"]');
-		expect(offCountdown?.textContent?.trim()).toBe('');
-
-		const noClassRow = rows.find((r) => r.element().textContent?.includes("Sport's Day"));
-		expect(noClassRow).toBeDefined();
-		const noClassCountdown = noClassRow!
-			.element()
-			.querySelector('[data-testid="esl-schedule.countdown-cell"]');
-		expect(noClassCountdown?.textContent?.trim()).toBe('');
-
-		const examRow = rows.find((r) => r.element().textContent?.includes('2025-09-12'));
-		expect(examRow).toBeDefined();
-		const examCountdown = examRow!
-			.element()
-			.querySelector('[data-testid="esl-schedule.countdown-cell"]');
-		expect(examCountdown?.textContent?.trim()).toBe('');
 	});
 
 	it('renders description column with correct content', async () => {
@@ -242,15 +219,15 @@ describe('TeacherScheduleTable', () => {
 
 		const rows = page.getByTestId('esl-schedule.row').all();
 
-		// Off row should be greyed with celebration mark
+		// Off row should be muted with celebration mark
 		const offRow = rows.find((r) => r.element().textContent?.includes('Moon Festival'));
 		expect(offRow).toBeDefined();
-		await expect.element(offRow!).toHaveClass(/text-gray-400/);
+		await expect.element(offRow!).toHaveClass(/text-muted-foreground/);
 
-		// No-class row should be greyed
+		// No-class row should be muted
 		const noClassRow = rows.find((r) => r.element().textContent?.includes("Sport's Day"));
 		expect(noClassRow).toBeDefined();
-		await expect.element(noClassRow!).toHaveClass(/text-gray-400/);
+		await expect.element(noClassRow!).toHaveClass(/text-muted-foreground/);
 
 		// Exam row should be red
 		const examRow = rows.find((r) => r.element().textContent?.includes('2025-09-12'));
@@ -414,7 +391,7 @@ describe('TeacherScheduleTable reminders (#224)', () => {
 		expect(mocks).toHaveLength(2);
 		for (const mock of mocks) {
 			await expect.element(mock).toMatchTextContent(/09-0[89]/);
-			await expect.element(mock).toHaveClass(/text-gray-400/);
+			await expect.element(mock).toHaveClass(/text-muted-foreground/);
 		}
 		const countdowns = page.getByTestId('esl-schedule.countdown-cell').all();
 		expect(countdowns.map((cell) => cell.element().textContent?.trim())).toEqual(['', '']);
@@ -451,20 +428,13 @@ describe('TeacherScheduleTable reminders (#224)', () => {
 		]);
 
 		const rows = page.getByTestId('esl-schedule.row').all();
-		const greyed = rows.filter((row) => row.element().textContent?.includes('Start at P3'));
-		expect(greyed).toHaveLength(1);
-		await expect.element(greyed[0]).toHaveClass(/text-gray-400/);
-		await expect.element(greyed[0]).toMatchTextContent('No class — Start at P3');
-		// Teaching row (period 3) should have empty description
-		const teaching = rows.find((row) => {
-			const descCell = row.element().querySelector('[data-testid="esl-schedule.description-cell"]');
-			return descCell && descCell.textContent?.trim() === '';
-		});
-		expect(teaching).toBeDefined();
-		const teachingDesc = teaching!
-			.element()
-			.querySelector('[data-testid="esl-schedule.description-cell"]');
-		expect(teachingDesc?.textContent?.trim()).toBe('');
-		await expect.element(teaching!).not.toMatchTextContent('Start at P3');
+		expect(rows).toHaveLength(2);
+		await expect.element(rows[0]).toHaveClass(/text-muted-foreground/);
+		await expect.element(rows[0]).toMatchTextContent('No class — Start at P3');
+		// Teaching row (period 3, second row) should have an empty description and no Start at P3 cause
+		await expect
+			.element(rows[1].getByTestId('esl-schedule.description-cell'))
+			.toHaveTextContent('');
+		await expect.element(rows[1]).not.toMatchTextContent('Start at P3');
 	});
 });

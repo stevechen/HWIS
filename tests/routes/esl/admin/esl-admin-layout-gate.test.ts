@@ -56,6 +56,16 @@ describe('esl admin layout auth gate', () => {
 		await vi.waitFor(() => expect(gotoMock).not.toHaveBeenCalled());
 	});
 
+	it('bounces a teacher with no ESL role away', async () => {
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(viewerFor({ role: 'teacher', status: 'active' }));
+
+		renderLayout();
+
+		await vi.waitFor(() => expect(gotoMock).toHaveBeenCalledWith('/'));
+		await expect.element(page.getByTestId('esl-admin.nav')).not.toBeInTheDocument();
+	});
+
 	it('bounces an ESL teacher away — the admin area needs the department admin role', async () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(

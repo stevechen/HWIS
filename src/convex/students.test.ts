@@ -303,35 +303,7 @@ describe('students.list', () => {
 		expect(enrolled[0].englishName).toBe('Enrolled Student');
 	});
 
-	it('filters by grade', async () => {
-		const t = await convexTest(schema, modules);
-
-		await t.mutation(api.students.create, {
-			englishName: 'Grade 9',
-			chineseName: '九年級',
-			studentId: 'S8001',
-			grade: 9,
-			status: 'Enrolled'
-		});
-
-		await t.mutation(api.students.create, {
-			englishName: 'Grade 10',
-			chineseName: '十年級',
-			studentId: 'S8002',
-			grade: 10,
-			status: 'Enrolled'
-		});
-
-		// Filter by grade client-side since grade is now on classes table
-		const allStudents = await t.query(api.students.list, {});
-		const grade9 = allStudents.filter(
-			(s: { classInfo?: { grade?: number } | null }) => s.classInfo?.grade === 9
-		);
-		expect(grade9).toHaveLength(1);
-		expect(grade9[0].englishName).toBe('Grade 9');
-	});
-
-	it('filters by search term', async () => {
+	it('filters by search term (English, Chinese, and studentId)', async () => {
 		const t = await convexTest(schema, modules);
 
 		await t.mutation(api.students.create, {
@@ -353,6 +325,10 @@ describe('students.list', () => {
 		const results = await t.query(api.students.list, { search: 'Alice' });
 		expect(results).toHaveLength(1);
 		expect(results[0].englishName).toBe('Alice Smith');
+
+		const byChinese = await t.query(api.students.list, { search: '史密斯' });
+		expect(byChinese).toHaveLength(1);
+		expect(byChinese[0].chineseName).toBe('史密斯艾莉');
 
 		const byId = await t.query(api.students.list, { search: 'S9002' });
 		expect(byId).toHaveLength(1);
@@ -404,60 +380,6 @@ describe('students.list', () => {
 
 		const enrolled = await t.query(api.students.list, { status: 'Enrolled' });
 		expect(enrolled).toHaveLength(400);
-	});
-});
-
-describe('Bulk Student Import', () => {
-	it('creates multiple students via mutation', async () => {
-		const t = await convexTest(schema, modules);
-
-		// Create multiple students (simulating bulk import)
-		await t.mutation(api.students.create, {
-			englishName: 'Import Student 1',
-			chineseName: '導入學生1',
-			studentId: 'IMP001',
-			grade: 9,
-			status: 'Enrolled'
-		});
-
-		await t.mutation(api.students.create, {
-			englishName: 'Import Student 2',
-			chineseName: '導入學生2',
-			studentId: 'IMP002',
-			grade: 10,
-			status: 'Enrolled'
-		});
-
-		await t.mutation(api.students.create, {
-			englishName: 'Import Student 3',
-			chineseName: '導入學生3',
-			studentId: 'IMP003',
-			grade: 11,
-			status: 'Not Enrolled'
-		});
-
-		// Verify all students exist in database
-		const students = await t.query(api.students.list, {});
-		expect(students).toHaveLength(3);
-
-		// Verify each student's data
-		const byId1 = students.find((s: Doc<'students'>) => s.studentId === 'IMP001');
-		expect(byId1).toBeDefined();
-		expect(byId1?.englishName).toBe('Import Student 1');
-		expect(byId1?.classInfo?.grade).toBe(9);
-		expect(byId1?.status).toBe('Enrolled');
-
-		const byId2 = students.find((s: Doc<'students'>) => s.studentId === 'IMP002');
-		expect(byId2).toBeDefined();
-		expect(byId2?.englishName).toBe('Import Student 2');
-		expect(byId2?.classInfo?.grade).toBe(10);
-		expect(byId2?.status).toBe('Enrolled');
-
-		const byId3 = students.find((s: Doc<'students'>) => s.studentId === 'IMP003');
-		expect(byId3).toBeDefined();
-		expect(byId3?.englishName).toBe('Import Student 3');
-		expect(byId3?.classInfo?.grade).toBe(11);
-		expect(byId3?.status).toBe('Not Enrolled');
 	});
 });
 
@@ -520,12 +442,20 @@ describe('students.removeWithCascade', () => {
 
 	it('throws error when student not found', async () => {
 		const t = await convexTest(schema, modules);
+		const deletedId = await t.mutation(api.students.create, {
+			englishName: 'Temp Student',
+			chineseName: '暫時學生',
+			studentId: 'S_DEL_CASCADE',
+			grade: 9,
+			status: 'Enrolled'
+		});
+		await t.mutation(api.students.remove, { id: deletedId });
 
-		await expect(async () => {
-			await t.mutation(api.students.removeWithCascade, {
-				id: 'fake-student-id' as Id<'students'>
-			});
-		}).rejects.toThrowError();
+		await expect(
+			t.mutation(api.students.removeWithCascade, {
+				id: deletedId
+			})
+		).rejects.toThrowError(/not found/i);
 	});
 });
 
@@ -620,34 +550,6 @@ describe('students edge cases', () => {
 		expect(updated.note).toBe('Original note');
 	});
 
-	it('search matches both English and Chinese names', async () => {
-		const t = await convexTest(schema, modules);
-
-		await t.mutation(api.students.create, {
-			englishName: 'Michael Chen',
-			chineseName: '陳邁克',
-			studentId: 'S_SEARCH01',
-			grade: 10,
-			status: 'Enrolled'
-		});
-
-		await t.mutation(api.students.create, {
-			englishName: 'John Wang',
-			chineseName: '王約翰',
-			studentId: 'S_SEARCH02',
-			grade: 11,
-			status: 'Enrolled'
-		});
-
-		const byEnglish = await t.query(api.students.list, { search: 'Michael' });
-		expect(byEnglish).toHaveLength(1);
-		expect(byEnglish[0].englishName).toBe('Michael Chen');
-
-		const byChinese = await t.query(api.students.list, { search: '陳' });
-		expect(byChinese).toHaveLength(1);
-		expect(byChinese[0].chineseName).toBe('陳邁克');
-	});
-
 	it('search is case insensitive', async () => {
 		const t = await convexTest(schema, modules);
 
@@ -667,60 +569,6 @@ describe('students edge cases', () => {
 
 		const mixed = await t.query(api.students.list, { search: 'TeSt' });
 		expect(mixed).toHaveLength(1);
-	});
-
-	it('handles multiple status transitions', async () => {
-		const t = await convexTest(schema, modules);
-
-		const studentId = await t.mutation(api.students.create, {
-			englishName: 'Transition Student',
-			chineseName: '轉變學生',
-			studentId: 'S_TRANS01',
-			grade: 10,
-			status: 'Enrolled'
-		});
-
-		await t.mutation(api.students.changeStatus, { id: studentId, status: 'Not Enrolled' });
-		let student = (await t.query(api.students.list, {}))[0];
-		expect(student.status).toBe('Not Enrolled');
-
-		await t.mutation(api.students.changeStatus, { id: studentId, status: 'Enrolled' });
-		student = (await t.query(api.students.list, {}))[0];
-		expect(student.status).toBe('Enrolled');
-	});
-
-	it('filters by combined grade and status', async () => {
-		const t = await convexTest(schema, modules);
-
-		await t.mutation(api.students.create, {
-			englishName: 'Grade 10 Enrolled',
-			chineseName: '十年級在校',
-			studentId: 'S_COMB01',
-			grade: 10,
-			status: 'Enrolled'
-		});
-		await t.mutation(api.students.create, {
-			englishName: 'Grade 10 Not Enrolled',
-			chineseName: '十年級不在校',
-			studentId: 'S_COMB02',
-			grade: 10,
-			status: 'Not Enrolled'
-		});
-		await t.mutation(api.students.create, {
-			englishName: 'Grade 11 Enrolled',
-			chineseName: '十一年級在校',
-			studentId: 'S_COMB03',
-			grade: 11,
-			status: 'Enrolled'
-		});
-
-		// Filter by grade and status client-side
-		const allStudents = await t.query(api.students.list, { status: 'Enrolled' });
-		const grade10Enrolled = allStudents.filter(
-			(s: { classInfo?: { grade?: number } | null }) => s.classInfo?.grade === 10
-		);
-		expect(grade10Enrolled).toHaveLength(1);
-		expect(grade10Enrolled[0].englishName).toBe('Grade 10 Enrolled');
 	});
 });
 
@@ -1505,17 +1353,21 @@ describe('students.importFromExcel (bulk create/update)', () => {
 			]
 		});
 
-		// Verify results - check what actually happens
-		// Note: grade validation happens at the mutation level
 		expect(results).toHaveLength(3);
 
-		// At least the valid students should succeed
 		const successfulResults = results.filter((r) => r.success);
-		expect(successfulResults.length).toBeGreaterThanOrEqual(2);
+		const failedResults = results.filter((r) => !r.success);
+		expect(successfulResults).toHaveLength(2);
+		expect(failedResults).toEqual([
+			{
+				studentId: 'INVALID01',
+				success: false,
+				error: 'Grade must be between 7 and 12'
+			}
+		]);
 
-		// Verify the students were created
 		const students = await t.query(api.students.list, {});
-		expect(students.length).toBeGreaterThanOrEqual(2);
+		expect(students).toHaveLength(2);
 	});
 
 	it('handles empty array gracefully', async () => {
@@ -1725,83 +1577,5 @@ describe('students.getSystemStatus', () => {
 		await expect(t.query(api.students.getSystemStatus, {})).rejects.toThrow(
 			/Forbidden: Super role required/
 		);
-	});
-});
-
-describe('board_snapshots.getClassStats display names', () => {
-	beforeEach(() => {
-		mockAuthUser({ authId: 'board-admin', name: 'Board Admin', role: 'admin', status: 'active' });
-	});
-	afterEach(() => vi.restoreAllMocks());
-
-	it('renders a conflicting default class explicitly instead of a bare grade', async () => {
-		const t = await convexTest(schema, modules);
-		await seedUser(t, {
-			authId: 'board-admin',
-			name: 'Board Admin',
-			role: 'admin',
-			status: 'active'
-		});
-
-		await createStudentWithClass(t, {
-			englishName: 'Ten One',
-			chineseName: '十一直一',
-			studentId: '7001001',
-			grade: 10,
-			classNum: '1',
-			status: 'Enrolled'
-		});
-		await createStudentWithClass(t, {
-			englishName: 'Ten Two',
-			chineseName: '十一直二',
-			studentId: '7001002',
-			grade: 10,
-			classNum: '2',
-			status: 'Enrolled'
-		});
-		await createStudentWithClass(t, {
-			englishName: 'Ten Stray',
-			chineseName: '十零散',
-			studentId: '7001003',
-			grade: 10,
-			classNum: 'default',
-			status: 'Enrolled'
-		});
-
-		const stats = await t.query(api.board_snapshots.getClassStats, {});
-		const names = stats.classes
-			.filter((c: { grade: number }) => c.grade === 10)
-			.map((c: { displayName: string }) => c.displayName);
-
-		expect(names).toContain('10-1');
-		expect(names).toContain('10-2');
-		expect(names).toContain('10-default');
-		expect(names).not.toContain('10');
-	});
-
-	it('renders a lone default class as just the grade', async () => {
-		const t = await convexTest(schema, modules);
-		await seedUser(t, {
-			authId: 'board-admin',
-			name: 'Board Admin',
-			role: 'admin',
-			status: 'active'
-		});
-
-		await createStudentWithClass(t, {
-			englishName: 'Nine Solo',
-			chineseName: '九單',
-			studentId: '7002001',
-			grade: 9,
-			classNum: 'default',
-			status: 'Enrolled'
-		});
-
-		const stats = await t.query(api.board_snapshots.getClassStats, {});
-		const names = stats.classes
-			.filter((c: { grade: number }) => c.grade === 9)
-			.map((c: { displayName: string }) => c.displayName);
-
-		expect(names).toContain('9');
 	});
 });

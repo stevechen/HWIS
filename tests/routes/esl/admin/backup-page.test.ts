@@ -74,15 +74,17 @@ describe('ESL admin backup page', () => {
 		};
 	});
 
-	it('renders the ESL backup manager without the HWIS-only file section', async () => {
+	it('renders the ESL backup manager with Restore from File and hides Super-only Danger Zone', async () => {
 		await render(BackupHarness);
 
 		await expect.element(page.getByText('Backup History')).toBeInTheDocument();
 		await expect
 			.element(page.getByRole('button', { name: 'Force Backup Now' }))
 			.toBeInTheDocument();
-		// File restore is visible on ESL; the Danger Zone clear-data is Super-only.
 		await expect.element(page.getByText('Restore from File')).toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Choose Backup File' }))
+			.toBeInTheDocument();
 		await expect.element(page.getByText('Danger Zone')).not.toBeInTheDocument();
 		await expect
 			.element(page.getByRole('button', { name: 'Clear ESL Data' }))
@@ -158,13 +160,5 @@ describe('ESL admin backup page', () => {
 				expect.objectContaining({ department: 'esl' })
 			)
 		);
-	});
-
-	it('shows Restore from File on ESL page', async () => {
-		await render(BackupHarness);
-		await expect.element(page.getByText('Restore from File')).toBeInTheDocument();
-		await expect
-			.element(page.getByRole('button', { name: 'Choose Backup File' }))
-			.toBeInTheDocument();
 	});
 });

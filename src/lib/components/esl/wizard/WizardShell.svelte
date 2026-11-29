@@ -17,15 +17,13 @@
 		type WizardStepNumber,
 		type WizardStorage
 	} from './wizard-state';
-	import type { InferredReport, WizardInferredEntry } from './wizard-load';
 	import type { Snippet } from 'svelte';
 
 	let {
 		children,
 		initialState,
 		mode = 'create',
-		singleScreen = false,
-		inferred = { entries: [] }
+		singleScreen = false
 	}: {
 		children: Snippet<[WizardStepApi]>;
 		/**
@@ -38,11 +36,6 @@
 		mode?: WizardMode;
 		/** Create flow can host the progressive calendar setup on one screen. */
 		singleScreen?: boolean;
-		/**
-		 * Edit mode's inferred report; entries surface inline on the step
-		 * they affect (never a blocking modal).
-		 */
-		inferred?: InferredReport;
 	} = $props();
 
 	/** Cancelling returns to the semester list — nothing was written anywhere. */
@@ -126,25 +119,6 @@
 		};
 	});
 
-	/** Which step an inferred entry surfaces on; rows that fit no slot stay visible everywhere. */
-	function entrySteps(entry: WizardInferredEntry): readonly WizardStepNumber[] {
-		const stepMatch = /^step(\d):/.exec(entry.eventKey ?? '');
-		if (stepMatch !== null) {
-			const stage = WIZARD_STEPS.find(
-				(definition) => definition.number === Number(stepMatch[1])
-			)?.number;
-			if (stage !== undefined) return [stage];
-		}
-		if ((entry.eventKey ?? '').startsWith('custom:')) return [5];
-		return [1, 2, 3, 4, 5];
-	}
-
-	// Edit mode never writes sessionStorage — the saved semester in the
-	// database is the source of truth until a save lands.
-	const visibleInferred = $derived(
-		edit ? inferred.entries.filter((entry) => entrySteps(entry).includes(step)) : []
-	);
-
 	function persist(): void {
 		if (edit) return;
 		lastPersisted = serializeWizardState(wizardState);
@@ -221,7 +195,9 @@
 					data-testid="wizard.edit-mode"
 					class="mt-1 text-sm text-emerald-700 dark:text-emerald-300"
 				>
-					Editing a saved semester — all steps are open, and saving reconciles with what exists.
+					{singleScreen
+						? 'Editing a saved semester — saving reconciles with what exists.'
+						: 'Editing a saved semester — all steps are open, and saving reconciles with what exists.'}
 				</p>
 			{/if}
 			{#if !singleScreen}
@@ -245,22 +221,6 @@
 				onclick={() => (resumeDismissed = true)}
 				class="text-xs font-medium text-emerald-800 underline dark:text-emerald-200">Dismiss</button
 			>
-		</div>
-	{/if}
-
-	{#if edit && visibleInferred.length > 0}
-		<div
-			data-testid="wizard.inferred"
-			class="space-y-1 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
-		>
-			<p class="font-medium">
-				Loaded from the saved semester — these details were reconstructed, not stored:
-			</p>
-			<ul class="list-disc pl-5">
-				{#each visibleInferred as entry, index (`${entry.kind}:${entry.id ?? ''}:${index}`)}
-					<li data-testid="wizard.inferred-entry">{entry.detail}</li>
-				{/each}
-			</ul>
 		</div>
 	{/if}
 

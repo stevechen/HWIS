@@ -44,20 +44,24 @@ test.describe('Teacher Role-Based UI - Student Timeline Page @teacher-permission
 
 		test.use({ role: 'teacher' });
 
-		test('teacher name is NOT displayed on evaluation cards', async ({ page }) => {
+		test('hides the admin teacher-name toggle while still labeling the teacher’s own evaluations', async ({
+			page
+		}) => {
 			const timelinePage = new StudentTimelinePage(page);
 			await timelinePage.goto(studentId);
 
 			const backButton = page.getByRole('button', { name: 'Back to Evaluations' });
 			await expect(backButton).toBeVisible();
-
 			await expect(page.getByRole('separator', { name: 'Timeline divider' })).toBeVisible();
 
-			const evalCard = page.locator('.bg-card').first();
+			const evalCard = timelinePage.getFirstEvaluationCard();
 			await expect(evalCard).toBeVisible();
+			const firstRow = page.locator('.grid').filter({ has: evalCard }).first();
+			const teacherMetaIcon = firstRow.locator('> div').first().locator('.lucide-user');
 
-			const cardWithAriaLabel = page.getByRole('button', { name: /Evaluation by/ }).first();
-			await expect(cardWithAriaLabel).toBeVisible();
+			// Only admins get the global privacy toggle; teachers always see their own label.
+			await expect(page.getByRole('button', { name: /Show teacher name/i })).not.toBeVisible();
+			await expect(teacherMetaIcon).toBeVisible();
 		});
 
 		test('Filter by teacher(s) input is NOT visible for teachers', async ({ page }) => {
@@ -114,13 +118,16 @@ test.describe('Teacher Role-Based UI - Student Timeline Page @teacher-permission
 
 			const showTeacherToggle = page.getByRole('button', { name: 'Show teacher name' });
 			await expect(showTeacherToggle).toBeVisible();
-			await showTeacherToggle.click();
 
-			const evalCard = page.locator('.bg-card').first();
+			const evalCard = timelinePage.getFirstEvaluationCard();
 			await expect(evalCard).toBeVisible();
+			const firstRow = page.locator('.grid').filter({ has: evalCard }).first();
+			const teacherMetaIcon = firstRow.locator('> div').first().locator('.lucide-user');
+			// Hidden by default for admins until toggled on.
+			await expect(teacherMetaIcon).toHaveCount(0);
 
-			const userIcon = page.locator('.lucide-user').first();
-			await expect(userIcon).toBeVisible();
+			await showTeacherToggle.click();
+			await expect(teacherMetaIcon).toBeVisible();
 		});
 
 		test('Filter by teacher(s) input IS visible for admins', async ({ page }) => {

@@ -218,7 +218,7 @@ describe('Users Admin Page - card grid', () => {
 			.toBeInTheDocument();
 	});
 
-	it('color-codes the role badge on a card', async () => {
+	it('displays the role badge on a card', async () => {
 		renderPage();
 		await page.getByRole('tab', { name: /Active/ }).click();
 		const card = page.getByTestId('admin-users.card-user_a1');

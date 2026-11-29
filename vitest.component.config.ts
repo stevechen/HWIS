@@ -8,18 +8,16 @@ export default defineConfig({
 	plugins: [tailwindcss(), sveltekit()],
 
 	test: {
-		// Vitest v4 compatibility: preserve mock call history.
-		// Remove after tests no longer rely on calls from setup or earlier tests.
-		// https://viteplus.dev/guide/vitest-v5#remove-unneeded-compatibility-settings
-		// https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
-		clearMocks: false,
+		expect: { requireAssertions: true },
+		clearMocks: true,
+		unstubGlobals: true,
 		api: {
 			host: '127.0.0.1'
 		},
-		// Component tests in tests/ folder - use browser mode
+		// Component tests in tests/ folder - use browser mode (pure-TS unit tests live under tests/unit/)
 		name: 'component',
 		include: ['tests/**/*.test.ts'],
-		exclude: ['**/node_modules/**'],
+		exclude: ['**/node_modules/**', 'tests/unit/**'],
 		setupFiles: ['./vitest-setup-client.ts'],
 
 		// Increase timeout for browser tests with coverage instrumentation

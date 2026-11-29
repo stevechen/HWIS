@@ -1,6 +1,7 @@
 import { page } from 'vite-plus/test/browser';
-import { describe, it, expect, vi, afterEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
+import { createConvexQueryRouter, queryResult } from '../../../mocks/convex';
 
 const mockEventsData = [
 	{
@@ -12,15 +13,13 @@ const mockEventsData = [
 	}
 ];
 
+const mockUseQuery = vi.fn();
+const mockMutation = vi.fn().mockResolvedValue(undefined);
+
 vi.mock('convex-svelte', () => ({
-	useQuery: vi.fn(() => ({
-		data: mockEventsData,
-		isLoading: false,
-		isStale: false,
-		error: undefined
-	})),
+	useQuery: (...args: unknown[]) => mockUseQuery(...args),
 	useConvexClient: vi.fn(() => ({
-		mutation: vi.fn().mockResolvedValue(undefined),
+		mutation: mockMutation,
 		query: vi.fn().mockResolvedValue({})
 	}))
 }));
@@ -35,114 +34,65 @@ vi.mock('@mmailaender/convex-better-auth-svelte/svelte', () => ({
 
 import EventsPage from '$src/routes/admin/house-events/+page.svelte';
 
+function setEventsQuery(result: ReturnType<typeof queryResult>) {
+	mockUseQuery.mockImplementation(createConvexQueryRouter({}, result));
+}
+
 describe('House Events Page', () => {
-	afterEach(() => {
+	beforeEach(() => {
 		vi.clearAllMocks();
+		mockMutation.mockResolvedValue(undefined);
+		setEventsQuery(queryResult(mockEventsData));
 	});
 
-	describe('Structure', () => {
-		it('renders page title', async () => {
-			await render(EventsPage);
-			await expect.element(page.getByRole('heading', { name: 'House Events' })).toBeInTheDocument();
-		});
-
-		it('renders "New Event" button', async () => {
-			await render(EventsPage);
-			await expect.element(page.getByRole('button', { name: 'New Event' })).toBeInTheDocument();
-		});
-
-		it('renders "Display House Scores" button', async () => {
-			await render(EventsPage);
-			await expect
-				.element(page.getByRole('button', { name: 'Display House Scores' }))
-				.toBeInTheDocument();
-		});
-
-		it('renders event cards with title', async () => {
-			await render(EventsPage);
-			await expect.element(page.getByText('Sports Day')).toBeInTheDocument();
-		});
-
-		it('renders event cards with date range', async () => {
-			await render(EventsPage);
-			await expect.element(page.getByText(/jan 2024/i)).toBeInTheDocument();
-		});
-
-		it('renders event cards with points', async () => {
-			await render(EventsPage);
-			await expect.element(page.getByText('Heracles')).toBeInTheDocument();
-		});
-
-		it('renders Edit button on event card', async () => {
-			await render(EventsPage);
-			await expect.element(page.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
-		});
-
-		it('renders Delete button on event card', async () => {
-			await render(EventsPage);
-			await expect.element(page.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
-		});
-
-		it('renders create/edit dialog with form fields', async () => {
-			await render(EventsPage);
-			const newEventBtn = page.getByRole('button', { name: 'New Event' });
-			await newEventBtn.click();
-			await expect.element(page.getByRole('dialog')).toBeInTheDocument();
-			await expect.element(page.getByLabelText('Event Title')).toBeInTheDocument();
-			await expect.element(page.getByLabelText('Start Date')).toBeInTheDocument();
-			await expect.element(page.getByLabelText('End Date')).toBeInTheDocument();
-		});
-
-		it('renders delete confirmation dialog', async () => {
-			await render(EventsPage);
-			const deleteBtn = page.getByRole('button', { name: 'Delete' });
-			await deleteBtn.click();
-			await expect.element(page.getByRole('dialog')).toBeInTheDocument();
-			await expect.element(page.getByRole('heading', { name: 'Delete Event' })).toBeInTheDocument();
-		});
-
-		it('renders empty date fields as muted placeholders, dark once a date is entered', async () => {
-			await render(EventsPage);
-			await page.getByRole('button', { name: 'New Event' }).click();
-
-			const startDate = page.getByTestId('house-events.event-dialog.start-date');
-			await expect.element(startDate).toBeInTheDocument();
-			await expect.element(startDate).toHaveClass(/(^|\s)text-muted-foreground(\s|$)/);
-
-			await startDate.fill('2024-01-01');
-			await expect.element(startDate).not.toHaveClass(/(^|\s)text-muted-foreground(\s|$)/);
-		});
+	it('renders page controls and event card details', async () => {
+		await render(EventsPage);
+		await expect.element(page.getByRole('heading', { name: 'House Events' })).toBeInTheDocument();
+		await expect.element(page.getByRole('button', { name: 'New Event' })).toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Display House Scores' }))
+			.toBeInTheDocument();
+		await expect.element(page.getByText('Sports Day')).toBeInTheDocument();
+		await expect.element(page.getByText(/jan 2024/i)).toBeInTheDocument();
+		await expect.element(page.getByText('Heracles')).toBeInTheDocument();
+		await expect.element(page.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+		await expect.element(page.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
 	});
 
-	describe('Empty State', () => {
-		it('renders empty state when no events', async () => {
-			const { useQuery } = await import('convex-svelte');
-			vi.mocked(useQuery).mockReturnValue({
-				data: [],
-				isLoading: false,
-				isStale: false,
-				error: undefined
-				// oxlint-disable-next-line @typescript-eslint/no-explicit-any
-			} as any);
+	it('opens create dialog with form fields and updates date input value', async () => {
+		await render(EventsPage);
+		await page.getByRole('button', { name: 'New Event' }).click();
+		await expect.element(page.getByRole('dialog')).toBeInTheDocument();
+		await expect.element(page.getByLabelText('Event Title')).toBeInTheDocument();
+		await expect.element(page.getByLabelText('Start Date')).toBeInTheDocument();
+		await expect.element(page.getByLabelText('End Date')).toBeInTheDocument();
 
-			await render(EventsPage);
-			await expect.element(page.getByText('No Events Yet')).toBeInTheDocument();
-		});
+		const startDate = page.getByTestId('house-events.event-dialog.start-date');
+		await startDate.fill('2024-01-01');
+		await expect.element(startDate).toHaveValue('2024-01-01');
 	});
 
-	describe('Error State', () => {
-		it('renders error state when the events query fails', async () => {
-			const { useQuery } = await import('convex-svelte');
-			vi.mocked(useQuery).mockReturnValueOnce({
-				data: null,
-				isLoading: false,
-				isStale: false,
-				error: new Error('Failed to load')
-				// oxlint-disable-next-line @typescript-eslint/no-explicit-any
-			} as any);
+	it('opens delete confirmation dialog and calls delete mutation on confirm', async () => {
+		await render(EventsPage);
+		await page.getByRole('button', { name: 'Delete' }).click();
+		const dialog = page.getByRole('dialog');
+		await expect.element(dialog).toBeInTheDocument();
+		await expect.element(page.getByRole('heading', { name: 'Delete Event' })).toBeInTheDocument();
+		await dialog.getByRole('button', { name: 'Delete' }).click();
+		await vi.waitFor(() =>
+			expect(mockMutation).toHaveBeenCalledWith(expect.anything(), { id: 'evt1' })
+		);
+	});
 
-			await render(EventsPage);
-			await expect.element(page.getByText('Failed to load events')).toBeInTheDocument();
-		});
+	it('renders empty state when no events exist', async () => {
+		setEventsQuery(queryResult([]));
+		await render(EventsPage);
+		await expect.element(page.getByText('No Events Yet')).toBeInTheDocument();
+	});
+
+	it('renders error state when the events query fails', async () => {
+		setEventsQuery(queryResult(null, { error: new Error('Failed to load') }));
+		await render(EventsPage);
+		await expect.element(page.getByText('Failed to load events')).toBeInTheDocument();
 	});
 });

@@ -205,3 +205,88 @@ export async function seedRosterReady(t: Awaited<ReturnType<typeof convexTest>>,
 		}
 	});
 }
+
+export type BetterAuthUser = {
+	id: string;
+	email?: string;
+	name?: string;
+};
+
+export type MockAuthAdapter = {
+	findMany: ReturnType<typeof vi.fn>;
+	findOne: ReturnType<typeof vi.fn>;
+	create: ReturnType<typeof vi.fn>;
+	deleteMany: ReturnType<typeof vi.fn>;
+};
+
+export function createMockAdapter(initialUsers: BetterAuthUser[] = []) {
+	const users = [...initialUsers];
+	const sessions: Array<{ userId: string; token: string }> = [];
+	const accounts: Array<{ userId: string }> = [];
+
+	const adapter: MockAuthAdapter = {
+		findMany: vi.fn(async ({ model }: { model: string }) => {
+			if (model === 'user') return users;
+			return [];
+		}),
+		findOne: vi.fn(
+			async ({
+				model,
+				where
+			}: {
+				model: string;
+				where: Array<{ field: string; value: string }>;
+			}) => {
+				if (model !== 'user') return null;
+				const id = where.find((w) => w.field === 'id')?.value;
+				if (!id) return null;
+				return users.find((u) => u.id === id) ?? null;
+			}
+		),
+		create: vi.fn(async ({ model, data }: { model: string; data: Record<string, unknown> }) => {
+			if (model === 'user') {
+				const id = (data.id as string | undefined) ?? `u_${users.length + 1}`;
+				const created = { id, email: data.email as string, name: data.name as string };
+				users.push(created);
+				return created;
+			}
+			if (model === 'session') {
+				sessions.push({ userId: data.userId as string, token: data.token as string });
+				return data;
+			}
+			if (model === 'account') {
+				accounts.push({ userId: data.userId as string });
+				return data;
+			}
+			return data;
+		}),
+		deleteMany: vi.fn(
+			async ({
+				model,
+				where
+			}: {
+				model: string;
+				where: Array<{ field: string; value: string }>;
+			}) => {
+				const first = where[0];
+				if (!first) return;
+				if (model === 'user' && first.field === 'id') {
+					const idx = users.findIndex((u) => u.id === first.value);
+					if (idx >= 0) users.splice(idx, 1);
+				}
+				if (model === 'session' && first.field === 'userId') {
+					for (let i = sessions.length - 1; i >= 0; i--) {
+						if (sessions[i].userId === first.value) sessions.splice(i, 1);
+					}
+				}
+				if (model === 'account' && first.field === 'userId') {
+					for (let i = accounts.length - 1; i >= 0; i--) {
+						if (accounts[i].userId === first.value) accounts.splice(i, 1);
+					}
+				}
+			}
+		)
+	};
+
+	return { adapter, state: { users, sessions, accounts } };
+}

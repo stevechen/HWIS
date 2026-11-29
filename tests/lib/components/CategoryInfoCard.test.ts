@@ -93,20 +93,17 @@ describe('CategoryInfoCard', () => {
 			expect(oncriterionclick).toHaveBeenCalledWith('Late submissions without valid reason');
 		});
 
-		it('triggers callback on Enter key press', async () => {
+		it('triggers callback on Enter key press without clicking', async () => {
 			const oncriterionclick = vi.fn();
 			const { container } = await render(CategoryInfoCard, {
 				category: defaultCategory,
 				oncriterionclick
 			});
 
-			await clickButton('Active participation in class discussions');
-
 			const element = container.querySelector('[role="button"]');
-			if (element) {
-				element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-			}
-			expect(oncriterionclick).toHaveBeenCalled();
+			expect(element).not.toBeNull();
+			element!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+			expect(oncriterionclick).toHaveBeenCalledTimes(1);
 		});
 
 		it('renders criteria as interactive when oncriterionclick is provided', async () => {
@@ -126,14 +123,6 @@ describe('CategoryInfoCard', () => {
 			const buttons = page.getByRole('button');
 			const buttonsList = buttons.all();
 			expect(buttonsList.length).toBe(0);
-		});
-
-		it('still displays criteria text without oncriterionclick', async () => {
-			await render(CategoryInfoCard, { category: defaultCategory });
-			await expect.element(page.getByText('Completed all assignments on time')).toBeInTheDocument();
-			await expect
-				.element(page.getByText('Late submissions without valid reason'))
-				.toBeInTheDocument();
 		});
 	});
 
@@ -183,14 +172,6 @@ describe('CategoryInfoCard', () => {
 			});
 			await expect.element(page.getByText('Completed all assignments on time')).toBeInTheDocument();
 			await expect.element(page.getByText('Demerit (-)')).toBeInTheDocument();
-		});
-
-		it('does not render placeholder blocks when placeholder is false', async () => {
-			await render(CategoryInfoCard, {
-				category: { ...defaultCategory, meritCriteria: [], demeritCriteria: [] }
-			});
-			await expect.element(page.getByText('Merit (+)')).not.toBeInTheDocument();
-			await expect.element(page.getByText('Demerit (-)')).not.toBeInTheDocument();
 		});
 	});
 });

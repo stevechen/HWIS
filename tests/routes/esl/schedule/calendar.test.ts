@@ -149,7 +149,7 @@ describe('teacher calendar', () => {
 	it('lands on the current week on mount', async () => {
 		renderCalendar();
 
-		await expect.element(page.getByTestId('teacher-calendar.week-1')).toBeInTheDocument();
+		await expect.element(page.getByTestId('teacher-calendar.week-2')).toBeInTheDocument();
 		expect(scrollIntoViewMock).toHaveBeenCalled();
 	});
 
@@ -194,10 +194,10 @@ describe('teacher calendar', () => {
 
 		await page.getByRole('button', { name: /G7 Ele 1/ }).click();
 		const items = page.getByRole('menuitemradio');
-		await expect.element(items.nth(0)).toHaveTextContent('G7 Ele. 1 CLIL');
-		await expect.element(items.nth(1)).toHaveTextContent('G7 Ele. 1 Comm');
-		await expect.element(items.nth(2)).toHaveTextContent('G8 Adv. 1 CLIL');
-		await expect.element(items.nth(3)).toHaveTextContent('H101A');
+		await expect.element(items.nth(0)).toMatchTextContent('G7 Ele 1 CLIL');
+		await expect.element(items.nth(1)).toMatchTextContent('G7 Ele 1 Comm');
+		await expect.element(items.nth(2)).toMatchTextContent('G8 Adv. 1 CLIL');
+		await expect.element(items.nth(3)).toMatchTextContent('H101A');
 	});
 
 	it('renders one card per meeting date with slash dates (weekdays in header)', async () => {
@@ -217,7 +217,7 @@ describe('teacher calendar', () => {
 		// cause is hidden for off days since chip already indicates Off
 		await expect.element(card.getByText('Moon Festival')).not.toBeInTheDocument();
 		// and the count-up is hidden too: an off day doesn't count toward the exam
-		await expect.element(card.getByText('Class 2 of 5 to Exam 1')).not.toBeInTheDocument();
+		await expect.element(card.getByText('2 of 5')).not.toBeInTheDocument();
 	});
 
 	it('right-aligns Class k of n count-ups on teaching cards, none on exams', async () => {
@@ -226,9 +226,7 @@ describe('teacher calendar', () => {
 		await expect.element(page.getByText('1 of 5')).toBeInTheDocument();
 		const examCard = page.getByTestId('teacher-calendar.card-2025-09-10');
 		await expect.element(examCard.getByText('Exam 1', { exact: true })).toBeInTheDocument();
-		await expect.element(examCard.getByText('Class 1 of 1 to Exam 1')).not.toBeInTheDocument();
-		// cause is in the chip, not duplicated below
-		await expect.element(examCard.getByText('Exam 1', { exact: true })).toBeInTheDocument();
+		await expect.element(examCard.getByText('1 of 1')).not.toBeInTheDocument();
 	});
 
 	it('marks oral-exam meetings without count-up', async () => {
@@ -276,7 +274,8 @@ describe('teacher calendar', () => {
 		renderCalendar();
 
 		const todayCard = page.getByTestId('teacher-calendar.card-2025-09-03');
-		await expect.element(todayCard.getByText('● Today')).toBeInTheDocument();
+		// Today's date renders in the highlighted gradient month+day pill.
+		await expect.element(todayCard.getByText('Sep 3', { exact: true })).toBeInTheDocument();
 		const nextCard = page.getByTestId('teacher-calendar.card-2025-09-05');
 		await expect.element(nextCard.getByText('Next →')).toBeInTheDocument();
 		await expect.element(page.getByTestId('teacher-calendar.past-2025-09-01')).toBeInTheDocument();
@@ -285,21 +284,29 @@ describe('teacher calendar', () => {
 			.not.toBeInTheDocument();
 	});
 
-	it('shows a month strip between rows and a divider inside straddling weeks', async () => {
+	it('marks month transitions with month pills and boundary dividers', async () => {
 		renderCalendar();
 
-		await expect.element(page.getByText('November', { exact: true })).toBeInTheDocument();
-		await expect.element(page.getByTestId('teacher-calendar.card-2025-10-01')).toBeInTheDocument();
+		const octCard = page.getByTestId('teacher-calendar.card-2025-10-01');
+		await expect.element(octCard.getByText('Oct 1', { exact: true })).toBeInTheDocument();
+		await expect.element(octCard).toHaveClass(/month-boundary-top/);
+
+		const novCard = page.getByTestId('teacher-calendar.card-2025-11-04');
+		await expect.element(novCard.getByText('Nov 4', { exact: true })).toBeInTheDocument();
 	});
 
-	it('keeps note boxes on teaching cards only — off days have none', async () => {
+	it('keeps note triggers on teaching cards only — off days have none', async () => {
 		renderCalendar();
 
-		await expect.element(page.getByLabelText(/Note for 2025-09-01/)).toHaveValue('Finished U1 L3.');
-		await expect.element(page.getByLabelText(/Note for 2025-09-05/)).not.toBeInTheDocument();
+		const editButton = page.getByRole('button', { name: 'Edit note for 2025-09-01' });
+		await expect.element(editButton).toBeInTheDocument();
+		await expect.element(editButton).toMatchTextContent('Finished U1 L3.');
+		await expect
+			.element(page.getByRole('button', { name: /(Edit|Add lesson) note for 2025-09-05/ }))
+			.not.toBeInTheDocument();
 	});
 
-	it('drops the note box on no-class days too', async () => {
+	it('drops the note trigger on no-class days too', async () => {
 		const noClassRows = [
 			{
 				...row({
@@ -328,10 +335,12 @@ describe('teacher calendar', () => {
 			}
 		});
 
-		await expect.element(page.getByLabelText(/Note for 2025-09-08/)).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: /(Edit|Add lesson) note for 2025-09-08/ }))
+			.not.toBeInTheDocument();
 	});
 
-	it('shows partial days as a No class chip with the note as description', async () => {
+	it('shows partial days as a No-class chip with the note as description', async () => {
 		const partialRows = [
 			row({
 				date: '2025-09-08',
@@ -360,40 +369,48 @@ describe('teacher calendar', () => {
 		});
 
 		const card = page.getByTestId('teacher-calendar.card-2025-09-08');
-		await expect.element(card.getByText('No class', { exact: true })).toBeInTheDocument();
+		await expect.element(card.getByText('No-class', { exact: true })).toBeInTheDocument();
 		await expect.element(card.getByText('BBQ from 12:00')).toBeInTheDocument();
-		// Partial days still teach, so the note box stays.
-		await expect.element(page.getByLabelText(/Note for 2025-09-08/)).toBeInTheDocument();
+		// Partial days still teach, so the note trigger stays.
+		await expect
+			.element(page.getByRole('button', { name: 'Add lesson note for 2025-09-08' }))
+			.toBeInTheDocument();
 	});
 
-	it('labels every note box with the exact Note… placeholder (#205)', async () => {
+	it('shows an Add lesson note button on teaching cards without a note', async () => {
 		renderCalendar();
 
-		const boxes = page.getByLabelText(/Note for /).all();
-		expect(boxes.length).toBeGreaterThan(0);
-		for (const box of boxes) {
-			await expect.element(box).toHaveAttribute('placeholder', 'Note…');
-		}
+		await expect
+			.element(page.getByRole('button', { name: 'Add lesson note for 2025-09-03' }))
+			.toBeInTheDocument();
 	});
 
-	it('keeps the always-visible note box on exam cards too', async () => {
+	it('keeps the note trigger on exam cards too', async () => {
 		renderCalendar();
 
-		await expect.element(page.getByLabelText('Note for 2025-09-10')).toBeInTheDocument();
-		await expect.element(page.getByLabelText('Note for 2025-09-10')).toHaveValue('');
+		await expect
+			.element(page.getByRole('button', { name: 'Add lesson note for 2025-09-10' }))
+			.toBeInTheDocument();
 	});
 
-	it('saves an edited note through the save seam', async () => {
+	it('opens the lesson note dialog and saves through the save seam', async () => {
 		const { onSaveNote } = renderCalendar();
 
-		const box = page.getByLabelText('Note for 2025-09-03');
-		await box.fill('Start L4, bring cards.');
-		// Leaving the box blurs it, which saves through the seam.
-		await page.getByRole('button', { name: '● Today' }).click();
-		await expect
-			.element(page.getByLabelText('Note for 2025-09-03'))
-			.toHaveValue('Start L4, bring cards.');
-		expect(onSaveNote).toHaveBeenCalledWith('2025-09-03', 'Start L4, bring cards.');
+		await page.getByRole('button', { name: 'Add lesson note for 2025-09-03' }).click();
+		const dialog = page.getByRole('dialog');
+		await expect.element(dialog).toBeInTheDocument();
+		await expect.element(dialog).toMatchTextContent('Lesson Note');
+
+		const editor = dialog.element().querySelector<HTMLElement>('.tiptap');
+		expect(editor).not.toBeNull();
+		editor!.focus();
+		editor!.innerHTML = '<p>Start L4, bring cards.</p>';
+		editor!.dispatchEvent(new InputEvent('input', { bubbles: true }));
+
+		await dialog.getByRole('button', { name: 'Save Note' }).click();
+		await vi.waitFor(() =>
+			expect(onSaveNote).toHaveBeenCalledWith('2025-09-03', 'Start L4, bring cards.')
+		);
 	});
 
 	it('returns to the current week from the Today button', async () => {
@@ -410,9 +427,14 @@ describe('teacher calendar', () => {
 		await expect.element(page.getByRole('button', { name: 'Upcoming Class' })).toBeInTheDocument();
 	});
 
-	it('degrades to empty boxes when no notes loaded yet', async () => {
+	it('degrades to add-note buttons when no notes loaded yet', async () => {
 		renderCalendar({ notes: {} });
 
-		await expect.element(page.getByLabelText('Note for 2025-09-01')).toHaveValue('');
+		await expect
+			.element(page.getByRole('button', { name: 'Add lesson note for 2025-09-01' }))
+			.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Edit note for 2025-09-01' }))
+			.not.toBeInTheDocument();
 	});
 });

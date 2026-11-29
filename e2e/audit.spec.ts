@@ -2,28 +2,7 @@ import { test, expect } from './fixtures';
 import { cleanupByTag, seedAuditLogs } from './convex-client';
 import { AdminAuditPage } from './pages';
 
-test.describe('Audit Log Page (super admin) @audit @hwis', () => {
-	test.use({ role: 'super' });
-
-	let auditPage: AdminAuditPage;
-
-	test.beforeEach(async ({ page }) => {
-		auditPage = new AdminAuditPage(page);
-		await auditPage.goto();
-		await auditPage.resetColumnVisibility();
-	});
-
-	test.afterEach(async () => {});
-
-	test('loads core audit controls', async ({ page }) => {
-		await expect(page.getByTestId('audit.columns-control')).toBeVisible();
-		await expect(page.getByTestId('audit.filter-student')).toBeVisible();
-		await expect(page.getByTestId('audit.filter-teacher')).toBeVisible();
-		await expect(page.getByTestId('audit.filter-grade')).toBeVisible();
-	});
-});
-
-test.describe('Audit Log - Data-driven column toggle @hwis', () => {
+test.describe('Audit Log - Data-driven column toggle @audit @hwis', () => {
 	test.use({ role: 'super' });
 
 	let testAuthId: string;

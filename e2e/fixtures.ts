@@ -8,10 +8,6 @@ interface CoverageWindow {
 	__coverage__?: Record<string, unknown>;
 }
 
-interface AuthFixtures {
-	authenticatedPage: boolean;
-}
-
 export type Role = 'admin' | 'teacher' | 'super' | 'esladmin';
 
 interface SessionFixtures {
@@ -30,8 +26,7 @@ const ROLE_STORAGE: Record<Role, string> = {
 	esladmin: path.join('e2e', '.auth', 'esladmin.json')
 };
 
-export const test = base.extend<AuthFixtures & SessionFixtures>({
-	authenticatedPage: [false, { option: true }],
+export const test = base.extend<SessionFixtures>({
 	role: [undefined, { option: true }],
 	page: async ({ page, role }, use, testInfo) => {
 		if (role) {

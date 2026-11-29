@@ -5,21 +5,6 @@ import { AdminEvaluationsPage } from './pages';
 
 async function waitForEvaluationsReady(page: import('@playwright/test').Page) {
 	const evalsPage = new AdminEvaluationsPage(page);
-
-	for (let attempt = 0; attempt < 2; attempt++) {
-		const loading = page.getByTestId('admin-evaluations.loading');
-		await Promise.race([
-			loading.waitFor({ state: 'hidden' }),
-			page.getByTestId('admin-evaluations.error').waitFor({ state: 'visible' })
-		]);
-
-		if (!(await page.getByTestId('admin-evaluations.error').isVisible())) break;
-
-		// Auth can race on first load in Chromium; reload once and retry
-		await page.reload();
-		await page.waitForSelector('body.hydrated');
-	}
-
 	await evalsPage.expectErrorHidden();
 	await evalsPage.expectLoadingHidden();
 	await evalsPage.expectTimelineVisible();
@@ -148,66 +133,51 @@ test.describe('Admin Evaluations - Infinite Scroll @infinite-scroll @sequential 
 		await evalsPage.expectSecondCardVisible();
 	});
 
-	test('sort order toggle resets pagination', async () => {
-		// Wait for initial load
+	test('sort order toggle resets pagination and reverses order', async () => {
 		await evalsPage.expectTimelineVisible();
 
 		// Scope the list to this test's own records so seeded data cannot dominate the view.
 		await evalsPage.fillStudentFilter(suffix);
 		await evalsPage.expectLoadingHidden();
 		await evalsPage.expectErrorHidden();
-
-		// Get the evaluation cards for this test dataset only
 		await evalsPage.expectFirstCardVisible();
 
-		// Verify sort button shows "newest first" initially (default sort)
 		await evalsPage.expectSortButton('Newest First');
+		const firstIdNewest = await evalsPage.getAllCards().first().getAttribute('data-testid');
 
-		// Click the sort toggle button to change to "oldest first"
+		// Toggle to Oldest First
 		await evalsPage.clickSortButton();
-
-		// Wait for the sort to apply
 		await evalsPage.expectLoadingHidden();
 		await evalsPage.expectErrorHidden();
-
-		// Verify the sort button text changed to "oldest first"
 		await evalsPage.expectSortButton('Oldest First');
-
-		// Verify evaluations are still visible after sort change
 		await evalsPage.expectFirstCardVisible();
 
-		// Click again to toggle back to "newest first"
-		await evalsPage.clickSortButton();
+		await expect
+			.poll(() => evalsPage.getAllCards().first().getAttribute('data-testid'))
+			.not.toBe(firstIdNewest);
 
-		// Wait for the sort to apply
+		// Toggle back to Newest First
+		await evalsPage.clickSortButton();
 		await evalsPage.expectLoadingHidden();
 		await evalsPage.expectErrorHidden();
-
-		// Verify we're back to "newest first"
 		await evalsPage.expectSortButton('Newest First');
-		await evalsPage.expectFirstCardVisible();
+		await expect
+			.poll(() => evalsPage.getAllCards().first().getAttribute('data-testid'))
+			.toBe(firstIdNewest);
 	});
 
-	test('teacher filter works correctly', async () => {
-		// Wait for initial load
+	test('teacher filter excludes non-matching evaluations and restores on clear', async () => {
 		await evalsPage.expectTimelineVisible();
+		await evalsPage.expectFirstCardVisible();
 
-		// Apply a teacher filter
-		await evalsPage.fillTeacherFilter('Test');
-
-		// Wait for the filter to apply
+		// Apply a non-matching teacher filter and verify empty state appears
+		await evalsPage.fillTeacherFilter('NonExistentTeacherXYZ');
 		await evalsPage.expectLoadingHidden();
+		await evalsPage.expectEmptyStateVisible();
 
-		// The filter should be applied - either showing results or empty state
-		// We just verify the filter input works
-		await expect(evalsPage.page.getByTestId('admin-evaluations.filter-teacher')).toHaveValue(
-			'Test'
-		);
-
-		// Clear the filter
+		// Clear the filter and verify evaluations return
 		await evalsPage.fillTeacherFilter('');
-
-		// Verify evaluations are visible again
+		await evalsPage.expectLoadingHidden();
 		await evalsPage.expectFirstCardVisible();
 	});
 });

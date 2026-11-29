@@ -1,17 +1,15 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
-	import { isNoteHiddenForEventType } from '$convex/shared/esl';
+	import { g9MockDates, isNoteHiddenForEventType } from '$convex/shared/esl';
 	import type { ReconcileSummary } from '$convex/esl/wizards';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { Button } from '$lib/components/ui/button';
-	import { humanConvexErrorMessage } from '$lib/convex-error';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
-	import ChecklistPanel from '../ChecklistPanel.svelte';
-	import type { ChecklistGroup } from '../ChecklistPanel.types';
 	import CalendarPreview from './CalendarPreview.svelte';
+	import { EVEN_QUIZ_KEYS, evenQuizDefaults, type EvenQuizKey } from './even-quiz';
 	import {
 		EXAM_SLOT_CLASS_DAYS,
 		addDays,
@@ -57,51 +55,6 @@
 
 	const client = useConvexClient();
 
-	// ---- Advisory checklist (ticket #256, moved off the retired detail
-	// page): status of the four expected-default groups plus one-click
-	// draft creation. Edit mode only — a semester that does not exist yet
-	// has nothing to check. `semesterId` is the loader's real id.
-	const today = new Date().toISOString().slice(0, 10);
-	const checklistQuery = useQuery(api.esl.checklist.status, () => {
-		const semesterId = loadedSemesterId();
-		return semesterId === null ? 'skip' : { semesterId, today };
-	});
-	let checklistBusy = $state<ChecklistGroup | null>(null);
-	let checklistError = $state<string | null>(null);
-	let checklistNotice = $state('');
-
-	/**
-	 * One-click draft creation. The Convex status query is reactive, so the
-	 * panel refreshes itself once the rows land; the wizard state stays
-	 * untouched on purpose — these are drafts the reconcile save preserves
-	 * (#253), not events the admin configured in Steps 2–5.
-	 */
-	function createChecklistDrafts(group: ChecklistGroup) {
-		const semesterId = loadedSemesterId();
-		if (semesterId === null) {
-			checklistError = 'No loaded semester — reopen the semester from the list.';
-			return;
-		}
-		checklistBusy = group;
-		checklistError = null;
-		checklistNotice = '';
-		client
-			.mutation(api.esl.checklist.createMissing, { semesterId, today, group })
-			.then((result) => {
-				const skipped = result.skipped.length > 0 ? ` Skipped: ${result.skipped.join('; ')}` : '';
-				checklistNotice =
-					result.created.length > 0
-						? `Created ${result.created.length} draft row${result.created.length === 1 ? '' : 's'}.${skipped}`
-						: `Checklist already complete — nothing missing for that group.${skipped}`;
-			})
-			.catch((cause: unknown) => {
-				checklistError = humanConvexErrorMessage(cause);
-			})
-			.finally(() => {
-				checklistBusy = null;
-			});
-	}
-
 	// Derived data from previous steps
 	const startDate = $derived(wizardState.step1.startDate);
 	const endDate = $derived(wizardState.step2?.endDate);
@@ -110,6 +63,37 @@
 	const unavailableDates = $derived(
 		new Set([...offDays.map((day) => day.date), ...exams.flatMap((exam) => exam.dates)])
 	);
+	/** The block structure (and its even quizzes) waits for all three exams. */
+	const examsComplete = $derived(
+		(['Exam 1', 'Exam 2', 'Final'] as const).every(
+			(label) => (exams.find((exam) => exam.label === label)?.dates.length ?? 0) > 0
+		)
+	);
+	const evenQuizDerived = $derived(
+		evenQuizDefaults(
+			startDate,
+			exams,
+			offDays.map((day) => day.date)
+		)
+	);
+
+	/**
+	 * Create mode only: fill the even quizzes whenever all three exam ranges
+	 * are present — a restored session, or the older five-step flow where the
+	 * exams were placed before this panel mounted. Edit mode never writes on
+	 * open, so a saved semester's windows stay exactly as loaded.
+	 */
+	let evenQuizSyncSignature = '';
+	$effect(() => {
+		if (mode === 'edit' || !examsComplete) return;
+		const signature = [...exams]
+			.map((exam) => `${exam.label}:${exam.dates.join(',')}`)
+			.sort()
+			.join('|');
+		if (signature === evenQuizSyncSignature) return;
+		evenQuizSyncSignature = signature;
+		update((draft) => applyEvenQuizDefaults(draft, draft.step3.exams));
+	});
 	const optionalSchoolEvents = [
 		{ key: 'annivOn', label: 'School Anniversary' },
 		{ key: 'bbqOn', label: 'BBQ' },
@@ -183,6 +167,18 @@
 			return items.filter((item) => !configured.has(item.key));
 		});
 	});
+	/** Even quiz rows shown before the block structure can exist. */
+	const evenQuizPlaceholderKeys = new Set<string>(
+		EVEN_QUIZ_KEYS.map((key) => `step4:ranges:${key}`)
+	);
+	const requiredEventsComplete = $derived(
+		setupPlaceholders.length === 0 &&
+			unconfiguredSchoolEvents.every(
+				(item) =>
+					!wizardState.step4[item.key] ||
+					wizardState.step4.singles[optionalEventId(item.key)] !== null
+			)
+	);
 	let hoveredEventKey = $state<string | null>(null);
 	let armedEventKey = $state<string | null>(null);
 	let selectionNotice = $state('');
@@ -475,6 +471,67 @@
 		});
 	}
 
+	function cancelSchoolEvent(event: 'anniv' | 'bbq' | 'sports') {
+		update((draft) => {
+			if (event === 'anniv') {
+				draft.step4.annivOn = false;
+				draft.step4.singles.anniv = null;
+				draft.step4.singles.makeup = null;
+				draft.step5.eventEdits = draft.step5.eventEdits.filter(
+					(edit) =>
+						edit.eventKey !== 'step4:singles:anniv' && edit.eventKey !== 'step4:singles:makeup'
+				);
+				return;
+			}
+
+			const toggle = event === 'bbq' ? 'bbqOn' : 'sportsOn';
+			draft.step4[toggle] = false;
+			draft.step4.singles[event] = null;
+			draft.step5.eventEdits = draft.step5.eventEdits.filter(
+				(edit) => edit.eventKey !== `step4:singles:${event}`
+			);
+		});
+		if (armedEventKey === `step4:singles:${event}`) armedEventKey = null;
+		selectionNotice = `${event === 'anniv' ? 'School Anniversary' : event === 'bbq' ? 'BBQ' : 'Sports Day'} cancelled for this semester.`;
+	}
+
+	function schoolEventIdFromKey(eventKey: string) {
+		if (eventKey === 'step4:singles:anniv') return 'anniv';
+		if (eventKey === 'step4:singles:bbq') return 'bbq';
+		if (eventKey === 'step4:singles:sports') return 'sports';
+		return null;
+	}
+
+	function cancelSchoolEventByKey(eventKey: string) {
+		const event = schoolEventIdFromKey(eventKey);
+		if (event !== null) cancelSchoolEvent(event);
+	}
+
+	/**
+	 * Write the derived even quizzes, preserving hand-placed windows the same
+	 * way the due dates are preserved: a row is only rewritten while it is
+	 * empty or still equals the previous derivation. When a default row is
+	 * re-derived, its stale edit override is dropped with it.
+	 */
+	function applyEvenQuizDefaults(draft: WizardState, previousExams: WizardState['step3']['exams']) {
+		const start = draft.step1.startDate;
+		if (!start) return;
+		const offDayDates = draft.step2?.offDays.map((day) => day.date) ?? [];
+		const next = evenQuizDefaults(start, draft.step3.exams, offDayDates);
+		const old = evenQuizDefaults(start, previousExams, offDayDates);
+		for (const key of EVEN_QUIZ_KEYS) {
+			const current = draft.step4.ranges[key];
+			const stillDefault =
+				current === null || (old[key].length > 0 && current.join('|') === old[key].join('|'));
+			if (!stillDefault) continue;
+			const nextDates = next[key];
+			draft.step4.ranges[key] = nextDates.length > 0 ? [...nextDates] : null;
+			draft.step5.eventEdits = draft.step5.eventEdits.filter(
+				(edit) => edit.eventKey !== `step4:ranges:${key}`
+			);
+		}
+	}
+
 	function blockWindowForEvent(key: string) {
 		if (!startDate || !endDate) return null;
 		const exam1 = exams.find((exam) => exam.label === 'Exam 1')?.dates ?? [];
@@ -560,9 +617,19 @@
 
 	function armEvent(eventKey: string) {
 		if (eventKey === 'step1:startDate' || eventKey.startsWith('step2:offDays:')) return;
+		// An even quiz is derived from its block's exam; before the exams
+		// exist there is nothing to place around, so the row stays inert.
+		const evenQuizKey = EVEN_QUIZ_KEYS.find((key) => eventKey === `step4:ranges:${key}`);
+		if (evenQuizKey !== undefined && !examsComplete) return;
 		armedEventKey = eventKey;
 		selectionNotice = `Choose a date on the calendar for ${eventTitle(eventKey)}.`;
 		closeEditPopover();
+	}
+
+	/** Placeholder status for an even quiz row: pending exams, no room, or set. */
+	function evenQuizPlaceholderState(key: EvenQuizKey): 'pending' | 'no-room' {
+		if (!examsComplete) return 'pending';
+		return evenQuizDerived[key].length === 0 ? 'no-room' : 'pending';
 	}
 
 	function eventTitle(eventKey: string) {
@@ -607,8 +674,15 @@
 		if (parts[1] === 'pairs') {
 			const id = parts[2] as keyof WizardState['step4']['pairs'] | undefined;
 			if (!id || isWeekend(date) || unavailableDates.has(date)) return false;
-			const dates = collectClassDays(date, 2, unavailableDates);
-			if (dates.length !== 2 || dates.at(-1)! > endDate) return false;
+			// Match `createG9MockGroup` (`g9MockDates`): two consecutive calendar weekdays,
+			// neither falling on a weekend, off day, or exam day.
+			const dates = g9MockDates(date);
+			if (
+				dates.length !== 2 ||
+				dates.some((d) => isWeekend(d) || unavailableDates.has(d) || d > endDate)
+			) {
+				return false;
+			}
 			const mockNumber = Number(id.slice(4));
 			for (const [siblingId, siblingDates] of Object.entries(wizardState.step4.pairs)) {
 				if (siblingId === id || siblingDates === null || siblingDates.length === 0) continue;
@@ -714,6 +788,7 @@
 					);
 				}
 			}
+			applyEvenQuizDefaults(draft, previousExams);
 		});
 		return true;
 	}
@@ -1135,6 +1210,19 @@
 				Remove
 			</button>
 		{/if}
+		{#if schoolEventIdFromKey(event.key) !== null}
+			<button
+				type="button"
+				class="shrink-0 text-[11px] underline"
+				aria-label={`Cancel ${event.title} for this semester`}
+				onclick={(e) => {
+					e.stopPropagation();
+					cancelSchoolEventByKey(event.key);
+				}}
+			>
+				Cancel
+			</button>
+		{/if}
 	</div>
 {/snippet}
 
@@ -1168,7 +1256,11 @@
 					data-testid="wizard.step-5-save"
 					aria-busy={saveStatus === 'saving'}
 				>
-					{saveStatus === 'saving' ? 'Saving…' : 'Save semester'}
+					{saveStatus === 'saving'
+						? 'Saving…'
+						: requiredEventsComplete
+							? 'Save semester'
+							: 'Save semester draft'}
 				</Button>
 			{/if}
 		</div>
@@ -1264,29 +1356,6 @@
 		</div>
 	{/if}
 
-	{#if mode === 'edit' && wizardState.semesterId !== null}
-		{#key wizardState.semesterId}
-			<div data-testid="wizard.step-5-checklist" class="space-y-2">
-				<ChecklistPanel
-					status={checklistQuery.data ?? null}
-					loading={checklistQuery.isLoading}
-					busyGroup={checklistBusy}
-					error={checklistError}
-					oncreate={createChecklistDrafts}
-				/>
-				{#if checklistNotice}
-					<p
-						data-testid="wizard.step-5-checklist-notice"
-						class="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100"
-						role="status"
-					>
-						{checklistNotice}
-					</p>
-				{/if}
-			</div>
-		{/key}
-	{/if}
-
 	<!-- Calendar preview + Event list side by side. The calendar keeps its
 		intrinsic width so the gutter (the grid gap) stays narrow enough to
 		draw block connectors between the two columns. -->
@@ -1333,9 +1402,14 @@
 					the page grows so blocks stay on one unbroken vertical axis. -->
 				<div class="space-y-3" style:padding-top={listPad > 0 ? `${listPad}px` : undefined}>
 					{#each previewSections.sections as section (section.key)}
-						{@const sectionPlaceholders = setupPlaceholders.filter(
-							(item) => item.block === section.key
-						)}
+						{@const sectionPlaceholders = previewSections.aligned
+							? setupPlaceholders.filter((item) => item.block === section.key)
+							: section.key === 'all'
+								? // Before the exams exist there are no blocks to attach
+									// rows to; still show the even quizzes so the admin
+									// knows they will be set from the exam dates.
+									setupPlaceholders.filter((item) => evenQuizPlaceholderKeys.has(item.key))
+								: []}
 						{@const sectionEventCount = section.events.length + sectionPlaceholders.length}
 						<section data-block-section={section.key} class="space-y-1">
 							{#if section.label}
@@ -1359,6 +1433,10 @@
 								{/each}
 							{/if}
 							{#each sectionPlaceholders as item (item.key)}
+								{@const evenQuizKey = EVEN_QUIZ_KEYS.find(
+									(key) => item.key === `step4:ranges:${key}`
+								)}
+								{@const evenQuizState = evenQuizKey ? evenQuizPlaceholderState(evenQuizKey) : null}
 								<div
 									class="flex items-center gap-2 rounded border border-dashed px-2 py-1 text-xs {armedEventKey ===
 									item.key
@@ -1370,11 +1448,25 @@
 										type="button"
 										class="text-left font-medium hover:underline"
 										onclick={() => armEvent(item.key)}
+										disabled={evenQuizKey !== undefined && !examsComplete}
 										aria-pressed={armedEventKey === item.key}
 									>
 										{item.title}
 									</button>
-									<span class="ml-auto">Not set up</span>
+									<span
+										class="ml-auto"
+										data-testid={evenQuizKey
+											? `wizard.step-5-even-quiz-${evenQuizKey}-status`
+											: undefined}
+									>
+										{#if evenQuizState === 'pending'}
+											Set from exam dates
+										{:else if evenQuizState === 'no-room'}
+											No room before this exam — place it manually
+										{:else}
+											Not set up
+										{/if}
+									</span>
 								</div>
 							{/each}
 						</section>
@@ -1412,6 +1504,16 @@
 									<span class="ml-auto tabular-nums">
 										{date ? formatShortDate(date) : 'Choose date'}
 									</span>
+									{#if wizardState.step4[optionalEvent.key]}
+										<button
+											type="button"
+											class="text-[11px] underline"
+											aria-label={`Cancel ${optionalEvent.label} for this semester`}
+											onclick={() => cancelSchoolEvent(id)}
+										>
+											Cancel
+										</button>
+									{/if}
 								</div>
 							{/each}
 						</section>

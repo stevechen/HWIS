@@ -53,16 +53,16 @@ describe('wizard step 1 — semester & start date', () => {
 		await expect.element(suggestion).toMatchTextContent('Oct–Dec');
 	});
 
-	it('seeds the S1 start date and pre-highlights its week', async () => {
+	it('seeds the S1 start date and highlights its exact day without week labels', async () => {
 		// Aug 30 2026 is a Sunday, so the default rolls to Monday Aug 31.
 		await render(WizardStep1Harness, { today: '2026-08-15' });
 
 		await expect
 			.element(page.getByTestId('wizard.step-1-picker.row-1.label'))
-			.toMatchTextContent('Week 1 ✓');
+			.not.toBeInTheDocument();
 		await expect
-			.element(page.getByTestId('wizard.step-1-picker.row-2.label'))
-			.toMatchTextContent('Week 2');
+			.element(page.getByTestId('wizard.step-1-picker.date-2026-08-31'))
+			.toHaveAttribute('aria-pressed', 'true');
 		await expect
 			.element(page.getByTestId('wizard.step-1-start-date'))
 			.toMatchTextContent('2026-08-31');
@@ -93,10 +93,10 @@ describe('wizard step 1 — semester & start date', () => {
 		await expect.element(page.getByTestId('wizard.step-1-picker.row-2')).toBeInTheDocument();
 		await expect.element(page.getByTestId('wizard.step-1-picker.row-3')).toBeInTheDocument();
 		await expect.element(page.getByTestId('wizard.step-1-picker.row-4')).not.toBeInTheDocument();
-		// The default start week (week of Feb 11) is pre-highlighted.
+		// The default start date (Feb 11) is pre-selected.
 		await expect
-			.element(page.getByTestId('wizard.step-1-picker.row-1.label'))
-			.toMatchTextContent('Week 1 ✓');
+			.element(page.getByTestId('wizard.step-1-picker.date-2027-02-11'))
+			.toHaveAttribute('aria-pressed', 'true');
 	});
 
 	it('switching back to S1 restores the fall window', async () => {
@@ -114,21 +114,21 @@ describe('wizard step 1 — semester & start date', () => {
 		await expect.element(page.getByTestId('wizard.step-1-picker.row-3')).not.toBeInTheDocument();
 	});
 
-	it('clicking any date snaps the start date to that week’s Monday', async () => {
+	it('clicking any weekday sets the start date to that exact day', async () => {
 		await render(WizardStep1Harness, { today: '2026-08-15' });
 
-		// Thursday of row 2 → Monday Sep 7; the highlight follows.
+		// Thursday of row 2 → exact date Sep 10; the selection follows.
 		await page.getByTestId('wizard.step-1-picker.date-2026-09-10').click();
 
 		await expect
 			.element(page.getByTestId('wizard.step-1-start-date'))
-			.toMatchTextContent('2026-09-07');
+			.toMatchTextContent('2026-09-10');
 		await expect
-			.element(page.getByTestId('wizard.step-1-picker.row-2.label'))
-			.toMatchTextContent('Week 2 ✓');
+			.element(page.getByTestId('wizard.step-1-picker.date-2026-09-10'))
+			.toHaveAttribute('aria-pressed', 'true');
 		await expect
-			.element(page.getByTestId('wizard.step-1-picker.row-1.label'))
-			.toMatchTextContent('Week 1');
+			.element(page.getByTestId('wizard.step-1-picker.date-2026-08-31'))
+			.toHaveAttribute('aria-pressed', 'false');
 	});
 
 	it('shows a Recalculate hint once the start date is manually moved, and restores the default', async () => {
@@ -136,7 +136,7 @@ describe('wizard step 1 — semester & start date', () => {
 
 		await expect.element(page.getByTestId('wizard.step-1-recalculate')).not.toBeInTheDocument();
 
-		// Click a date in week 2 (Sep 10 → Monday Sep 7) to create an override
+		// Click a date in week 2 (Sep 10) to create an override
 		await page.getByTestId('wizard.step-1-picker.date-2026-09-10').click();
 		await expect.element(page.getByTestId('wizard.step-1-recalculate')).toBeInTheDocument();
 
@@ -150,7 +150,7 @@ describe('wizard step 1 — semester & start date', () => {
 	it('confirms into step 2 and keeps the picked start date', async () => {
 		await render(WizardStep1Harness, { today: '2026-08-15' });
 
-		// Click a date in week 2 (Sep 10 → Monday Sep 7)
+		// Click a date in week 2 (Sep 10)
 		await page.getByTestId('wizard.step-1-picker.date-2026-09-10').click();
 		// S1 setup gates Confirm on the room-limit choice.
 		await page.getByTestId('wizard.step-1-room-limit').selectOptions('E');
@@ -160,7 +160,7 @@ describe('wizard step 1 — semester & start date', () => {
 		await expect.element(page.getByTestId('harness.step')).toMatchTextContent('2');
 		await expect
 			.element(page.getByTestId('wizard.step-1-start-date'))
-			.toMatchTextContent('2026-09-07');
+			.toMatchTextContent('2026-09-10');
 	});
 
 	it('keeps Confirm enabled while a start date is set and disables it when cleared', async () => {

@@ -16,18 +16,6 @@ describe('categories.create', () => {
 		expect(categories).toHaveLength(1);
 		expect(categories[0].name).toBe('Test Category');
 	});
-
-	it('creates a category with minimal data', async () => {
-		const t = await convexTest(schema, modules);
-
-		await t.mutation(api.categories.create, {
-			name: 'Simple Category'
-		});
-
-		const categories = await t.query(api.categories.list, {});
-		expect(categories).toHaveLength(1);
-		expect(categories[0].name).toBe('Simple Category');
-	});
 });
 
 describe('categories.update', () => {
@@ -122,12 +110,14 @@ describe('categories.remove', () => {
 
 	it('throws error when category not found', async () => {
 		const t = await convexTest(schema, modules);
+		const deletedId = await t.mutation(api.categories.create, { name: 'Temp Category' });
+		await t.mutation(api.categories.remove, { id: deletedId });
 
-		await expect(async () => {
-			await t.mutation(api.categories.remove, {
-				id: 'fake-category-id' as Id<'point_categories'>
-			});
-		}).rejects.toThrowError();
+		await expect(
+			t.mutation(api.categories.remove, {
+				id: deletedId
+			})
+		).rejects.toThrow(/not found/i);
 	});
 });
 
@@ -219,47 +209,6 @@ describe('categories.getEvaluationCount', () => {
 		});
 
 		expect(count).toBe(2);
-	});
-});
-
-describe('categories edge cases', () => {
-	it('creates multiple categories with unique names', async () => {
-		const t = await convexTest(schema, modules);
-
-		await t.mutation(api.categories.create, {
-			name: 'First Category'
-		});
-		await t.mutation(api.categories.create, {
-			name: 'Second Category'
-		});
-		await t.mutation(api.categories.create, {
-			name: 'Third Category'
-		});
-
-		const categories = await t.query(api.categories.list, {});
-		expect(categories).toHaveLength(3);
-		const names = categories.map((c: { name: string }) => c.name);
-		expect(names).toContain('First Category');
-		expect(names).toContain('Second Category');
-		expect(names).toContain('Third Category');
-	});
-
-	it('updates only name', async () => {
-		const t = await convexTest(schema, modules);
-
-		await t.mutation(api.categories.create, {
-			name: 'Original Name'
-		});
-
-		const category = (await t.query(api.categories.list, {}))[0];
-
-		await t.mutation(api.categories.update, {
-			id: category._id,
-			name: 'New Name'
-		});
-
-		const updated = (await t.query(api.categories.list, {}))[0];
-		expect(updated.name).toBe('New Name');
 	});
 });
 

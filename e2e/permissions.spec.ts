@@ -12,9 +12,15 @@ test.describe('Permission Tests @smoke @hwis', () => {
 	test.describe('Teacher user redirect from admin routes', () => {
 		test.use({ role: 'teacher' });
 
-		test.beforeEach(async () => {});
+		test('redirects root / to evaluations when authenticated as teacher', async ({ page }) => {
+			await page.goto('/');
+			await page.waitForSelector('body.hydrated');
+			await expect(page).toHaveURL(/\/evaluations/);
+			await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+		});
 
 		const adminRoutes = [
+			'/admin/students',
 			'/admin/categories',
 			'/admin/evaluations',
 			'/admin/users',
@@ -32,5 +38,16 @@ test.describe('Permission Tests @smoke @hwis', () => {
 				await expect(page).toHaveURL(/\/evaluations/);
 			});
 		}
+	});
+
+	test.describe('Admin user redirect from root', () => {
+		test.use({ role: 'admin' });
+
+		test('redirects root / to admin when authenticated as admin', async ({ page }) => {
+			await page.goto('/');
+			await page.waitForSelector('body.hydrated');
+			await expect(page).toHaveURL(/\/admin/);
+			await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+		});
 	});
 });

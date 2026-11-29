@@ -6,8 +6,6 @@ import { buildViewerSession, type ViewerSessionConfig } from '../mocks/route-moc
 
 const mockPageUrl = { pathname: '/', search: '' };
 const gotoMock = vi.fn();
-const setItemMock = vi.fn();
-const getItemMock = vi.fn((): string | null => null);
 
 vi.mock('convex-svelte', () => ({
 	setupConvex: vi.fn(),
@@ -49,15 +47,6 @@ vi.mock('$app/stores', async () => {
 			})
 		}
 	};
-});
-
-vi.stubGlobal('localStorage', {
-	get getItem() {
-		return getItemMock;
-	},
-	get setItem() {
-		return setItemMock;
-	}
 });
 
 vi.mock('$app/environment', () => ({
@@ -108,17 +97,29 @@ const switcher = () => page.getByRole('group', { name: 'Department switcher' });
 describe('root layout department switcher', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		getItemMock.mockReturnValue(null);
+		localStorage.clear();
 		mockPageUrl.pathname = '/evaluations';
 		mockPageUrl.search = '';
 	});
 
-	it('renders the HWIS/ESL pill for hybrid staff', async () => {
+	it('renders the HWIS/ESL pill for hybrid staff, persists current department, and navigates on switch', async () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(hybridSession());
-		renderLayout();
+		await renderLayout();
 		await expect.element(switcher()).toBeInTheDocument();
 		await expect.element(page.getByRole('button', { name: 'HWIS' })).toBeInTheDocument();
-		await expect.element(page.getByRole('button', { name: 'ESL' })).toBeInTheDocument();
+		await vi.waitFor(() => {
+			expect(localStorage.getItem('hwis:last-department')).toBe('international');
+		});
+
+		await page.getByRole('button', { name: 'ESL' }).click();
+		expect(gotoMock).toHaveBeenCalledWith('/esl');
+	});
+
+	it('hides the department switcher for single-department staff', async () => {
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(viewerFor({ role: 'teacher', status: 'active' }));
+		await renderLayout();
+		await expect.element(switcher()).not.toBeInTheDocument();
 	});
 });

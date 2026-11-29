@@ -17,15 +17,20 @@ import { AdminStudentsPage } from '../pages';
 test.describe('Add Student - UI Data Tests @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const suffix = getTestSuffix('addStud');
-	const studentId = getTestStudentId('addStud');
-	const englishName = `AddTest_${suffix}`;
-	const e2eTag = `e2e-test_${suffix}`;
+	let suffix: string;
+	let studentId: string;
+	let englishName: string;
+	let e2eTag: string;
 	let testStudent = false;
 	let studentsPage: AdminStudentsPage;
 
 	test.beforeEach(async ({ page }) => {
 		studentsPage = new AdminStudentsPage(page);
+		suffix = getTestSuffix('addStud');
+		studentId = getTestStudentId('addStud');
+		englishName = `AddTest_${suffix}`;
+		e2eTag = `e2e-test_${suffix}`;
+		testStudent = false;
 		await studentsPage.goto();
 	});
 
@@ -33,7 +38,7 @@ test.describe('Add Student - UI Data Tests @hwis', () => {
 		if (testStudent) await cleanupByTag('students', e2eTag);
 	});
 
-	test('can add a new student', async () => {
+	test('can add a new student @smoke', async () => {
 		const chineseName = '新增測試';
 
 		await studentsPage.addStudent({
@@ -54,20 +59,26 @@ test.describe('Add Student - UI Data Tests @hwis', () => {
 test.describe('Student ID Validation - Duplicate Data Tests @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const suffix = getTestSuffix('dupIdForm');
-	const studentId = getTestStudentId('dupIdForm');
-	const englishName = `First_${suffix}`;
+	let suffix: string;
+	let studentId: string;
+	let englishName: string;
+	let e2eTag: string;
 	let testStudent = false;
 	let studentsPage: AdminStudentsPage;
 
 	test.beforeEach(async ({ page }) => {
 		studentsPage = new AdminStudentsPage(page);
+		suffix = getTestSuffix('dupIdForm');
+		studentId = getTestStudentId('dupIdForm');
+		englishName = `First_${suffix}`;
+		e2eTag = `e2e-test_${suffix}`;
+		testStudent = false;
 		// Create the student first so we can test duplicate detection
 		await createStudent({
 			studentId,
 			englishName,
 			grade: 10,
-			e2eTag: `e2e-test_${suffix}`
+			e2eTag
 		});
 		testStudent = true;
 
@@ -79,7 +90,7 @@ test.describe('Student ID Validation - Duplicate Data Tests @hwis', () => {
 	});
 
 	test.afterEach(async () => {
-		if (testStudent) await cleanupByTag('students', `e2e-test_${suffix}`);
+		if (testStudent) await cleanupByTag('students', e2eTag);
 	});
 
 	test('shows error when submitting duplicate student ID via form', async () => {
@@ -118,33 +129,37 @@ test.describe('Student ID Validation - Duplicate Data Tests @hwis', () => {
 test.describe('Edit Student - Data Tests @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const suffix = getTestSuffix('editStatus');
-	const studentId = getTestStudentId('editStatus');
-	const englishName = `Status_${suffix}`;
+	let suffix: string;
+	let studentId: string;
+	let englishName: string;
+	let e2eTag: string;
 	let testStudent = false;
 	let studentsPage: AdminStudentsPage;
 
-	test.beforeEach(async () => {
+	test.beforeEach(async ({ page }) => {
+		studentsPage = new AdminStudentsPage(page);
+		suffix = getTestSuffix('editStatus');
+		studentId = getTestStudentId('editStatus');
+		englishName = `Status_${suffix}`;
+		e2eTag = `e2e-test_${suffix}`;
+		testStudent = false;
 		await createStudent({
 			studentId,
 			englishName,
 			grade: 10,
 			status: 'Enrolled',
-			e2eTag: `e2e-test_${suffix}`
+			e2eTag
 		});
 		testStudent = true;
-	});
 
-	test.afterEach(async () => {
-		if (testStudent) await cleanupByTag('students', `e2e-test_${suffix}`);
-	});
-
-	test.beforeEach(async ({ page }) => {
-		studentsPage = new AdminStudentsPage(page);
 		await studentsPage.goto();
 		await studentsPage.expectLoadingHidden();
 		await studentsPage.fillSearch(studentId);
 		await studentsPage.expectStudentRowVisible(studentId);
+	});
+
+	test.afterEach(async () => {
+		if (testStudent) await cleanupByTag('students', e2eTag);
 	});
 
 	test('can update student status', async () => {
@@ -167,30 +182,36 @@ test.describe('Edit Student - Data Tests @hwis', () => {
 test.describe('Delete Student - Without Evaluations @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const suffix = getTestSuffix('delNoEval');
-	const studentId = getTestStudentId('delNoEval');
-	const englishName = `DelNoEval_${suffix}`;
-	const e2eTag = `e2e-test_${suffix}`;
+	let suffix: string;
+	let studentId: string;
+	let englishName: string;
+	let e2eTag: string;
 	let testStudent = false;
 	let testCategory = false;
 	let studentsPage: AdminStudentsPage;
 
 	test.beforeEach(async ({ page }) => {
 		studentsPage = new AdminStudentsPage(page);
+		suffix = getTestSuffix('delNoEval');
+		studentId = getTestStudentId('delNoEval');
+		englishName = `DelNoEval_${suffix}`;
+		e2eTag = `e2e-test_${suffix}`;
+		testStudent = false;
+		testCategory = false;
 		// Create category first (needed for students)
 		await createCategory({
 			name: `Cat_${suffix}`,
-			e2eTag: e2eTag
+			e2eTag
 		});
 		testCategory = true;
 
 		// Create student WITHOUT evaluation
 		await createStudent({
-			studentId: studentId,
-			englishName: englishName,
+			studentId,
+			englishName,
 			grade: 10,
 			status: 'Enrolled',
-			e2eTag: e2eTag
+			e2eTag
 		});
 		testStudent = true;
 
@@ -283,70 +304,6 @@ test.describe('Delete Student - With Cascade @sequential @hwis', () => {
 	});
 });
 
-test.describe('Delete - Set Not Enrolled @sequential @hwis', () => {
-	test.use({ role: 'admin' });
-
-	const suffix = getTestSuffix('setNotEnrolled');
-	const studentId = getTestStudentId('setNotEnrolled');
-	const englishName = `SetNotEnrolled_${suffix}`;
-	const e2eTag = `e2e-test_${suffix}`;
-	let testStudent = false;
-	let testCategory = false;
-	let testEvaluation = false;
-	let studentsPage: AdminStudentsPage;
-
-	test.beforeEach(async ({ page }) => {
-		studentsPage = new AdminStudentsPage(page);
-		// Create category
-		await createCategory({
-			name: `Cat_${suffix}`,
-			e2eTag: e2eTag
-		});
-		testCategory = true;
-
-		// Create student WITH evaluation
-		await createStudentWithEvaluations({
-			studentId: studentId,
-			englishName: englishName,
-			chineseName: '設為未註冊',
-			grade: 10,
-			status: 'Enrolled',
-			e2eTag: e2eTag
-		});
-		testStudent = true;
-		testEvaluation = true;
-
-		await studentsPage.goto();
-		await studentsPage.expectLoadingHidden();
-
-		// Clear filters
-		await studentsPage.clearFilters();
-	});
-
-	test.afterEach(async () => {
-		if (testEvaluation) await cleanupByTag('evaluations', e2eTag);
-		if (testCategory) await cleanupByTag('categories', e2eTag);
-		if (testStudent) await cleanupByTag('students', e2eTag);
-	});
-
-	test('can set student to Not Enrolled from delete dialog', async () => {
-		// Wait for student
-		await studentsPage.expectStudentRowVisible(studentId);
-
-		// Set status to Not Enrolled via edit dialog
-		await studentsPage.setStudentStatusViaDialog(studentId, 'Not Enrolled');
-
-		// Clear search
-		await studentsPage.fillSearch('');
-
-		// Verify status changed
-		await studentsPage.expectStudentStatus(studentId, 'Not Enrolled');
-
-		// Student and category still exist, evaluation was used but should be cleaned up
-		// (testEvaluation remains true for cleanup)
-	});
-});
-
 // ============================================================================
 // FULL ROSTER REACTIVITY (regression for stale rows beyond the first page)
 // ============================================================================
@@ -354,9 +311,9 @@ test.describe('Delete - Set Not Enrolled @sequential @hwis', () => {
 test.describe('Student List - Full Roster Updates @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const suffix = getTestSuffix('staleRow');
-	const targetStudentId = getTestStudentId('staleRow');
-	const e2eTag = `e2e-test_${suffix}`;
+	let suffix: string;
+	let targetStudentId: string;
+	let e2eTag: string;
 	const targetEnglishName = 'AAA Stale Row Target';
 	let seeded = false;
 	let studentsPage: AdminStudentsPage;
@@ -366,6 +323,10 @@ test.describe('Student List - Full Roster Updates @sequential @hwis', () => {
 		// in one round trip so the unfiltered list spans multiple pages.
 		test.setTimeout(60000);
 		studentsPage = new AdminStudentsPage(page);
+		suffix = getTestSuffix('staleRow');
+		targetStudentId = getTestStudentId('staleRow');
+		e2eTag = `e2e-test_${suffix}`;
+		seeded = false;
 
 		await seedManyStudents({ count: 150, grade: 10, e2eTag });
 		// 'AAA...' sorts to the top of the default englishName-ascending list,

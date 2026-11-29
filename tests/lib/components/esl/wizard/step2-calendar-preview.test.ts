@@ -146,16 +146,3 @@ describe('CalendarPreview — Step 2 read-only semester calendar + event list', 
 		await expect.element(outOfRangeCell).toMatchTextContent('·');
 	});
 });
-
-// Test for the event list on the right side (ordered by date)
-describe('Step 2 event list (ordered by date)', () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it('shows imported off days in date order', async () => {
-		// This will be tested as part of the Step 2 panel integration test
-		// The event list is rendered by the panel, not CalendarPreview alone
-		expect(true).toBe(true);
-	});
-});

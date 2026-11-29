@@ -1,13 +1,12 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { useQuery } from 'convex-svelte';
+	import { useConvexClient, useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import { parseSemesterSlug, semesterStatus } from '$lib/esl-semesters';
+	import { Button } from '$lib/components/ui/button';
+	import * as Dialog from '$lib/components/ui/dialog';
 	import WizardShell from '$lib/components/esl/wizard/WizardShell.svelte';
-	import Step1Panel from '$lib/components/esl/wizard/Step1Panel.svelte';
-	import Step2Panel from '$lib/components/esl/wizard/Step2Panel.svelte';
-	import Step3Panel from '$lib/components/esl/wizard/Step3Panel.svelte';
-	import Step4Panel from '$lib/components/esl/wizard/Step4Panel.svelte';
 	import Step5Panel from '$lib/components/esl/wizard/Step5Panel.svelte';
 	import { loadWizardState } from '$lib/components/esl/wizard/wizard-load';
 
@@ -16,12 +15,16 @@
 	 * Replaces the old detail page in place: the slug resolves like it always
 	 * did (friendly `YYYY-YYYY-S1` first, raw Convex id fallback), the saved
 	 * events fold back into a WizardState via `loadWizardState`, and the
-	 * wizard shell hosts the result in edit mode — landed on the Step 5
-	 * summary, all steps freely navigable. Checklist status and the holiday
-	 * import are #256's move onto the wizard, so they are not here yet.
+	 * wizard shell hosts the result in edit mode on the single-screen calendar
+	 * editor. Checklist status and the holiday import are #256's move onto the
+	 * wizard, so they are not here yet.
 	 */
 	const rawId = $derived(page.params.slug ?? '');
 	const parsed = $derived(parseSemesterSlug(rawId));
+	const client = useConvexClient();
+	let deleteDialogOpen = $state(false);
+	let deleting = $state(false);
+	let deleteError = $state('');
 
 	const semestersQuery = useQuery(api.esl.semesters.list, () => ({}));
 	const semesters = $derived(semestersQuery.data ?? []);
@@ -72,16 +75,44 @@
 			events
 		);
 	});
+
+	async function deleteSemester() {
+		if (selected === null || deleting) return;
+		deleting = true;
+		deleteError = '';
+		try {
+			await client.mutation(api.esl.semesters.remove, { semesterId: selected._id });
+			await goto('/esl/admin/semesters');
+		} catch (cause) {
+			deleteError = cause instanceof Error ? cause.message : 'Could not delete semester.';
+		} finally {
+			deleting = false;
+		}
+	}
 </script>
 
 <div class="mx-auto w-full max-w-6xl space-y-6 p-8">
-	<a
-		href="/esl/admin/semesters"
-		data-testid="esl-admin-semester-detail.back"
-		class="text-sm font-medium text-emerald-800 hover:underline dark:text-emerald-200"
-	>
-		← All semesters
-	</a>
+	<div class="flex items-center justify-between gap-3">
+		<a
+			href="/esl/admin/semesters"
+			data-testid="esl-admin-semester-detail.back"
+			class="text-sm font-medium text-emerald-800 hover:underline dark:text-emerald-200"
+		>
+			← All semesters
+		</a>
+		{#if selected !== null}
+			<Button
+				variant="destructive"
+				onclick={() => {
+					deleteError = '';
+					deleteDialogOpen = true;
+				}}
+				data-testid="esl-admin-semester-detail.delete"
+			>
+				Delete semester
+			</Button>
+		{/if}
+	</div>
 
 	{#if semestersQuery.isLoading || (selected !== null && eventsQuery.isLoading)}
 		<p
@@ -111,20 +142,38 @@
 			</div>
 		{/if}
 
-		<WizardShell mode="edit" initialState={loaded.state} inferred={loaded.inferred}>
-			{#snippet children({ state, step, update, mode, markSaved })}
-				{#if step === 1}
-					<Step1Panel {state} {update} />
-				{:else if step === 2}
-					<Step2Panel {state} {step} {update} {mode} />
-				{:else if step === 3}
-					<Step3Panel {state} {update} />
-				{:else if step === 4}
-					<Step4Panel {state} {update} />
-				{:else if step === 5}
-					<Step5Panel {state} {update} {mode} {markSaved} />
-				{/if}
+		<WizardShell mode="edit" singleScreen initialState={loaded.state}>
+			{#snippet children({ state, update, mode, markSaved })}
+				<Step5Panel {state} {update} {mode} {markSaved} />
 			{/snippet}
 		</WizardShell>
 	{/if}
+
+	<Dialog.Root bind:open={deleteDialogOpen}>
+		<Dialog.Content testId="esl-admin-semester-detail.delete-dialog">
+			<Dialog.Header>
+				<Dialog.Title>Delete semester?</Dialog.Title>
+				<Dialog.Description>
+					This permanently deletes {selected?.year}
+					{selected?.term} and its semester events. Classes and schedules for the school year will remain.
+				</Dialog.Description>
+			</Dialog.Header>
+			{#if deleteError}
+				<p role="alert" class="text-destructive text-sm">{deleteError}</p>
+			{/if}
+			<Dialog.Footer>
+				<Button variant="outline" disabled={deleting} onclick={() => (deleteDialogOpen = false)}>
+					Keep semester
+				</Button>
+				<Button
+					variant="destructive"
+					disabled={deleting || selected === null}
+					onclick={deleteSemester}
+					data-testid="esl-admin-semester-detail.delete-confirm"
+				>
+					{deleting ? 'Deleting…' : 'Delete semester'}
+				</Button>
+			</Dialog.Footer>
+		</Dialog.Content>
+	</Dialog.Root>
 </div>

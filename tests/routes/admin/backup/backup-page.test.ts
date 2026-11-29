@@ -147,34 +147,13 @@ describe('Backup Admin Page', () => {
 		await expect.element(page.getByText('Admin: Bob', { exact: true })).toBeInTheDocument();
 		await expect.element(page.getByText('Carol Backup')).toBeInTheDocument();
 		await expect.element(page.getByText('Super: Carol', { exact: true })).toBeInTheDocument();
-		// Owner (Alice) is neither, so rename/delete buttons must be hidden for these backups
+		// Owner (Alice) is neither, so rename/download/delete buttons must be hidden for these backups
+		await expect
+			.element(page.getByRole('button', { name: /restore/i }).first())
+			.toBeInTheDocument();
 		await expect.element(page.getByRole('button', { name: /rename/i })).not.toBeInTheDocument();
 		await expect.element(page.getByRole('button', { name: /download/i })).not.toBeInTheDocument();
-	});
-
-	it('hides rename and delete buttons for non-owner admin on other user backups', async () => {
-		mockBackups = [
-			{
-				_id: 'backup-other',
-				name: 'Bob Backup',
-				filename: 'backup-bob.json',
-				creatorId: 'user-admin-2',
-				creatorName: 'Bob',
-				creatorRole: 'admin',
-				source: 'manual',
-				createdAt: Date.now(),
-				data: { students: [] }
-			}
-		];
-
-		await render(BackupPage);
-
-		await expect.element(page.getByText('Bob Backup')).toBeInTheDocument();
-		await expect.element(page.getByText('Admin: Bob', { exact: true })).toBeInTheDocument();
-		await expect.element(page.getByRole('button', { name: /restore/i })).toBeInTheDocument();
-		// Rename and Delete should NOT be present for non-owner
-		await expect.element(page.getByRole('button', { name: /rename/i })).not.toBeInTheDocument();
-		await expect.element(page.getByRole('button', { name: /download/i })).not.toBeInTheDocument();
+		await expect.element(page.getByRole('button', { name: /delete/i })).not.toBeInTheDocument();
 	});
 
 	it('super admin sees rename and delete buttons for all backups, including system', async () => {
@@ -262,20 +241,24 @@ describe('Backup Admin Page', () => {
 
 		const createdAnchors: HTMLAnchorElement[] = [];
 		const originalCreate = document.createElement.bind(document);
-		vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+		const createSpy = vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
 			const el = originalCreate(tag);
 			if (tag === 'a') createdAnchors.push(el as HTMLAnchorElement);
 			return el;
 		});
 
-		await render(BackupPage);
+		try {
+			await render(BackupPage);
 
-		await page.getByRole('button', { name: /download/i }).click();
+			await page.getByRole('button', { name: /download/i }).click();
 
-		expect(createdAnchors.length).toBeGreaterThan(0);
-		expect(createdAnchors[0].download).toBe(
-			`${sanitizeFilename('Quarterly / Final: Report?')}.json`
-		);
+			expect(createdAnchors.length).toBeGreaterThan(0);
+			expect(createdAnchors[0].download).toBe(
+				`${sanitizeFilename('Quarterly / Final: Report?')}.json`
+			);
+		} finally {
+			createSpy.mockRestore();
+		}
 	});
 
 	it('renders Daily calendar tab without the old Test tab', async () => {

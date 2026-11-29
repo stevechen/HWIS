@@ -333,7 +333,7 @@ describe('ESL admin import page', () => {
 
 			await expect.element(page.getByTestId('esl-import.grade')).not.toBeInTheDocument();
 			await expect
-				.element(page.getByTestId('esl-import.error'))
+				.element(page.getByTestId('esl-import.errors'))
 				.toMatchTextContent('no scheme this can read');
 			expect(readRosterWorkbook).not.toHaveBeenCalled();
 		});
@@ -380,7 +380,7 @@ describe('ESL admin import page', () => {
 			upload();
 
 			await expect
-				.element(page.getByTestId('esl-import.error'))
+				.element(page.getByTestId('esl-import.errors'))
 				.toMatchTextContent('password protected');
 			await expect
 				.element(page.getByTestId('esl-import.status.g9.state'))
@@ -508,7 +508,7 @@ describe('ESL admin import page', () => {
 			upload();
 
 			await expect
-				.element(page.getByTestId('esl-import.error'))
+				.element(page.getByTestId('esl-import.errors'))
 				.toMatchTextContent('more than one school year');
 			await expect
 				.element(page.getByTestId('esl-import.status.g9.state'))

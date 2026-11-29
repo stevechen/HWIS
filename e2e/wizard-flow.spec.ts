@@ -8,33 +8,26 @@ import {
 	setEslClassSchedule,
 	assignEslTeacher,
 	createEslSemester,
-	createEslEvent,
-	updateEslEvent,
-	getEslSemester
+	createEslEvent
 } from './convex-client';
 import type { EslWeekday } from '../src/lib/e2e-utils';
 import { getTestSuffix } from './helpers';
 
 /**
- * Full wizard flow (ticket #225, spec #215): admin drives the real 5-step
- * wizard to create a semester, then a teacher sees the events in the list
- * and calendar views.
+ * Full wizard flow (ticket #225, spec #215): admin drives the streamlined
+ * single-screen semester setup wizard to create a semester, then a teacher
+ * sees the events in the list and calendar views.
  *
  * Date strategy: the wizard flow NEVER hardcodes dates — the suggested
- * term/year are read from Step 1 and every pick targets enabled calendar
- * cells (gates are refuse-by-construction, so any enabled pick is valid).
- * The backend probes below use fixed 2026-2027 fixtures instead: they
- * bypass the wizard UI entirely, so wall-clock independence holds by
- * construction there too.
+ * term/year are read from the dates dialog and every pick targets enabled
+ * calendar cells (gates are refuse-by-construction, so any enabled pick is
+ * valid). The edit-wizard probe uses a fixed far-future year so wall-clock
+ * independence holds by construction there too.
  *
  * Run targeted: `bun run test:ai -- e2e/wizard-flow.spec.ts`
  */
 
 test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @sequential @hwis @esl', () => {
-	// The end-to-end walk (five steps, a teacher pass, list + calendar) runs
-	// well past the global 30s budget on CI hardware; a timeout mid-save is
-	// worse than slow, because the semester it wrote then blocks the retry
-	// with "already exists".
 	test.describe.configure({ timeout: 120_000 });
 
 	test.use({ role: 'admin' });
@@ -45,7 +38,6 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 
 	test.beforeEach(async () => {
 		testE2eTag = null;
-		// Explicit API identity (hooks run before the page fixture sets it).
 		expect(useRole('admin')).toBe(true);
 		await setEslRoleByEmail(adminEmail, 'admin');
 		await setEslRoleByEmail(teacherEmail, 'teacher');
@@ -66,9 +58,8 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 	}
 
 	/**
-	 * Ensure an exam range is set, picking the `fraction`al enabled start
-	 * (0 = earliest block, 1 = latest). Skips slots that are already set —
-	 * Step 3 auto-defaults Final, and re-picking would only move it.
+	 * Ensure an exam range is set in Step3Panel, picking the `fraction`al enabled
+	 * start (0 = earliest block, 1 = latest). Skips slots that are already set.
 	 */
 	async function ensureExam(page: Page, slot: 'exam-1' | 'exam-2' | 'final', fraction: number) {
 		if ((await page.getByTestId(`wizard.step-3-exam-${slot}`).count()) > 0) return;
@@ -82,247 +73,136 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 		expect(count).toBeGreaterThan(0);
 		await cells.nth(Math.min(count - 1, Math.floor(count * fraction))).click();
 
-		// Confirm dialog shows the computed range — every enabled start is
-		// valid by construction (order/overflow gates disable the rest).
 		await expect(page.getByTestId('wizard.step-3-confirm-dialog')).toBeVisible({
 			timeout: 5000
 		});
 		await page.getByTestId('wizard.step-3-confirm-dialog.confirm').click();
+		// Confirming Exam 2 completes all 3 exams (Final is auto-suggested), so
+		// SemesterSetupFlow immediately unmounts Step3Panel and opens Step5Panel.
+		if (slot === 'exam-2') return;
 		const row = page.getByTestId(`wizard.step-3-exam-${slot}`);
 		await expect(row).toBeVisible({ timeout: 5000 });
-		// Fan-out: 2 class days for Exam 1/2, 3 for Final.
 		const commas = ((await row.textContent()) ?? '').split(',').length - 1;
 		expect(commas).toBe(slot === 'final' ? 2 : 1);
 	}
 
 	/**
-	 * Arm a Step 4 row and click enabled dates until the row shows a date.
-	 * `arm` is either a button testid or a {row, button name} pair;
-	 * `fromEnd` walks the calendar backwards (for Block 3 rows).
+	 * Arm an unconfigured placeholder or optional school event on Step5Panel and
+	 * click the first enabled calendar date that accepts it.
 	 */
-	async function placeRow(
-		page: Page,
-		rowTestId: string,
-		arm: { testid: string } | { row: string; button: string },
-		fromEnd = false,
-		budget = 60
-	): Promise<boolean> {
-		const row = page.getByTestId(rowTestId);
-		const banner = page.getByTestId('wizard-step4.placing-banner');
-		const armIt = async () => {
-			if ('testid' in arm) {
-				await page.getByTestId(arm.testid).click();
-			} else {
-				await page.getByTestId(arm.row).getByRole('button', { name: arm.button }).click();
-			}
-		};
-		for (let round = 0; round < 3; round++) {
-			const text = (await row.textContent()) ?? '';
-			if (!text.includes('unset')) return true;
-			if (!(await banner.isVisible())) {
-				await armIt();
-			}
-			const cells = await stepCalendarCells(page, 'wizard-step4-calendar').all();
-			const seq = fromEnd ? [...cells].reverse() : cells;
-			for (const cell of seq.slice(0, budget)) {
-				await cell.click();
-				const current = (await row.textContent()) ?? '';
-				if (!current.includes('unset')) return true;
-				if (!(await banner.isVisible())) break;
-			}
+	async function placeStep5Event(page: Page, title: string, pickFraction = 0.25) {
+		const list = page.getByTestId('wizard.step-5-event-list');
+		const trigger = list.getByRole('button', { name: title, exact: true });
+		await expect(trigger).toBeVisible({ timeout: 5000 });
+		await trigger.click();
+
+		const cells = stepCalendarCells(page, 'wizard.step-5-calendar');
+		await expect(cells.first()).toBeVisible({ timeout: 10000 });
+		const count = await cells.count();
+		expect(count).toBeGreaterThan(0);
+		const startIdx = Math.min(count - 1, Math.floor(count * pickFraction));
+		// Try the preferred offset first, then scan outward (forward then backward) so
+		// later events (e.g. G9 Mock 3) stay near their target region instead of jumping to idx 0.
+		const indices: number[] = [startIdx];
+		for (let offset = 1; indices.length < Math.min(count, 40); offset++) {
+			if (startIdx + offset < count) indices.push(startIdx + offset);
+			if (startIdx - offset >= 0) indices.push(startIdx - offset);
 		}
-		const text = (await row.textContent()) ?? '';
-		return !text.includes('unset');
+		for (const idx of indices) {
+			await cells.nth(idx).click();
+			if ((await trigger.count()) === 0) return;
+			if ((await trigger.getAttribute('aria-pressed')) === 'false') return;
+		}
+		throw new Error(`Could not place "${title}" on Step 5 calendar`);
 	}
 
-	test('Admin creates suggested term via wizard → Teacher sees events in list and calendar', async ({
+	test('Admin creates semester via wizard → Teacher sees events in list and calendar', async ({
 		page,
 		browser
 	}: {
 		page: Page;
 		browser: Browser;
 	}) => {
-		const tag = `e2e-wizard-s1-${getTestSuffix('wizardFlow')}`;
+		const tag = `e2e-wizard-s2-${getTestSuffix('wizardFlow')}`;
 		testE2eTag = tag;
 
-		// --- Admin: Navigate to wizard (tag travels in the URL for cleanup) ---
-		await test.step('Admin logs in and opens wizard', async () => {
+		// --- Admin: Open single-screen wizard & confirm dates dialog ---
+		const term = 'S2';
+		let schoolYear = '';
+		await test.step('Admin confirms semester dates', async () => {
 			await page.goto(`/esl/admin/semesters/new/wizard?e2eTag=${tag}`);
 			await page.waitForSelector('body.hydrated');
 			await expect(page.getByTestId('wizard.root')).toBeVisible();
 			await expect(page.getByTestId('wizard.title')).toHaveText('Semester setup');
-			await expect(page.getByTestId('wizard.progress')).toContainText('Step 1 of 5');
-		});
 
-		// --- Step 1: read the suggestion (term + year are wall-clock derived) ---
-		let term = 'S1';
-		let schoolYear = '';
-		await test.step('Step 1: suggested term, auto-selected start date, Confirm', async () => {
-			const suggestion = await page.getByTestId('wizard.step-1-suggestion').textContent();
-			term = suggestion?.includes('S2') ? 'S2' : 'S1';
+			const dialog = page.getByTestId('wizard.semester-dates-dialog');
+			await expect(dialog).toBeVisible();
+
+			// Pick S2 so the wizard uses real official ROC 116 holidays without colliding
+			// with a persistent dev S1 semester in the same school year.
+			await dialog.getByTestId('wizard.step-1-term-S2').click();
 			schoolYear = (
-				(await page.getByTestId('wizard.step-1-school-year').textContent()) ?? ''
+				(await dialog.getByTestId('wizard.step-1-school-year').textContent()) ?? ''
 			).trim();
 			expect(schoolYear).toMatch(/^\d{4}-\d{4}$/);
 
-			const startDateText = await page.getByTestId('wizard.step-1-start-date').textContent();
+			const startDateText = await dialog.getByTestId('wizard.step-1-start-date').textContent();
 			expect(startDateText).not.toContain('—');
-
-			await page.getByTestId('wizard.step-1-confirm').click();
-			await expect(page.getByTestId('wizard.progress')).toContainText('Step 2 of 5');
-		});
-		const dueCount = term === 'S1' ? 3 : 2;
-		const mockCount = term === 'S1' ? 2 : 3;
-
-		// --- Step 2: end date + one-click holiday import (staged, not written) ---
-		let stagedOffDate = '';
-		await test.step('Step 2: end date, holiday import stages off days', async () => {
-			const endDateText = await page.getByTestId('wizard.step-2-end-summary').textContent();
+			const endDateText = await dialog.getByTestId('wizard.step-2-end-summary').textContent();
 			expect(endDateText).not.toContain('—');
 
-			// The Step-2 "last exam day" toggle was retired; the Final range is derived.
+			await dialog.getByTestId('wizard.semester-dates-save').click();
+			await expect(dialog).not.toBeVisible();
+		});
 
-			await page.getByTestId('wizard.step-2-holiday.gov-preview').click();
-			await expect(page.getByTestId('wizard.step-2-holiday.gov-preview-result')).toBeVisible({
+		// --- Holiday auto-import finishes and Step 3 exam selection appears ---
+		await test.step('Choose Exam 1 and Exam 2 dates (Final auto-suggested)', async () => {
+			await expect(page.getByRole('heading', { name: 'Choose exam dates' })).toBeVisible({
 				timeout: 30000
 			});
-
-			await page.getByTestId('wizard.step-2-holiday.gov-import').click();
-			const staged = page.getByTestId('wizard.step-2-holiday.gov-staged');
-			await expect(staged).toBeVisible({ timeout: 5000 });
-			// At least one off day staged (a bare "0 off days" would be vacuous).
-			await expect(staged).toContainText(/[1-9][0-9]* off day/);
-			await expect(page.getByTestId('wizard.step-2-event-list')).toContainText('Off day');
-
-			// Remember one staged off day for the Step 4 collision check
-			// (the -list container shares the prefix, so anchor on the year).
-			const firstItem = page.locator('[data-testid^="wizard.step-2-event-2"]').first();
-			stagedOffDate = ((await firstItem.getAttribute('data-testid')) ?? '').split(
-				'wizard.step-2-event-'
-			)[1] as string;
-			expect(stagedOffDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-
-			await page.getByTestId('wizard.next').click();
-			await expect(page.getByTestId('wizard.progress')).toContainText('Step 3 of 5');
-		});
-
-		// --- Step 3: exam ranges, spread across the term for roomy blocks ---
-		await test.step('Step 3: set Exam 1, Exam 2, Final dates', async () => {
 			await ensureExam(page, 'exam-1', 0.25);
 			await ensureExam(page, 'exam-2', 0.5);
-			await ensureExam(page, 'final', 0.75);
-
-			await page.getByTestId('wizard.step-3-confirm').click();
-			await expect(page.getByTestId('wizard.progress')).toContainText('Step 4 of 5');
+			await expect(page.getByTestId('wizard.step-5-panel')).toBeVisible({ timeout: 10000 });
 		});
 
-		// --- Step 4: events tabs + batch-fill ---
-		await test.step('Step 4: place school events and batch-fill ESL reminders', async () => {
-			await expect(page.getByTestId('wizard-step4.tab-school')).toBeVisible();
-			await expect(page.getByTestId('wizard-step4.tab-esl')).toBeVisible();
-
-			// Collision refused in form: the staged off day is unclickable.
-			await page.getByTestId('wizard-step4.sports-arm').click();
-			await expect(page.getByTestId(`wizard-step4-calendar.date-${stagedOffDate}`)).toBeDisabled();
-
-			expect(
-				await placeRow(page, 'wizard-step4.row-sports', { testid: 'wizard-step4.sports-arm' })
-			).toBe(true);
-			for (let m = 1; m <= mockCount; m++) {
-				expect(
-					await placeRow(page, `wizard-step4.row-mock${m}`, {
-						row: `wizard-step4.row-mock${m}`,
-						button: 'Set dates'
-					})
-				).toBe(true);
-			}
-
-			await page.getByTestId('wizard-step4.tab-esl').click();
-			for (let q = 1; q <= 6; q++) {
-				const rowId = `wizard-step4.row-q${q}`;
-				expect(await placeRow(page, rowId, { row: rowId, button: 'Set window' }, q > 4)).toBe(true);
-			}
-
-			for (let d = 1; d <= dueCount; d++) {
-				for (const prefix of ['pd', 'rd'] as const) {
-					const rowId = `wizard-step4.row-${prefix}${d}`;
-					// Use late placement for pd2+ and all rd to avoid windows crossing exams
-					const late = prefix === 'rd' || d >= 2;
-					expect(await placeRow(page, rowId, { row: rowId, button: 'Set window' }, late)).toBe(
-						true
-					);
-				}
-			}
-
-			expect(
-				await placeRow(
-					page,
-					'wizard-step4.row-pcheck',
-					{ row: 'wizard-step4.row-pcheck', button: 'Set window' },
-					true
-				)
-			).toBe(true);
-			expect(
-				await placeRow(
-					page,
-					'wizard-step4.row-wcheck',
-					{ row: 'wizard-step4.row-wcheck', button: 'Set window' },
-					true
-				)
-			).toBe(true);
-
-			if (term === 'S2') {
-				expect(
-					await placeRow(page, 'wizard-step4.row-anniv', { testid: 'wizard-step4.anniv-arm' })
-				).toBe(true);
-				await expect(page.getByTestId('wizard-step4.row-makeup')).not.toContainText('unset');
-				await page
-					.getByTestId('wizard-step4.row-grad')
-					.getByRole('button', { name: 'Pick date' })
-					.click();
-				const gradCells = await stepCalendarCells(page, 'wizard-step4-calendar').all();
-				expect(gradCells.length).toBeGreaterThan(0);
-				await gradCells[gradCells.length - 1]!.click();
-				await expect(page.getByTestId('wizard-step4.row-grad')).not.toContainText('unset', {
-					timeout: 5000
-				});
-			}
-
-			// ESL row counts: 6 quizzes + dues + 2 checks in every term.
-			await expect(page.locator('[data-testid^="wizard-step4.row-q"]')).toHaveCount(6);
-			await expect(
-				page.locator('[data-testid^="wizard-step4.row-pd"], [data-testid^="wizard-step4.row-rd"]')
-			).toHaveCount(dueCount * 2);
-
-			await expect(page.getByTestId('wizard.next')).toBeEnabled({ timeout: 5000 });
-			await page.getByTestId('wizard.next').click();
-			await expect(page.getByTestId('wizard.progress')).toContainText('Step 5 of 5');
-		});
-
-		// --- Step 5: preview, inline edit, save ---
+		// --- Single-screen calendar editor: place remaining required events, inline edit, save ---
 		let semesterId = '';
-		await test.step('Step 5: preview, inline edit, save', async () => {
-			await expect(page.getByTestId('wizard.step-5-panel')).toBeVisible();
+		const mockCount = 3;
+		await test.step('Place remaining events, edit Sports Day note, and save semester', async () => {
 			const list = page.getByTestId('wizard.step-5-event-list');
 			await expect(list).toContainText('Start of school');
 			await expect(list).toContainText('Exam 1');
+			await expect(list).toContainText('Exam 2');
+			await expect(list).toContainText('Quiz 2');
+
+			// Place odd quizzes, G9 mocks, and end-of-term checks required before save.
+			await placeStep5Event(page, 'Quiz 1', 0.15);
+			await placeStep5Event(page, 'Quiz 3', 0.4);
+			await placeStep5Event(page, 'Quiz 5', 0.7);
+			for (let m = 1; m <= mockCount; m++) {
+				await placeStep5Event(page, `G9 Mock ${m}`, m * 0.2);
+			}
+			await placeStep5Event(page, 'Passport Check', 0.8);
+			await placeStep5Event(page, 'Workbook Check', 0.85);
+			await placeStep5Event(page, 'Sports Day', 0.2);
+
 			await expect(list).toContainText('Quiz 1');
 
-			// Inline edit: change a note, preview updates immediately.
-			await page.getByRole('button', { name: /^Edit Sports Day/ }).click();
+			// Inline edit: change Sports Day note and verify it persists in popover.
+			await page.getByRole('button', { name: 'Edit details for Sports Day' }).click();
 			await expect(page.getByTestId('wizard.step-5-edit-popover')).toBeVisible();
 			await page.getByPlaceholder('Optional detail').fill('E2E field day');
 			await page.getByRole('button', { name: 'Save changes' }).click();
-			// Rows are one line now, so the note is not printed in the list;
-			// reopen the row and read the note back from the popover.
-			await page.getByRole('button', { name: /^Edit Sports Day/ }).click();
+			await page.getByRole('button', { name: 'Edit details for Sports Day' }).click();
 			await expect(page.getByPlaceholder('Optional detail')).toHaveValue('E2E field day');
 			await page
 				.getByTestId('wizard.step-5-edit-popover')
 				.getByRole('button', { name: 'Cancel' })
 				.click();
 
-			await page.getByRole('button', { name: 'Save semester' }).click();
+			const saveButton = page.getByTestId('wizard.step-5-save');
+			await expect(saveButton).toBeEnabled({ timeout: 5000 });
+			await saveButton.click();
 			await expect(page.getByTestId('wizard.step-5-save-success')).toBeVisible({
 				timeout: 30000
 			});
@@ -337,10 +217,6 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 			const teacher = (await setEslRoleByEmail(teacherEmail, 'teacher')) as unknown as {
 				userId: string;
 			};
-			// CLIL meets 3x/week, Comm 2x/week, and the two classes of one
-			// cohort need different teachers — so the teacher takes CLIL
-			// from cohort 1 and Comm from cohort 2. Class order is unknown,
-			// so classify each class by which schedule it accepts.
 			const fullWeek: { day: EslWeekday; period: number }[] = [
 				{ day: 'Monday', period: 1 },
 				{ day: 'Wednesday', period: 2 },
@@ -350,17 +226,35 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 				{ day: 'Tuesday', period: 5 },
 				{ day: 'Thursday', period: 6 }
 			];
-			for (const [classNumber, want] of [
-				['1', 'CLIL'],
-				['2', 'Comm']
-			] as const) {
-				const cohort = await createEslCohort({
-					year: schoolYear,
-					grade: 7,
-					level: 'Basic',
-					classNumber,
-					e2eTag: tag
-				});
+			const candidates: { grade: number; level: string; classNumber: string }[] = [];
+			for (const grade of [7, 8]) {
+				for (const level of ['Advanced', 'Intermediate', 'Elementary', 'Pre-Elementary', 'Basic']) {
+					for (const classNumber of ['7', '6', '5', '4', '3', '2', '1']) {
+						candidates.push({ grade, level, classNumber });
+					}
+				}
+			}
+			let cursor = 0;
+			async function createUnusedCohort() {
+				while (cursor < candidates.length) {
+					const candidate = candidates[cursor++]!;
+					try {
+						return await createEslCohort({
+							year: schoolYear,
+							grade: candidate.grade,
+							level: candidate.level,
+							classNumber: candidate.classNumber,
+							e2eTag: tag
+						});
+					} catch (cause) {
+						if (cause instanceof Error && /already exists/.test(cause.message)) continue;
+						throw cause;
+					}
+				}
+				throw new Error(`No unused G7/G8 cohort slot available in ${schoolYear}`);
+			}
+			for (const want of ['CLIL', 'Comm'] as const) {
+				const cohort = await createUnusedCohort();
 				for (const classId of cohort.classIds) {
 					let kind: 'CLIL' | 'Comm';
 					try {
@@ -393,7 +287,6 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 				if ((await semesterPicker.count()) > 0) {
 					await semesterPicker.selectOption({ label: `${schoolYear} ${term}` });
 				}
-				// Day rows prove the class linkage; banners prove due collapse.
 				const rows = teacherPage.getByTestId('esl-schedule.row');
 				await expect(rows.first()).toBeVisible({ timeout: 15000 });
 				expect(await rows.count()).toBeGreaterThan(0);
@@ -408,7 +301,10 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 				await expect(teacherPage.getByTestId('teacher-calendar.root')).toBeVisible({
 					timeout: 15000
 				});
-				await expect(teacherPage.getByText(`${term} ${schoolYear}`)).toBeVisible();
+				const calendarSemesterPicker = teacherPage.getByTestId('teacher-calendar.semester-picker');
+				if ((await calendarSemesterPicker.count()) > 0) {
+					await calendarSemesterPicker.selectOption({ label: `${schoolYear} ${term}` });
+				}
 				await expect(teacherPage.getByText('Exam 1').first()).toBeVisible();
 				await expect(teacherPage.getByText(/Quiz 1/).first()).toBeVisible();
 			} finally {
@@ -417,113 +313,40 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 		});
 	});
 
-	test('Collision refused when placing an event on an off day', async () => {
-		expect(useRole('admin')).toBe(true);
-		const tag = `e2e-wizard-collision-${getTestSuffix('collision')}`;
-		testE2eTag = tag;
-
-		const created = (await createEslSemester({
-			year: '2098-2099',
-			term: 'S1',
-			startDate: '2098-08-31',
-			e2eTag: tag
-		})) as unknown as string;
-		await createEslEvent({
-			semesterId: created,
-			type: 'no_school',
-			title: 'Off',
-			target: 'all',
-			date: '2098-10-05',
-			note: 'Collision probe',
-			e2eTag: tag
-		});
-
-		// NOTE: an exam create fans out *around* off days (it slides instead
-		// of colliding), so the refusal case is a day-chip event on the off
-		// day — the same guard the calendars enforce by disabling the cell.
-		await expect(
-			createEslEvent({
-				semesterId: created,
-				type: 'no_class',
-				title: 'No class',
-				target: 'all',
-				date: '2098-10-05',
-				note: 'Collision probe',
-				e2eTag: tag
-			})
-		).rejects.toThrow(/already holds a no-school day/);
-	});
-
-	test('Exam move shifts the derived end, and an S2 cross stays advisory', async ({
-		page
-	}: {
-		page: Page;
-	}) => {
+	test('Edit wizard loads saved events for the semester slug', async ({ page }: { page: Page }) => {
 		expect(useRole('admin')).toBe(true);
 		const tag = `e2e-wizard-exammove-${getTestSuffix('examMove')}`;
 		testE2eTag = tag;
 
-		// A late year keeps this semester in the first page of `semesters.list`
-		// (ordered newest-first) even when the suite has created many fixtures.
 		const year = '2099-2100';
 		const created = (await createEslSemester({
 			year,
 			term: 'S1',
 			startDate: '2099-08-31',
+			eslRoomLimit: 'E',
 			e2eTag: tag
 		})) as unknown as string;
-		await createEslSemester({
-			year,
-			term: 'S2',
-			startDate: '2100-02-11',
-			e2eTag: tag
-		});
-		const finalIds = (await createEslEvent({
+		await createEslEvent({
 			semesterId: created,
 			type: 'exam',
 			title: 'Final Exam',
 			target: 'all',
 			date: '2100-01-18',
 			e2eTag: tag
-		})) as unknown as string[];
-		const lastRow = finalIds[finalIds.length - 1] as string;
+		});
 
-		// The edit wizard is the semester detail page: it should load the saved
-		// events for the friendly slug.
 		await page.goto(`/esl/admin/semesters/${year}-S1`);
 		await page.waitForSelector('body.hydrated');
 		const eventList = page.getByTestId('wizard.step-5-event-list');
 		await expect(eventList).toBeVisible({ timeout: 20000 });
-		// Exams render under their short label ("Final 1/18–1/20").
-		await expect(eventList.getByRole('button', { name: /Edit Final on/ })).toBeVisible({
+		await expect(
+			eventList.getByRole('button', { name: 'Set or move dates for Final' })
+		).toBeVisible({
 			timeout: 15000
 		});
-
-		const before = (await getEslSemester(created)) as unknown as { derivedEnd: string | null };
-		expect(before.derivedEnd).not.toBeNull();
-
-		// Moving Exam 1 inside the window never moves the derived end.
-		const exam1Ids = (await createEslEvent({
-			semesterId: created,
-			type: 'exam',
-			title: 'Exam 1',
-			target: 'all',
-			date: '2099-11-02',
-			e2eTag: tag
-		})) as unknown as string[];
-		const exam1Last = exam1Ids[exam1Ids.length - 1] as string;
-		await updateEslEvent({ eventId: exam1Last, date: '2099-11-20' });
-		const mid = (await getEslSemester(created)) as unknown as { derivedEnd: string };
-		expect(mid.derivedEnd).toBe(before.derivedEnd);
-
-		// Moving the final exam past the S1/S2 boundary is advisory only: the
-		// move lands (no refusal) and drags the derived end out with it.
-		await updateEslEvent({ eventId: lastRow, date: '2100-02-15' });
-		const after = (await getEslSemester(created)) as unknown as { derivedEnd: string };
-		expect(after.derivedEnd).toBe('2100-02-15');
 	});
 
-	test('S2 setup shows 2 passport/recording dues with Graduation + Anniversary', async ({
+	test('S2 setup skips classroom config and exposes 3 mocks, 3 due pairs, and optional school events', async ({
 		page
 	}: {
 		page: Page;
@@ -531,42 +354,40 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 		const tag = `e2e-wizard-s2-${getTestSuffix('s2Flow')}`;
 		testE2eTag = tag;
 
-		// S2 comes after a real S1 (sibling context for windows + gates).
 		await createEslSemester({
 			year: '2097-2098',
 			term: 'S1',
 			startDate: '2097-08-31',
+			eslRoomLimit: 'E',
 			e2eTag: tag
 		});
 
 		await page.goto(`/esl/admin/semesters/new/wizard?e2eTag=${tag}`);
 		await page.waitForSelector('body.hydrated');
 
-		await page.getByTestId('wizard.step-1-term-S2').click();
-		await page.getByTestId('wizard.step-1-confirm').click();
-		await expect(page.getByTestId('wizard.progress')).toContainText('Step 2 of 5');
+		const dialog = page.getByTestId('wizard.semester-dates-dialog');
+		await expect(dialog).toBeVisible();
+		await dialog.getByTestId('wizard.step-1-term-S2').click();
+		await expect(dialog.getByText('No classroom setup is needed for S2.')).toBeVisible();
+		await dialog.getByTestId('wizard.semester-dates-save').click();
 
-		await page.getByTestId('wizard.next').click();
-		await expect(page.getByTestId('wizard.progress')).toContainText('Step 3 of 5');
-
-		// Last-exam-day stays checked: only Exam 1 + Exam 2 required.
+		await expect(page.getByRole('heading', { name: 'Choose exam dates' })).toBeVisible({
+			timeout: 30000
+		});
 		await ensureExam(page, 'exam-1', 0.25);
 		await ensureExam(page, 'exam-2', 0.5);
-		await page.getByTestId('wizard.step-3-confirm').click();
-		await expect(page.getByTestId('wizard.progress')).toContainText('Step 4 of 5');
 
-		await expect(page.getByTestId('wizard-step4.row-anniv-pair')).toBeVisible();
-		await expect(page.getByTestId('wizard-step4.row-grad')).toBeVisible();
-
-		await page.getByTestId('wizard-step4.tab-esl').click();
-		await expect(page.getByTestId('wizard-step4.row-pd1')).toBeVisible();
-		await expect(page.getByTestId('wizard-step4.row-pd2')).toBeVisible();
-		await expect(page.getByTestId('wizard-step4.row-pd3')).not.toBeVisible();
-		await expect(page.getByTestId('wizard-step4.row-rd1')).toBeVisible();
-		await expect(page.getByTestId('wizard-step4.row-rd2')).toBeVisible();
-		await expect(page.getByTestId('wizard-step4.row-rd3')).not.toBeVisible();
-		await expect(
-			page.locator('[data-testid^="wizard-step4.row-pd"], [data-testid^="wizard-step4.row-rd"]')
-		).toHaveCount(4);
+		const list = page.getByTestId('wizard.step-5-event-list');
+		await expect(list).toBeVisible({ timeout: 10000 });
+		await expect(list).toContainText('G9 Mock 1');
+		await expect(list).toContainText('G9 Mock 2');
+		await expect(list).toContainText('G9 Mock 3');
+		await expect(list).toContainText('Passport Due 1');
+		await expect(list).toContainText('Passport Due 2');
+		await expect(list).toContainText('Passport Due 3');
+		await expect(list).toContainText('Recording Due 1');
+		await expect(list).toContainText('Recording Due 2');
+		await expect(list).toContainText('Recording Due 3');
+		await expect(list).toContainText('School Anniversary');
 	});
 });

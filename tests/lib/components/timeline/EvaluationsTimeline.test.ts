@@ -62,32 +62,11 @@ describe('EvaluationsTimeline Component', () => {
 	});
 
 	describe('Controls', () => {
-		it('shows sort button when showControls is true', async () => {
-			await render(EvaluationsTimeline, { evaluations: mockEvaluations, showControls: true });
-			await expect.element(page.getByRole('button', { name: 'Newest First' })).toBeInTheDocument();
-		});
-
 		it('hides controls when showControls is false', async () => {
 			await render(EvaluationsTimeline, { evaluations: mockEvaluations, showControls: false });
 			await expect
 				.element(page.getByRole('button', { name: 'Newest First' }))
 				.not.toBeInTheDocument();
-		});
-
-		it('shows details toggle button', async () => {
-			await render(EvaluationsTimeline, { evaluations: mockEvaluations, showControls: true });
-			await expect.element(page.getByRole('button', { name: 'Show Details' })).toBeInTheDocument();
-		});
-
-		it('shows unenrolled toggle when onToggleShowUnenrolled provided', async () => {
-			await render(EvaluationsTimeline, {
-				evaluations: mockEvaluations,
-				showControls: true,
-				onToggleShowUnenrolled: vi.fn()
-			});
-			await expect
-				.element(page.getByRole('button', { name: 'Show unenrolled students' }))
-				.toBeInTheDocument();
 		});
 	});
 
@@ -137,7 +116,7 @@ describe('EvaluationsTimeline Component', () => {
 			});
 			const card = page.getByRole('button', { name: /Evaluation/ }).first();
 			await card.click();
-			expect(onCardClick).toHaveBeenCalled();
+			expect(onCardClick).toHaveBeenCalledWith(mockEvaluations[0]);
 		});
 
 		it('card renders as link when cardHref provided', async () => {
@@ -159,11 +138,6 @@ describe('EvaluationsTimeline Component', () => {
 	});
 
 	describe('Accessibility', () => {
-		it('timeline region has aria-label', async () => {
-			await render(EvaluationsTimeline, { evaluations: mockEvaluations });
-			await expect.element(page.getByRole('region', { name: 'Evaluations' })).toBeInTheDocument();
-		});
-
 		it('cards are keyboard focusable', async () => {
 			await render(EvaluationsTimeline, { evaluations: mockEvaluations });
 			const card = page.getByRole('button', { name: /Evaluation/ }).first();

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import WizardShell from '$lib/components/esl/wizard/WizardShell.svelte';
 	import type { WizardMode, WizardState } from '$lib/components/esl/wizard/wizard-state';
-	import type { InferredReport } from '$lib/components/esl/wizard/wizard-load';
 
 	/**
 	 * Harness for the wizard shell (ticket #218). Stands in for the real step
@@ -9,22 +8,20 @@
 	 * step content: it writes through the `update()` callback the shell hands
 	 * to its children and echoes the state it reads back.
 	 *
-	 * The optional props feed the edit mode (ticket #255): a loaded state,
-	 * the mode flag, and the inferred report travel straight through, so the
+	 * The optional props feed the edit mode (ticket #255): a loaded state and
+	 * the mode flag travel straight through, so the
 	 * harness can mount the shell the way the `[slug]` route will.
 	 */
 	let {
 		initialState,
-		mode,
-		inferred
+		mode
 	}: {
 		initialState?: WizardState;
 		mode?: WizardMode;
-		inferred?: InferredReport;
 	} = $props();
 </script>
 
-<WizardShell {initialState} {mode} {inferred}>
+<WizardShell {initialState} {mode}>
 	{#snippet children({ state, step, update, mode: shellMode, markSaved })}
 		<span data-testid="harness.step">{step}</span>
 		<span data-testid="harness.mode">{shellMode}</span>

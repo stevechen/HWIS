@@ -755,6 +755,11 @@ describe('users.seedPendingUser', () => {
 });
 
 describe('users.deleteUserAfter5Years', () => {
+	afterEach(() => {
+		setTestAuthRole('admin');
+		vi.restoreAllMocks();
+	});
+
 	it('deletes a user disabled for more than 5 years', async () => {
 		setTestAuthRole('super');
 		const t = await convexTest(schema, modules);
@@ -827,8 +832,8 @@ describe('users.deleteUserAfter5Years', () => {
 			});
 		});
 
-		await expect(t.mutation(api.users.deleteUserAfter5Years, { userId })).rejects.toThrow();
-
-		setTestAuthRole('super');
+		await expect(t.mutation(api.users.deleteUserAfter5Years, { userId })).rejects.toThrow(
+			/Forbidden: Super role required/
+		);
 	});
 });

@@ -80,19 +80,17 @@ describe('Step 3: Exam Dates', () => {
 		const updateFn = vi.fn();
 		await render(Step3Panel, { state, update: updateFn });
 
-		// Hover over a date - the calendar should show hover preview
-		const calendar = page.getByTestId('wizard.step-3-calendar');
-		await expect.element(calendar).toBeInTheDocument();
+		// Friday Sep 4 + Monday Sep 7 (off) -> 2 class days = Fri Sep 4 and Tue Sep 8
+		const friCell = page.getByTestId('wizard.step-3-calendar.date-2026-09-04');
+		await friCell.hover();
 
-		// Find a valid class day cell (not weekend, not off day)
-		// Aug 31, 2026 is a Monday - let's hover it
-		const dateCell = page.getByTestId('wizard.step-3-calendar.date-2026-08-31');
-		await dateCell.hover();
-
-		// The hover highlight should show 2 class days for Exam 1
-		// Aug 31 (Mon) and Sep 1 (Tue) - but Sep 7 is off day
-		// Wait, the highlight is shown via the highlighted prop on CalendarPreview
-		// We need to check that the highlighted dates are correct
+		await expect.element(friCell).toHaveClass(/ring-emerald-600/);
+		await expect
+			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-08'))
+			.toHaveClass(/ring-emerald-600/);
+		await expect
+			.element(page.getByTestId('wizard.step-3-calendar.date-2026-09-07'))
+			.not.toHaveClass(/ring-emerald-600/);
 	});
 
 	it('clicks a date to set exam range, shows confirm dialog with computed range', async () => {
@@ -101,25 +99,25 @@ describe('Step 3: Exam Dates', () => {
 			step2: { endDate: '2027-01-20', offDays: [], holidaysImported: false },
 			step3: { exams: [] }
 		});
-		const updateFn = vi.fn();
+		const updateFn = vi.fn((mutate: (draft: WizardState) => void) => mutate(state));
 		await render(Step3Panel, { state, update: updateFn });
 
-		// Click on a valid class day
+		const callsBeforeConfirm = updateFn.mock.calls.length;
 		const dateCell = page.getByTestId('wizard.step-3-calendar.date-2026-08-31');
 		await dateCell.click();
 
-		// Should show a confirm dialog with the computed range
-		// Format: "Set Exam 1: Mon Aug 31 – Tue Sep 1"
 		await expect.element(page.getByTestId('wizard.step-3-confirm-dialog')).toBeInTheDocument();
 		await expect
 			.element(page.getByTestId('wizard.step-3-confirm-dialog.message'))
 			.toMatchTextContent('Set Exam 1: Mon Aug 31 – Tue Sep 1');
 
-		// Click confirm
 		await page.getByTestId('wizard.step-3-confirm-dialog.confirm').click();
 
-		// Should update the state
-		expect(updateFn).toHaveBeenCalled();
+		expect(updateFn).toHaveBeenCalledTimes(callsBeforeConfirm + 1);
+		expect(state.step3.exams).toContainEqual({
+			label: 'Exam 1',
+			dates: ['2026-08-31', '2026-09-01']
+		});
 	});
 
 	it('retains imported holidays after confirming Exam 1 and Exam 2', async () => {

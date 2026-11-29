@@ -15,13 +15,15 @@ import { cleanupByTag, cleanupTestBackupsByTimestamp } from './convex-client';
 test.describe('ESL backup management @esl', () => {
 	test.use({ role: 'esladmin' });
 
-	const suffix = getTestSuffix('esl-backup');
-	const e2eTag = `e2e-test_${suffix}`;
-	const backupName = `E2E_ESL_Backup_${suffix}`;
-
+	let suffix: string;
+	let e2eTag: string;
+	let backupName: string;
 	let testStartTime: number;
 
 	test.beforeEach(async ({ page }) => {
+		suffix = getTestSuffix('esl-backup');
+		e2eTag = `e2e-test_${suffix}`;
+		backupName = `E2E_ESL_Backup_${suffix}`;
 		testStartTime = Date.now();
 		await page.goto(`/esl/admin/backup?e2eTag=${encodeURIComponent(e2eTag)}`);
 		await page.waitForSelector('body.hydrated');
@@ -41,7 +43,8 @@ test.describe('ESL backup management @esl', () => {
 		await page.getByRole('button', { name: 'Confirm' }).click();
 
 		await expect(page.getByText(/Created backup/)).toBeVisible();
-		await expect(page.getByText(backupName).first()).toBeVisible();
-		await expect(page.getByText('ESL', { exact: true }).first()).toBeVisible();
+		const createdRow = page.locator('tr, li, div').filter({ hasText: backupName }).last();
+		await expect(createdRow).toBeVisible();
+		await expect(createdRow.getByText('ESL', { exact: true })).toBeVisible();
 	});
 });

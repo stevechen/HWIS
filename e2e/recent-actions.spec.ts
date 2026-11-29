@@ -80,8 +80,18 @@ test.describe('Recent Actions - Batch @hwis', () => {
 		await expect(dialog.getByRole('checkbox', { name: new RegExp(student1Name) })).toBeVisible();
 		await expect(dialog.getByRole('checkbox', { name: new RegExp(student2Name) })).toBeVisible();
 
+		// Uncheck student1 and update remaining subset (student2) to +2 points
 		await dialog.getByRole('checkbox', { name: new RegExp(student1Name) }).click();
+		await dialog.getByRole('button', { name: 'Award 2 points' }).click();
 		await dialog.getByRole('button', { name: 'Save Changes' }).click();
 		await expect(dialog).not.toBeVisible();
+
+		// Verify the subset edit persisted: student2 is now +2 while student1 remains +1
+		await expect(
+			page.getByRole('button', { name: `Evaluation for ${student2Name}` })
+		).toContainText('+2');
+		await expect(
+			page.getByRole('button', { name: `Evaluation for ${student1Name}` })
+		).toContainText('+1');
 	});
 });

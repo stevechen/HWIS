@@ -75,16 +75,11 @@ describe('ESL admin semesters page', () => {
 	});
 
 	it('chips every semester upcoming, current, or closed from its dates', async () => {
-		renderWithToday('2000-10-15');
-		// With today=2000-10-15: sem_past (2000-09-01 to 2001-01-20) -> current
-		// sem_future (2999-09-01) -> upcoming
-		// sem_tbd (2000-02-09, no end) -> current
+		// With today=2002-01-15: sem_past (ended 2001-01-20) -> Closed,
+		// sem_future (starts 2999-09-01) -> Upcoming, sem_tbd (started 2000-02-09, no end) -> Current
+		renderWithToday('2002-01-15');
 		const chips = page.getByTestId('semester-status');
-		await expect.element(chips.first()).toBeInTheDocument();
-		await expect.element(chips.nth(1)).toBeInTheDocument();
-		await expect.element(chips.nth(2)).toBeInTheDocument();
-		// Check text content via toHaveTextContent
-		await expect.element(chips.first()).toMatchTextContent('Current');
+		await expect.element(chips.first()).toMatchTextContent('Closed');
 		await expect.element(chips.nth(1)).toMatchTextContent('Upcoming');
 		await expect.element(chips.nth(2)).toMatchTextContent('Current');
 	});
@@ -136,9 +131,9 @@ describe('ESL admin semesters page', () => {
 	it('keeps Excel/CSV import visible but unbuilt', async () => {
 		renderWithToday('2000-10-15');
 		await page.getByTestId('esl-admin-semesters.create-toggle').click();
-		const link = page.getByTestId('esl-admin-semesters.import-link');
-		await expect.element(link).toBeInTheDocument();
-		// Placeholder route: the import path exists as a link only.
-		expect(link.element().getAttribute('href')).toBe('#');
+		const button = page.getByTestId('esl-admin-semesters.import-link');
+		await expect.element(button).toBeInTheDocument();
+		await expect.element(button).toBeDisabled();
+		await expect.element(button).toHaveTextContent('Coming soon');
 	});
 });

@@ -81,31 +81,11 @@ describe('Evaluation Dialogs', () => {
 				await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
 			});
 
-			it('delete button calls mutation', async () => {
+			it('delete button calls mutation with evaluation id and closes dialog', async () => {
 				await render(DeleteEvaluationDialog, { open: true, evaluation: mockEvaluation });
 				await page.getByRole('button', { name: 'Delete' }).click();
-				expect(mockMutation).toHaveBeenCalled();
-			});
-
-			it('delete button closes dialog after mutation', async () => {
-				await render(DeleteEvaluationDialog, { open: true, evaluation: mockEvaluation });
-				await page.getByRole('button', { name: 'Delete' }).click();
+				expect(mockMutation).toHaveBeenCalledWith(expect.anything(), { id: mockEvaluation._id });
 				await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
-			});
-		});
-
-		describe('Accessibility', () => {
-			it('dialog has accessible name', async () => {
-				await render(DeleteEvaluationDialog, { open: true, evaluation: mockEvaluation });
-				await expect
-					.element(page.getByRole('dialog', { name: 'Delete Evaluation' }))
-					.toBeInTheDocument();
-			});
-
-			it('delete button has destructive variant styling', async () => {
-				await render(DeleteEvaluationDialog, { open: true, evaluation: mockEvaluation });
-				const deleteButton = page.getByRole('button', { name: 'Delete' });
-				await expect.element(deleteButton).toBeInTheDocument();
 			});
 		});
 
@@ -279,18 +259,6 @@ describe('Evaluation Dialogs', () => {
 		});
 
 		describe('Accessibility', () => {
-			it('dialog has accessible name', async () => {
-				await render(EditEvaluationDialog, {
-					open: true,
-					evaluation: mockEvaluation,
-					onClose: vi.fn(),
-					onDelete: vi.fn()
-				});
-				await expect
-					.element(page.getByRole('dialog', { name: 'Edit Evaluation' }))
-					.toBeInTheDocument();
-			});
-
 			it('point buttons have accessible labels', async () => {
 				await render(EditEvaluationDialog, {
 					open: true,
@@ -463,7 +431,7 @@ describe('Evaluation Dialogs', () => {
 		});
 
 		describe('Null Evaluation Guard', () => {
-			it('does not call mutation when evaluation is null', async () => {
+			it('does not call mutation when Save Changes is clicked with null evaluation', async () => {
 				await render(EditEvaluationDialog, {
 					open: true,
 					evaluation: null,
@@ -471,11 +439,7 @@ describe('Evaluation Dialogs', () => {
 					onDelete: vi.fn()
 				});
 
-				const dialogElement = document.querySelector('[role="dialog"]');
-				if (dialogElement) {
-					dialogElement.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
-				}
-
+				await page.getByRole('button', { name: 'Save Changes' }).click();
 				expect(mockMutation).not.toHaveBeenCalled();
 			});
 		});

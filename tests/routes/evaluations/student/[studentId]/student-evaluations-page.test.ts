@@ -112,6 +112,6 @@ describe('Student Evaluations Page — query gating while profile is loading', (
 
 		await render(StudentEvaluationsPage, { props: { data: {} } });
 
-		await expect.element(page.getByText('Loading...')).not.toBeInTheDocument();
+		await expect.element(page.getByText('Loading user data...')).not.toBeInTheDocument();
 	});
 });

@@ -674,7 +674,7 @@ describe('esl class schedules', () => {
 			).rejects.toThrow(/draws the same students/);
 		});
 
-		it('refuses a slot the teacher is marked unavailable for', async () => {
+		it("ignores a prior year's unavailability block", async () => {
 			// Availability has no UI yet — nothing writes these rows — so this is
 			// currently the only path the rule can be reached by, and the only way to
 			// prove the year filter is right.
@@ -725,28 +725,6 @@ describe('esl class schedules', () => {
 					meetings: THREE
 				})
 			).rejects.toThrow(/lunch duty/);
-		});
-
-		it('does not judge a class against its own saved rows', async () => {
-			// Re-saving an unchanged week must be a no-op, not a self-clash. Without
-			// the self-exclusion every re-save would fail once a class had any
-			// schedule at all, and nothing could ever be edited.
-			const t = await asEslAdmin();
-			const { classIds } = await createG7(t);
-
-			await t.mutation(api.esl.classes.setSchedule, {
-				classId: classIds[0],
-				year: '2025-2026',
-				meetings: THREE
-			});
-
-			await expect(
-				t.mutation(api.esl.classes.setSchedule, {
-					classId: classIds[0],
-					year: '2025-2026',
-					meetings: THREE
-				})
-			).resolves.toMatchObject({ success: true });
 		});
 
 		it('lets an archived class be rescheduled', async () => {

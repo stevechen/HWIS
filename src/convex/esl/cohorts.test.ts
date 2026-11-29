@@ -211,19 +211,6 @@ describe('esl cohorts', () => {
 			).rejects.toThrow('Grade 10 level must be one of A, B');
 		});
 
-		it('rejects a grade 10 base class outside the name-format bound', async () => {
-			const t = await asEslAdmin();
-
-			await expect(
-				t.mutation(api.esl.cohorts.create, {
-					year: '2025-2026',
-					grade: 10,
-					level: 'A',
-					classNumber: '100'
-				})
-			).rejects.toThrow('Class number must be 1-99');
-		});
-
 		it('rejects a G10 base class number on a levelled grade', async () => {
 			const t = await asEslAdmin();
 

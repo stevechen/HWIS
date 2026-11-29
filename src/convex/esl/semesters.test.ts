@@ -178,3 +178,149 @@ describe('esl/semesters derived end', () => {
 		expect(semester?.derivedEnd).toBe('2026-01-22');
 	});
 });
+
+describe('esl/semesters.remove', () => {
+	it('refuses deletion for non-admin staff', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const semesterId = await t.mutation(api.esl.semesters.create, {
+			year: YEAR,
+			term: 'S1',
+			startDate: '2025-08-31',
+			eslRoomLimit: 'E'
+		});
+
+		await seedEslStaff(t, { authId: 'esl-teacher', eslRole: 'teacher' });
+		await expect(t.mutation(api.esl.semesters.remove, { semesterId })).rejects.toThrow(/ESL admin/);
+	});
+
+	it('blocks deleting S1 while S2 still exists for the same school year', async () => {
+		const t = await adminContext();
+		const s1 = await t.mutation(api.esl.semesters.create, {
+			year: YEAR,
+			term: 'S1',
+			startDate: '2025-08-31',
+			eslRoomLimit: 'E'
+		});
+		const s2 = await t.mutation(api.esl.semesters.create, {
+			year: YEAR,
+			term: 'S2',
+			startDate: '2026-02-11'
+		});
+
+		await expect(t.mutation(api.esl.semesters.remove, { semesterId: s1 })).rejects.toThrow(
+			/Delete S2 first/
+		);
+
+		// Deleting S2 first unblocks S1 removal.
+		await expect(t.mutation(api.esl.semesters.remove, { semesterId: s2 })).resolves.toEqual({
+			deletedEvents: 0
+		});
+		await expect(t.mutation(api.esl.semesters.remove, { semesterId: s1 })).resolves.toEqual({
+			deletedEvents: 0
+		});
+	});
+
+	it('deletes the semester and its events while keeping cohorts and classes intact', async () => {
+		const t = await adminContext();
+		const semesterId = await t.mutation(api.esl.semesters.create, {
+			year: YEAR,
+			term: 'S1',
+			startDate: '2025-08-31',
+			eslRoomLimit: 'E'
+		});
+		await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'no_school',
+			title: 'Off',
+			note: 'Holiday',
+			date: '2025-10-10'
+		});
+		await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'exam',
+			title: 'Exam 1',
+			date: '2025-10-16'
+		});
+		const cohort = await t.mutation(api.esl.cohorts.create, {
+			year: YEAR,
+			grade: 7,
+			level: 'Basic',
+			classNumber: '1'
+		});
+
+		// Exam 1 fans out to 2 rows + 1 holiday = 3 events.
+		const result = await t.mutation(api.esl.semesters.remove, { semesterId });
+		expect(result).toEqual({ deletedEvents: 3 });
+
+		const remaining = await t.run(async (ctx) => ({
+			semester: await ctx.db.get(semesterId),
+			events: await ctx.db
+				.query('esl_events')
+				.withIndex('by_semester', (q) => q.eq('semesterId', semesterId))
+				.collect(),
+			cohort: await ctx.db.get(cohort.cohortId),
+			classes: await ctx.db
+				.query('esl_classes')
+				.withIndex('by_cohortId', (q) => q.eq('cohortId', cohort.cohortId))
+				.collect()
+		}));
+		expect(remaining.semester).toBeNull();
+		expect(remaining.events).toHaveLength(0);
+		expect(remaining.cohort).not.toBeNull();
+		expect(remaining.classes.length).toBeGreaterThan(0);
+	});
+
+	it('throws when the semester does not exist', async () => {
+		const t = await adminContext();
+		const semesterId = await t.mutation(api.esl.semesters.create, {
+			year: YEAR,
+			term: 'S1',
+			startDate: '2025-08-31',
+			eslRoomLimit: 'E'
+		});
+		await t.mutation(api.esl.semesters.remove, { semesterId });
+
+		await expect(t.mutation(api.esl.semesters.remove, { semesterId })).rejects.toThrow(
+			/Semester not found/
+		);
+	});
+
+	it('refuses deletion if the 200-event safety cap is reached', async () => {
+		const t = await adminContext();
+		const semesterId = await t.mutation(api.esl.semesters.create, {
+			year: YEAR,
+			term: 'S1',
+			startDate: '2025-08-31',
+			eslRoomLimit: 'E'
+		});
+		await t.run(async (ctx) => {
+			for (let i = 0; i < 200; i += 1) {
+				await ctx.db.insert('esl_events', {
+					semesterId,
+					type: 'reminder',
+					title: `Event ${i}`,
+					target: 'all',
+					date: '2025-09-01'
+				});
+			}
+		});
+
+		await expect(t.mutation(api.esl.semesters.remove, { semesterId })).rejects.toThrow(
+			/too many events to delete safely/
+		);
+
+		// Semester and events remain untouched after the refusal.
+		const intact = await t.run(async (ctx) => ({
+			semester: await ctx.db.get(semesterId),
+			eventCount: (
+				await ctx.db
+					.query('esl_events')
+					.withIndex('by_semester', (q) => q.eq('semesterId', semesterId))
+					.collect()
+			).length
+		}));
+		expect(intact.semester).not.toBeNull();
+		expect(intact.eventCount).toBe(200);
+	});
+});

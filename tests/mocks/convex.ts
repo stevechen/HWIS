@@ -1,113 +1,60 @@
+import { getFunctionName, type FunctionReference } from 'convex/server';
 import { vi } from 'vite-plus/test';
 
-export interface MockStudent {
-	_id: string;
-	_creationTime: number;
-	englishName: string;
-	chineseName: string;
-	studentId: string;
-	grade: number;
-	status: 'Enrolled' | 'Not Enrolled';
-	note: string;
-}
-
-export interface MockCategory {
-	_id: string;
-	_creationTime: number;
-	name: string;
-}
-
-export interface MockQueryState<T> {
+export interface MockQueryResult<T = unknown> {
 	data: T | undefined;
-	loading: boolean;
-	error: Error | null;
 	isLoading: boolean;
+	error: Error | null;
+	isStale?: boolean;
 }
 
-export function createMockQuery<T>(
+export function queryResult<T>(
 	data: T | undefined,
-	loading: boolean = false,
-	error: Error | null = null
-): MockQueryState<T> {
+	overrides?: { isLoading?: boolean; error?: Error | null; isStale?: boolean }
+): MockQueryResult<T> {
 	return {
 		data,
-		loading,
-		error,
-		get isLoading() {
-			return this.loading;
-		}
+		isLoading: overrides?.isLoading ?? false,
+		error: overrides?.error ?? null,
+		isStale: overrides?.isStale ?? false
 	};
 }
 
-export const mockStudents: MockStudent[] = [
-	{
-		_id: 's001',
-		_creationTime: Date.now(),
-		englishName: 'John Smith',
-		chineseName: '強史密斯',
-		studentId: 'S001',
-		grade: 10,
-		status: 'Enrolled',
-		note: ''
-	},
-	{
-		_id: 's002',
-		_creationTime: Date.now(),
-		englishName: 'Jane Doe',
-		chineseName: '簡多伊',
-		studentId: 'S002',
-		grade: 11,
-		status: 'Enrolled',
-		note: ''
-	},
-	{
-		_id: 's003',
-		_creationTime: Date.now(),
-		englishName: 'Bob Wilson',
-		chineseName: '威爾遜',
-		studentId: 'S003',
-		grade: 10,
-		status: 'Not Enrolled',
-		note: ''
-	}
-];
+export type QueryResolver = (args: unknown) => MockQueryResult;
 
-export const mockCategories: MockCategory[] = [
-	{
-		_id: 'c001',
-		_creationTime: Date.now(),
-		name: 'Behavior'
-	},
-	{
-		_id: 'c002',
-		_creationTime: Date.now(),
-		name: 'Academic'
-	},
-	{
-		_id: 'c003',
-		_creationTime: Date.now(),
-		name: 'Participation'
-	}
-];
-
-export function createMockConvexHooks(
-	students: MockStudent[] = mockStudents,
-	categories: MockCategory[] = mockCategories
+/**
+ * Dispatches mocked `convex-svelte` `useQuery(reference, args)` calls by the
+ * Convex function name (`getFunctionName(reference)`), so tests are never
+ * coupled to the call order of queries inside a component.
+ */
+export function createConvexQueryRouter(
+	handlers: Record<string, MockQueryResult | QueryResolver>,
+	fallback: MockQueryResult = queryResult(undefined)
 ) {
-	return {
-		useQuery: vi.fn((_api: Record<string, unknown>) => {
-			const queryName = (_api?.name as string) ?? (_api?.function as { name: string })?.name ?? '';
-			if (queryName === 'list' && (_api?.parent as { name: string })?.name === 'students') {
-				return createMockQuery(students);
+	return vi.fn((reference: FunctionReference<'query'>, args?: unknown) => {
+		const name = getFunctionName(reference);
+		const entry = handlers[name];
+		if (!entry) return fallback;
+		const resolve = (): MockQueryResult => {
+			const resolvedArgs = typeof args === 'function' ? (args as () => unknown)() : args;
+			if (resolvedArgs === 'skip') return queryResult(undefined);
+			return typeof entry === 'function' ? entry(resolvedArgs) : entry;
+		};
+		// Expose reactive getters so Svelte `$derived` tracks signals read inside `args()`
+		// when a query transitions between `'skip'` and active args after mount.
+		return {
+			get data() {
+				return resolve().data;
+			},
+			get isLoading() {
+				return resolve().isLoading;
+			},
+			get error() {
+				return resolve().error;
+			},
+			get isStale() {
+				return resolve().isStale ?? false;
 			}
-			if (queryName === 'list' && (_api?.parent as { name: string })?.name === 'categories') {
-				return createMockQuery(categories);
-			}
-			return createMockQuery(undefined);
-		}),
-		useConvexClient: vi.fn(() => ({
-			mutation: vi.fn(),
-			query: vi.fn()
-		}))
-	};
+		};
+	});
 }

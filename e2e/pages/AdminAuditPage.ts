@@ -46,16 +46,8 @@ export class AdminAuditPage {
 		await this.page.getByTestId('audit.filter-student').fill(name);
 	}
 
-	async fillIdFilter(id: string) {
-		await this.page.getByTestId('audit.filter-id').fill(id);
-	}
-
 	async fillTeacherFilter(teacher: string) {
 		await this.page.getByTestId('audit.filter-teacher').fill(teacher);
-	}
-
-	async selectGradeFilter(grade: string) {
-		await this.page.getByTestId('audit.filter-grade').selectOption(grade);
 	}
 
 	async clearFilters() {
@@ -64,9 +56,5 @@ export class AdminAuditPage {
 
 	async expectTableRowCount(count: number) {
 		await expect(this.page.locator('tbody tr')).toHaveCount(count);
-	}
-
-	async expectLogVisible(text: string) {
-		await expect(this.page.getByText(text)).toBeVisible();
 	}
 }
