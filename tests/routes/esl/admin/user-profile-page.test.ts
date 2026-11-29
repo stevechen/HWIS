@@ -32,7 +32,7 @@ vi.mock('@mmailaender/convex-better-auth-svelte/svelte', () => ({
 }));
 
 import ProfilePage from '$src/routes/esl/admin/users/[userId]/+page.svelte';
-import { schoolYearOf } from '$src/lib/components/esl/roster/staging';
+import { schoolYearOf } from '$lib/esl/time';
 
 const CLASSES = [
 	{

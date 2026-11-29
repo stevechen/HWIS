@@ -287,6 +287,23 @@ describe('ESL admin students page', () => {
 				.element(dialog.getByRole('alert'))
 				.toMatchTextContent('already enrolled in this class');
 		});
+
+		it('reports when a student ID does not belong in the selected year and resets on cancel', async () => {
+			await render(StudentsPage);
+
+			await page.getByTestId('esl-admin-students.enroll').click();
+			const dialog = page.getByRole('dialog');
+			await dialog.getByLabelText(/Student ID/).fill('1110001');
+			await expect
+				.element(dialog.getByText(`This ID does not belong in ${YEAR}`))
+				.toBeInTheDocument();
+
+			await dialog.getByRole('button', { name: 'Cancel' }).click();
+			await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+
+			await page.getByTestId('esl-admin-students.enroll').click();
+			await expect.element(page.getByRole('dialog').getByLabelText(/Student ID/)).toHaveValue('');
+		});
 	});
 
 	describe('transfer out', () => {
@@ -363,6 +380,58 @@ describe('ESL admin students page', () => {
 					chineseClass: 'J102'
 				})
 			);
+		});
+
+		it('formats grade 10 target cohorts with zero-padded class numbers via cohortLabel', async () => {
+			const g10Hit = {
+				...ACTIVE_HIT,
+				_id: 'student_g10',
+				englishName: 'Grace Wu',
+				chineseName: '吳佳',
+				schoolStudentId: '511001',
+				chineseClass: '02',
+				homeroom: 'H102',
+				cohortId: 'cohort_g10_2a',
+				cohortLabel: `${YEAR} G10 H102A`,
+				grade: 10
+			};
+			setupQueries({
+				'esl/transfers:search': [g10Hit],
+				'esl/bands:bandCohorts': [
+					{
+						_id: 'cohort_g10_2a',
+						year: YEAR,
+						grade: 10,
+						level: 'A',
+						classNumber: '2',
+						status: 'active' as const
+					},
+					{
+						_id: 'cohort_g10_2b',
+						year: YEAR,
+						grade: 10,
+						level: 'B',
+						classNumber: '2',
+						status: 'active' as const
+					}
+				]
+			});
+			await render(StudentsPage);
+			await runSearch('Grace');
+
+			await page.getByLabelText('More actions for Grace Wu').click();
+			await page.getByRole('button', { name: 'Move ESL class' }).click();
+
+			const dialog = page.getByRole('dialog');
+			const select = dialog.getByLabelText('New ESL class');
+			await expect.element(select).toMatchTextContent(`${YEAR} G10 H102B`);
+
+			await selectOption(select, 'cohort_g10_2b');
+			await dialog.getByRole('button', { name: 'Save change' }).click();
+
+			await expect
+				.element(page.getByTestId('esl-admin-students.notice'))
+				.toMatchTextContent(`Grace Wu moved to ${YEAR} G10 H102B`);
 		});
 	});
 

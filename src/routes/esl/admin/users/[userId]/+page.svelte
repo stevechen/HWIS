@@ -17,13 +17,13 @@
 		eslPeriodTimes,
 		type EslDay
 	} from '$convex/shared/esl_timetable';
-	import { schoolYearOf } from '$lib/components/esl/roster/staging';
 	import SetAvailabilityDialog from './SetAvailabilityDialog.svelte';
 	import WeeklyScheduleDialog from './WeeklyScheduleDialog.svelte';
 	import {
 		currentEslSlot,
 		isSchoolDay,
 		nextMeetingToday,
+		schoolYearOf,
 		taipeiNow,
 		type TeacherMeeting
 	} from '$lib/esl/time';

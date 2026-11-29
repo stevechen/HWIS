@@ -114,15 +114,3 @@ function persist(year: string, draft: YearDraft): void {
 
 /** The four grades an import covers, for the year-status view. */
 export const IMPORT_GRADES = [7, 8, 9, 10] as const;
-
-/**
- * The school year a date falls in.
- *
- * The year changes in September, when the intake arrives, so anything from August
- * onwards belongs to the year that has just begun. The convention is the one the
- * school's IDs use: `115xxxx` is a 2026-27 grade 7.
- */
-export function schoolYearOf(date: Date): string {
-	const year = date.getMonth() >= 7 ? date.getFullYear() : date.getFullYear() - 1;
-	return `${year}-${year + 1}`;
-}

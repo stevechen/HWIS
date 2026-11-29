@@ -75,3 +75,15 @@ export function nextMeetingToday(
 		.sort((a, b) => a.period - b.period);
 	return later[0] ?? null;
 }
+
+/**
+ * The school year a date falls in.
+ *
+ * The year changes in September, when the intake arrives, so anything from August
+ * onwards belongs to the year that has just begun. The convention is the one the
+ * school's IDs use: `115xxxx` is a 2026-27 grade 7.
+ */
+export function schoolYearOf(date: Date): string {
+	const year = date.getMonth() >= 7 ? date.getFullYear() : date.getFullYear() - 1;
+	return `${year}-${year + 1}`;
+}

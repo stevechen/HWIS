@@ -14,16 +14,18 @@
 		gradesNamedInWorkbook
 	} from '$convex/shared/esl_import';
 	import { readRosterSheets, collectStudentIds, parseRosterSheets } from './workbook';
+	import { schoolYearOf } from '$lib/esl/time';
 	import {
 		IMPORT_GRADES,
 		clearEntry,
 		readYearDraft,
-		schoolYearOf,
 		writeEntry,
 		type GradeEntry,
 		type ImportedGrade
 	} from './staging';
 	import StagedGradeCard from './StagedGradeCard.svelte';
+
+	const client = useConvexClient();
 
 	let {
 		expanded = false,
@@ -282,7 +284,6 @@
 		error = '';
 		advanceReport = [];
 		try {
-			const client = useConvexClient();
 			const report: typeof advanceReport = [];
 			for (const fromGrade of [7, 8]) {
 				const result = await client.mutation(api.esl.import.advanceGrade, {

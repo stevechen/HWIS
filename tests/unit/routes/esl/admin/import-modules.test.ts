@@ -4,11 +4,11 @@ vi.mock('$app/environment', () => ({ browser: true }));
 import { splitSheet, readRosterWorkbook } from '$src/lib/components/esl/roster/workbook';
 import { isGrade10Group, parseRosterGroup, parseRosterWorkbook } from '$convex/shared/esl_import';
 import { ESL_LEVELS } from '$convex/shared/esl_cohorts';
+import { schoolYearOf } from '$lib/esl/time';
 import {
 	clearEntry,
 	draftKey,
 	readYearDraft,
-	schoolYearOf,
 	writeEntry,
 	type StagedGrade
 } from '$src/lib/components/esl/roster/staging';

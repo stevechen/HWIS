@@ -6,22 +6,23 @@
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
-	import { deriveGradeForSchoolYear, normalizeSchoolStudentId } from '$convex/shared/esl_import';
+	import { schoolYearOf } from '$lib/esl/time';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
 	import * as Table from '$lib/components/ui/table';
 	import { Badge } from '$lib/components/ui/badge';
-	import { ArrowRight, Check, MoreHorizontal, UserPlus, UserRoundX, X } from '@lucide/svelte';
+	import { ArrowRight, Check, MoreHorizontal, UserPlus, UserRoundX } from '@lucide/svelte';
 	import ImportRoster from '$lib/components/esl/roster/ImportRoster.svelte';
-	import { schoolYearOf } from '$lib/components/esl/roster/staging';
+	import EnrollStudentDialog from './EnrollStudentDialog.svelte';
+	import MoveStudentDialog, { type PendingStudentMove } from './MoveStudentDialog.svelte';
+	import TransferOutDialog, { type TransferStudent } from './TransferOutDialog.svelte';
 
 	const client = useConvexClient();
 	const currentSchoolYear = schoolYearOf(new Date());
 	let selectedYear = $state(page.url.searchParams.get('year') ?? currentSchoolYear);
 	let notice = $state('');
-	let error = $state('');
 
 	const overviewQuery = useEslQuery(
 		api.esl.yearStatus.overview,
@@ -149,233 +150,51 @@
 		}
 	}
 
-	function localDateInputValue(date = new Date()) {
-		const yearPart = date.getFullYear();
-		const month = String(date.getMonth() + 1).padStart(2, '0');
-		const day = String(date.getDate()).padStart(2, '0');
-		return `${yearPart}-${month}-${day}`;
-	}
-
-	let transferDialog = $state(false);
-	let effectiveDate = $state(localDateInputValue());
-	let transferReason = $state('');
-	let transferError = $state('');
-	let transferring = $state(false);
-
-	function openTransfer() {
-		if (!selectedStudent) return;
-		effectiveDate = localDateInputValue();
-		transferReason = '';
-		transferError = '';
-		transferDialog = true;
-	}
-
-	function closeTransfer() {
-		if (transferring) return;
-		transferDialog = false;
-	}
-
-	async function confirmTransfer() {
-		if (!selectedStudent) return;
-		transferError = '';
-		if (!effectiveDate) {
-			transferError = 'Choose an effective date';
-			return;
-		}
-		if (!transferReason.trim()) {
-			transferError = 'Enter a transfer reason';
-			return;
-		}
-		transferring = true;
-		try {
-			const [yearPart, monthPart, dayPart] = effectiveDate.split('-').map(Number);
-			const effectiveAt = new Date(yearPart, monthPart - 1, dayPart, 12).getTime();
-			const name = selectedStudent.englishName ?? selectedStudent.chineseName;
-			await client.mutation(api.esl.students.updateStatus, {
-				id: selectedStudent._id,
-				status: 'disabled',
-				statusReason: transferReason.trim(),
-				effectiveAt
-			});
-			notice = `${name} transferred out effective ${effectiveDate}`;
-			transferDialog = false;
-			selectedStudentId = '';
-		} catch (cause) {
-			transferError = cause instanceof Error ? cause.message : 'Could not record the transfer';
-		} finally {
-			transferring = false;
-		}
-	}
-
 	let enrollDialog = $state(false);
-	let schoolStudentId = $state('');
-	let chineseName = $state('');
-	let englishName = $state('');
-	let chineseClass = $state('');
-	let enrollmentCohortId = $state<Id<'esl_cohorts'> | ''>('');
-	let enrolling = $state(false);
-	let enrollmentError = $state('');
-	const validSchoolStudentId = $derived(normalizeSchoolStudentId(schoolStudentId));
-	const gradePlacement = $derived(
-		validSchoolStudentId
-			? deriveGradeForSchoolYear(selectedYear, [validSchoolStudentId])
-			: { kind: 'unknown' as const }
-	);
-	const enrollmentGrade = $derived(gradePlacement.kind === 'grade' ? gradePlacement.grade : null);
-	const enrollmentOptionsQuery = useEslQuery(
-		api.esl.enrollment.options,
-		() =>
-			enrollDialog && enrollmentGrade !== null
-				? { year: selectedYear, grade: enrollmentGrade }
-				: 'skip',
-		'admin'
-	);
-	const enrollmentOptions = $derived(enrollmentOptionsQuery.data ?? null);
-	const eligibleEslClasses = $derived(
-		enrollmentOptions?.cohortsByChineseClass.find((option) => option.chineseClass === chineseClass)
-			?.cohorts ?? []
-	);
+	let transferStudent = $state<TransferStudent | null>(null);
+	let pendingMove = $state<PendingStudentMove | null>(null);
 
 	function openEnrollment() {
 		if (!overview?.confirmed) return;
-		schoolStudentId = '';
-		chineseName = '';
-		englishName = '';
-		chineseClass = '';
-		enrollmentCohortId = '';
-		enrollmentError = '';
 		enrollDialog = true;
 	}
 
-	function updateStudentId(value: string) {
-		const nextId = normalizeSchoolStudentId(value);
-		const nextGrade = nextId ? deriveGradeForSchoolYear(selectedYear, [nextId]) : null;
-		const nextGradeValue = nextGrade?.kind === 'grade' ? nextGrade.grade : null;
-		if (nextGradeValue !== enrollmentGrade) {
-			chineseClass = '';
-			enrollmentCohortId = '';
-		}
-		schoolStudentId = value;
-	}
-
-	async function submitEnrollment(event: SubmitEvent) {
-		event.preventDefault();
-		enrollmentError = '';
-		if (!overview?.confirmed) {
-			enrollmentError = 'Confirm roster readiness before enrolling a student';
-			return;
-		}
-		if (!validSchoolStudentId || enrollmentGrade === null || !chineseClass || !enrollmentCohortId) {
-			enrollmentError = 'Enter a valid student ID and choose both classes';
-			return;
-		}
-		enrolling = true;
-		try {
-			await client.mutation(api.esl.students.create, {
-				cohortId: enrollmentCohortId,
-				schoolStudentId: validSchoolStudentId,
-				chineseName: chineseName.trim(),
-				englishName: englishName.trim(),
-				chineseClass
-			});
-			notice = `Enrolled ${englishName.trim() || chineseName.trim()}`;
-			enrollDialog = false;
-			if (searchTerm) {
-				searchTerm = validSchoolStudentId;
-				searchDraft = validSchoolStudentId;
-			}
-		} catch (cause) {
-			enrollmentError = cause instanceof Error ? cause.message : 'Could not enrol this student';
-		} finally {
-			enrolling = false;
+	function handleEnrolled({
+		studentName,
+		schoolStudentId
+	}: {
+		studentName: string;
+		schoolStudentId: string;
+	}) {
+		notice = `Enrolled ${studentName}`;
+		if (searchTerm) {
+			searchTerm = schoolStudentId;
+			searchDraft = schoolStudentId;
 		}
 	}
 
-	let pendingMove = $state<{
-		kind: 'level' | 'homeroom';
-		hit: SearchHit;
-	} | null>(null);
-	let moveReason = $state('');
-	let moveError = $state('');
-	let moveBusy = $state(false);
-	let targetCohortId = $state<Id<'esl_cohorts'> | ''>('');
-	let newHomeroom = $state('');
-	const bandCohortsQuery = useEslQuery(
-		api.esl.bands.bandCohorts,
-		() => (pendingMove?.kind === 'level' ? { cohortId: pendingMove.hit.cohortId } : 'skip'),
-		'admin'
-	);
-	const moveTargetCohorts = $derived(
-		(bandCohortsQuery.data ?? []).filter(
-			(cohort) => cohort.status === 'active' && cohort._id !== pendingMove?.hit.cohortId
-		)
-	);
-	function moveCohortLabel(cohort: { grade: number; level?: string; classNumber: string }) {
-		return cohort.grade === 10
-			? `H1${cohort.classNumber}${cohort.level ?? ''}`
-			: `G${cohort.grade} ${cohort.level ?? ''} ${cohort.classNumber}`.trim();
+	function openTransfer() {
+		if (!selectedStudent) return;
+		transferStudent = selectedStudent;
 	}
-	const homeroomOptionsQuery = useEslQuery(
-		api.esl.enrollment.options,
-		() =>
-			pendingMove?.kind === 'homeroom'
-				? { year: selectedYear, grade: pendingMove.hit.grade }
-				: 'skip',
-		'admin'
-	);
-	const homeroomOptions = $derived(homeroomOptionsQuery.data?.chineseClasses ?? []);
+
+	function handleTransferred({
+		studentName,
+		effectiveDate
+	}: {
+		studentName: string;
+		effectiveDate: string;
+	}) {
+		notice = `${studentName} transferred out effective ${effectiveDate}`;
+		selectedStudentId = '';
+	}
 
 	function openMove(kind: 'level' | 'homeroom', hit: SearchHit) {
-		pendingMove = { kind, hit };
-		moveReason = '';
-		moveError = '';
-		targetCohortId = '';
-		newHomeroom = hit.homeroom;
+		pendingMove = { kind, student: hit };
 	}
 
-	function closeMove() {
-		if (moveBusy) return;
-		pendingMove = null;
-	}
-
-	async function confirmMove() {
-		if (!pendingMove) return;
-		moveError = '';
-		if (pendingMove.kind === 'level' && !targetCohortId) {
-			moveError = 'Choose the ESL class to move the student into';
-			return;
-		}
-		if (pendingMove.kind === 'homeroom' && !newHomeroom) {
-			moveError = 'Choose the Chinese class';
-			return;
-		}
-		moveBusy = true;
-		try {
-			const move = pendingMove;
-			const destination = moveTargetCohorts.find((cohort) => cohort._id === targetCohortId);
-			const result =
-				move.kind === 'level'
-					? await client.mutation(api.esl.transfers.transferLevel, {
-							studentId: move.hit._id,
-							toCohortId: targetCohortId as Id<'esl_cohorts'>,
-							...(moveReason.trim() ? { reason: moveReason.trim() } : {})
-						})
-					: await client.mutation(api.esl.transfers.transferHomeroom, {
-							studentId: move.hit._id,
-							chineseClass: newHomeroom,
-							...(moveReason.trim() ? { reason: moveReason.trim() } : {})
-						});
-			notice =
-				move.kind === 'level'
-					? `${move.hit.englishName ?? move.hit.chineseName} moved to ${destination ? moveCohortLabel(destination) : 'the selected ESL class'}`
-					: `${move.hit.englishName ?? move.hit.chineseName}'s Chinese class updated to ${newHomeroom}`;
-			if (result.bandChanged) notice += ' — check the class week.';
-			pendingMove = null;
-		} catch (cause) {
-			moveError = cause instanceof Error ? cause.message : 'Could not move the student';
-		} finally {
-			moveBusy = false;
-		}
+	function handleMoved(message: string) {
+		notice = message;
 	}
 
 	const historyQuery = useEslQuery(
@@ -788,242 +607,13 @@
 	{/if}
 </main>
 
-{#if enrollDialog}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<button
-			class="absolute inset-0 size-full bg-black/50"
-			type="button"
-			aria-label="Close enrollment dialog"
-			onclick={() => (enrollDialog = false)}
-		></button>
-		<div
-			class="bg-background relative z-10 w-full max-w-2xl rounded-xl border p-6 shadow-xl"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="enroll-title"
-		>
-			<div class="flex items-start justify-between gap-4">
-				<div>
-					<h2 id="enroll-title" class="text-xl font-semibold">Enroll a student</h2>
-					<p class="text-muted-foreground mt-1 text-sm">
-						Enter the student ID to determine grade and available classes.
-					</p>
-				</div>
-				<Button
-					variant="ghost"
-					size="icon"
-					onclick={() => (enrollDialog = false)}
-					aria-label="Close enrollment"><X class="size-4" /></Button
-				>
-			</div>
-			<form class="mt-5 space-y-4" onsubmit={submitEnrollment}>
-				<div class="grid gap-4 sm:grid-cols-2">
-					<div class="space-y-1">
-						<Label for="enroll-student-id">Student ID *</Label><Input
-							id="enroll-student-id"
-							value={schoolStudentId}
-							oninput={(event) => updateStudentId(event.currentTarget.value)}
-							inputmode="numeric"
-							placeholder="e.g. 1150001"
-							required
-						/>
-					</div>
-					<div class="space-y-1">
-						<Label for="enroll-chinese-name">Chinese name *</Label><Input
-							id="enroll-chinese-name"
-							bind:value={chineseName}
-							placeholder="中文姓名"
-							required
-						/>
-					</div>
-					<div class="space-y-1">
-						<Label for="enroll-english-name"
-							>English name <span class="text-muted-foreground font-normal">Optional</span></Label
-						><Input
-							id="enroll-english-name"
-							bind:value={englishName}
-							placeholder="Add when available"
-						/>
-					</div>
-					<div class="space-y-1">
-						<span class="block text-sm font-medium">Grade</span>
-						<div class="bg-muted/40 flex h-10 items-center rounded-md border px-3 text-sm">
-							{#if enrollmentGrade !== null}Grade {enrollmentGrade}{:else if schoolStudentId.trim()}This
-								ID does belong in {selectedYear}{:else}Enter student ID first{/if}
-						</div>
-					</div>
-					<div class="space-y-1">
-						<Label for="enroll-chinese-class">Chinese class *</Label><NativeSelect.Root
-							id="enroll-chinese-class"
-							bind:value={chineseClass}
-							disabled={enrollmentGrade === null || enrollmentOptionsQuery.isLoading}
-							onchange={() => (enrollmentCohortId = '')}
-							><NativeSelect.Option value=""
-								>{enrollmentGrade === null
-									? 'Enter student ID first'
-									: 'Select existing class'}</NativeSelect.Option
-							>{#each enrollmentOptions?.chineseClasses ?? [] as className (className)}<NativeSelect.Option
-									value={className}>{className}</NativeSelect.Option
-								>{/each}</NativeSelect.Root
-						>
-					</div>
-					<div class="space-y-1">
-						<Label for="enroll-esl-class">ESL class *</Label><NativeSelect.Root
-							id="enroll-esl-class"
-							bind:value={enrollmentCohortId}
-							disabled={!chineseClass}
-							><NativeSelect.Option value=""
-								>{chineseClass
-									? 'Select ESL class'
-									: 'Select Chinese class first'}</NativeSelect.Option
-							>{#each eligibleEslClasses as cohort (cohort.cohortId)}<NativeSelect.Option
-									value={cohort.cohortId}>{cohort.label}</NativeSelect.Option
-								>{/each}</NativeSelect.Root
-						>{#if chineseClass}<p class="text-muted-foreground text-xs">
-								Only ESL classes in the selected Chinese class’s band are shown.
-							</p>{/if}
-					</div>
-				</div>
-				{#if enrollmentError}<p
-						class="rounded-md border border-rose-200 bg-rose-50 p-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200"
-						role="alert"
-					>
-						{enrollmentError}
-					</p>{/if}
-				<div class="flex justify-end gap-2 border-t pt-4">
-					<Button variant="outline" type="button" onclick={() => (enrollDialog = false)}
-						>Cancel</Button
-					><Button
-						type="submit"
-						disabled={enrolling || enrollmentGrade === null || !chineseClass || !enrollmentCohortId}
-						>{enrolling ? 'Enrolling…' : 'Enroll student'}</Button
-					>
-				</div>
-			</form>
-		</div>
-	</div>
-{/if}
+<EnrollStudentDialog
+	bind:open={enrollDialog}
+	year={selectedYear}
+	confirmed={Boolean(overview?.confirmed)}
+	onEnrolled={handleEnrolled}
+/>
 
-{#if transferDialog && selectedStudent}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<button
-			class="absolute inset-0 size-full bg-black/50"
-			type="button"
-			aria-label="Close transfer dialog"
-			onclick={closeTransfer}
-		></button>
-		<div
-			class="bg-background relative z-10 w-full max-w-md rounded-xl border p-6 shadow-xl"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="transfer-title"
-		>
-			<div class="flex items-start justify-between">
-				<h2 id="transfer-title" class="text-xl font-semibold">Transfer student out</h2>
-				<Button variant="ghost" size="icon" onclick={closeTransfer} aria-label="Close transfer"
-					><X class="size-4" /></Button
-				>
-			</div>
-			<p class="text-muted-foreground mt-2 text-sm">
-				{selectedStudent.englishName ?? selectedStudent.chineseName} · {selectedStudent.schoolStudentId}
-			</p>
-			<div class="mt-4 space-y-3">
-				<div class="space-y-1">
-					<Label for="transfer-effective-date">Effective date *</Label><Input
-						id="transfer-effective-date"
-						type="date"
-						bind:value={effectiveDate}
-						required
-					/>
-				</div>
-				<div class="space-y-1">
-					<Label for="transfer-reason">Reason *</Label><Input
-						id="transfer-reason"
-						bind:value={transferReason}
-						placeholder="Add a free-text reason"
-						required
-					/>
-				</div>
-			</div>
-			{#if transferError}<p
-					class="mt-3 rounded-md border border-rose-200 bg-rose-50 p-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200"
-					role="alert"
-				>
-					{transferError}
-				</p>{/if}
-			<div class="mt-4 flex justify-end gap-2">
-				<Button variant="outline" onclick={closeTransfer}>Cancel</Button><Button
-					onclick={confirmTransfer}
-					disabled={transferring || !transferReason.trim()}
-					>{transferring ? 'Saving…' : 'Record transfer'}</Button
-				>
-			</div>
-		</div>
-	</div>
-{/if}
+<TransferOutDialog bind:student={transferStudent} onTransferred={handleTransferred} />
 
-{#if pendingMove}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<button
-			class="absolute inset-0 size-full bg-black/50"
-			type="button"
-			aria-label="Close move dialog"
-			onclick={closeMove}
-		></button>
-		<div
-			class="bg-background relative z-10 w-full max-w-md rounded-xl border p-6 shadow-xl"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="move-title"
-		>
-			<div class="flex items-start justify-between">
-				<h2 id="move-title" class="text-xl font-semibold">
-					{pendingMove.kind === 'level' ? 'Move ESL class' : 'Move Chinese class'}
-				</h2>
-				<Button variant="ghost" size="icon" onclick={closeMove} aria-label="Close move dialog"
-					><X class="size-4" /></Button
-				>
-			</div>
-			<p class="text-muted-foreground mt-2 text-sm">
-				{pendingMove.hit.englishName ?? pendingMove.hit.chineseName} · currently {pendingMove.hit
-					.cohortLabel}
-			</p>
-			{#if pendingMove.kind === 'level'}<div class="mt-4 space-y-1">
-					<Label for="move-target-esl">New ESL class</Label><NativeSelect.Root
-						id="move-target-esl"
-						bind:value={targetCohortId}
-						><NativeSelect.Option value="">Select a class</NativeSelect.Option
-						>{#each moveTargetCohorts as cohort (cohort._id)}<NativeSelect.Option value={cohort._id}
-								>{moveCohortLabel(cohort)}</NativeSelect.Option
-							>{/each}</NativeSelect.Root
-					>
-				</div>{:else}<div class="mt-4 space-y-1">
-					<Label for="move-target-chinese">New Chinese class</Label><NativeSelect.Root
-						id="move-target-chinese"
-						bind:value={newHomeroom}
-						><NativeSelect.Option value="">Select a class</NativeSelect.Option
-						>{#each homeroomOptions as homeroom (homeroom)}<NativeSelect.Option value={homeroom}
-								>{homeroom}</NativeSelect.Option
-							>{/each}</NativeSelect.Root
-					>
-				</div>{/if}
-			<div class="mt-4 space-y-1">
-				<Label for="move-reason"
-					>Reason <span class="text-muted-foreground font-normal">Optional</span></Label
-				><Input id="move-reason" bind:value={moveReason} placeholder="Why the student moved" />
-			</div>
-			{#if moveError}<p
-					class="mt-3 rounded-md border border-rose-200 bg-rose-50 p-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200"
-					role="alert"
-				>
-					{moveError}
-				</p>{/if}
-			<div class="mt-4 flex justify-end gap-2">
-				<Button variant="outline" onclick={closeMove}>Cancel</Button><Button
-					onclick={confirmMove}
-					disabled={moveBusy}>{moveBusy ? 'Saving…' : 'Save change'}</Button
-				>
-			</div>
-		</div>
-	</div>
-{/if}
+<MoveStudentDialog bind:move={pendingMove} year={selectedYear} onMoved={handleMoved} />

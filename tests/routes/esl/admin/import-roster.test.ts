@@ -2,6 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import { getFunctionName } from 'convex/server';
+import { hasContext } from 'svelte';
 import { useQuery } from 'convex-svelte';
 import type { ParsedRosterWorkbook } from '$convex/shared/esl_import';
 
@@ -38,17 +39,22 @@ const readSheets = vi.fn<() => Promise<unknown[]>>(async () => [
 
 vi.mock('convex-svelte', () => ({
 	useQuery: vi.fn(() => ({ data: [], isLoading: false, error: null })),
-	useConvexClient: vi.fn(() => ({
-		mutation: (fn: unknown, args: unknown) => {
-			// Routed by function name: the page calls two mutations through the
-			// same client, and the year advance is the one under test here.
-			if (getFunctionName(fn as never) === 'esl/import:advanceGrade') {
-				return advanceMock(fn, args);
-			}
-			return mockMutation(fn, args);
-		},
-		query: vi.fn().mockResolvedValue({})
-	}))
+	useConvexClient: vi.fn(() => {
+		// Mirror real convex-svelte: `useConvexClient` reads Svelte context, so calling it
+		// inside an async click handler (outside component init) throws `lifecycle_outside_component`.
+		hasContext('convex');
+		return {
+			mutation: (fn: unknown, args: unknown) => {
+				// Routed by function name: the page calls two mutations through the
+				// same client, and the year advance is the one under test here.
+				if (getFunctionName(fn as never) === 'esl/import:advanceGrade') {
+					return advanceMock(fn, args);
+				}
+				return mockMutation(fn, args);
+			},
+			query: vi.fn().mockResolvedValue({})
+		};
+	})
 }));
 
 vi.mock('$src/lib/components/esl/roster/workbook', () => ({
