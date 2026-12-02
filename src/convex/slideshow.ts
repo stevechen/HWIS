@@ -13,6 +13,7 @@ import { verifyActiveDisplayToken } from './displays';
 import { generateRandomHex } from './shared/display_pairing';
 import { parseDriveFolderId } from './shared/slideshow_drive';
 import {
+	MAX_PLAYLIST_SLIDES,
 	validateScheduleWindow,
 	validateSlideDuration,
 	type SlideshowSlide
@@ -175,7 +176,10 @@ export const getDriveConfig = query({
 	}
 });
 
-/** Admin saves or updates the school Google Drive folder URL/ID for the Media Library. */
+/**
+ * Admin saves or updates the school Google Drive folder URL/ID for the Media Library.
+ * Cost: 1 indexed read (`settings.by_key`) + 2 writes (`settings` patch/insert, `audit_logs` insert).
+ */
 export const setDriveFolder = mutation({
 	args: {
 		folderInput: v.string()
@@ -397,6 +401,11 @@ export const replaceMediaLibrary = internalMutation({
 	}
 });
 
+/**
+ * Appends a slide to the shared playlist (capped at MAX_PLAYLIST_SLIDES so the
+ * single subscribed document stays compact per ADR-0021).
+ * Cost: 1 indexed read (`slideshow_playlists.by_key`) + 2 writes (playlist patch/insert, `audit_logs` insert).
+ */
 export const addSlide = mutation({
 	args: {
 		kind: slideKindValidator,
@@ -422,6 +431,11 @@ export const addSlide = mutation({
 		const endDate = args.endDate?.trim() || undefined;
 		validateScheduleWindow(startDate, endDate);
 
+		const existing = await readPlaylistRow(ctx);
+		if ((existing?.slides.length ?? 0) >= MAX_PLAYLIST_SLIDES) {
+			throw new Error(`Playlist cannot exceed ${MAX_PLAYLIST_SLIDES} slides`);
+		}
+
 		const slide: SlideshowSlide = {
 			id: `slide_${generateRandomHex(8)}`,
 			kind: args.kind,
@@ -434,7 +448,6 @@ export const addSlide = mutation({
 			...(endDate ? { endDate } : {})
 		};
 
-		const existing = await readPlaylistRow(ctx);
 		const slides = [...(existing?.slides ?? []), slide];
 		await writePlaylist(ctx, admin._id, slides, {
 			operation: 'add',
@@ -446,6 +459,10 @@ export const addSlide = mutation({
 	}
 });
 
+/**
+ * Updates one slide's settings in the shared playlist.
+ * Cost: 1 indexed read (`slideshow_playlists.by_key`) + 2 writes (playlist patch, `audit_logs` insert).
+ */
 export const updateSlide = mutation({
 	args: {
 		slideId: v.string(),
@@ -516,6 +533,10 @@ export const updateSlide = mutation({
 	}
 });
 
+/**
+ * Reorders slides in the shared playlist.
+ * Cost: 1 indexed read (`slideshow_playlists.by_key`) + 2 writes (playlist patch, `audit_logs` insert).
+ */
 export const reorderSlides = mutation({
 	args: {
 		slideIds: v.array(v.string())
@@ -551,6 +572,10 @@ export const reorderSlides = mutation({
 	}
 });
 
+/**
+ * Removes a slide from the shared playlist.
+ * Cost: 1 indexed read (`slideshow_playlists.by_key`) + 2 writes (playlist patch, `audit_logs` insert).
+ */
 export const removeSlide = mutation({
 	args: {
 		slideId: v.string()

@@ -97,6 +97,14 @@ fi
 install -d -m 0755 "${INSTALL_DIR}"
 install -m 0644 "${SCRIPT_DIR}/server.ts" "${INSTALL_DIR}/server.ts"
 install -m 0755 "${SCRIPT_DIR}/cli.ts" "${INSTALL_DIR}/cli.ts"
+cat > "${INSTALL_DIR}/package.json" <<'EOF'
+{
+  "name": "hwis-media-daemon",
+  "private": true,
+  "type": "module"
+}
+EOF
+chmod 0644 "${INSTALL_DIR}/package.json"
 
 install -d -m 0750 -o root -g "${MEDIA_USER}" "${CONFIG_DIR}"
 install -d -m 0750 -o "${MEDIA_USER}" -g "${MEDIA_USER}" "${CACHE_DIR}"
@@ -153,24 +161,32 @@ RestrictAddressFamilies=AF_INET AF_INET6
 WantedBy=multi-user.target
 EOF
 
-echo "==> Configuring Chromium kiosk launcher with unmuted autoplay and crash recovery..."
+echo "==> Configuring Chromium kiosk launcher (Wayland + X11) with unmuted autoplay and crash recovery..."
+KIOSK_UID="$(id -u "${KIOSK_USER}")"
 cat > /usr/local/bin/hwis-kiosk-launch.sh <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 
-export DISPLAY="\${DISPLAY:-:0}"
 SLIDESHOW_URL="${HWIS_ORIGIN%/}/display/slideshow"
+export XDG_RUNTIME_DIR="/run/user/${KIOSK_UID}"
 
-# Disable screen blanking when running under X11
-if command -v xset >/dev/null 2>&1; then
-	xset s off || true
-	xset -dpms || true
-	xset s noblank || true
-fi
-
-# Hide mouse cursor after inactivity
-if command -v unclutter >/dev/null 2>&1; then
-	unclutter -idle 0.5 -root >/dev/null 2>&1 &
+EXTRA_FLAGS=()
+if [[ -S "\${XDG_RUNTIME_DIR}/wayland-0" ]]; then
+	export WAYLAND_DISPLAY="wayland-0"
+	EXTRA_FLAGS+=(--ozone-platform=wayland --enable-features=UseOzonePlatform)
+else
+	export DISPLAY="\${DISPLAY:-:0}"
+	export XAUTHORITY="${KIOSK_HOME}/.Xauthority"
+	# Disable screen blanking when running under X11
+	if command -v xset >/dev/null 2>&1; then
+		xset s off || true
+		xset -dpms || true
+		xset s noblank || true
+	fi
+	# Hide mouse cursor after inactivity
+	if command -v unclutter >/dev/null 2>&1; then
+		unclutter -idle 0.5 -root >/dev/null 2>&1 &
+	fi
 fi
 
 # Clear crash flags so Chromium never blocks behind a "Restore pages?" bubble
@@ -181,6 +197,7 @@ if [[ -f "\${PREFS_FILE}" ]]; then
 fi
 
 exec "${CHROMIUM_BIN}" \\
+	"\${EXTRA_FLAGS[@]}" \\
 	--kiosk \\
 	--autoplay-policy=no-user-gesture-required \\
 	--noerrdialogs \\
@@ -202,8 +219,7 @@ Wants=hwis-media-daemon.service
 [Service]
 Type=simple
 User=${KIOSK_USER}
-Environment=DISPLAY=:0
-Environment=XAUTHORITY=${KIOSK_HOME}/.Xauthority
+Environment=XDG_RUNTIME_DIR=/run/user/${KIOSK_UID}
 ExecStart=/usr/local/bin/hwis-kiosk-launch.sh
 Restart=always
 RestartSec=3

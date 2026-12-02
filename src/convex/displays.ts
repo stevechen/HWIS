@@ -29,10 +29,22 @@ export async function verifyActiveDisplayToken(
 		.query('displays')
 		.withIndex('by_tokenHash', (q) => q.eq('tokenHash', tokenHash))
 		.first();
-	if (!display || display.status !== 'active' || display.tokenHash === '') {
+	if (!display || display.status !== 'active' || !display.tokenHash) {
 		return null;
 	}
 	return display;
+}
+
+async function upsertDisplayHeartbeat(ctx: MutationCtx, displayId: Id<'displays'>, now: number) {
+	const existing = await ctx.db
+		.query('display_heartbeats')
+		.withIndex('by_displayId', (q) => q.eq('displayId', displayId))
+		.first();
+	if (existing) {
+		await ctx.db.patch(existing._id, { lastSeenAt: now });
+	} else {
+		await ctx.db.insert('display_heartbeats', { displayId, lastSeenAt: now });
+	}
 }
 
 /**
@@ -140,16 +152,7 @@ export const claimDisplayToken = mutation({
 
 		await ctx.db.patch(display._id, { tokenHash });
 		await ctx.db.patch(req._id, { status: 'claimed' });
-
-		const existingHb = await ctx.db
-			.query('display_heartbeats')
-			.withIndex('by_displayId', (q) => q.eq('displayId', display._id))
-			.first();
-		if (existingHb) {
-			await ctx.db.patch(existingHb._id, { lastSeenAt: now });
-		} else {
-			await ctx.db.insert('display_heartbeats', { displayId: display._id, lastSeenAt: now });
-		}
+		await upsertDisplayHeartbeat(ctx, display._id, now);
 
 		return {
 			displayToken,
@@ -205,11 +208,7 @@ export const heartbeat = mutation({
 			return { updated: false, lastSeenAt: existing.lastSeenAt };
 		}
 
-		if (existing) {
-			await ctx.db.patch(existing._id, { lastSeenAt: now });
-		} else {
-			await ctx.db.insert('display_heartbeats', { displayId: display._id, lastSeenAt: now });
-		}
+		await upsertDisplayHeartbeat(ctx, display._id, now);
 		return { updated: true, lastSeenAt: now };
 	}
 });
@@ -248,7 +247,13 @@ export const list = query({
 	}
 });
 
-/** Admin approves a pending 6-digit pairing code and names the screen. */
+/**
+ * Admin approves a pending 6-digit pairing code and names the screen.
+ * Cost: 1 indexed lookup (`display_pairing_requests.by_code`) + 3 writes
+ * (`displays` insert, pairing patch, `audit_logs` insert).
+ * Uses `requireAdminRole` directly (no non-prod test-token bypass) to keep
+ * display pairing strictly gated to real Admin/Super sessions (ADR-0010).
+ */
 export const approvePairing = mutation({
 	args: {
 		code: v.string(),
@@ -283,7 +288,6 @@ export const approvePairing = mutation({
 
 		const displayId = await ctx.db.insert('displays', {
 			name: trimmedName,
-			tokenHash: '',
 			status: 'active',
 			createdAt: now,
 			createdBy: admin._id
@@ -307,7 +311,10 @@ export const approvePairing = mutation({
 	}
 });
 
-/** Admin revokes a paired display immediately and records an audit log entry. */
+/**
+ * Admin revokes a paired display immediately and records an audit log entry.
+ * Cost: 1 point-get (`displays`) + 2 writes (`displays` patch, `audit_logs` insert).
+ */
 export const revoke = mutation({
 	args: {
 		displayId: v.id('displays')

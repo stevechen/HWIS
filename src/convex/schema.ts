@@ -291,7 +291,7 @@ export default defineSchema({
 	 */
 	displays: defineTable({
 		name: v.string(),
-		tokenHash: v.string(),
+		tokenHash: v.optional(v.string()),
 		status: v.union(v.literal('active'), v.literal('revoked')),
 		createdAt: v.number(),
 		createdBy: v.id('users'),

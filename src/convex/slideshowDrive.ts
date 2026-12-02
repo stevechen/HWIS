@@ -66,21 +66,15 @@ export const syncFolder = action({
 			throw new Error('Configure a Google Drive folder URL or ID before syncing.');
 		}
 
-		const credential = resolveMediaDriveCredential({
+		const mediaEnv = {
 			GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL: readEnv('GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL'),
 			GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY: readEnv(
 				'GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY'
 			)
-		});
+		};
+		const credential = resolveMediaDriveCredential(mediaEnv);
 		if (!credential) {
-			throw new Error(
-				describeMissingMediaDriveCredential({
-					GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL: readEnv('GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL'),
-					GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY: readEnv(
-						'GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY'
-					)
-				})
-			);
+			throw new Error(describeMissingMediaDriveCredential(mediaEnv));
 		}
 
 		const accessToken = await getMediaAccessToken(credential.email, credential.privateKey);
@@ -104,26 +98,42 @@ export const syncFolder = action({
 		}
 
 		const query = `'${folderId}' in parents and trashed = false`;
-		const listUrl =
-			'https://www.googleapis.com/drive/v3/files?' +
-			new URLSearchParams({
+		const files: DriveListFile[] = [];
+		let pageToken: string | undefined;
+		const MAX_PAGES = 5;
+		for (let pageIndex = 0; pageIndex < MAX_PAGES; pageIndex++) {
+			const params = new URLSearchParams({
 				q: query,
-				fields: 'files(id,name,mimeType,size,modifiedTime,md5Checksum,thumbnailLink)',
+				fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,thumbnailLink)',
 				pageSize: '200',
 				supportsAllDrives: 'true',
 				includeItemsFromAllDrives: 'true'
-			}).toString();
-
-		const listRes = await fetch(listUrl, { headers });
-		if (listRes.status === 403 || listRes.status === 404) {
-			throw new Error(formatMediaShareGuidance(credential.email));
+			});
+			if (pageToken) {
+				params.set('pageToken', pageToken);
+			}
+			const listRes = await fetch(
+				`https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+				{
+					headers
+				}
+			);
+			if (listRes.status === 403 || listRes.status === 404) {
+				throw new Error(formatMediaShareGuidance(credential.email));
+			}
+			if (!listRes.ok) {
+				throw new Error(`Google Drive file listing failed (HTTP ${listRes.status}).`);
+			}
+			const payload = (await listRes.json()) as {
+				files?: DriveListFile[];
+				nextPageToken?: string;
+			};
+			if (Array.isArray(payload.files)) {
+				files.push(...payload.files);
+			}
+			if (!payload.nextPageToken) break;
+			pageToken = payload.nextPageToken;
 		}
-		if (!listRes.ok) {
-			throw new Error(`Google Drive file listing failed (HTTP ${listRes.status}).`);
-		}
-
-		const payload = (await listRes.json()) as { files?: DriveListFile[] };
-		const files = Array.isArray(payload.files) ? payload.files : [];
 
 		const supported: Array<{
 			driveFileId: string;

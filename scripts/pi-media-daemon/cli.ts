@@ -18,7 +18,7 @@
 
 import { createSign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createMediaDaemon } from './server';
+import { createMediaDaemon } from './server.ts';
 
 const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';

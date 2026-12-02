@@ -105,14 +105,62 @@
 		if (!failedSlideIds.includes(slideId)) {
 			failedSlideIds = [...failedSlideIds, slideId];
 		}
-		// Keep activeIndex pointing cleanly at the next available slide
-		if (activeIndex >= Math.max(1, playableSlides.length - 1)) {
+		// `playableSlides` has already shrunk reactively after marking `slideId` failed,
+		// so the next slide now sits at `activeIndex`; only wrap when past the end.
+		if (activeIndex >= playableSlides.length) {
 			activeIndex = 0;
 		}
 	}
 
 	function handleVideoEnded() {
 		advanceSlide();
+	}
+
+	const VIDEO_STALL_TIMEOUT_MS = 15_000;
+
+	/**
+	 * Starts unmuted playback and guards against rejected play() promises or
+	 * permanently stalled streams so a broken video never freezes the TV.
+	 */
+	function monitorVideoPlayback(node: HTMLVideoElement, slideId: string) {
+		let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+		const clearStallTimer = () => {
+			if (stallTimer !== null) {
+				clearTimeout(stallTimer);
+				stallTimer = null;
+			}
+		};
+
+		const onStalled = () => {
+			clearStallTimer();
+			stallTimer = setTimeout(() => {
+				handleSlideError(slideId);
+			}, VIDEO_STALL_TIMEOUT_MS);
+		};
+
+		node.addEventListener('stalled', onStalled);
+		node.addEventListener('playing', clearStallTimer);
+		node.addEventListener('timeupdate', clearStallTimer);
+
+		const playPromise = node.play?.();
+		if (playPromise && typeof playPromise.catch === 'function') {
+			playPromise.catch((err: unknown) => {
+				const name = err instanceof Error ? err.name : '';
+				// Ignore AbortError caused by normal slide transition / unmount
+				if (name === 'AbortError') return;
+				handleSlideError(slideId);
+			});
+		}
+
+		return {
+			destroy() {
+				clearStallTimer();
+				node.removeEventListener('stalled', onStalled);
+				node.removeEventListener('playing', clearStallTimer);
+				node.removeEventListener('timeupdate', clearStallTimer);
+			}
+		};
 	}
 
 	// Timed advancement for images and leaderboards (videos advance strictly on `ended`).
@@ -154,7 +202,7 @@
 			{@const slideTitle = currentSlide.title}
 			{@const slideDriveFileId = currentSlide.driveFileId}
 			<div
-				class="absolute inset-0 h-full w-full"
+				class="absolute inset-0 size-full"
 				in:fade={{ duration: 500 }}
 				out:fade={{ duration: 500 }}
 				data-testid="slideshow.active-slide"
@@ -167,29 +215,25 @@
 					<ClassLeaderboardBoard {displayToken} embedded={true} />
 				{:else if slideKind === 'image'}
 					{@const mediaUrl = getMediaUrl(slideDriveFileId)}
-					<div
-						class="relative flex h-full w-full items-center justify-center overflow-hidden bg-black"
-					>
+					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
 						<img
 							src={mediaUrl}
 							alt=""
 							aria-hidden="true"
-							class="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-2xl"
+							class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl"
 							data-testid="slideshow.backdrop"
 						/>
 						<img
 							src={mediaUrl}
 							alt={slideTitle}
-							class="relative z-10 h-full w-full object-contain"
+							class="relative z-10 size-full object-contain"
 							data-testid="slideshow.image-slide"
 							onerror={() => handleSlideError(slideId)}
 						/>
 					</div>
 				{:else if slideKind === 'video'}
 					{@const mediaUrl = getMediaUrl(slideDriveFileId)}
-					<div
-						class="relative flex h-full w-full items-center justify-center overflow-hidden bg-black"
-					>
+					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
 						<div
 							aria-hidden="true"
 							class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(30,41,90,0.45)_0%,rgba(5,7,22,0.95)_75%)] blur-2xl"
@@ -201,7 +245,8 @@
 							autoplay
 							playsinline
 							muted={false}
-							class="relative z-10 h-full w-full object-contain"
+							use:monitorVideoPlayback={slideId}
+							class="relative z-10 size-full object-contain"
 							data-testid="slideshow.video-slide"
 							onended={handleVideoEnded}
 							onerror={() => handleSlideError(slideId)}

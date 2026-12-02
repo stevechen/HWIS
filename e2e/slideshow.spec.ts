@@ -1,11 +1,6 @@
 import { test, expect } from './fixtures';
 import { getTestSuffix } from './helpers';
 
-const TINY_PNG = Buffer.from(
-	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-	'base64'
-);
-
 test.describe('HDTV Slideshow Pairing, Rotation, and Revocation @sequential', () => {
 	test.use({ role: 'admin' });
 
@@ -19,16 +14,6 @@ test.describe('HDTV Slideshow Pairing, Rotation, and Revocation @sequential', ()
 		// Unauthenticated browser context representing the Raspberry Pi behind the HDTV
 		const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
 		const tvPage = await tvContext.newPage();
-
-		// Intercept local loopback media requests (no physical Raspberry Pi required)
-		await tvPage.route('http://127.0.0.1:8787/media/**', async (route) => {
-			await route.fulfill({
-				status: 200,
-				contentType: 'image/png',
-				headers: { 'Access-Control-Allow-Origin': '*' },
-				body: TINY_PNG
-			});
-		});
 
 		try {
 			// 1. Unpaired TV opens /display/slideshow without any Google login

@@ -19,6 +19,7 @@ export type SlideshowSlide = {
 
 export const MIN_SLIDE_DURATION_SEC = 3;
 export const MAX_SLIDE_DURATION_SEC = 3600;
+export const MAX_PLAYLIST_SLIDES = 100;
 export const DEFAULT_IMAGE_DURATION_SEC = 10;
 export const DEFAULT_LEADERBOARD_DURATION_SEC = 20;
 

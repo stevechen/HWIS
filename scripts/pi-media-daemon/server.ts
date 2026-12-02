@@ -36,6 +36,7 @@ export type SyncStats = {
 	downloaded: number;
 	skipped: number;
 	pruned: number;
+	failed: number;
 };
 
 export type MediaDaemonHandle = {
@@ -91,6 +92,7 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 	await mkdir(tmpDir, { recursive: true });
 
 	const inFlight = new Set<string>();
+	let activeSyncPromise: Promise<SyncStats> | null = null;
 	const tokenFilePath = options.tokenFilePath ?? join(options.cacheDir, '.display-token');
 	let currentDisplayToken = options.displayToken?.trim() ?? '';
 	if (!currentDisplayToken) {
@@ -128,9 +130,9 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		return true;
 	}
 
-	async function syncOnce(): Promise<SyncStats> {
+	async function runSyncOnceInternal(): Promise<SyncStats> {
 		if (!currentDisplayToken) {
-			return { downloaded: 0, skipped: 0, pruned: 0 };
+			return { downloaded: 0, skipped: 0, pruned: 0, failed: 0 };
 		}
 		const manifestRes = await fetchImpl(options.manifestUrl, {
 			method: 'GET',
@@ -147,6 +149,7 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		let downloaded = 0;
 		let skipped = 0;
 		let pruned = 0;
+		let failed = 0;
 		let cachedAccessToken: string | null = null;
 		const wantedIds = new Set<string>();
 
@@ -188,6 +191,14 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 				};
 				await writeFile(join(metaDir, `${file.driveFileId}.json`), JSON.stringify(meta), 'utf8');
 				downloaded += 1;
+			} catch (err) {
+				// Isolate per-file download errors (e.g. a deleted Drive file returning 404)
+				// so remaining files still download and stale cache entries are still pruned.
+				failed += 1;
+				console.warn(
+					`[hwis-media-daemon] Skipping ${file.driveFileId}:`,
+					err instanceof Error ? err.message : String(err)
+				);
 			} finally {
 				await rm(tmpPath, { force: true }).catch(() => {});
 				inFlight.delete(file.driveFileId);
@@ -205,7 +216,17 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 			}
 		}
 
-		return { downloaded, skipped, pruned };
+		return { downloaded, skipped, pruned, failed };
+	}
+
+	async function syncOnce(): Promise<SyncStats> {
+		if (activeSyncPromise) {
+			return activeSyncPromise;
+		}
+		activeSyncPromise = runSyncOnceInternal().finally(() => {
+			activeSyncPromise = null;
+		});
+		return activeSyncPromise;
 	}
 
 	function applyCors(res: ServerResponse) {
@@ -240,9 +261,23 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 
 		const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
 
-		// Loopback-only pairing handoff from the Chromium kiosk on this Pi
+		// Loopback-only pairing handoff from the Chromium kiosk on this Pi.
+		// Enforces exact Origin (when sent by a browser) and application/json Content-Type
+		// so cross-site CORS-simple POSTs cannot overwrite the display token.
 		if (reqUrl.pathname === '/token') {
+			const originHeader = req.headers.origin;
+			if (originHeader && originHeader !== options.allowedOrigin) {
+				res.writeHead(403);
+				res.end('Forbidden origin');
+				return;
+			}
 			if (req.method === 'POST') {
+				const contentType = (req.headers['content-type'] ?? '').toLowerCase();
+				if (!contentType.startsWith('application/json')) {
+					res.writeHead(415);
+					res.end('Content-Type must be application/json');
+					return;
+				}
 				let body: unknown;
 				try {
 					body = await readJsonBody(req);

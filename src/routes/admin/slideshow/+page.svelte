@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { useConvexClient, useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
@@ -59,7 +60,17 @@
 	);
 	const driveConfig = $derived(driveConfigQuery.data);
 	const mediaItems = $derived<MediaLibraryItem[]>(mediaLibraryQuery.data?.items ?? []);
-	const taiwanToday = $derived(taiwanDateString(Date.now()));
+	let nowMs = $state(Date.now());
+	const taiwanToday = $derived(taiwanDateString(nowMs));
+
+	onMount(() => {
+		const id = setInterval(() => {
+			nowMs = Date.now();
+		}, 60_000);
+		return () => clearInterval(id);
+	});
+
+	let failedThumbnails = $state<Record<string, boolean>>({});
 
 	let pairingCode = $state('');
 	let displayName = $state('');
@@ -608,12 +619,16 @@
 								<div
 									class="bg-muted flex aspect-video items-center justify-center overflow-hidden rounded-md"
 								>
-									{#if item.thumbnailUrl}
+									{#if item.thumbnailUrl && !failedThumbnails[item.driveFileId]}
 										<img
 											src={item.thumbnailUrl}
 											alt={item.name}
-											class="h-full w-full object-cover"
+											referrerpolicy="no-referrer"
+											class="size-full object-cover"
 											loading="lazy"
+											onerror={() => {
+												failedThumbnails[item.driveFileId] = true;
+											}}
 										/>
 									{:else if item.mediaKind === 'video'}
 										<Film class="text-muted-foreground size-8" aria-hidden="true" />

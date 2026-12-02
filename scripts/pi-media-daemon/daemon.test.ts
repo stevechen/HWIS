@@ -90,12 +90,12 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 
 		// 1. Initial sync downloads both files once
 		const firstSync = await daemon.syncOnce();
-		expect(firstSync).toEqual({ downloaded: 2, skipped: 0, pruned: 0 });
+		expect(firstSync).toEqual({ downloaded: 2, skipped: 0, pruned: 0, failed: 0 });
 		expect(driveDownloads).toEqual(['file_alpha_1234', 'file_beta_5678']);
 
 		// 2. Second sync with identical checksums performs zero Drive downloads
 		const secondSync = await daemon.syncOnce();
-		expect(secondSync).toEqual({ downloaded: 0, skipped: 2, pruned: 0 });
+		expect(secondSync).toEqual({ downloaded: 0, skipped: 2, pruned: 0, failed: 0 });
 		expect(driveDownloads).toHaveLength(2);
 
 		// 3. Full GET includes Content-Type, Accept-Ranges, and restricted CORS
@@ -130,7 +130,7 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 		// 7. Removing beta from manifest prunes it from disk
 		manifestFiles = [manifestFiles[0]];
 		const thirdSync = await daemon.syncOnce();
-		expect(thirdSync).toEqual({ downloaded: 0, skipped: 1, pruned: 1 });
+		expect(thirdSync).toEqual({ downloaded: 0, skipped: 1, pruned: 1, failed: 0 });
 
 		const prunedRes = await fetch(`${daemon.baseUrl}/media/file_beta_5678`);
 		expect(prunedRes.status).toBe(404);
@@ -229,10 +229,34 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 		};
 		expect(healthBefore.paired).toBe(false);
 
+		// Reject wrong Origin and non-JSON Content-Type on POST /token
+		const evilOriginRes = await fetch(`${daemon.baseUrl}/token`, {
+			method: 'POST',
+			headers: {
+				Origin: 'https://evil.example',
+				'Content-Type': 'application/json'
+			},
+			body: JSON.stringify({ displayToken: 'evil-token-1234567890' })
+		});
+		expect(evilOriginRes.status).toBe(403);
+
+		const plainTextRes = await fetch(`${daemon.baseUrl}/token`, {
+			method: 'POST',
+			headers: {
+				Origin: 'https://hwis.vercel.app',
+				'Content-Type': 'text/plain'
+			},
+			body: JSON.stringify({ displayToken: 'plain-token-1234567890' })
+		});
+		expect(plainTextRes.status).toBe(415);
+
 		// Browser pushes newly paired displayToken over loopback
 		const postRes = await fetch(`${daemon.baseUrl}/token`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			headers: {
+				Origin: 'https://hwis.vercel.app',
+				'Content-Type': 'application/json'
+			},
 			body: JSON.stringify({ displayToken: 'paired-token-abcdef123456' })
 		});
 		expect(postRes.status).toBe(200);
@@ -241,11 +265,67 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 		expect(seenAuth).toBe('Bearer paired-token-abcdef123456');
 
 		// Revocation clears the token
-		const delRes = await fetch(`${daemon.baseUrl}/token`, { method: 'DELETE' });
+		const delRes = await fetch(`${daemon.baseUrl}/token`, {
+			method: 'DELETE',
+			headers: { Origin: 'https://hwis.vercel.app' }
+		});
 		expect(delRes.status).toBe(200);
 		const healthAfter = (await (await fetch(`${daemon.baseUrl}/health`)).json()) as {
 			paired: boolean;
 		};
 		expect(healthAfter.paired).toBe(false);
+	});
+
+	it('continues downloading remaining files and pruning when one Drive file returns 404', async () => {
+		const cacheDir = await makeTempDir();
+		let manifestFiles: ManifestFile[] = [
+			{
+				driveFileId: 'stale_file_1111',
+				mimeType: 'image/png',
+				modifiedTime: '2026-12-01T08:00:00Z',
+				md5Checksum: 'stale-1'
+			}
+		];
+
+		const fetchStub: typeof fetch = async (input) => {
+			const url = toUrlString(input);
+			if (url.endsWith('/manifest')) {
+				return new Response(JSON.stringify({ updatedAt: 1, files: manifestFiles }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			}
+			if (url.includes('missing_file_2222')) {
+				return new Response('Not Found', { status: 404 });
+			}
+			return new Response(Buffer.from('OK_BYTES'), { status: 200 });
+		};
+
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'valid-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: fetchStub
+		});
+		handles.push(daemon);
+
+		await daemon.syncOnce();
+
+		// Replace stale_file_1111 with a missing file + a healthy file
+		manifestFiles = [
+			{ driveFileId: 'missing_file_2222', mimeType: 'image/png', md5Checksum: 'm1' },
+			{ driveFileId: 'healthy_file_3333', mimeType: 'image/png', md5Checksum: 'h1' }
+		];
+
+		const stats = await daemon.syncOnce();
+		expect(stats).toEqual({ downloaded: 1, skipped: 0, pruned: 1, failed: 1 });
+
+		const healthyRes = await fetch(`${daemon.baseUrl}/media/healthy_file_3333`);
+		expect(healthyRes.status).toBe(200);
+		const staleRes = await fetch(`${daemon.baseUrl}/media/stale_file_1111`);
+		expect(staleRes.status).toBe(404);
 	});
 });
