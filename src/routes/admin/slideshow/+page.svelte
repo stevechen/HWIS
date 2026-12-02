@@ -3,50 +3,86 @@
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import {
+		DEFAULT_IMAGE_DURATION_SEC,
 		DEFAULT_LEADERBOARD_DURATION_SEC,
 		taiwanDateString,
 		type SlideshowSlide
 	} from '$convex/shared/slideshow';
+	import { formatBytes } from '$convex/shared/slideshow_drive';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import {
+		AlertTriangle,
 		ArrowDown,
 		ArrowLeft,
 		ArrowUp,
 		ExternalLink,
 		Eye,
 		EyeOff,
+		Film,
+		FolderSync,
+		Image as ImageIcon,
 		Plus,
+		RefreshCw,
 		ShieldOff,
 		Trash2,
 		Trophy,
 		Tv
 	} from '@lucide/svelte';
 
+	type AdminSlide = SlideshowSlide & { sourceMissing?: boolean };
+
+	type MediaLibraryItem = {
+		_id: Id<'slideshow_media'>;
+		driveFileId: string;
+		name: string;
+		mimeType: string;
+		mediaKind: 'image' | 'video';
+		sizeBytes: number;
+		modifiedTime: string;
+		thumbnailUrl?: string;
+	};
+
 	const client = useConvexClient();
 	const displaysQuery = useQuery(api.displays.list, () => ({}));
 	const playlistQuery = useQuery(api.slideshow.getAdminState, () => ({}));
+	const driveConfigQuery = useQuery(api.slideshow.getDriveConfig, () => ({}));
+	const mediaLibraryQuery = useQuery(api.slideshow.listMediaLibrary, () => ({}));
 
 	const displays = $derived(displaysQuery.data ?? []);
-	const slides = $derived(playlistQuery.data?.slides ?? []);
+	const slides = $derived<AdminSlide[]>(playlistQuery.data?.slides ?? []);
 	const boards = $derived(
 		playlistQuery.data?.boards ?? { housesEnabled: true, classesEnabled: true }
 	);
+	const driveConfig = $derived(driveConfigQuery.data);
+	const mediaItems = $derived<MediaLibraryItem[]>(mediaLibraryQuery.data?.items ?? []);
 	const taiwanToday = $derived(taiwanDateString(Date.now()));
 
 	let pairingCode = $state('');
 	let displayName = $state('');
+	let folderInput = $state('');
+	let folderInitialized = $state(false);
 	let isApproving = $state(false);
 	let revokingId = $state<Id<'displays'> | null>(null);
 	let busySlideId = $state<string | null>(null);
 	let isAddingBoard = $state(false);
+	let addingMediaId = $state<string | null>(null);
+	let isSavingFolder = $state(false);
+	let isSyncingDrive = $state(false);
 	let feedbackError = $state('');
 	let feedbackSuccess = $state('');
 
-	function formatTimestamp(ms: number | null): string {
+	$effect(() => {
+		if (!folderInitialized && driveConfig?.folderId) {
+			folderInput = driveConfig.folderId;
+			folderInitialized = true;
+		}
+	});
+
+	function formatTimestamp(ms: number | null | undefined): string {
 		if (!ms) return 'Never';
 		return new Date(ms).toLocaleString();
 	}
@@ -64,10 +100,11 @@
 		}
 	}
 
-	function slideStatusBadge(slide: SlideshowSlide): {
+	function slideStatusBadge(slide: AdminSlide): {
 		label: string;
 		variant: 'active' | 'muted' | 'warn';
 	} {
+		if (slide.sourceMissing) return { label: 'Source Missing in Drive', variant: 'warn' };
 		if (!slide.enabled) return { label: 'Paused', variant: 'muted' };
 		if (slide.kind === 'leaderboard_houses' && !boards.housesEnabled) {
 			return { label: 'Board Disabled', variant: 'warn' };
@@ -82,6 +119,65 @@
 			return { label: `Expired ${slide.endDate}`, variant: 'warn' };
 		}
 		return { label: 'Active', variant: 'active' };
+	}
+
+	async function handleSaveDriveFolder(event: SubmitEvent) {
+		event.preventDefault();
+		feedbackError = '';
+		feedbackSuccess = '';
+		if (!folderInput.trim()) {
+			feedbackError = 'Enter a Google Drive folder URL or folder ID.';
+			return;
+		}
+		isSavingFolder = true;
+		try {
+			const result = await client.mutation(api.slideshow.setDriveFolder, {
+				folderInput: folderInput.trim()
+			});
+			folderInput = result.folderId;
+			folderInitialized = true;
+			feedbackSuccess = `Saved Google Drive folder (${result.folderId}). Click "Sync Drive Folder" to load files.`;
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Failed to save Google Drive folder.';
+		} finally {
+			isSavingFolder = false;
+		}
+	}
+
+	async function handleSyncDrive() {
+		feedbackError = '';
+		feedbackSuccess = '';
+		isSyncingDrive = true;
+		try {
+			const res = await client.action(api.slideshowDrive.syncFolder, {});
+			const skippedSuffix =
+				res.skippedCount > 0 ? ` (${res.skippedCount} unsupported file(s) ignored)` : '';
+			feedbackSuccess = `Synced ${res.syncedCount} media item(s) from Google Drive${skippedSuffix}.`;
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Failed to sync Google Drive folder.';
+		} finally {
+			isSyncingDrive = false;
+		}
+	}
+
+	async function handleAddMediaItem(item: MediaLibraryItem) {
+		feedbackError = '';
+		feedbackSuccess = '';
+		addingMediaId = item.driveFileId;
+		try {
+			await client.mutation(api.slideshow.addSlide, {
+				kind: item.mediaKind,
+				title: item.name,
+				driveFileId: item.driveFileId,
+				mimeType: item.mimeType,
+				durationSec: item.mediaKind === 'video' ? 0 : DEFAULT_IMAGE_DURATION_SEC
+			});
+			feedbackSuccess = `Added "${item.name}" to the slideshow playlist.`;
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Failed to add media item.';
+		} finally {
+			addingMediaId = null;
+		}
 	}
 
 	async function handleApprovePairing(event: SubmitEvent) {
@@ -142,7 +238,7 @@
 		}
 	}
 
-	async function handleToggleSlide(slide: SlideshowSlide) {
+	async function handleToggleSlide(slide: AdminSlide) {
 		feedbackError = '';
 		feedbackSuccess = '';
 		busySlideId = slide.id;
@@ -158,7 +254,7 @@
 		}
 	}
 
-	async function handleUpdateDuration(slide: SlideshowSlide, rawValue: string) {
+	async function handleUpdateDuration(slide: AdminSlide, rawValue: string) {
 		const parsed = Number.parseInt(rawValue, 10);
 		if (!Number.isInteger(parsed) || parsed === slide.durationSec) return;
 		feedbackError = '';
@@ -177,7 +273,7 @@
 	}
 
 	async function handleUpdateDate(
-		slide: SlideshowSlide,
+		slide: AdminSlide,
 		field: 'startDate' | 'endDate',
 		rawValue: string
 	) {
@@ -215,7 +311,7 @@
 		}
 	}
 
-	async function handleRemoveSlide(slide: SlideshowSlide) {
+	async function handleRemoveSlide(slide: AdminSlide) {
 		feedbackError = '';
 		feedbackSuccess = '';
 		busySlideId = slide.id;
@@ -246,7 +342,8 @@
 			<div>
 				<h1 class="text-2xl font-bold tracking-tight">Slideshow Display</h1>
 				<p class="text-muted-foreground text-sm">
-					Manage the shared lobby HDTV playlist and pair Raspberry Pi displays securely.
+					Manage the shared lobby HDTV playlist, school Google Drive media library, and paired
+					displays.
 				</p>
 			</div>
 		</div>
@@ -316,7 +413,8 @@
 				<p class="text-muted-foreground py-6 text-center text-sm">Loading playlist...</p>
 			{:else if slides.length === 0}
 				<p class="text-muted-foreground py-6 text-center text-sm">
-					No slides in the playlist yet. Add a leaderboard slide above to get started.
+					No slides in the playlist yet. Add a leaderboard slide above or add media from the Media
+					Library below.
 				</p>
 			{:else}
 				<div class="divide-y">
@@ -337,7 +435,12 @@
 											>{status.label}</Badge
 										>
 									{:else if status.variant === 'warn'}
-										<Badge class="border-transparent bg-amber-500 text-white">{status.label}</Badge>
+										<Badge class="border-transparent bg-amber-500 text-white">
+											{#if slide.sourceMissing}
+												<AlertTriangle class="mr-1 size-3" />
+											{/if}
+											{status.label}
+										</Badge>
 									{:else}
 										<Badge variant="secondary">{status.label}</Badge>
 									{/if}
@@ -432,6 +535,111 @@
 									<Trash2 class="size-4" />
 								</Button>
 							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</Card.Content>
+	</Card.Root>
+
+	<!-- Google Drive Media Library Section -->
+	<Card.Root data-testid="admin-slideshow.media-library-card">
+		<Card.Header>
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<div>
+					<div class="flex items-center gap-2">
+						<FolderSync class="text-primary size-5" />
+						<Card.Title>Google Drive Media Library</Card.Title>
+					</div>
+					<Card.Description>
+						Share a school Google Drive folder as Viewer with
+						<code class="bg-muted rounded px-1.5 py-0.5 text-xs">
+							{driveConfig?.serviceAccountEmail ?? 'hwis-tv-media service account'}
+						</code>. Files stay in this library until you add them to the Playlist.
+					</Card.Description>
+				</div>
+				<Button
+					size="sm"
+					disabled={isSyncingDrive || !driveConfig?.folderId}
+					onclick={() => void handleSyncDrive()}
+				>
+					<RefreshCw class="mr-1.5 size-4 {isSyncingDrive ? 'animate-spin' : ''}" />
+					{isSyncingDrive ? 'Syncing...' : 'Sync Drive Folder'}
+				</Button>
+			</div>
+		</Card.Header>
+		<Card.Content class="space-y-4">
+			<form onsubmit={handleSaveDriveFolder} class="flex flex-col gap-3 sm:flex-row sm:items-end">
+				<div class="flex-1 space-y-1.5">
+					<Label for="drive-folder-input">Google Drive Folder URL or ID</Label>
+					<Input
+						id="drive-folder-input"
+						bind:value={folderInput}
+						placeholder="https://drive.google.com/drive/folders/..."
+					/>
+				</div>
+				<Button type="submit" variant="outline" disabled={isSavingFolder}>
+					{isSavingFolder ? 'Saving...' : 'Save Folder'}
+				</Button>
+			</form>
+
+			{#if driveConfig?.lastSyncedAt}
+				<p class="text-muted-foreground text-xs">
+					Last synced: {formatTimestamp(driveConfig.lastSyncedAt)}
+				</p>
+			{/if}
+
+			{#if mediaLibraryQuery.isLoading}
+				<p class="text-muted-foreground py-4 text-center text-sm">Loading media library...</p>
+			{:else if mediaItems.length === 0}
+				<p class="text-muted-foreground py-4 text-center text-sm">
+					No synced photos or videos yet. Save your shared folder URL above and click "Sync Drive
+					Folder".
+				</p>
+			{:else}
+				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+					{#each mediaItems as item (item.driveFileId)}
+						<div
+							class="flex flex-col justify-between gap-3 rounded-lg border p-3"
+							data-testid="admin-slideshow.media-item"
+							data-drive-file-id={item.driveFileId}
+						>
+							<div class="space-y-2">
+								<div
+									class="bg-muted flex aspect-video items-center justify-center overflow-hidden rounded-md"
+								>
+									{#if item.thumbnailUrl}
+										<img
+											src={item.thumbnailUrl}
+											alt={item.name}
+											class="h-full w-full object-cover"
+											loading="lazy"
+										/>
+									{:else if item.mediaKind === 'video'}
+										<Film class="text-muted-foreground size-8" aria-hidden="true" />
+									{:else}
+										<ImageIcon class="text-muted-foreground size-8" aria-hidden="true" />
+									{/if}
+								</div>
+								<div>
+									<p class="truncate text-sm font-medium" title={item.name}>{item.name}</p>
+									<div class="mt-1 flex items-center gap-2 text-xs">
+										<Badge variant="outline">
+											{item.mediaKind === 'video' ? 'Video' : 'Image'}
+										</Badge>
+										<span class="text-muted-foreground">{formatBytes(item.sizeBytes)}</span>
+									</div>
+								</div>
+							</div>
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={addingMediaId === item.driveFileId}
+								onclick={() => void handleAddMediaItem(item)}
+							>
+								<Plus class="mr-1.5 size-4" />
+								{addingMediaId === item.driveFileId ? 'Adding...' : 'Add to Playlist'}
+							</Button>
 						</div>
 					{/each}
 				</div>

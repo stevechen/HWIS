@@ -334,5 +334,24 @@ export default defineSchema({
 		),
 		updatedAt: v.number(),
 		updatedBy: v.optional(v.id('users'))
-	}).index('by_key', ['key'])
+	}).index('by_key', ['key']),
+
+	/**
+	 * Admin Media Library metadata synced on demand from the school Admin's shared
+	 * Google Drive folder (ADR-0019 / ADR-0021). Live TVs never subscribe to this
+	 * table; thumbnails and Drive file metadata stay strictly in the Admin surface.
+	 */
+	slideshow_media: defineTable({
+		driveFileId: v.string(),
+		name: v.string(),
+		mimeType: v.string(),
+		mediaKind: v.union(v.literal('image'), v.literal('video')),
+		sizeBytes: v.number(),
+		modifiedTime: v.string(),
+		md5Checksum: v.optional(v.string()),
+		thumbnailUrl: v.optional(v.string()),
+		syncedAt: v.number()
+	})
+		.index('by_driveFileId', ['driveFileId'])
+		.index('by_syncedAt', ['syncedAt'])
 });

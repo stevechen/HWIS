@@ -5,11 +5,13 @@ import { getFunctionName, type FunctionReference } from 'convex/server';
 
 const mockUseQuery = vi.fn();
 const mockMutation = vi.fn();
+const mockAction = vi.fn();
 
 vi.mock('convex-svelte', () => ({
 	useQuery: (...args: unknown[]) => mockUseQuery(...args),
 	useConvexClient: vi.fn(() => ({
 		mutation: (...args: unknown[]) => mockMutation(...args),
+		action: (...args: unknown[]) => mockAction(...args),
 		query: vi.fn()
 	}))
 }));
@@ -29,6 +31,12 @@ describe('/admin/slideshow paired displays and playlist management (#303, #304)'
 		displays?: unknown[];
 		slides?: unknown[];
 		boards?: { housesEnabled: boolean; classesEnabled: boolean };
+		driveConfig?: {
+			folderId: string | null;
+			lastSyncedAt: number | null;
+			serviceAccountEmail: string | null;
+		};
+		mediaItems?: unknown[];
 	}) {
 		mockUseQuery.mockImplementation((fn: unknown) => {
 			const name = getFunctionName(fn as FunctionReference<'query'>);
@@ -41,6 +49,28 @@ describe('/admin/slideshow paired displays and playlist management (#303, #304)'
 						slides: options.slides ?? [],
 						updatedAt: 1,
 						boards: options.boards ?? { housesEnabled: true, classesEnabled: true }
+					},
+					isLoading: false,
+					error: undefined
+				};
+			}
+			if (name === 'slideshow:getDriveConfig') {
+				return {
+					data: options.driveConfig ?? {
+						folderId: null,
+						lastSyncedAt: null,
+						serviceAccountEmail: 'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com'
+					},
+					isLoading: false,
+					error: undefined
+				};
+			}
+			if (name === 'slideshow:listMediaLibrary') {
+				return {
+					data: {
+						folderId: options.driveConfig?.folderId ?? null,
+						lastSyncedAt: options.driveConfig?.lastSyncedAt ?? null,
+						items: options.mediaItems ?? []
 					},
 					isLoading: false,
 					error: undefined
@@ -147,5 +177,74 @@ describe('/admin/slideshow paired displays and playlist management (#303, #304)'
 		await page.getByRole('button', { name: 'Remove Class Leaderboard' }).click();
 		expect(fnName(mockMutation.mock.calls[3][0])).toBe('slideshow:removeSlide');
 		expect(mockMutation.mock.calls[3][1]).toEqual({ slideId: 's2' });
+	});
+
+	it('configures Drive folder, syncs media, adds image/video to Playlist, and flags missing files (#305)', async () => {
+		mockQueries({
+			driveConfig: {
+				folderId: '1SchoolFolderId12345',
+				lastSyncedAt: 1700000000000,
+				serviceAccountEmail: 'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com'
+			},
+			slides: [
+				{
+					id: 's-missing',
+					kind: 'image',
+					title: 'deleted-poster.png',
+					driveFileId: 'gone-1',
+					durationSec: 10,
+					enabled: true,
+					sourceMissing: true
+				}
+			],
+			mediaItems: [
+				{
+					_id: 'm1',
+					driveFileId: 'drive-img-1',
+					name: 'sports-day.png',
+					mimeType: 'image/png',
+					mediaKind: 'image',
+					sizeBytes: 245000,
+					modifiedTime: '2026-12-01T08:00:00Z'
+				},
+				{
+					_id: 'm2',
+					driveFileId: 'drive-vid-1',
+					name: 'recap.mp4',
+					mimeType: 'video/mp4',
+					mediaKind: 'video',
+					sizeBytes: 15000000,
+					modifiedTime: '2026-12-01T09:00:00Z'
+				}
+			]
+		});
+		mockMutation.mockResolvedValue({ folderId: '1NewFolderId12345' });
+		mockAction.mockResolvedValue({ syncedCount: 2, skippedCount: 1, syncedAt: Date.now() });
+
+		render(AdminSlideshowPage);
+
+		await expect.element(page.getByText('Source Missing in Drive')).toBeVisible();
+
+		await page
+			.getByLabelText('Google Drive Folder URL or ID')
+			.fill('https://drive.google.com/drive/folders/1NewFolderId12345');
+		await page.getByRole('button', { name: 'Save Folder' }).click();
+		expect(fnName(mockMutation.mock.calls[0][0])).toBe('slideshow:setDriveFolder');
+
+		await page.getByRole('button', { name: 'Sync Drive Folder' }).click();
+		await expect.element(page.getByText(/Synced 2 media item\(s\)/)).toBeVisible();
+		expect(fnName(mockAction.mock.calls[0][0])).toBe('slideshowDrive:syncFolder');
+
+		// Add synced video to Playlist
+		const addButtons = page.getByRole('button', { name: 'Add to Playlist' });
+		await addButtons.nth(1).click();
+		expect(fnName(mockMutation.mock.calls[1][0])).toBe('slideshow:addSlide');
+		expect(mockMutation.mock.calls[1][1]).toEqual({
+			kind: 'video',
+			title: 'recap.mp4',
+			driveFileId: 'drive-vid-1',
+			mimeType: 'video/mp4',
+			durationSec: 0
+		});
 	});
 });

@@ -1,14 +1,25 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import {
+	internalMutation,
+	internalQuery,
+	mutation,
+	query,
+	type MutationCtx,
+	type QueryCtx
+} from './_generated/server';
 import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
-import { requireAdminRole } from './auth';
+import { getEnvValue, requireAdminRole } from './auth';
 import { verifyActiveDisplayToken } from './displays';
 import { generateRandomHex } from './shared/display_pairing';
+import { parseDriveFolderId } from './shared/slideshow_drive';
 import {
 	validateScheduleWindow,
 	validateSlideDuration,
 	type SlideshowSlide
 } from './shared/slideshow';
+
+const DRIVE_FOLDER_SETTINGS_KEY = 'slideshow.driveFolderId';
+const DRIVE_LAST_SYNC_SETTINGS_KEY = 'slideshow.driveLastSyncedAt';
 
 const slideKindValidator = v.union(
 	v.literal('image'),
@@ -108,17 +119,217 @@ export const getForDisplay = query({
 	}
 });
 
-/** Admin playlist view with current leaderboard enabled flags. */
+/** Admin playlist view with current leaderboard enabled flags and missing-source warnings. */
 export const getAdminState = query({
 	args: {},
 	handler: async (ctx) => {
 		await requireAdminRole(ctx);
-		const [playlist, boards] = await Promise.all([readPlaylistRow(ctx), readBoardFlags(ctx)]);
+		const [playlist, boards, mediaRows, lastSyncRow] = await Promise.all([
+			readPlaylistRow(ctx),
+			readBoardFlags(ctx),
+			ctx.db.query('slideshow_media').take(200),
+			ctx.db
+				.query('settings')
+				.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
+				.first()
+		]);
+		const syncedIds = new Set(mediaRows.map((m) => m.driveFileId));
+		const hasSynced = Boolean(lastSyncRow?.value);
+		const slides = (playlist?.slides ?? []).map((slide) => ({
+			...slide,
+			sourceMissing:
+				hasSynced &&
+				(slide.kind === 'image' || slide.kind === 'video') &&
+				Boolean(slide.driveFileId) &&
+				!syncedIds.has(slide.driveFileId!)
+		}));
 		return {
-			slides: playlist?.slides ?? [],
+			slides,
 			updatedAt: playlist?.updatedAt ?? 0,
 			boards
 		};
+	}
+});
+
+/** Admin view of configured Google Drive folder and media service account email. */
+export const getDriveConfig = query({
+	args: {},
+	handler: async (ctx) => {
+		await requireAdminRole(ctx);
+		const [folderRow, syncRow] = await Promise.all([
+			ctx.db
+				.query('settings')
+				.withIndex('by_key', (q) => q.eq('key', DRIVE_FOLDER_SETTINGS_KEY))
+				.first(),
+			ctx.db
+				.query('settings')
+				.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
+				.first()
+		]);
+		const lastSyncedAt = syncRow?.value ? Number(syncRow.value) : null;
+		return {
+			folderId: folderRow?.value || null,
+			lastSyncedAt: Number.isFinite(lastSyncedAt) ? lastSyncedAt : null,
+			serviceAccountEmail: getEnvValue('GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL') ?? null
+		};
+	}
+});
+
+/** Admin saves or updates the school Google Drive folder URL/ID for the Media Library. */
+export const setDriveFolder = mutation({
+	args: {
+		folderInput: v.string()
+	},
+	handler: async (ctx, args) => {
+		const admin = await requireAdminRole(ctx);
+		const folderId = parseDriveFolderId(args.folderInput);
+		if (!folderId) {
+			throw new Error('Enter a valid Google Drive folder URL or folder ID.');
+		}
+		const now = Date.now();
+		const existing = await ctx.db
+			.query('settings')
+			.withIndex('by_key', (q) => q.eq('key', DRIVE_FOLDER_SETTINGS_KEY))
+			.first();
+		const oldFolderId = existing?.value ?? null;
+		let targetId: string;
+		if (existing) {
+			await ctx.db.patch(existing._id, {
+				value: folderId,
+				updatedAt: now,
+				updatedBy: admin._id
+			});
+			targetId = existing._id;
+		} else {
+			targetId = await ctx.db.insert('settings', {
+				key: DRIVE_FOLDER_SETTINGS_KEY,
+				value: folderId,
+				updatedAt: now,
+				updatedBy: admin._id
+			});
+		}
+		await ctx.db.insert('audit_logs', {
+			action: 'update_slideshow_drive_folder',
+			performerId: admin._id,
+			targetTable: 'settings',
+			targetId,
+			oldValue: { folderId: oldFolderId },
+			newValue: { folderId },
+			timestamp: now
+		});
+		return { folderId };
+	}
+});
+
+/** Admin Media Library list synced from Google Drive (never subscribed to by live TVs). */
+export const listMediaLibrary = query({
+	args: {},
+	handler: async (ctx) => {
+		await requireAdminRole(ctx);
+		const [items, folderRow, syncRow] = await Promise.all([
+			ctx.db.query('slideshow_media').take(200),
+			ctx.db
+				.query('settings')
+				.withIndex('by_key', (q) => q.eq('key', DRIVE_FOLDER_SETTINGS_KEY))
+				.first(),
+			ctx.db
+				.query('settings')
+				.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
+				.first()
+		]);
+		items.sort((a, b) => a.name.localeCompare(b.name));
+		const lastSyncedAt = syncRow?.value ? Number(syncRow.value) : null;
+		return {
+			folderId: folderRow?.value || null,
+			lastSyncedAt: Number.isFinite(lastSyncedAt) ? lastSyncedAt : null,
+			items
+		};
+	}
+});
+
+/** Internal lookup for the Node Drive sync action. */
+export const getDriveFolderIdInternal = internalQuery({
+	args: {},
+	handler: async (ctx) => {
+		const row = await ctx.db
+			.query('settings')
+			.withIndex('by_key', (q) => q.eq('key', DRIVE_FOLDER_SETTINGS_KEY))
+			.first();
+		return row?.value || null;
+	}
+});
+
+/**
+ * Internal atomic replacement of synced Media Library rows.
+ * Deliberately never touches `slideshow_playlists` so live TVs are not invalidated.
+ */
+export const replaceMediaLibrary = internalMutation({
+	args: {
+		syncedAt: v.number(),
+		items: v.array(
+			v.object({
+				driveFileId: v.string(),
+				name: v.string(),
+				mimeType: v.string(),
+				mediaKind: v.union(v.literal('image'), v.literal('video')),
+				sizeBytes: v.number(),
+				modifiedTime: v.string(),
+				md5Checksum: v.optional(v.string()),
+				thumbnailUrl: v.optional(v.string())
+			})
+		)
+	},
+	handler: async (ctx, args) => {
+		const existing = await ctx.db.query('slideshow_media').take(500);
+		const existingByDriveId = new Map(existing.map((row) => [row.driveFileId, row]));
+		const incomingIds = new Set<string>();
+
+		for (const item of args.items) {
+			incomingIds.add(item.driveFileId);
+			const current = existingByDriveId.get(item.driveFileId);
+			if (current) {
+				await ctx.db.patch(current._id, {
+					name: item.name,
+					mimeType: item.mimeType,
+					mediaKind: item.mediaKind,
+					sizeBytes: item.sizeBytes,
+					modifiedTime: item.modifiedTime,
+					md5Checksum: item.md5Checksum,
+					thumbnailUrl: item.thumbnailUrl,
+					syncedAt: args.syncedAt
+				});
+			} else {
+				await ctx.db.insert('slideshow_media', {
+					...item,
+					syncedAt: args.syncedAt
+				});
+			}
+		}
+
+		for (const row of existing) {
+			if (!incomingIds.has(row.driveFileId)) {
+				await ctx.db.delete(row._id);
+			}
+		}
+
+		const syncRow = await ctx.db
+			.query('settings')
+			.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
+			.first();
+		if (syncRow) {
+			await ctx.db.patch(syncRow._id, {
+				value: String(args.syncedAt),
+				updatedAt: args.syncedAt
+			});
+		} else {
+			await ctx.db.insert('settings', {
+				key: DRIVE_LAST_SYNC_SETTINGS_KEY,
+				value: String(args.syncedAt),
+				updatedAt: args.syncedAt
+			});
+		}
+
+		return { count: args.items.length };
 	}
 });
 

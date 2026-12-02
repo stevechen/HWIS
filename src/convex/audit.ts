@@ -16,7 +16,8 @@ const ACTION_LABELS: Record<string, string> = {
 	seed_data: 'Seeded',
 	pair_display: 'Display Paired',
 	revoke_display: 'Display Revoked',
-	update_slideshow_playlist: 'Slideshow Playlist Updated'
+	update_slideshow_playlist: 'Slideshow Playlist Updated',
+	update_slideshow_drive_folder: 'Slideshow Drive Folder Updated'
 };
 
 export function getAuditActionLabel(action: string): string {
