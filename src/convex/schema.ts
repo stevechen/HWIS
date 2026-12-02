@@ -267,5 +267,43 @@ export default defineSchema({
 		e2eTag: v.optional(v.string())
 	})
 		.index('by_startDate', ['startDate'])
-		.index('by_e2eTag', ['e2eTag'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	/**
+	 * Short-lived 6-digit TV pairing requests (10-minute TTL).
+	 * Only hashes of claim secrets are persisted; plaintext tokens are never stored.
+	 */
+	display_pairing_requests: defineTable({
+		code: v.string(),
+		claimSecretHash: v.string(),
+		status: v.union(v.literal('pending'), v.literal('approved'), v.literal('claimed')),
+		createdAt: v.number(),
+		expiresAt: v.number(),
+		displayId: v.optional(v.id('displays'))
+	})
+		.index('by_code', ['code'])
+		.index('by_claimSecretHash', ['claimSecretHash']),
+
+	/**
+	 * Paired HDTV displays authenticated with a revocable read-only display token.
+	 * Heartbeats live in `display_heartbeats` so live TV subscriptions do not
+	 * re-run on heartbeat writes (ADR-0021).
+	 */
+	displays: defineTable({
+		name: v.string(),
+		tokenHash: v.string(),
+		status: v.union(v.literal('active'), v.literal('revoked')),
+		createdAt: v.number(),
+		createdBy: v.id('users'),
+		revokedAt: v.optional(v.number()),
+		revokedBy: v.optional(v.id('users'))
+	})
+		.index('by_tokenHash', ['tokenHash'])
+		.index('by_status', ['status']),
+
+	/** Throttled display last-seen heartbeats, isolated from `displays`. */
+	display_heartbeats: defineTable({
+		displayId: v.id('displays'),
+		lastSeenAt: v.number()
+	}).index('by_displayId', ['displayId'])
 });

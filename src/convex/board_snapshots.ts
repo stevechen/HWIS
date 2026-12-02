@@ -75,8 +75,8 @@ async function liveCategoryNames(ctx: QueryCtx): Promise<string[]> {
 // the exact house/class shapes instead of a widened union.
 export const getHouseStats = query({
 	args: { displayToken: v.optional(v.string()) },
-	handler: async (ctx): Promise<HousesStats> => {
-		await assertBoardViewer(ctx);
+	handler: async (ctx, args): Promise<HousesStats> => {
+		await assertBoardViewer(ctx, args.displayToken);
 		const stats = await readSnapshot(ctx, 'houses', () => fetchHouseStats(ctx));
 		return { ...stats, categories: await liveCategoryNames(ctx) };
 	}
@@ -84,8 +84,8 @@ export const getHouseStats = query({
 
 export const getClassStats = query({
 	args: { displayToken: v.optional(v.string()) },
-	handler: async (ctx): Promise<ClassStats> => {
-		await assertBoardViewer(ctx);
+	handler: async (ctx, args): Promise<ClassStats> => {
+		await assertBoardViewer(ctx, args.displayToken);
 		const stats = await readSnapshot(ctx, 'classes', () => fetchClassStats(ctx));
 		return { ...stats, categories: await liveCategoryNames(ctx) };
 	}
@@ -171,8 +171,8 @@ export type RecentActivityItem = {
 // a handful of indexed point-gets keeps this near-free even when reactive.
 export const getRecentActivity = query({
 	args: { displayToken: v.optional(v.string()) },
-	handler: async (ctx): Promise<RecentActivityItem[]> => {
-		await assertBoardViewer(ctx);
+	handler: async (ctx, args): Promise<RecentActivityItem[]> => {
+		await assertBoardViewer(ctx, args.displayToken);
 		const recent = await ctx.db
 			.query('evaluations')
 			.withIndex('by_timestamp')

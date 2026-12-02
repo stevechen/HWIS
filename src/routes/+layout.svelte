@@ -90,6 +90,10 @@
 				!(isStudentEvaluationPage && session.isStudent && session.isEnrolled)
 			);
 		}
+		const isSlideshowPath = ($page.url.pathname as string).startsWith('/display/slideshow');
+		if (isSlideshowPath) {
+			return false;
+		}
 		const isDisplayPath =
 			($page.url.pathname as string).startsWith('/leaderboard') ||
 			($page.url.pathname as string).startsWith('/display');
@@ -141,6 +145,7 @@
 		if (path === '/admin/backup') return 'Backup Management';
 		if (path === '/admin/academic') return 'Year-End Reset';
 		if (path === '/admin/weekly-reports') return 'Weekly Reports';
+		if (path === '/admin/slideshow') return 'Slideshow Display';
 		if (path === '/admin/evaluations') return 'All Evaluations';
 		if (path === '/evaluations') return 'My Evaluations';
 		if (path === '/evaluations/new') return 'New Evaluation';

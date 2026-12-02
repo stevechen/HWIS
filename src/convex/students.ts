@@ -22,6 +22,7 @@ import {
 } from './shared/class_roster';
 import { assertUniqueStudentId } from './shared/student';
 import { displayStaffName } from './shared/staff_name';
+import { verifyActiveDisplayToken } from './displays';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 
 // Validate studentId is a 6- or 7-digit number
@@ -1332,7 +1333,15 @@ export const getHouseStats = query({
 // Auth gate shared by the public leaderboard queries (admin leaderboard pages
 // use getClassStats/getHouseStats instead). Exported so board_snapshots'
 // public reader applies the identical rules the old getPublic*Stats enforced.
-export async function assertBoardViewer(ctx: QueryCtx) {
+// Accepts either an authenticated staff/enrolled-student session or a valid
+// active TV display token (read-only).
+export async function assertBoardViewer(ctx: QueryCtx, displayToken?: string) {
+	if (displayToken !== undefined) {
+		const display = await verifyActiveDisplayToken(ctx, displayToken);
+		if (display) return;
+		throw new Error('Unauthorized: Invalid or revoked display token');
+	}
+
 	const authUser = (await getAuthenticatedUser(ctx)) as
 		| (Doc<'users'> & { email?: string })
 		| ({ email?: string; role?: string; status?: string; authId?: string; id?: string } & Record<
