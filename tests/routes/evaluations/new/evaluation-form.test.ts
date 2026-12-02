@@ -154,6 +154,80 @@ describe('Evaluation Form', () => {
 			expect(mockGoto).not.toHaveBeenCalled();
 		});
 
+		it('shows the selected student count on the submit button', async () => {
+			render(EvaluationFormPage);
+
+			const submitButton = page.getByTestId('evaluations-new.submit-button');
+			await expect.element(submitButton).toHaveTextContent('Submit Evaluation');
+
+			await page.getByRole('button', { name: 'Select John Doe' }).click();
+			await expect.element(submitButton).toHaveTextContent('Submit Evaluation (1 student)');
+
+			await page.getByRole('button', { name: 'Select Jane Smith' }).click();
+			await expect.element(submitButton).toHaveTextContent('Submit Evaluation (2 students)');
+		});
+
+		it('requires confirmation before submitting more than 20 students', async () => {
+			const manyStudents = Array.from({ length: 21 }, (_, idx) => ({
+				_id: `student-${String(idx + 1).padStart(3, '0')}` as Id<'students'>,
+				studentId: `SE2024${String(idx + 1).padStart(3, '0')}`,
+				englishName: `Bulk Student ${String(idx + 1).padStart(2, '0')}`,
+				chineseName: `學生${idx + 1}`,
+				classInfo: null,
+				status: 'Enrolled' as const
+			}));
+
+			const { useQuery } = await import('convex-svelte');
+			vi.mocked(useQuery).mockReset();
+			vi.mocked(useQuery).mockReturnValueOnce({
+				data: mockCategories,
+				isLoading: false,
+				isStale: false,
+				error: undefined
+			});
+			vi.mocked(useQuery).mockReturnValueOnce({
+				data: manyStudents,
+				isLoading: false,
+				isStale: false,
+				error: undefined
+			});
+
+			render(EvaluationFormPage);
+
+			const search = page.getByPlaceholder('Filter by names (separated by commas) or ID...');
+			await search.fill('Bulk Student');
+			await page.getByTestId('evaluations-new.select-all').click();
+			await expect.element(page.getByText('21 selected')).toBeInTheDocument();
+
+			await page.getByRole('button', { name: 'Select category' }).click();
+			await page.getByRole('option', { name: 'Academic' }).click();
+
+			await page.getByTestId('evaluations-new.submit-button').click();
+
+			// Confirmation dialog appears; mutation has not fired yet
+			await expect
+				.element(page.getByTestId('evaluations-new.confirm-large-batch-dialog'))
+				.toBeInTheDocument();
+			await expect.element(page.getByText('Confirm Bulk Evaluation')).toBeInTheDocument();
+			expect(mockMutation).not.toHaveBeenCalled();
+
+			// Cancelling aborts submission
+			await page.getByTestId('evaluations-new.confirm-large-batch-cancel').click();
+			await expect
+				.element(page.getByTestId('evaluations-new.confirm-large-batch-dialog'))
+				.not.toBeInTheDocument();
+			expect(mockMutation).not.toHaveBeenCalled();
+
+			// Confirming submits all 21 students
+			await page.getByTestId('evaluations-new.submit-button').click();
+			await page.getByTestId('evaluations-new.confirm-large-batch-submit').click();
+
+			expect(mockMutation).toHaveBeenCalledOnce();
+			const args = mockMutation.mock.calls[0][1] as { studentIds: string[] };
+			expect(args.studentIds).toHaveLength(21);
+			expect(mockGoto).toHaveBeenCalledWith('/evaluations');
+		});
+
 		it('shows validation error when no category is selected', async () => {
 			render(EvaluationFormPage);
 

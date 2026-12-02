@@ -124,10 +124,46 @@ describe('Student Picker', () => {
 		expect(names).toEqual(['Select Alice Wonder', 'Select Jane Smith', 'Select John Doe']);
 	});
 
-	it('adds all filtered results with one tap', async () => {
+	it('does not show Add all when the search query is empty or matches only one student', async () => {
 		render(EvaluationFormPage);
+		await expect.element(page.getByTestId('evaluations-new.select-all')).not.toBeInTheDocument();
+
+		const search = page.getByPlaceholder('Filter by names (separated by commas) or ID...');
+		await search.fill('John');
+		await expect.element(page.getByRole('button', { name: 'Select John Doe' })).toBeInTheDocument();
+		await expect.element(page.getByTestId('evaluations-new.select-all')).not.toBeInTheDocument();
+	});
+
+	it('adds all filtered results with one tap when multiple students match an active search', async () => {
+		render(EvaluationFormPage);
+		const search = page.getByPlaceholder('Filter by names (separated by commas) or ID...');
+		await search.fill('SE2024');
+
 		await page.getByRole('button', { name: 'Add all 3 results' }).click();
 		await expect.element(page.getByText('3 selected')).toBeInTheDocument();
+		// Search smart-clears and the select-all button disappears
+		await expect.element(search).toHaveValue('');
+		await expect.element(page.getByTestId('evaluations-new.select-all')).not.toBeInTheDocument();
+	});
+
+	it('keeps selected chips below the list and never selects other students on double-click of a sole match', async () => {
+		render(EvaluationFormPage);
+		const search = page.getByPlaceholder('Filter by names (separated by commas) or ID...');
+		await search.fill('John');
+
+		const list = page.getByRole('list', { name: 'Students' });
+		await page.getByRole('button', { name: 'Select John Doe' }).click();
+
+		await expect.element(page.getByText('1 selected')).toBeInTheDocument();
+		await expect.element(page.getByTestId('evaluations-new.select-all')).not.toBeInTheDocument();
+
+		// Selected chips render below the student list so adding/wrapping chips cannot shift the list under the cursor
+		const removeChip = page.getByRole('button', { name: 'Remove John Doe' });
+		await expect.element(removeChip).toBeInTheDocument();
+		expect(
+			list.element().compareDocumentPosition(removeChip.element()) &
+				Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
 	});
 
 	it('smart-clears the search when every match is already selected', async () => {

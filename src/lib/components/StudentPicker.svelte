@@ -37,10 +37,11 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-	<div class="mb-3 flex items-center justify-between">
+	<div class="mb-3 flex h-6 items-center justify-between">
 		<span class="text-sm font-medium">{state.selectedStudentIds.size} selected</span>
 		{#if state.selectedStudentIds.size > 0}
 			<button
+				type="button"
 				class="text-muted-foreground hover:text-foreground text-xs underline"
 				onclick={() => state.clearAll()}
 			>
@@ -48,25 +49,6 @@
 			</button>
 		{/if}
 	</div>
-
-	{#if state.selectedStudentIds.size > 0}
-		<div class="mb-3 flex flex-wrap gap-2">
-			{#each state.selectedStudents as student (student._id)}
-				<span
-					class="bg-accent text-accent-foreground flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm"
-				>
-					{student.englishName}
-					<button
-						class="hover:text-destructive rounded-full transition-colors"
-						aria-label={`Remove ${student.englishName}`}
-						onclick={() => state.remove(student._id)}
-					>
-						<X class="size-3.5" />
-					</button>
-				</span>
-			{/each}
-		</div>
-	{/if}
 
 	<div class="relative mb-3">
 		<Search class="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
@@ -86,8 +68,9 @@
 		role="list"
 		aria-label="Students"
 	>
-		{#if state.matched.length > 0}
+		{#if state.canAddAllMatched}
 			<button
+				type="button"
 				data-testid="evaluations-new.select-all"
 				class="bg-background/90 hover:bg-accent/90 sticky top-0 z-10 flex w-full cursor-pointer items-center justify-between gap-4 border-b px-3 py-2.5 text-left backdrop-blur-sm transition-colors"
 				onclick={() => state.addAll(state.matched.map((s) => s._id))}
@@ -126,4 +109,24 @@
 			{/each}
 		{/if}
 	</div>
+
+	{#if state.selectedStudentIds.size > 0}
+		<div class="mt-3 flex max-h-28 flex-wrap gap-2 overflow-y-auto">
+			{#each state.selectedStudents as student (student._id)}
+				<span
+					class="bg-accent text-accent-foreground flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm"
+				>
+					{student.englishName}
+					<button
+						type="button"
+						class="hover:text-destructive rounded-full transition-colors"
+						aria-label={`Remove ${student.englishName}`}
+						onclick={() => state.remove(student._id)}
+					>
+						<X class="size-3.5" />
+					</button>
+				</span>
+			{/each}
+		</div>
+	{/if}
 </div>

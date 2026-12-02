@@ -62,7 +62,7 @@ test.describe('Bulk Operations @bulk @sequential', () => {
 
 		test('can create evaluation for all selected students', async () => {
 			const searchInput = evalsPage.page.getByRole('textbox', { name: 'Search students' });
-			await searchInput.clear();
+			await searchInput.fill(`BulkStudent`);
 
 			// Add all filtered results via the sticky header button
 			await evalsPage.selectAll();

@@ -10,9 +10,12 @@
 	import { Lock } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
+	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Select from '$lib/components/ui/select';
 	import CategoryInfoCard from '$lib/components/CategoryInfoCard.svelte';
 	import { fromDisplayPoints } from '$lib/utils';
+
+	const LARGE_BATCH_CONFIRM_THRESHOLD = 20;
 
 	function getCurrentSemesterId(): string {
 		const now = new Date();
@@ -38,6 +41,7 @@
 	let details = $state('');
 	let loading = $state(false);
 	let submitted = $state(false);
+	let confirmLargeBatchOpen = $state(false);
 
 	// Reactive validation errors that update as user makes selections
 	let validationErrors = $derived.by(() => {
@@ -61,13 +65,12 @@
 
 	let selectedCategory = $derived(categoriesQuery.data?.find((c) => c._id === categoryId));
 
-	async function handleSubmit() {
-		submitted = true;
-
-		if (selectedStudentIds.length === 0 || !categoryId) {
+	async function commitSubmit() {
+		if (loading || selectedStudentIds.length === 0 || !categoryId) {
 			return;
 		}
 
+		confirmLargeBatchOpen = false;
 		loading = true;
 
 		try {
@@ -88,7 +91,30 @@
 		}
 	}
 
+	async function handleSubmit() {
+		if (loading) {
+			return;
+		}
+
+		submitted = true;
+
+		if (selectedStudentIds.length === 0 || !categoryId) {
+			return;
+		}
+
+		if (selectedStudentIds.length > LARGE_BATCH_CONFIRM_THRESHOLD) {
+			confirmLargeBatchOpen = true;
+			return;
+		}
+
+		await commitSubmit();
+	}
+
 	function handleGlobalKeydown(e: KeyboardEvent) {
+		if (confirmLargeBatchOpen) {
+			return;
+		}
+
 		const isInputFocused =
 			document.activeElement instanceof HTMLInputElement ||
 			document.activeElement instanceof HTMLTextAreaElement ||
@@ -300,11 +326,13 @@
 					class="w-full"
 					onclick={handleSubmit}
 					disabled={loading}
-					aria-label="Submit evaluation"
 					title="Submit evaluation (Ctrl+Enter)"
 				>
 					{#if loading}
 						Saving...
+					{:else if selectedStudentIds.length > 0}
+						Submit Evaluation ({selectedStudentIds.length}
+						{selectedStudentIds.length === 1 ? 'student' : 'students'})
 					{:else}
 						Submit Evaluation
 					{/if}
@@ -313,3 +341,44 @@
 		</Card.Root>
 	</div>
 </div>
+
+<Dialog.Root bind:open={confirmLargeBatchOpen}>
+	<Dialog.Content
+		aria-label="Confirm Bulk Evaluation"
+		testId="evaluations-new.confirm-large-batch-dialog"
+	>
+		<Dialog.Header>
+			<Dialog.Title>Confirm Bulk Evaluation</Dialog.Title>
+			<Dialog.Description>
+				You are about to submit
+				<strong>{points > 0 ? `+${points}` : points} points</strong>
+				{#if selectedCategory}
+					({selectedCategory.name})
+				{/if}
+				for <strong>{selectedStudentIds.length} students</strong>.
+			</Dialog.Description>
+		</Dialog.Header>
+
+		<p class="text-muted-foreground py-2 text-sm">
+			Please confirm you meant to evaluate all {selectedStudentIds.length} selected students before continuing.
+		</p>
+
+		<Dialog.Footer>
+			<Button
+				variant="outline"
+				onclick={() => (confirmLargeBatchOpen = false)}
+				disabled={loading}
+				testId="evaluations-new.confirm-large-batch-cancel"
+			>
+				Cancel
+			</Button>
+			<Button
+				onclick={commitSubmit}
+				disabled={loading}
+				testId="evaluations-new.confirm-large-batch-submit"
+			>
+				{loading ? 'Saving...' : `Confirm & Submit (${selectedStudentIds.length})`}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

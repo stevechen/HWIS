@@ -45,6 +45,19 @@ export class StudentPickerState {
 
 	selectedStudents = $derived(this.students.filter((s) => this.selectedStudentIds.has(s._id)));
 
+	hasActiveSearch = $derived(this.searchQuery.trim().length > 0);
+
+	unselectedMatched = $derived(this.matched.filter((s) => !this.selectedStudentIds.has(s._id)));
+
+	/**
+	 * Only offer "Add all" when an active search narrows to multiple students
+	 * with at least one unselected match — never on an unfiltered roster (where
+	 * a stray or double click would select the whole school) or a 1-row match.
+	 */
+	canAddAllMatched = $derived(
+		this.hasActiveSearch && this.matched.length > 1 && this.unselectedMatched.length > 0
+	);
+
 	constructor(initialSelected: Id<'students'>[] = []) {
 		for (const id of initialSelected) this.selectedStudentIds.add(id);
 	}
