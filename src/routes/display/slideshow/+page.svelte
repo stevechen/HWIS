@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
+	import { page } from '$app/state';
 	import { useConvexClient, useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { formatPairingCode, HEARTBEAT_THROTTLE_MS } from '$convex/shared/display_pairing';
 	import {
 		clearStoredDisplayToken,
+		DEFAULT_LOCAL_MEDIA_BASE_URL,
 		readStoredDisplayToken,
 		writeStoredDisplayToken
 	} from '$lib/display-storage';
@@ -47,6 +49,22 @@
 	const playlistQuery = useQuery(api.slideshow.getForDisplay, () =>
 		displayToken && sessionQuery.data?.valid ? { displayToken } : 'skip'
 	);
+
+	// Allow local loopback override via ?mediaBase= (for tests/dev); restrict to loopback/same-origin
+	const localMediaBaseUrl = $derived.by(() => {
+		const raw = page.url.searchParams.get('mediaBase')?.trim();
+		if (!raw) return DEFAULT_LOCAL_MEDIA_BASE_URL;
+		try {
+			const parsed = new URL(raw);
+			const isLoopback =
+				parsed.hostname === '127.0.0.1' ||
+				parsed.hostname === 'localhost' ||
+				parsed.origin === page.url.origin;
+			return isLoopback ? parsed.origin : DEFAULT_LOCAL_MEDIA_BASE_URL;
+		} catch {
+			return DEFAULT_LOCAL_MEDIA_BASE_URL;
+		}
+	});
 
 	const secondsRemaining = $derived.by(() => {
 		if (!pairingRequest) return 0;
@@ -190,6 +208,7 @@
 			displayName={sessionQuery.data.name}
 			slides={playlistQuery.data.slides}
 			boards={playlistQuery.data.boards}
+			{localMediaBaseUrl}
 		/>
 	{:else}
 		<SlideshowStandby displayName={sessionQuery.data.name} />

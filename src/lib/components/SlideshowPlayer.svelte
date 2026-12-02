@@ -6,6 +6,7 @@
 		taiwanDateString,
 		type SlideshowSlide
 	} from '$convex/shared/slideshow';
+	import { DEFAULT_LOCAL_MEDIA_BASE_URL } from '$lib/display-storage';
 	import HouseLeaderboardBoard from '$lib/components/HouseLeaderboardBoard.svelte';
 	import ClassLeaderboardBoard from '$lib/components/ClassLeaderboardBoard.svelte';
 	import SlideshowStandby from '$lib/components/SlideshowStandby.svelte';
@@ -18,12 +19,27 @@
 			housesEnabled: boolean;
 			classesEnabled: boolean;
 		};
+		/** Configurable local Pi media server URL (defaults to http://127.0.0.1:8787). */
+		localMediaBaseUrl?: string;
+		/** Optional test/preview seam to customize media URL resolution. */
+		resolveMediaUrl?: (driveFileId: string, baseUrl: string) => string;
 	};
 
-	let { displayToken, displayName, slides, boards }: Props = $props();
+	const ALL_FAILED_RETRY_MS = 10_000;
+
+	let {
+		displayToken,
+		displayName,
+		slides,
+		boards,
+		localMediaBaseUrl = DEFAULT_LOCAL_MEDIA_BASE_URL,
+		resolveMediaUrl
+	}: Props = $props();
 
 	let nowMs = $state(Date.now());
 	let activeIndex = $state(0);
+	let failedSlideIds = $state<string[]>([]);
+	let replayNonce = $state(0);
 
 	onMount(() => {
 		const clock = setInterval(() => {
@@ -39,40 +55,158 @@
 			taiwanToday,
 			housesEnabled: boards.housesEnabled,
 			classesEnabled: boards.classesEnabled
-		}).filter((s) => s.kind === 'leaderboard_houses' || s.kind === 'leaderboard_classes')
+		})
 	);
 
-	const safeIndex = $derived(eligibleSlides.length > 0 ? activeIndex % eligibleSlides.length : 0);
-	const currentSlide = $derived<SlideshowSlide | null>(eligibleSlides[safeIndex] ?? null);
-
-	// Advance timed slides (leaderboards and images) on their configured duration
+	// Reset failed markers whenever the playlist composition changes so newly
+	// added or edited slides get a fresh attempt.
+	const playlistSignature = $derived(
+		eligibleSlides.map((s) => `${s.id}:${s.driveFileId ?? ''}:${s.durationSec}`).join('|')
+	);
+	let lastSignature = '';
 	$effect(() => {
-		if (!currentSlide || eligibleSlides.length <= 1) return;
+		if (playlistSignature !== lastSignature) {
+			lastSignature = playlistSignature;
+			failedSlideIds = [];
+			activeIndex = 0;
+		}
+	});
+
+	const playableSlides = $derived(eligibleSlides.filter((s) => !failedSlideIds.includes(s.id)));
+
+	const safeIndex = $derived(playableSlides.length > 0 ? activeIndex % playableSlides.length : 0);
+	const currentSlide = $derived<SlideshowSlide | null>(playableSlides[safeIndex] ?? null);
+
+	function getMediaUrl(driveFileId: string | undefined): string {
+		if (!driveFileId) return '';
+		if (resolveMediaUrl) {
+			return resolveMediaUrl(driveFileId, localMediaBaseUrl);
+		}
+		const base = localMediaBaseUrl.replace(/\/+$/, '');
+		return `${base}/media/${encodeURIComponent(driveFileId)}`;
+	}
+
+	function advanceSlide() {
+		if (playableSlides.length === 0) return;
+		const nextIndex = safeIndex + 1;
+		if (nextIndex >= playableSlides.length) {
+			// Completed one full cycle: retry any slides that failed/were downloading earlier.
+			failedSlideIds = [];
+			activeIndex = 0;
+			if (playableSlides.length === 1) {
+				replayNonce += 1;
+			}
+		} else {
+			activeIndex = nextIndex;
+		}
+	}
+
+	function handleSlideError(slideId: string) {
+		if (!failedSlideIds.includes(slideId)) {
+			failedSlideIds = [...failedSlideIds, slideId];
+		}
+		// Keep activeIndex pointing cleanly at the next available slide
+		if (activeIndex >= Math.max(1, playableSlides.length - 1)) {
+			activeIndex = 0;
+		}
+	}
+
+	function handleVideoEnded() {
+		advanceSlide();
+	}
+
+	// Timed advancement for images and leaderboards (videos advance strictly on `ended`).
+	$effect(() => {
+		if (!currentSlide) return;
+		if (currentSlide.kind === 'video') return;
+		if (playableSlides.length <= 1 && failedSlideIds.length === 0) return;
 		const delayMs = Math.max(1, currentSlide.durationSec) * 1000;
 		const timer = setTimeout(() => {
-			activeIndex = (safeIndex + 1) % eligibleSlides.length;
+			advanceSlide();
 		}, delayMs);
+		return () => clearTimeout(timer);
+	});
+
+	// If every eligible slide errored (e.g. Pi daemon still downloading initial media),
+	// show standby and periodically clear failedSlideIds to retry.
+	$effect(() => {
+		if (eligibleSlides.length === 0 || playableSlides.length > 0) return;
+		const timer = setTimeout(() => {
+			failedSlideIds = [];
+			activeIndex = 0;
+		}, ALL_FAILED_RETRY_MS);
 		return () => clearTimeout(timer);
 	});
 </script>
 
 <div class="relative h-screen w-full overflow-hidden bg-[#050716]" data-testid="slideshow.player">
 	{#if !currentSlide}
-		<SlideshowStandby {displayName} />
+		<SlideshowStandby
+			{displayName}
+			message={eligibleSlides.length > 0
+				? 'Syncing media files to this display...'
+				: 'Waiting for active slideshow items from HWIS Admin.'}
+		/>
 	{:else}
-		{#key `${safeIndex}:${currentSlide.id}`}
+		{#key `${safeIndex}:${currentSlide.id}:${replayNonce}`}
+			{@const slideId = currentSlide.id}
+			{@const slideKind = currentSlide.kind}
+			{@const slideTitle = currentSlide.title}
+			{@const slideDriveFileId = currentSlide.driveFileId}
 			<div
 				class="absolute inset-0 h-full w-full"
 				in:fade={{ duration: 500 }}
 				out:fade={{ duration: 500 }}
 				data-testid="slideshow.active-slide"
-				data-slide-id={currentSlide.id}
-				data-slide-kind={currentSlide.kind}
+				data-slide-id={slideId}
+				data-slide-kind={slideKind}
 			>
-				{#if currentSlide.kind === 'leaderboard_houses'}
+				{#if slideKind === 'leaderboard_houses'}
 					<HouseLeaderboardBoard {displayToken} embedded={true} />
-				{:else if currentSlide.kind === 'leaderboard_classes'}
+				{:else if slideKind === 'leaderboard_classes'}
 					<ClassLeaderboardBoard {displayToken} embedded={true} />
+				{:else if slideKind === 'image'}
+					{@const mediaUrl = getMediaUrl(slideDriveFileId)}
+					<div
+						class="relative flex h-full w-full items-center justify-center overflow-hidden bg-black"
+					>
+						<img
+							src={mediaUrl}
+							alt=""
+							aria-hidden="true"
+							class="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-2xl"
+							data-testid="slideshow.backdrop"
+						/>
+						<img
+							src={mediaUrl}
+							alt={slideTitle}
+							class="relative z-10 h-full w-full object-contain"
+							data-testid="slideshow.image-slide"
+							onerror={() => handleSlideError(slideId)}
+						/>
+					</div>
+				{:else if slideKind === 'video'}
+					{@const mediaUrl = getMediaUrl(slideDriveFileId)}
+					<div
+						class="relative flex h-full w-full items-center justify-center overflow-hidden bg-black"
+					>
+						<div
+							aria-hidden="true"
+							class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(30,41,90,0.45)_0%,rgba(5,7,22,0.95)_75%)] blur-2xl"
+							data-testid="slideshow.backdrop"
+						></div>
+						<!-- svelte-ignore a11y_media_has_caption -->
+						<video
+							src={mediaUrl}
+							autoplay
+							playsinline
+							muted={false}
+							class="relative z-10 h-full w-full object-contain"
+							data-testid="slideshow.video-slide"
+							onended={handleVideoEnded}
+							onerror={() => handleSlideError(slideId)}
+						></video>
+					</div>
 				{/if}
 			</div>
 		{/key}
