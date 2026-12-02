@@ -74,7 +74,7 @@ async function liveCategoryNames(ctx: QueryCtx): Promise<string[]> {
 // Two narrow public queries (not one union-returning query) so the boards get
 // the exact house/class shapes instead of a widened union.
 export const getHouseStats = query({
-	args: {},
+	args: { displayToken: v.optional(v.string()) },
 	handler: async (ctx): Promise<HousesStats> => {
 		await assertBoardViewer(ctx);
 		const stats = await readSnapshot(ctx, 'houses', () => fetchHouseStats(ctx));
@@ -83,7 +83,7 @@ export const getHouseStats = query({
 });
 
 export const getClassStats = query({
-	args: {},
+	args: { displayToken: v.optional(v.string()) },
 	handler: async (ctx): Promise<ClassStats> => {
 		await assertBoardViewer(ctx);
 		const stats = await readSnapshot(ctx, 'classes', () => fetchClassStats(ctx));
@@ -170,7 +170,7 @@ export type RecentActivityItem = {
 // few evaluations with names/labels attached. A `by_timestamp` desc take plus
 // a handful of indexed point-gets keeps this near-free even when reactive.
 export const getRecentActivity = query({
-	args: {},
+	args: { displayToken: v.optional(v.string()) },
 	handler: async (ctx): Promise<RecentActivityItem[]> => {
 		await assertBoardViewer(ctx);
 		const recent = await ctx.db
