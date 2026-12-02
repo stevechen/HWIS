@@ -305,5 +305,34 @@ export default defineSchema({
 	display_heartbeats: defineTable({
 		displayId: v.id('displays'),
 		lastSeenAt: v.number()
-	}).index('by_displayId', ['displayId'])
+	}).index('by_displayId', ['displayId']),
+
+	/**
+	 * Compact shared HDTV slideshow playlist (ADR-0019 / ADR-0021).
+	 * Deliberately carries zero thumbnails or blobs so live TV subscriptions read
+	 * a single tiny document.
+	 */
+	slideshow_playlists: defineTable({
+		key: v.literal('default'),
+		slides: v.array(
+			v.object({
+				id: v.string(),
+				kind: v.union(
+					v.literal('image'),
+					v.literal('video'),
+					v.literal('leaderboard_houses'),
+					v.literal('leaderboard_classes')
+				),
+				title: v.string(),
+				driveFileId: v.optional(v.string()),
+				mimeType: v.optional(v.string()),
+				durationSec: v.number(),
+				enabled: v.boolean(),
+				startDate: v.optional(v.string()),
+				endDate: v.optional(v.string())
+			})
+		),
+		updatedAt: v.number(),
+		updatedBy: v.optional(v.id('users'))
+	}).index('by_key', ['key'])
 });

@@ -11,6 +11,7 @@
 		writeStoredDisplayToken
 	} from '$lib/display-storage';
 	import SlideshowStandby from '$lib/components/SlideshowStandby.svelte';
+	import SlideshowPlayer from '$lib/components/SlideshowPlayer.svelte';
 	import { MonitorSmartphone, RefreshCw } from '@lucide/svelte';
 
 	type PairingRequestState = {
@@ -41,6 +42,10 @@
 
 	const sessionQuery = useQuery(api.displays.getSession, () =>
 		displayToken ? { displayToken } : 'skip'
+	);
+
+	const playlistQuery = useQuery(api.slideshow.getForDisplay, () =>
+		displayToken && sessionQuery.data?.valid ? { displayToken } : 'skip'
 	);
 
 	const secondsRemaining = $derived.by(() => {
@@ -179,7 +184,16 @@
 {:else if displayToken && sessionQuery.isLoading}
 	<SlideshowStandby message="Connecting to HWIS..." />
 {:else if displayToken && sessionQuery.data?.valid}
-	<SlideshowStandby displayName={sessionQuery.data.name} />
+	{#if playlistQuery.data}
+		<SlideshowPlayer
+			{displayToken}
+			displayName={sessionQuery.data.name}
+			slides={playlistQuery.data.slides}
+			boards={playlistQuery.data.boards}
+		/>
+	{:else}
+		<SlideshowStandby displayName={sessionQuery.data.name} />
+	{/if}
 {:else}
 	<main
 		class="relative flex h-screen w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#050716] via-[#0c1230] to-[#050716] px-8 text-center text-white"

@@ -15,7 +15,8 @@ const ACTION_LABELS: Record<string, string> = {
 	delete_student: 'Student Deleted',
 	seed_data: 'Seeded',
 	pair_display: 'Display Paired',
-	revoke_display: 'Display Revoked'
+	revoke_display: 'Display Revoked',
+	update_slideshow_playlist: 'Slideshow Playlist Updated'
 };
 
 export function getAuditActionLabel(action: string): string {
