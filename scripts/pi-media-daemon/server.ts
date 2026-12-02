@@ -1,0 +1,422 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+export type ManifestFile = {
+	driveFileId: string;
+	mimeType: string;
+	modifiedTime?: string;
+	md5Checksum?: string;
+};
+
+type CachedMeta = {
+	driveFileId: string;
+	mimeType: string;
+	modifiedTime?: string;
+	md5Checksum?: string;
+};
+
+export type MediaDaemonOptions = {
+	cacheDir: string;
+	manifestUrl: string;
+	/** Optional initial display token; may also be supplied dynamically via POST /token from the paired browser. */
+	displayToken?: string;
+	/** Optional 0600 file where a dynamically paired display token is persisted across reboots. */
+	tokenFilePath?: string;
+	allowedOrigin: string;
+	port?: number;
+	getDriveAccessToken: () => Promise<string>;
+	fetchImpl?: typeof fetch;
+};
+
+export type SyncStats = {
+	downloaded: number;
+	skipped: number;
+	pruned: number;
+};
+
+export type MediaDaemonHandle = {
+	host: '127.0.0.1';
+	port: number;
+	baseUrl: string;
+	syncOnce: () => Promise<SyncStats>;
+	close: () => Promise<void>;
+};
+
+const VALID_FILE_ID_RE = /^[A-Za-z0-9_-]{4,128}$/;
+
+export function isSafeDriveFileId(value: string): boolean {
+	return VALID_FILE_ID_RE.test(value);
+}
+
+function parseRangeHeader(
+	header: string,
+	totalSize: number
+): { start: number; end: number } | 'invalid' {
+	const match = header.trim().match(/^bytes=(\d*)-(\d*)$/);
+	if (!match) return 'invalid';
+	const [, startRaw, endRaw] = match;
+	if (!startRaw && !endRaw) return 'invalid';
+
+	if (!startRaw && endRaw) {
+		const suffix = Number.parseInt(endRaw, 10);
+		if (!Number.isFinite(suffix) || suffix <= 0) return 'invalid';
+		const start = Math.max(0, totalSize - suffix);
+		return { start, end: totalSize - 1 };
+	}
+
+	const start = Number.parseInt(startRaw, 10);
+	const end = endRaw ? Number.parseInt(endRaw, 10) : totalSize - 1;
+	if (
+		!Number.isFinite(start) ||
+		!Number.isFinite(end) ||
+		start < 0 ||
+		start >= totalSize ||
+		end < start
+	) {
+		return 'invalid';
+	}
+
+	return { start, end: Math.min(end, totalSize - 1) };
+}
+
+export async function createMediaDaemon(options: MediaDaemonOptions): Promise<MediaDaemonHandle> {
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const metaDir = join(options.cacheDir, '.meta');
+	const tmpDir = join(options.cacheDir, '.tmp');
+	await mkdir(metaDir, { recursive: true });
+	await mkdir(tmpDir, { recursive: true });
+
+	const inFlight = new Set<string>();
+	const tokenFilePath = options.tokenFilePath ?? join(options.cacheDir, '.display-token');
+	let currentDisplayToken = options.displayToken?.trim() ?? '';
+	if (!currentDisplayToken) {
+		try {
+			currentDisplayToken = (await readFile(tokenFilePath, 'utf8')).trim();
+		} catch {
+			// Unpaired until browser pushes a token via POST /token
+		}
+	}
+
+	async function readCachedMeta(driveFileId: string): Promise<CachedMeta | null> {
+		try {
+			const raw = await readFile(join(metaDir, `${driveFileId}.json`), 'utf8');
+			return JSON.parse(raw) as CachedMeta;
+		} catch {
+			return null;
+		}
+	}
+
+	async function isCachedAndFresh(file: ManifestFile): Promise<boolean> {
+		try {
+			const fileStat = await stat(join(options.cacheDir, file.driveFileId));
+			if (!fileStat.isFile()) return false;
+		} catch {
+			return false;
+		}
+		const meta = await readCachedMeta(file.driveFileId);
+		if (!meta) return false;
+		if (file.md5Checksum && meta.md5Checksum) {
+			return file.md5Checksum === meta.md5Checksum;
+		}
+		if (file.modifiedTime && meta.modifiedTime) {
+			return file.modifiedTime === meta.modifiedTime;
+		}
+		return true;
+	}
+
+	async function syncOnce(): Promise<SyncStats> {
+		if (!currentDisplayToken) {
+			return { downloaded: 0, skipped: 0, pruned: 0 };
+		}
+		const manifestRes = await fetchImpl(options.manifestUrl, {
+			method: 'GET',
+			headers: {
+				Authorization: `Bearer ${currentDisplayToken}`
+			}
+		});
+		if (!manifestRes.ok) {
+			throw new Error(`Manifest fetch failed (HTTP ${manifestRes.status})`);
+		}
+		const manifest = (await manifestRes.json()) as { files?: ManifestFile[] };
+		const files = Array.isArray(manifest.files) ? manifest.files : [];
+
+		let downloaded = 0;
+		let skipped = 0;
+		let pruned = 0;
+		let cachedAccessToken: string | null = null;
+		const wantedIds = new Set<string>();
+
+		for (const file of files) {
+			if (!isSafeDriveFileId(file.driveFileId)) continue;
+			wantedIds.add(file.driveFileId);
+
+			if (await isCachedAndFresh(file)) {
+				skipped += 1;
+				continue;
+			}
+
+			inFlight.add(file.driveFileId);
+			const tmpPath = join(tmpDir, `${file.driveFileId}.${Date.now()}.part`);
+			const finalPath = join(options.cacheDir, file.driveFileId);
+			try {
+				if (!cachedAccessToken) {
+					cachedAccessToken = await options.getDriveAccessToken();
+				}
+				const downloadUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.driveFileId)}?alt=media&supportsAllDrives=true`;
+				const res = await fetchImpl(downloadUrl, {
+					method: 'GET',
+					headers: { Authorization: `Bearer ${cachedAccessToken}` }
+				});
+				if (!res.ok || !res.body) {
+					throw new Error(`Drive download failed for ${file.driveFileId} (HTTP ${res.status})`);
+				}
+
+				const nodeReadable = Readable.fromWeb(
+					res.body as unknown as Parameters<typeof Readable.fromWeb>[0]
+				);
+				await pipeline(nodeReadable, createWriteStream(tmpPath));
+				await rename(tmpPath, finalPath);
+				const meta: CachedMeta = {
+					driveFileId: file.driveFileId,
+					mimeType: file.mimeType,
+					...(file.modifiedTime ? { modifiedTime: file.modifiedTime } : {}),
+					...(file.md5Checksum ? { md5Checksum: file.md5Checksum } : {})
+				};
+				await writeFile(join(metaDir, `${file.driveFileId}.json`), JSON.stringify(meta), 'utf8');
+				downloaded += 1;
+			} finally {
+				await rm(tmpPath, { force: true }).catch(() => {});
+				inFlight.delete(file.driveFileId);
+			}
+		}
+
+		// Prune files no longer referenced in the active playlist
+		const existingEntries = await readdir(options.cacheDir);
+		for (const entry of existingEntries) {
+			if (entry.startsWith('.')) continue;
+			if (!wantedIds.has(entry)) {
+				await rm(join(options.cacheDir, entry), { force: true });
+				await rm(join(metaDir, `${entry}.json`), { force: true });
+				pruned += 1;
+			}
+		}
+
+		return { downloaded, skipped, pruned };
+	}
+
+	function applyCors(res: ServerResponse) {
+		res.setHeader('Access-Control-Allow-Origin', options.allowedOrigin);
+		res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS');
+		res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+		res.setHeader('Vary', 'Origin');
+	}
+
+	async function readJsonBody(req: IncomingMessage, maxBytes = 4096): Promise<unknown> {
+		const chunks: Buffer[] = [];
+		let total = 0;
+		for await (const chunk of req) {
+			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+			total += buf.length;
+			if (total > maxBytes) {
+				throw new Error('Request body too large');
+			}
+			chunks.push(buf);
+		}
+		return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+	}
+
+	async function handleRequest(req: IncomingMessage, res: ServerResponse) {
+		applyCors(res);
+
+		if (req.method === 'OPTIONS') {
+			res.writeHead(204);
+			res.end();
+			return;
+		}
+
+		const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+		// Loopback-only pairing handoff from the Chromium kiosk on this Pi
+		if (reqUrl.pathname === '/token') {
+			if (req.method === 'POST') {
+				let body: unknown;
+				try {
+					body = await readJsonBody(req);
+				} catch {
+					res.writeHead(400);
+					res.end('Invalid JSON');
+					return;
+				}
+				const token =
+					typeof body === 'object' &&
+					body !== null &&
+					typeof (body as { displayToken?: unknown }).displayToken === 'string'
+						? (body as { displayToken: string }).displayToken.trim()
+						: '';
+				if (!token || token.length < 16 || token.length > 256) {
+					res.writeHead(400);
+					res.end('Invalid displayToken');
+					return;
+				}
+				currentDisplayToken = token;
+				await writeFile(tokenFilePath, `${token}\n`, { encoding: 'utf8', mode: 0o600 });
+				await chmod(tokenFilePath, 0o600).catch(() => {});
+				res.writeHead(200, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ ok: true }));
+				void syncOnce().catch(() => {});
+				return;
+			}
+			if (req.method === 'DELETE') {
+				currentDisplayToken = '';
+				await rm(tokenFilePath, { force: true }).catch(() => {});
+				res.writeHead(200, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ ok: true }));
+				return;
+			}
+			res.writeHead(405);
+			res.end('Method Not Allowed');
+			return;
+		}
+
+		if (req.method !== 'GET' && req.method !== 'HEAD') {
+			res.writeHead(405);
+			res.end('Method Not Allowed');
+			return;
+		}
+
+		if (reqUrl.pathname === '/health') {
+			const entries = (await readdir(options.cacheDir)).filter((e) => !e.startsWith('.'));
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(
+				JSON.stringify({
+					ok: true,
+					paired: Boolean(currentDisplayToken),
+					cachedCount: entries.length,
+					inFlightCount: inFlight.size
+				})
+			);
+			return;
+		}
+
+		if (!reqUrl.pathname.startsWith('/media/')) {
+			res.writeHead(404);
+			res.end('Not Found');
+			return;
+		}
+
+		let driveFileId: string;
+		try {
+			driveFileId = decodeURIComponent(reqUrl.pathname.slice('/media/'.length));
+		} catch {
+			res.writeHead(400);
+			res.end('Invalid media ID');
+			return;
+		}
+
+		if (!isSafeDriveFileId(driveFileId)) {
+			res.writeHead(400);
+			res.end('Invalid media ID');
+			return;
+		}
+
+		if (inFlight.has(driveFileId)) {
+			res.writeHead(503, { 'Retry-After': '5' });
+			res.end('Media is downloading');
+			return;
+		}
+
+		const filePath = join(options.cacheDir, driveFileId);
+		let fileStat;
+		try {
+			fileStat = await stat(filePath);
+			if (!fileStat.isFile()) {
+				res.writeHead(404);
+				res.end('Not Found');
+				return;
+			}
+		} catch {
+			res.writeHead(404);
+			res.end('Not Found');
+			return;
+		}
+
+		const meta = await readCachedMeta(driveFileId);
+		const contentType = meta?.mimeType ?? 'application/octet-stream';
+		const totalSize = fileStat.size;
+		const rangeHeader = req.headers.range;
+
+		if (rangeHeader) {
+			const parsed = parseRangeHeader(rangeHeader, totalSize);
+			if (parsed === 'invalid') {
+				res.writeHead(416, {
+					'Content-Range': `bytes */${totalSize}`
+				});
+				res.end();
+				return;
+			}
+			const chunkLength = parsed.end - parsed.start + 1;
+			res.writeHead(206, {
+				'Content-Type': contentType,
+				'Content-Range': `bytes ${parsed.start}-${parsed.end}/${totalSize}`,
+				'Content-Length': String(chunkLength),
+				'Accept-Ranges': 'bytes',
+				'Cache-Control': 'no-cache'
+			});
+			if (req.method === 'HEAD') {
+				res.end();
+				return;
+			}
+			createReadStream(filePath, { start: parsed.start, end: parsed.end }).pipe(res);
+			return;
+		}
+
+		res.writeHead(200, {
+			'Content-Type': contentType,
+			'Content-Length': String(totalSize),
+			'Accept-Ranges': 'bytes',
+			'Cache-Control': 'no-cache'
+		});
+		if (req.method === 'HEAD') {
+			res.end();
+			return;
+		}
+		createReadStream(filePath).pipe(res);
+	}
+
+	const server = createServer((req, res) => {
+		void handleRequest(req, res).catch((err) => {
+			if (!res.headersSent) {
+				res.writeHead(500);
+			}
+			res.end(err instanceof Error ? err.message : 'Internal Server Error');
+		});
+	});
+
+	// Always bind strictly to loopback 127.0.0.1 (never exposed to school LAN)
+	const boundPort = await new Promise<number>((resolve, reject) => {
+		server.once('error', reject);
+		server.listen(options.port ?? 8787, '127.0.0.1', () => {
+			const addr = server.address();
+			if (!addr || typeof addr === 'string') {
+				reject(new Error('Failed to bind local media server'));
+				return;
+			}
+			resolve(addr.port);
+		});
+	});
+
+	return {
+		host: '127.0.0.1',
+		port: boundPort,
+		baseUrl: `http://127.0.0.1:${boundPort}`,
+		syncOnce,
+		close: () =>
+			new Promise<void>((resolve, reject) => {
+				server.close((err) => (err ? reject(err) : resolve()));
+			})
+	};
+}

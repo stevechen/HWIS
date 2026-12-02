@@ -259,6 +259,70 @@ export const getDriveFolderIdInternal = internalQuery({
 	}
 });
 
+export type DisplayManifestFile = {
+	driveFileId: string;
+	mimeType: string;
+	modifiedTime?: string;
+	md5Checksum?: string;
+};
+
+/**
+ * Internal manifest query for the Raspberry Pi local media sync daemon.
+ * Verifies the active display token and returns deduplicated Drive file metadata
+ * for only the media slides referenced in the playlist (bounded O(playlist) reads).
+ */
+export const getManifestForDisplay = internalQuery({
+	args: {
+		displayToken: v.string()
+	},
+	handler: async (
+		ctx,
+		args
+	): Promise<{ updatedAt: number; files: DisplayManifestFile[] } | null> => {
+		const display = await verifyActiveDisplayToken(ctx, args.displayToken);
+		if (!display) return null;
+
+		const playlist = await readPlaylistRow(ctx);
+		const slides = playlist?.slides ?? [];
+
+		const seen = new Set<string>();
+		const mediaRefs: Array<{ driveFileId: string; fallbackMimeType: string }> = [];
+		for (const slide of slides) {
+			if ((slide.kind !== 'image' && slide.kind !== 'video') || !slide.driveFileId) continue;
+			if (seen.has(slide.driveFileId)) continue;
+			seen.add(slide.driveFileId);
+			mediaRefs.push({
+				driveFileId: slide.driveFileId,
+				fallbackMimeType: slide.mimeType ?? (slide.kind === 'video' ? 'video/mp4' : 'image/jpeg')
+			});
+		}
+
+		const mediaDocs = await Promise.all(
+			mediaRefs.map((ref) =>
+				ctx.db
+					.query('slideshow_media')
+					.withIndex('by_driveFileId', (q) => q.eq('driveFileId', ref.driveFileId))
+					.first()
+			)
+		);
+
+		const files: DisplayManifestFile[] = mediaRefs.map((ref, idx) => {
+			const doc = mediaDocs[idx];
+			return {
+				driveFileId: ref.driveFileId,
+				mimeType: doc?.mimeType ?? ref.fallbackMimeType,
+				...(doc?.modifiedTime ? { modifiedTime: doc.modifiedTime } : {}),
+				...(doc?.md5Checksum ? { md5Checksum: doc.md5Checksum } : {})
+			};
+		});
+
+		return {
+			updatedAt: playlist?.updatedAt ?? 0,
+			files
+		};
+	}
+});
+
 /**
  * Internal atomic replacement of synced Media Library rows.
  * Deliberately never touches `slideshow_playlists` so live TVs are not invalidated.

@@ -250,4 +250,85 @@ describe('slideshow playlist CRUD, scheduling, and display read (#304)', () => {
 		});
 		expect(eligible.map((s) => s.id)).toEqual(['active-house', 'in-window']);
 	});
+
+	it('serves the deduplicated media manifest over HTTP only to active display tokens (#307)', async () => {
+		const t = await convexTest(schema, modules);
+		const displayToken = await pairDisplay(t, 'Pi Hallway TV');
+
+		mockAuthUser({
+			authId: 'admin-playlist',
+			name: 'Playlist Admin',
+			role: 'admin',
+			status: 'active'
+		});
+		await t.run(async (ctx) => {
+			await ctx.db.insert('slideshow_media', {
+				driveFileId: 'drive-vid-9',
+				name: 'recap.mp4',
+				mimeType: 'video/mp4',
+				mediaKind: 'video',
+				sizeBytes: 1024,
+				modifiedTime: '2026-12-01T10:00:00Z',
+				md5Checksum: 'deadbeef',
+				syncedAt: Date.now()
+			});
+		});
+
+		await t.mutation(api.slideshow.addSlide, {
+			kind: 'video',
+			title: 'Recap',
+			driveFileId: 'drive-vid-9',
+			mimeType: 'video/mp4',
+			durationSec: 0
+		});
+		// Duplicate reference to same Drive file should be deduplicated in manifest
+		await t.mutation(api.slideshow.addSlide, {
+			kind: 'video',
+			title: 'Recap Encore',
+			driveFileId: 'drive-vid-9',
+			mimeType: 'video/mp4',
+			durationSec: 0
+		});
+		await t.mutation(api.slideshow.addSlide, {
+			kind: 'leaderboard_houses',
+			title: 'House Points',
+			durationSec: 20
+		});
+
+		// Missing Authorization header -> 401
+		mockAuthUser(null);
+		const unauthRes = await t.fetch('/api/display/manifest', { method: 'GET' });
+		expect(unauthRes.status).toBe(401);
+
+		// Invalid token -> 401
+		const badRes = await t.fetch('/api/display/manifest', {
+			method: 'GET',
+			headers: { Authorization: 'Bearer nope' }
+		});
+		expect(badRes.status).toBe(401);
+
+		// Valid active token -> 200 with deduplicated Drive file metadata
+		const okRes = await t.fetch('/api/display/manifest', {
+			method: 'GET',
+			headers: { Authorization: `Bearer ${displayToken}` }
+		});
+		expect(okRes.status).toBe(200);
+		const body = (await okRes.json()) as {
+			updatedAt: number;
+			files: Array<{
+				driveFileId: string;
+				mimeType: string;
+				modifiedTime?: string;
+				md5Checksum?: string;
+			}>;
+		};
+		expect(body.files).toEqual([
+			{
+				driveFileId: 'drive-vid-9',
+				mimeType: 'video/mp4',
+				modifiedTime: '2026-12-01T10:00:00Z',
+				md5Checksum: 'deadbeef'
+			}
+		]);
+	});
 });

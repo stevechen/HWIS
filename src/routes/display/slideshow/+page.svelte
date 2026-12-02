@@ -168,9 +168,26 @@
 		}
 	});
 
+	// Push the active display token to the local Pi media daemon (best-effort;
+	// harmless no-op when previewing in a desktop browser without the daemon).
+	$effect(() => {
+		if (!browser || !displayToken || !sessionQuery.data?.valid) return;
+		const token = displayToken;
+		const base = localMediaBaseUrl.replace(/\/+$/, '');
+		void fetch(`${base}/token`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ displayToken: token })
+		}).catch(() => {
+			// Local daemon not running on this machine
+		});
+	});
+
 	// Disconnect immediately if an Admin revokes this display
 	$effect(() => {
 		if (displayToken && sessionQuery.data && sessionQuery.data.valid === false) {
+			const base = localMediaBaseUrl.replace(/\/+$/, '');
+			void fetch(`${base}/token`, { method: 'DELETE' }).catch(() => {});
 			clearStoredDisplayToken();
 			displayToken = null;
 			pairingRequest = null;
