@@ -588,4 +588,112 @@ describe('esl/wizards.updateSemester — loader-driven no-op', () => {
 		expect(saved).toMatchObject({ added: 0, changed: 0, removed: 0 });
 		expect(await snapshotRows(t, semesterId)).toEqual(before);
 	});
+
+	it('reconciles S2 G8 Field Trip moves in place, deletes both rows on cancel, and keeps absent S2 semesters a no-op', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+
+		const baseS2 = {
+			year: YEAR,
+			term: 'S2' as const,
+			startDate: '2027-02-15',
+			offDays: [],
+			exams: [
+				{ label: 'Exam 1' as const, dates: ['2027-03-22', '2027-03-23'] },
+				{ label: 'Exam 2' as const, dates: ['2027-05-03', '2027-05-04'] },
+				{ label: 'Final' as const, dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
+			],
+			singles: { anniv: null, makeup: null, sports: null, grad: '2027-06-11', bbq: null },
+			sportsOn: false,
+			pairs: { mock1: null, mock2: null, mock3: null, g8FieldTrip: null as string[] | null },
+			ranges: {
+				q1: null,
+				q2: null,
+				q3: null,
+				q4: null,
+				q5: null,
+				q6: null,
+				pd1: null,
+				pd2: null,
+				pd3: null,
+				rd1: null,
+				rd2: null,
+				rd3: null,
+				pcheck: null,
+				wcheck: null
+			},
+			customs: [],
+			extras: []
+		};
+
+		// 1. Existing S2 semester with no G8 Field Trip loads with g8FieldTripOn=false -> no-op save.
+		const created = await t.mutation(api.esl.wizards.saveSemester, baseS2);
+		const initialRows = await t.query(api.esl.events.listBySemester, {
+			semesterId: created.semesterId
+		});
+		const loadedAbsent = loadWizardState(
+			{ id: created.semesterId, year: YEAR, term: 'S2', startDate: '2027-02-15' },
+			initialRows
+		);
+		expect(loadedAbsent.state.step4.g8FieldTripOn).toBe(false);
+		const noopSummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...buildSavePayload(loadedAbsent.state),
+			semesterId: created.semesterId
+		});
+		expect(noopSummary).toMatchObject({ added: 0, changed: 0, removed: 0 });
+
+		// 2. Add G8 Field Trip in Edit mode -> inserts 2 rows.
+		const addedSummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...baseS2,
+			pairs: { ...baseS2.pairs, g8FieldTrip: ['2027-04-14', '2027-04-15'] },
+			semesterId: created.semesterId
+		});
+		expect(addedSummary).toMatchObject({ added: 2, changed: 0, removed: 0 });
+		const afterAdd = await t.query(api.esl.events.listBySemester, {
+			semesterId: created.semesterId
+		});
+		const originalIds = afterAdd
+			.filter((row) => row.note === 'G8 Field Trip')
+			.map((row) => row._id)
+			.sort();
+		expect(originalIds).toHaveLength(2);
+
+		// 3. Move G8 Field Trip -> patches both rows in place (same IDs).
+		const movedSummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...baseS2,
+			pairs: { ...baseS2.pairs, g8FieldTrip: ['2027-04-21', '2027-04-22'] },
+			semesterId: created.semesterId
+		});
+		expect(movedSummary).toMatchObject({ added: 0, changed: 2, removed: 0 });
+		const afterMove = await t.query(api.esl.events.listBySemester, {
+			semesterId: created.semesterId
+		});
+		const movedTripRows = afterMove.filter((row) => row.note === 'G8 Field Trip');
+		expect(movedTripRows.map((row) => row._id).sort()).toEqual(originalIds);
+		expect(movedTripRows.map((row) => row.date).sort()).toEqual(['2027-04-21', '2027-04-22']);
+
+		// 4. Cancel G8 Field Trip -> dry-run reports 2 removals and apply deletes both rows.
+		const dryCancel = await t.mutation(api.esl.wizards.updateSemester, {
+			...baseS2,
+			pairs: { ...baseS2.pairs, g8FieldTrip: null },
+			semesterId: created.semesterId,
+			dryRun: true
+		});
+		expect(dryCancel).toMatchObject({ added: 0, changed: 0, removed: 2 });
+		expect(dryCancel.removedEvents.map((row) => row.date).sort()).toEqual([
+			'2027-04-21',
+			'2027-04-22'
+		]);
+
+		const cancelSummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...baseS2,
+			pairs: { ...baseS2.pairs, g8FieldTrip: null },
+			semesterId: created.semesterId
+		});
+		expect(cancelSummary).toMatchObject({ added: 0, changed: 0, removed: 2 });
+		const afterCancel = await t.query(api.esl.events.listBySemester, {
+			semesterId: created.semesterId
+		});
+		expect(afterCancel.filter((row) => row.note === 'G8 Field Trip')).toHaveLength(0);
+	});
 });

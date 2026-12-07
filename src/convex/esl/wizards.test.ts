@@ -237,7 +237,8 @@ describe('esl/wizards.saveSemester', () => {
 				pairs: {
 					mock1: ['2026-10-12', '2026-10-13'],
 					mock2: ['2026-11-16', '2026-11-17'],
-					mock3: null
+					mock3: null,
+					g8FieldTrip: null
 				},
 				ranges: {
 					q1: ['2026-09-28', '2026-09-30', '2026-10-02'],
@@ -398,5 +399,94 @@ describe('esl/wizards.saveSemester', () => {
 
 		const semesters = await t.query(api.esl.semesters.list, {});
 		expect(semesters).toHaveLength(0);
+	});
+
+	it('saves S2 G8 Field Trip as two G8 no_class rows and rejects S1 or invalid pairs', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+
+		// S1 rejects any non-null g8FieldTrip (including empty array).
+		const s1Args = await saveArgs();
+		await expect(
+			t.mutation(api.esl.wizards.saveSemester, {
+				...s1Args,
+				pairs: { ...s1Args.pairs, g8FieldTrip: ['2026-10-14', '2026-10-15'] }
+			})
+		).rejects.toThrow(/only available in Semester 2/);
+		await expect(
+			t.mutation(api.esl.wizards.saveSemester, {
+				...s1Args,
+				pairs: { ...s1Args.pairs, g8FieldTrip: [] }
+			})
+		).rejects.toThrow(/only available in Semester 2/);
+
+		const s2Base = {
+			year: YEAR,
+			term: 'S2' as const,
+			startDate: '2027-02-15',
+			offDays: [{ date: '2027-04-05', name: 'Tomb Sweeping Day' }],
+			exams: [
+				{ label: 'Exam 1' as const, dates: ['2027-03-22', '2027-03-23'] },
+				{ label: 'Exam 2' as const, dates: ['2027-05-03', '2027-05-04'] },
+				{ label: 'Final' as const, dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
+			],
+			singles: { anniv: null, makeup: null, sports: null, grad: '2027-06-11', bbq: null },
+			sportsOn: false,
+			pairs: {
+				mock1: null,
+				mock2: null,
+				mock3: null,
+				g8FieldTrip: ['2027-04-16', '2027-04-17'] // Friday + Saturday -> invalid
+			},
+			ranges: {
+				q1: null,
+				q2: null,
+				q3: null,
+				q4: null,
+				q5: null,
+				q6: null,
+				pd1: null,
+				pd2: null,
+				pd3: null,
+				rd1: null,
+				rd2: null,
+				rd3: null,
+				pcheck: null,
+				wcheck: null
+			},
+			customs: [],
+			extras: []
+		};
+
+		await expect(t.mutation(api.esl.wizards.saveSemester, s2Base)).rejects.toThrow(
+			/two consecutive weekdays/
+		);
+
+		// Valid Wed-Thu pair saves two no_class G8 rows and round-trips through loadWizardState.
+		const saved = await t.mutation(api.esl.wizards.saveSemester, {
+			...s2Base,
+			pairs: { ...s2Base.pairs, g8FieldTrip: ['2027-04-14', '2027-04-15'] }
+		});
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId: saved.semesterId });
+		const tripRows = rows.filter((row) => row.note === 'G8 Field Trip');
+		expect(tripRows).toHaveLength(2);
+		expect(
+			tripRows.map((row) => ({
+				type: row.type,
+				title: row.title,
+				target: row.target,
+				date: row.date
+			}))
+		).toEqual([
+			{ type: 'no_class', title: 'No class', target: 'G8', date: '2027-04-14' },
+			{ type: 'no_class', title: 'No class', target: 'G8', date: '2027-04-15' }
+		]);
+
+		const loaded = loadWizardState(
+			{ id: saved.semesterId, year: YEAR, term: 'S2', startDate: '2027-02-15' },
+			rows
+		);
+		expect(loaded.state.step4.g8FieldTripOn).toBe(true);
+		expect(loaded.state.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
 	});
 });

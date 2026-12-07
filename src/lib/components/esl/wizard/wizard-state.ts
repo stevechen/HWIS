@@ -106,11 +106,12 @@ export interface WizardStep4State {
 		/** BBQ afternoon (S1 only starter, folded from the seed #229). */
 		bbq: string | null;
 	};
-	/** Two-consecutive-class-day school events (G9 Mocks). */
+	/** Two-consecutive-weekday school events (G9 Mocks and S2 G8 Field Trip). */
 	pairs: {
 		mock1: string[] | null;
 		mock2: string[] | null;
 		mock3: string[] | null;
+		g8FieldTrip: string[] | null;
 	};
 	/** Ranged ESL reminder events (arrays of class-day dates). */
 	ranges: {
@@ -134,6 +135,7 @@ export interface WizardStep4State {
 	/** Optional current-semester choices; missing legacy values infer from their saved dates. */
 	annivOn?: boolean;
 	bbqOn?: boolean;
+	g8FieldTripOn?: boolean;
 	/**
 	 * Named extra no-school days (folded from the seed #229): spring-break
 	 * ranges (expanded per calendar day at save), ad-hoc days off, and
@@ -232,7 +234,7 @@ export function createInitialWizardState(today: string): WizardState {
 		step3: { exams: [] },
 		step4: {
 			singles: { anniv: null, makeup: null, sports: null, grad: null, bbq: null },
-			pairs: { mock1: null, mock2: null, mock3: null },
+			pairs: { mock1: null, mock2: null, mock3: null, g8FieldTrip: null },
 			ranges: {
 				q1: null,
 				q2: null,
@@ -252,6 +254,7 @@ export function createInitialWizardState(today: string): WizardState {
 			sportsOn: true,
 			annivOn: false,
 			bbqOn: false,
+			g8FieldTripOn: suggestion.term === 'S2',
 			extras: []
 		},
 		step5: {
@@ -329,6 +332,7 @@ export function readWizardState(
 
 function parseWizardState(raw: unknown, seeded: WizardState): WizardState | null {
 	if (!isRecord(raw)) return null;
+	const step1 = parseStep1(raw.step1, seeded.step1);
 	return {
 		currentStep: parseStepNumber(raw.currentStep) ?? seeded.currentStep,
 		setupDatesConfirmed:
@@ -336,10 +340,10 @@ function parseWizardState(raw: unknown, seeded: WizardState): WizardState | null
 				? raw.setupDatesConfirmed
 				: seeded.setupDatesConfirmed,
 		semesterId: typeof raw.semesterId === 'string' ? raw.semesterId : seeded.semesterId,
-		step1: parseStep1(raw.step1, seeded.step1),
+		step1,
 		step2: parseStep2(raw.step2, seeded.step2),
 		step3: parseStep3(raw.step3, seeded.step3),
-		step4: parseStep4(raw.step4, seeded.step4),
+		step4: parseStep4(raw.step4, seeded.step4, step1.term),
 		step5: parseStep5(raw.step5, seeded.step5)
 	};
 }
@@ -481,7 +485,7 @@ function parseDate(value: unknown): string | null {
 	return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 }
 
-function parseStep4(raw: unknown, seeded: WizardStep4State): WizardStep4State {
+function parseStep4(raw: unknown, seeded: WizardStep4State, term: Term | null): WizardStep4State {
 	if (!isRecord(raw)) return seeded;
 	const singles = isRecord(raw.singles)
 		? {
@@ -496,7 +500,8 @@ function parseStep4(raw: unknown, seeded: WizardStep4State): WizardStep4State {
 		? {
 				mock1: parseDateArray(raw.pairs.mock1) ?? seeded.pairs.mock1,
 				mock2: parseDateArray(raw.pairs.mock2) ?? seeded.pairs.mock2,
-				mock3: parseDateArray(raw.pairs.mock3) ?? seeded.pairs.mock3
+				mock3: parseDateArray(raw.pairs.mock3) ?? seeded.pairs.mock3,
+				g8FieldTrip: parseDateArray(raw.pairs.g8FieldTrip) ?? seeded.pairs.g8FieldTrip
 			}
 		: seeded.pairs;
 	const ranges = isRecord(raw.ranges)
@@ -520,6 +525,10 @@ function parseStep4(raw: unknown, seeded: WizardStep4State): WizardStep4State {
 	const sportsOn = typeof raw.sportsOn === 'boolean' ? raw.sportsOn : seeded.sportsOn;
 	const annivOn = typeof raw.annivOn === 'boolean' ? raw.annivOn : singles.anniv !== null;
 	const bbqOn = typeof raw.bbqOn === 'boolean' ? raw.bbqOn : singles.bbq !== null;
+	const g8FieldTripOn =
+		typeof raw.g8FieldTripOn === 'boolean'
+			? raw.g8FieldTripOn
+			: pairs.g8FieldTrip !== null || term === 'S2';
 	const extras = Array.isArray(raw.extras)
 		? raw.extras.flatMap((e): WizardExtraOff[] => {
 				if (!isRecord(e)) return [];
@@ -532,7 +541,7 @@ function parseStep4(raw: unknown, seeded: WizardStep4State): WizardStep4State {
 				return [{ id: typeof e.id === 'string' ? e.id : `extra-${Date.now()}`, name, start, end }];
 			})
 		: seeded.extras;
-	return { singles, pairs, ranges, sportsOn, annivOn, bbqOn, extras };
+	return { singles, pairs, ranges, sportsOn, annivOn, bbqOn, g8FieldTripOn, extras };
 }
 
 function parseDateArray(value: unknown): string[] | null {

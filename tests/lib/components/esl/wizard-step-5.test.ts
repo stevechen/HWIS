@@ -56,7 +56,7 @@ const mockState: WizardState = {
 			grad: null,
 			bbq: null
 		},
-		pairs: { mock1: ['2026-10-12', '2026-10-13'], mock2: null, mock3: null },
+		pairs: { mock1: ['2026-10-12', '2026-10-13'], mock2: null, mock3: null, g8FieldTrip: null },
 		ranges: {
 			q1: ['2026-10-19', '2026-10-20', '2026-10-21'],
 			q2: null,
@@ -820,5 +820,169 @@ describe('Step 5 Panel (edit mode)', () => {
 		expect(actionMock).toHaveBeenCalledTimes(1);
 		await expect.element(page.getByTestId('wizard.step-5-save-success')).not.toBeInTheDocument();
 		expect(gotoMock).not.toHaveBeenCalled();
+	});
+});
+
+describe('Step 5 Panel (S2 G8 Field Trip)', () => {
+	function s2State(): WizardState {
+		return {
+			currentStep: 5,
+			semesterId: null,
+			step1: {
+				term: 'S2',
+				schoolYear: '2026-2027',
+				startDate: '2027-02-15',
+				eslRoomLimit: null,
+				eslCustomRooms: []
+			},
+			step2: {
+				endDate: '2027-06-25',
+				offDays: [{ date: '2027-04-05', name: 'Tomb Sweeping Day' }],
+				holidaysImported: true
+			},
+			step3: {
+				exams: [
+					{ label: 'Exam 1', dates: ['2027-03-22', '2027-03-23'] },
+					{ label: 'Exam 2', dates: ['2027-05-03', '2027-05-04'] },
+					{ label: 'Final', dates: ['2027-06-21', '2027-06-22', '2027-06-23'] }
+				]
+			},
+			step4: {
+				singles: { anniv: null, makeup: null, sports: null, grad: '2027-06-11', bbq: null },
+				pairs: {
+					mock1: ['2027-03-01', '2027-03-02'],
+					mock2: ['2027-04-12', '2027-04-13'],
+					mock3: ['2027-05-17', '2027-05-18'],
+					g8FieldTrip: null
+				},
+				ranges: {
+					q1: ['2027-02-22', '2027-02-24', '2027-02-26'],
+					q2: ['2027-03-15', '2027-03-17', '2027-03-19'],
+					q3: ['2027-04-07', '2027-04-09'],
+					q4: ['2027-04-26', '2027-04-28', '2027-04-30'],
+					q5: ['2027-05-10', '2027-05-12', '2027-05-14'],
+					q6: ['2027-06-14', '2027-06-16', '2027-06-18'],
+					pd1: ['2027-03-01', '2027-03-05'],
+					pd2: ['2027-04-12', '2027-04-16'],
+					pd3: ['2027-05-24', '2027-05-28'],
+					rd1: ['2027-03-08', '2027-03-12'],
+					rd2: ['2027-04-19', '2027-04-23'],
+					rd3: ['2027-05-31', '2027-06-04'],
+					pcheck: ['2027-05-31', '2027-06-04'],
+					wcheck: ['2027-06-07', '2027-06-11']
+				},
+				sportsOn: false,
+				annivOn: false,
+				bbqOn: false,
+				g8FieldTripOn: true,
+				extras: []
+			},
+			step5: { customEvents: [], eventEdits: [] }
+		};
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it('hides G8 Field Trip in S1 and shows it checked by default in S2 School Events', async () => {
+		const s1 = structuredClone(initialMockState);
+		const s1Render = await render(Step5Panel, {
+			state: s1,
+			update: (mutate: (draft: WizardState) => void) => mutate(s1)
+		});
+		await expect
+			.element(page.getByRole('button', { name: 'G8 Field Trip' }))
+			.not.toBeInTheDocument();
+		await s1Render.unmount();
+
+		const s2 = s2State();
+		await render(Step5Panel, {
+			state: s2,
+			update: (mutate: (draft: WizardState) => void) => mutate(s2)
+		});
+		const checkbox = page.getByRole('checkbox', { name: 'G8 Field Trip happens this semester' });
+		await expect.element(checkbox).toBeChecked();
+		// Checked but undated -> save button reads "Save semester draft".
+		await expect
+			.element(page.getByTestId('wizard.step-5-save'))
+			.toHaveTextContent('Save semester draft');
+	});
+
+	async function renderReactive(s2: WizardState) {
+		const holder: {
+			rerender?: (props: { state: WizardState; update: typeof update }) => Promise<void>;
+		} = {};
+		function update(mutate: (draft: WizardState) => void) {
+			mutate(s2);
+			void holder.rerender?.({ state: { ...s2 }, update });
+		}
+		const rendered = await render(Step5Panel, { state: s2, update });
+		holder.rerender = rendered.rerender;
+		return rendered;
+	}
+
+	it('places two consecutive weekdays on calendar click, rejects Fridays/collisions, and moves into its block', async () => {
+		const s2 = s2State();
+		await renderReactive(s2);
+
+		await page.getByRole('button', { name: 'G8 Field Trip', exact: true }).click();
+		// Friday 2027-04-16 cannot start a 2-weekday trip.
+		await page.getByTestId('wizard.step-5-calendar.date-2027-04-16').click();
+		expect(s2.step4.pairs.g8FieldTrip).toBeNull();
+		await expect.element(page.getByText(/does not fit G8 Field Trip/)).toBeInTheDocument();
+
+		// Valid Wed 2027-04-14 sets Wed–Thu and moves into Block 2.
+		await page.getByTestId('wizard.step-5-calendar.date-2027-04-14').click();
+		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+		await expect
+			.element(page.getByRole('button', { name: 'Set or move dates for G8 Field Trip' }))
+			.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('wizard.step-5-event-list'))
+			.toMatchTextContent('4/14–4/15');
+		await expect.element(page.getByTestId('wizard.step-5-save')).toHaveTextContent('Save semester');
+	});
+
+	it('shows Date-only in Details popover, validates start date, and shifts both days on save', async () => {
+		const s2 = s2State();
+		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15'];
+		await render(Step5Panel, {
+			state: s2,
+			update: (mutate: (draft: WizardState) => void) => mutate(s2)
+		});
+
+		await page.getByRole('button', { name: 'Edit details for G8 Field Trip' }).click();
+		const popover = page.getByTestId('wizard.step-5-edit-popover');
+		await expect.element(popover).toBeInTheDocument();
+		await expect.element(popover.getByLabelText('Date')).toBeInTheDocument();
+		await expect.element(popover.getByLabelText(/End date/)).not.toBeInTheDocument();
+		await expect.element(popover.getByLabelText('Note')).not.toBeInTheDocument();
+
+		// Friday start is rejected inside Details without closing.
+		await popover.getByLabelText('Date').fill('2027-04-16');
+		await popover.getByRole('button', { name: 'Save changes' }).click();
+		await expect.element(popover).toBeInTheDocument();
+		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+
+		// Valid Tue 2027-04-20 shifts both days to Tue–Wed and closes.
+		await popover.getByLabelText('Date').fill('2027-04-20');
+		await popover.getByRole('button', { name: 'Save changes' }).click();
+		await expect.element(popover).not.toBeInTheDocument();
+		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-20', '2027-04-21']);
+	});
+
+	it('cancels G8 Field Trip back to unchecked School Events and unblocks Save semester', async () => {
+		const s2 = s2State();
+		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15'];
+		await renderReactive(s2);
+
+		await page.getByRole('button', { name: 'Cancel G8 Field Trip for this semester' }).click();
+		expect(s2.step4.g8FieldTripOn).toBe(false);
+		expect(s2.step4.pairs.g8FieldTrip).toBeNull();
+		await expect
+			.element(page.getByRole('checkbox', { name: 'G8 Field Trip happens this semester' }))
+			.not.toBeChecked();
+		await expect.element(page.getByTestId('wizard.step-5-save')).toHaveTextContent('Save semester');
 	});
 });

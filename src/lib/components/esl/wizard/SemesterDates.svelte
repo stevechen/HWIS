@@ -70,6 +70,11 @@
 			draft.step2.offDays = [];
 			draft.step2.holidaysImported = false;
 			draft.step3.exams = [];
+			draft.step4.pairs.g8FieldTrip = null;
+			draft.step4.g8FieldTripOn = next === 'S2';
+			draft.step5.eventEdits = draft.step5.eventEdits.filter(
+				(edit) => edit.eventKey !== 'step4:pairs:g8FieldTrip'
+			);
 		});
 	}
 

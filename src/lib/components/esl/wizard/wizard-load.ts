@@ -225,8 +225,28 @@ export function loadWizardState(
 	takeFirst(partialRows, (r) => r.note === ESL_LOCKED_NOTES.bbq, 'bbq');
 	const sportsOn = singles.sports !== null;
 
-	// Step 4 mocks: pair row-adjacent mock days into up to three slots.
-	const pairs: WizardState['step4']['pairs'] = { mock1: null, mock2: null, mock3: null };
+	// Step 4 mocks + S2 G8 Field Trip: pair row-adjacent days.
+	const pairs: WizardState['step4']['pairs'] = {
+		mock1: null,
+		mock2: null,
+		mock3: null,
+		g8FieldTrip: null
+	};
+	const g8FieldTripRows = noClassRows.filter(
+		(row) => row.target === 'G8' && row.note === ESL_LOCKED_NOTES.g8FieldTrip
+	);
+	for (const row of g8FieldTripRows) use(row);
+	if (semester.term === 'S2') {
+		for (let i = 0; i < g8FieldTripRows.length - 1; i += 1) {
+			const first = g8FieldTripRows[i];
+			const second = g8FieldTripRows[i + 1];
+			if (addDays(first.date, 1) === second.date) {
+				pairs.g8FieldTrip = [first.date, second.date];
+				break;
+			}
+		}
+	}
+	const g8FieldTripOn = pairs.g8FieldTrip !== null;
 	let mockIndex = 0;
 	for (let i = 0; i < mockRows.length;) {
 		const first = mockRows[i];
@@ -399,7 +419,7 @@ export function loadWizardState(
 		},
 		step2: { endDate: derivedEndDate, offDays, holidaysImported: false },
 		step3: { exams },
-		step4: { singles, pairs, ranges, sportsOn, extras },
+		step4: { singles, pairs, ranges, sportsOn, g8FieldTripOn, extras },
 		step5: { customEvents: customs, eventEdits: [] }
 	};
 	return { state };

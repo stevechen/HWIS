@@ -47,7 +47,7 @@ const OCTOBER_FRESH = {
 	step3: { exams: [] },
 	step4: {
 		singles: { anniv: null, makeup: null, sports: null, grad: null, bbq: null },
-		pairs: { mock1: null, mock2: null, mock3: null },
+		pairs: { mock1: null, mock2: null, mock3: null, g8FieldTrip: null },
 		ranges: {
 			q1: null,
 			q2: null,
@@ -67,6 +67,7 @@ const OCTOBER_FRESH = {
 		annivOn: false,
 		bbqOn: false,
 		sportsOn: true,
+		g8FieldTripOn: false,
 		extras: []
 	},
 	step5: { customEvents: [], eventEdits: [] }
@@ -88,6 +89,8 @@ describe('wizardState', () => {
 				eslCustomRooms: []
 			});
 			expect(state.step2.endDate).toBe('2026-06-30');
+			expect(state.step4.g8FieldTripOn).toBe(true);
+			expect(state.step4.pairs.g8FieldTrip).toBeNull();
 		});
 	});
 

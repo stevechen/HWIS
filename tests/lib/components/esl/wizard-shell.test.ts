@@ -114,7 +114,7 @@ describe('wizard shell (edit mode)', () => {
 			step3: { exams: [] },
 			step4: {
 				singles: { anniv: null, makeup: null, sports: null, grad: null, bbq: null },
-				pairs: { mock1: null, mock2: null, mock3: null },
+				pairs: { mock1: null, mock2: null, mock3: null, g8FieldTrip: null },
 				ranges: {
 					q1: null,
 					q2: null,

@@ -32,7 +32,7 @@ function s1State(): WizardState {
 		},
 		step4: {
 			singles: { anniv: null, makeup: null, sports: '2026-10-07', grad: null, bbq: null },
-			pairs: { mock1: ['2026-10-12', '2026-10-13'], mock2: null, mock3: null },
+			pairs: { mock1: ['2026-10-12', '2026-10-13'], mock2: null, mock3: null, g8FieldTrip: null },
 			ranges: {
 				q1: ['2026-10-05', '2026-10-06', '2026-10-07'],
 				q2: null,
@@ -121,6 +121,36 @@ describe('buildPreviewRows', () => {
 		expect(rows.some((row) => row.key === 'step4:singles:anniv')).toBe(false);
 		expect(rows.some((row) => row.key === 'step4:singles:makeup')).toBe(false);
 		expect(buildSavePayload(state).singles.anniv).toBe(null);
+	});
+
+	it('maps S2 G8 Field Trip to a two-day G8 no_class row and omits it in S1 or when off', () => {
+		const s2 = s1State();
+		s2.step1.term = 'S2';
+		s2.step4.g8FieldTripOn = true;
+		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15'];
+
+		const rows = buildPreviewRows(s2);
+		expect(rows.find((row) => row.key === 'step4:pairs:g8FieldTrip')).toMatchObject({
+			type: 'no_class',
+			title: 'G8 Field Trip',
+			note: 'G8 Field Trip',
+			target: 'G8',
+			date: '2027-04-14',
+			endDate: '2027-04-15'
+		});
+		expect(buildSavePayload(s2).pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+
+		// Unchecked in S2 omits it from preview and payload.
+		s2.step4.g8FieldTripOn = false;
+		expect(buildPreviewRows(s2).some((row) => row.key === 'step4:pairs:g8FieldTrip')).toBe(false);
+		expect(buildSavePayload(s2).pairs.g8FieldTrip).toBeNull();
+
+		// S1 always omits G8 Field Trip even if dates were staged.
+		const s1 = s1State();
+		s1.step4.g8FieldTripOn = true;
+		s1.step4.pairs.g8FieldTrip = ['2026-10-14', '2026-10-15'];
+		expect(buildPreviewRows(s1).some((row) => row.key === 'step4:pairs:g8FieldTrip')).toBe(false);
+		expect(buildSavePayload(s1).pairs.g8FieldTrip).toBeNull();
 	});
 
 	it('maps reminder rows to locked kinds, targets and display titles', () => {

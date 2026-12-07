@@ -8,6 +8,7 @@ import { collectClassDays, EXAM_SLOT_CLASS_DAYS } from './wizard-dates';
 import type { WizardSavePayload } from '$convex/esl/wizards';
 import { shiftEslDate } from '$convex/shared/esl_dates';
 import {
+	ESL_LOCKED_NOTES,
 	ESL_START_SCHOOL_CLASS_PERIODS,
 	defaultTargetForEventType,
 	type EslEventTarget,
@@ -190,7 +191,24 @@ function schoolDescriptors(state: WizardState): RowDescriptor[] {
 		single('bbq', 'BBQ', 'partial', 'all', [1, 2, 3, 4]);
 	}
 	single('grad', 'Graduation', 'no_class', 'G9');
-	const pairIds: ReadonlyArray<keyof WizardStep4State['pairs']> = ['mock1', 'mock2', 'mock3'];
+	if (
+		state.step1.term === 'S2' &&
+		(s4.g8FieldTripOn ?? s4.pairs.g8FieldTrip !== null) &&
+		s4.pairs.g8FieldTrip !== null &&
+		s4.pairs.g8FieldTrip.length > 0
+	) {
+		rows.push({
+			key: 'step4:pairs:g8FieldTrip',
+			type: 'no_class',
+			title: ESL_LOCKED_NOTES.g8FieldTrip,
+			dates: [...s4.pairs.g8FieldTrip],
+			note: ESL_LOCKED_NOTES.g8FieldTrip,
+			target: 'G8',
+			source: 'step4',
+			editable: true
+		});
+	}
+	const pairIds: ReadonlyArray<'mock1' | 'mock2' | 'mock3'> = ['mock1', 'mock2', 'mock3'];
 	pairIds.forEach((id, i) => {
 		const dates = s4.pairs[id];
 		if (dates === null || dates.length === 0) return;
@@ -562,7 +580,12 @@ export function buildSavePayload(state: WizardState, e2eTag?: string): SavePaylo
 			bbq: single('bbq')
 		},
 		sportsOn: state.step4.sportsOn,
-		pairs: { mock1: pair('mock1'), mock2: pair('mock2'), mock3: pair('mock3') },
+		pairs: {
+			mock1: pair('mock1'),
+			mock2: pair('mock2'),
+			mock3: pair('mock3'),
+			g8FieldTrip: state.step1.term === 'S2' ? pair('g8FieldTrip') : null
+		},
 		ranges,
 		extras,
 		customs,

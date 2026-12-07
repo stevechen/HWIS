@@ -120,4 +120,30 @@ describe('semester setup flow', () => {
 			content.indexOf('Classroom setup')
 		);
 	});
+
+	it('clears staged G8 Field Trip when switching from S2 to S1 and enables it when switching to S2', async () => {
+		const state = createInitialWizardState('2026-03-10'); // S2
+		state.step4.pairs.g8FieldTrip = ['2026-04-14', '2026-04-15'];
+		state.step5.eventEdits = [{ eventKey: 'step4:pairs:g8FieldTrip', date: '2026-04-21' }];
+		const rendered = await render(SemesterSetupFlow, {
+			state,
+			update
+		});
+		function update(mutate: (draft: typeof state) => void) {
+			mutate(state);
+			void rendered.rerender({ state: { ...state }, update });
+		}
+
+		const dialog = page.getByTestId('wizard.semester-dates-dialog');
+		await dialog.getByTestId('wizard.step-1-term-S1').click();
+		expect(state.step1.term).toBe('S1');
+		expect(state.step4.g8FieldTripOn).toBe(false);
+		expect(state.step4.pairs.g8FieldTrip).toBeNull();
+		expect(state.step5.eventEdits).toEqual([]);
+
+		await dialog.getByTestId('wizard.step-1-term-S2').click();
+		expect(state.step1.term).toBe('S2');
+		expect(state.step4.g8FieldTripOn).toBe(true);
+		expect(state.step4.pairs.g8FieldTrip).toBeNull();
+	});
 });

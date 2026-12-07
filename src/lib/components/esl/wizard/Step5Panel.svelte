@@ -3,7 +3,11 @@
 	import { goto } from '$app/navigation';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
-	import { g9MockDates, isNoteHiddenForEventType } from '$convex/shared/esl_events';
+	import {
+		g8FieldTripDates,
+		g9MockDates,
+		isNoteHiddenForEventType
+	} from '$convex/shared/esl_events';
 	import type { ReconcileSummary } from '$convex/esl/wizards';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { Button } from '$lib/components/ui/button';
@@ -96,23 +100,80 @@
 		examDefaultsSyncSignature = signature;
 		update((draft) => applyExamDerivedDefaults(draft, draft.step3.exams));
 	});
-	const optionalSchoolEvents = [
-		{ key: 'annivOn', label: 'School Anniversary' },
-		{ key: 'bbqOn', label: 'BBQ' },
-		{ key: 'sportsOn', label: 'Sports Day' }
-	] as const;
+	type OptionalSchoolEvent =
+		| {
+				kind: 'single';
+				key: 'annivOn' | 'bbqOn' | 'sportsOn';
+				id: 'anniv' | 'bbq' | 'sports';
+				eventKey: `step4:singles:${'anniv' | 'bbq' | 'sports'}`;
+				label: string;
+		  }
+		| {
+				kind: 'pair';
+				key: 'g8FieldTripOn';
+				id: 'g8FieldTrip';
+				eventKey: 'step4:pairs:g8FieldTrip';
+				label: string;
+		  };
+
+	const BASE_OPTIONAL_SCHOOL_EVENTS: readonly OptionalSchoolEvent[] = [
+		{
+			kind: 'single',
+			key: 'annivOn',
+			id: 'anniv',
+			eventKey: 'step4:singles:anniv',
+			label: 'School Anniversary'
+		},
+		{
+			kind: 'single',
+			key: 'bbqOn',
+			id: 'bbq',
+			eventKey: 'step4:singles:bbq',
+			label: 'BBQ'
+		},
+		{
+			kind: 'single',
+			key: 'sportsOn',
+			id: 'sports',
+			eventKey: 'step4:singles:sports',
+			label: 'Sports Day'
+		}
+	];
+	const G8_FIELD_TRIP_SCHOOL_EVENT: OptionalSchoolEvent = {
+		kind: 'pair',
+		key: 'g8FieldTripOn',
+		id: 'g8FieldTrip',
+		eventKey: 'step4:pairs:g8FieldTrip',
+		label: 'G8 Field Trip'
+	};
+	const ALL_OPTIONAL_SCHOOL_EVENTS: readonly OptionalSchoolEvent[] = [
+		...BASE_OPTIONAL_SCHOOL_EVENTS,
+		G8_FIELD_TRIP_SCHOOL_EVENT
+	];
+	const optionalSchoolEvents = $derived<readonly OptionalSchoolEvent[]>(
+		wizardState.step1.term === 'S2' ? ALL_OPTIONAL_SCHOOL_EVENTS : BASE_OPTIONAL_SCHOOL_EVENTS
+	);
 
 	// Preview rows (Steps 1-5, edits applied) share one builder with the
 	// save payload, so preview and saved events can never disagree.
 	const unifiedEvents = $derived(buildPreviewRows(wizardState));
 	const listEvents = $derived(unifiedEvents);
-	function optionalEventId(key: (typeof optionalSchoolEvents)[number]['key']) {
-		return key === 'annivOn' ? 'anniv' : key === 'bbqOn' ? 'bbq' : 'sports';
+	function isOptionalSchoolEventOn(item: OptionalSchoolEvent): boolean {
+		if (item.kind === 'pair') {
+			return wizardState.step4.g8FieldTripOn ?? wizardState.step1.term === 'S2';
+		}
+		return wizardState.step4[item.key] ?? false;
+	}
+	function optionalSchoolEventDates(item: OptionalSchoolEvent): string[] {
+		if (item.kind === 'pair') {
+			return wizardState.step4.pairs.g8FieldTrip ?? [];
+		}
+		const date = wizardState.step4.singles[item.id];
+		return date ? [date] : [];
 	}
 	const unconfiguredSchoolEvents = $derived(
 		optionalSchoolEvents.filter(
-			(item) =>
-				!unifiedEvents.some((event) => event.key === `step4:singles:${optionalEventId(item.key)}`)
+			(item) => !unifiedEvents.some((event) => event.key === item.eventKey)
 		)
 	);
 	const setupPlaceholders = $derived.by(() => {
@@ -176,9 +237,7 @@
 	const requiredEventsComplete = $derived(
 		setupPlaceholders.length === 0 &&
 			unconfiguredSchoolEvents.every(
-				(item) =>
-					!wizardState.step4[item.key] ||
-					wizardState.step4.singles[optionalEventId(item.key)] !== null
+				(item) => !isOptionalSchoolEventOn(item) || optionalSchoolEventDates(item).length > 0
 			)
 	);
 	let hoveredEventKey = $state<string | null>(null);
@@ -188,16 +247,8 @@
 		const activeKey = hoveredEventKey ?? armedEventKey;
 		const event = unifiedEvents.find((candidate) => candidate.key === activeKey);
 		if (event === undefined) {
-			if (activeKey === 'step4:singles:anniv') {
-				return wizardState.step4.singles.anniv ? [wizardState.step4.singles.anniv] : [];
-			}
-			if (activeKey === 'step4:singles:bbq') {
-				return wizardState.step4.singles.bbq ? [wizardState.step4.singles.bbq] : [];
-			}
-			if (activeKey === 'step4:singles:sports') {
-				return wizardState.step4.singles.sports ? [wizardState.step4.singles.sports] : [];
-			}
-			return [];
+			const optional = ALL_OPTIONAL_SCHOOL_EVENTS.find((item) => item.eventKey === activeKey);
+			return optional ? optionalSchoolEventDates(optional) : [];
 		}
 		const end = event.endDate ?? event.date;
 		const dates: string[] = [];
@@ -263,6 +314,7 @@
 	let editTarget = $state<'all' | 'CLIL' | 'Comm' | 'G7' | 'G8' | 'G9' | 'H1'>('all');
 	let editClassPeriods = $state<number[]>([]);
 	let editPeriodWarning = $state(false);
+	let editPopoverError = $state<string | null>(null);
 	let saveStatus: 'idle' | 'saving' | 'success' | 'error' = $state('idle');
 	let saveError = $state<string | null>(null);
 
@@ -467,17 +519,32 @@
 		showCustomModal = false;
 	}
 
-	function setOptionalSchoolEvent(event: 'annivOn' | 'bbqOn' | 'sportsOn', checked: boolean) {
+	function setOptionalSchoolEvent(
+		event: 'annivOn' | 'bbqOn' | 'sportsOn' | 'g8FieldTripOn',
+		checked: boolean
+	) {
 		update((draft) => {
 			draft.step4[event] = checked;
 		});
 	}
 
-	function cancelSchoolEvent(event: 'anniv' | 'bbq' | 'sports') {
+	function optionalSchoolEventByKey(eventKey: string): OptionalSchoolEvent | undefined {
+		return ALL_OPTIONAL_SCHOOL_EVENTS.find((item) => item.eventKey === eventKey);
+	}
+
+	function cancelSchoolEvent(item: OptionalSchoolEvent) {
 		update((draft) => {
-			if (event === 'anniv') {
-				draft.step4.annivOn = false;
-				draft.step4.singles.anniv = null;
+			if (item.kind === 'pair') {
+				draft.step4.g8FieldTripOn = false;
+				draft.step4.pairs.g8FieldTrip = null;
+				draft.step5.eventEdits = draft.step5.eventEdits.filter(
+					(edit) => edit.eventKey !== item.eventKey
+				);
+				return;
+			}
+			draft.step4[item.key] = false;
+			draft.step4.singles[item.id] = null;
+			if (item.id === 'anniv') {
 				draft.step4.singles.makeup = null;
 				draft.step5.eventEdits = draft.step5.eventEdits.filter(
 					(edit) =>
@@ -485,28 +552,38 @@
 				);
 				return;
 			}
-
-			const toggle = event === 'bbq' ? 'bbqOn' : 'sportsOn';
-			draft.step4[toggle] = false;
-			draft.step4.singles[event] = null;
 			draft.step5.eventEdits = draft.step5.eventEdits.filter(
-				(edit) => edit.eventKey !== `step4:singles:${event}`
+				(edit) => edit.eventKey !== item.eventKey
 			);
 		});
-		if (armedEventKey === `step4:singles:${event}`) armedEventKey = null;
-		selectionNotice = `${event === 'anniv' ? 'School Anniversary' : event === 'bbq' ? 'BBQ' : 'Sports Day'} cancelled for this semester.`;
+		if (armedEventKey === item.eventKey) armedEventKey = null;
+		selectionNotice = `${item.label} cancelled for this semester.`;
 	}
 
-	function schoolEventIdFromKey(eventKey: string) {
-		if (eventKey === 'step4:singles:anniv') return 'anniv';
-		if (eventKey === 'step4:singles:bbq') return 'bbq';
-		if (eventKey === 'step4:singles:sports') return 'sports';
-		return null;
+	function validG8FieldTripDates(date: string): string[] | null {
+		if (
+			wizardState.step1.term !== 'S2' ||
+			!startDate ||
+			!endDate ||
+			!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+			date < startDate ||
+			date > endDate
+		) {
+			return null;
+		}
+		const dates = g8FieldTripDates(date);
+		if (
+			dates.length !== 2 ||
+			dates.some((d) => isWeekend(d) || unavailableDates.has(d) || d < startDate || d > endDate)
+		) {
+			return null;
+		}
+		return dates;
 	}
 
 	function cancelSchoolEventByKey(eventKey: string) {
-		const event = schoolEventIdFromKey(eventKey);
-		if (event !== null) cancelSchoolEvent(event);
+		const item = optionalSchoolEventByKey(eventKey);
+		if (item !== undefined) cancelSchoolEvent(item);
 	}
 
 	function blockWindowForEvent(key: string) {
@@ -614,9 +691,8 @@
 		if (configured) return configured.title;
 		const placeholder = setupPlaceholders.find((event) => event.key === eventKey);
 		if (placeholder) return placeholder.title;
-		if (eventKey === 'step4:singles:anniv') return 'School Anniversary';
-		if (eventKey === 'step4:singles:bbq') return 'BBQ';
-		if (eventKey === 'step4:singles:sports') return 'Sports Day';
+		const optional = optionalSchoolEventByKey(eventKey);
+		if (optional) return optional.label;
 		return eventKey;
 	}
 
@@ -650,6 +726,18 @@
 		}
 		if (parts[1] === 'pairs') {
 			const id = parts[2] as keyof WizardState['step4']['pairs'] | undefined;
+			if (id === 'g8FieldTrip') {
+				const dates = validG8FieldTripDates(date);
+				if (dates === null) return false;
+				update((draft) => {
+					draft.step4.pairs.g8FieldTrip = dates;
+					draft.step4.g8FieldTripOn = true;
+					draft.step5.eventEdits = draft.step5.eventEdits.filter(
+						(edit) => edit.eventKey !== 'step4:pairs:g8FieldTrip'
+					);
+				});
+				return true;
+			}
 			if (!id || isWeekend(date) || unavailableDates.has(date)) return false;
 			// Match `createG9MockGroup` (`g9MockDates`): two consecutive calendar weekdays,
 			// neither falling on a weekend, off day, or exam day.
@@ -662,7 +750,14 @@
 			}
 			const mockNumber = Number(id.slice(4));
 			for (const [siblingId, siblingDates] of Object.entries(wizardState.step4.pairs)) {
-				if (siblingId === id || siblingDates === null || siblingDates.length === 0) continue;
+				if (
+					siblingId === id ||
+					!siblingId.startsWith('mock') ||
+					siblingDates === null ||
+					siblingDates.length === 0
+				) {
+					continue;
+				}
 				const siblingNumber = Number(siblingId.slice(4));
 				if (siblingNumber < mockNumber && dates[0] <= siblingDates.at(-1)!) return false;
 				if (siblingNumber > mockNumber && dates.at(-1)! >= siblingDates[0]) return false;
@@ -848,11 +943,13 @@
 		editTarget = event.target;
 		editClassPeriods = event.classPeriods ? [...event.classPeriods] : [];
 		editPeriodWarning = false;
+		editPopoverError = null;
 	}
 
 	function closeEditPopover() {
 		editPopover = { event: null, x: 0, y: 0 };
 		editAnchorKey = null;
+		editPopoverError = null;
 	}
 
 	/**
@@ -877,6 +974,21 @@
 	function saveEdit() {
 		const key = editPopover.event?.key;
 		if (key === undefined) return;
+		if (key === 'step4:pairs:g8FieldTrip') {
+			const dates = validG8FieldTripDates(editDate);
+			if (dates === null) {
+				editPopoverError =
+					'Choose a Monday–Thursday start date whose two consecutive weekdays are free of holidays and exams.';
+				return;
+			}
+			update((draft) => {
+				draft.step4.pairs.g8FieldTrip = dates;
+				draft.step4.g8FieldTripOn = true;
+				draft.step5.eventEdits = draft.step5.eventEdits.filter((e) => e.eventKey !== key);
+			});
+			closeEditPopover();
+			return;
+		}
 		// Target is only editable on custom events (Step 5 popover); fixed
 		// rows (grad = G9, exams = all) keep their programmed targets.
 		const targetOverride =
@@ -1145,7 +1257,7 @@
 				Remove
 			</button>
 		{/if}
-		{#if schoolEventIdFromKey(event.key) !== null}
+		{#if optionalSchoolEventByKey(event.key) !== undefined}
 			<button
 				type="button"
 				class="shrink-0 text-[11px] underline"
@@ -1412,18 +1524,18 @@
 								School Events
 							</h4>
 							{#each unconfiguredSchoolEvents as optionalEvent (optionalEvent.key)}
-								{@const id = optionalEventId(optionalEvent.key)}
-								{@const date = wizardState.step4.singles[id]}
+								{@const dates = optionalSchoolEventDates(optionalEvent)}
+								{@const isOn = isOptionalSchoolEventOn(optionalEvent)}
 								<div
 									role="group"
 									aria-label={optionalEvent.label}
 									class="flex items-center gap-2 rounded border px-2 py-1 text-xs"
-									onmouseenter={() => (hoveredEventKey = `step4:singles:${id}`)}
+									onmouseenter={() => (hoveredEventKey = optionalEvent.eventKey)}
 									onmouseleave={() => (hoveredEventKey = null)}
 								>
 									<input
 										type="checkbox"
-										checked={wizardState.step4[optionalEvent.key]}
+										checked={isOn}
 										onchange={(event) =>
 											setOptionalSchoolEvent(optionalEvent.key, event.currentTarget.checked)}
 										aria-label={`${optionalEvent.label} happens this semester`}
@@ -1431,20 +1543,22 @@
 									<button
 										type="button"
 										class="text-left font-medium hover:underline"
-										onclick={() => armEvent(`step4:singles:${id}`)}
-										aria-pressed={armedEventKey === `step4:singles:${id}`}
+										onclick={() => armEvent(optionalEvent.eventKey)}
+										aria-pressed={armedEventKey === optionalEvent.eventKey}
 									>
 										{optionalEvent.label}
 									</button>
 									<span class="ml-auto tabular-nums">
-										{date ? formatShortDate(date) : 'Choose date'}
+										{dates.length > 0
+											? formatPreviewDateRange(dates[0], dates.at(-1))
+											: 'Choose date'}
 									</span>
-									{#if wizardState.step4[optionalEvent.key]}
+									{#if isOn}
 										<button
 											type="button"
 											class="text-[11px] underline"
 											aria-label={`Cancel ${optionalEvent.label} for this semester`}
-											onclick={() => cancelSchoolEvent(id)}
+											onclick={() => cancelSchoolEvent(optionalEvent)}
 										>
 											Cancel
 										</button>
@@ -1699,7 +1813,7 @@
 						class="border-border w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 					/>
 				</div>
-				{#if editPopover.event.endDate || editPopover.event.type === 'reminder'}
+				{#if (editPopover.event.endDate || editPopover.event.type === 'reminder') && editPopover.event.key !== 'step4:pairs:g8FieldTrip'}
 					<div>
 						<label
 							for="edit-event-end-date"
@@ -1714,7 +1828,7 @@
 						/>
 					</div>
 				{/if}
-				{#if editPopover.event !== null && !isNoteHiddenForEventType(editPopover.event.type, editPopover.event.reminderKind)}
+				{#if editPopover.event !== null && !isNoteHiddenForEventType(editPopover.event.type, editPopover.event.reminderKind) && editPopover.event.key !== 'step4:pairs:g8FieldTrip'}
 					<div>
 						<label
 							for="edit-event-note"
@@ -1727,6 +1841,9 @@
 							class="border-border w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							placeholder="Optional detail"></textarea>
 					</div>
+				{/if}
+				{#if editPopoverError}
+					<p class="text-destructive text-xs" role="alert">{editPopoverError}</p>
 				{/if}
 				{#if editPopover.event?.customId !== undefined}
 					<div>

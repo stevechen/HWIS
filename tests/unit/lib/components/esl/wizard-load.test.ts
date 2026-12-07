@@ -124,8 +124,36 @@ describe('loadWizardState — recovery rules', () => {
 		expect(loaded.state.step4.pairs).toEqual({
 			mock1: ['2026-10-12', '2026-10-13'],
 			mock2: ['2026-10-14', '2026-10-15'],
-			mock3: null
+			mock3: null,
+			g8FieldTrip: null
 		});
+	});
+
+	it('recovers S2 G8 Field Trip pair and leaves g8FieldTripOn false when absent', () => {
+		const withTrip = loadWizardState(semesterSource('S2'), [
+			startRow('2027-02-15'),
+			row({
+				type: 'no_class',
+				title: 'No class',
+				target: 'G8',
+				date: '2027-04-14',
+				note: 'G8 Field Trip'
+			}),
+			row({
+				type: 'no_class',
+				title: 'No class',
+				target: 'G8',
+				date: '2027-04-15',
+				note: 'G8 Field Trip'
+			})
+		]);
+		expect(withTrip.state.step4.g8FieldTripOn).toBe(true);
+		expect(withTrip.state.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+		expect(withTrip.state.step5.customEvents).toEqual([]);
+
+		const withoutTrip = loadWizardState(semesterSource('S2'), [startRow('2027-02-15')]);
+		expect(withoutTrip.state.step4.g8FieldTripOn).toBe(false);
+		expect(withoutTrip.state.step4.pairs.g8FieldTrip).toBeNull();
 	});
 
 	it('orders quiz/due windows by date and caps at the six quiz slots', () => {

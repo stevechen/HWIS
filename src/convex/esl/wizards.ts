@@ -4,7 +4,12 @@ import { normalizeEslCustomRooms, isEslRoomLimit } from '../shared/esl_rooms';
 import type { Doc, Id } from '../_generated/dataModel';
 import { requireEslAdmin } from '../auth';
 import { eslEventTargetValidator } from './_validators';
-import { isValidEslDate, isValidSchoolYear, nextEslDate } from '../shared/esl_dates';
+import {
+	isValidEslDate,
+	isValidSchoolYear,
+	isWeekendEslDate,
+	nextEslDate
+} from '../shared/esl_dates';
 import {
 	ESL_EVENT_TITLES,
 	ESL_LOCKED_NOTES,
@@ -15,6 +20,7 @@ import {
 	assertEventSetExclusivity,
 	defaultTargetForEventType,
 	expandExamDays,
+	g8FieldTripDates,
 	g9MockDates,
 	isNoteHiddenForEventType,
 	isProtectedSeedEvent,
@@ -111,7 +117,8 @@ const semesterPayloadArgs = {
 	pairs: v.object({
 		mock1: nullableDates,
 		mock2: nullableDates,
-		mock3: nullableDates
+		mock3: nullableDates,
+		g8FieldTrip: v.optional(nullableDates)
 	}),
 	ranges: v.object({
 		q1: nullableDates,
@@ -150,7 +157,12 @@ export type WizardSavePayload = {
 	};
 	sportsOn: boolean;
 	extras: { name: string; startDate: string; endDate?: string }[];
-	pairs: { mock1: string[] | null; mock2: string[] | null; mock3: string[] | null };
+	pairs: {
+		mock1: string[] | null;
+		mock2: string[] | null;
+		mock3: string[] | null;
+		g8FieldTrip?: string[] | null;
+	};
 	ranges: Record<
 		| 'q1'
 		| 'q2'
@@ -196,6 +208,7 @@ type Family =
 	| { kind: 'sports' }
 	| { kind: 'grad' }
 	| { kind: 'bbq' }
+	| { kind: 'g8FieldTrip' }
 	| { kind: 'mock' }
 	| { kind: 'exam'; title: string }
 	| { kind: 'quiz'; title: string }
@@ -338,6 +351,38 @@ function buildWizardWrites(payload: WizardSavePayload): DesiredRow[] {
 				date,
 				note: name,
 				family: { kind: 'off' }
+			});
+		}
+	}
+
+	// G8 Field Trip (S2 only): two consecutive weekdays as G8 no_class rows.
+	const g8FieldTrip = payload.pairs.g8FieldTrip ?? null;
+	if (g8FieldTrip !== null) {
+		if (payload.term !== 'S2') {
+			throw new Error('G8 Field Trip is only available in Semester 2.');
+		}
+		if (g8FieldTrip.length !== 2) {
+			throw new Error('G8 Field Trip must span two consecutive weekdays (Mon–Thu start).');
+		}
+		const [start, second] = g8FieldTrip;
+		if (!isValidEslDate(start)) {
+			throw new Error(`${start} is not a valid date. Use YYYY-MM-DD.`);
+		}
+		const dates = g8FieldTripDates(start);
+		if (
+			second !== dates[1] ||
+			dates.some((date) => !isValidEslDate(date) || isWeekendEslDate(date))
+		) {
+			throw new Error('G8 Field Trip must span two consecutive weekdays (Mon–Thu start).');
+		}
+		for (const date of dates) {
+			writes.push({
+				type: 'no_class',
+				title: ESL_EVENT_TITLES.no_class,
+				target: 'G8',
+				date,
+				note: ESL_LOCKED_NOTES.g8FieldTrip,
+				family: { kind: 'g8FieldTrip' }
 			});
 		}
 	}
@@ -665,7 +710,9 @@ function dayNumber(date: string): number {
 function isWizardLeftover(row: Doc<'esl_events'>): boolean {
 	if (
 		row.type === 'no_class' &&
-		(row.note === ESL_LOCKED_NOTES.anniversary || row.note === ESL_LOCKED_NOTES.sportsDay)
+		(row.note === ESL_LOCKED_NOTES.anniversary ||
+			row.note === ESL_LOCKED_NOTES.sportsDay ||
+			(row.target === 'G8' && row.note === ESL_LOCKED_NOTES.g8FieldTrip))
 	) {
 		return true;
 	}
@@ -700,6 +747,10 @@ function matchesFamily(family: Family, desired: DesiredRow, row: Doc<'esl_events
 			return row.type === 'no_class' && row.note === ESL_LOCKED_NOTES.graduation;
 		case 'bbq':
 			return row.type === 'partial' && row.note === ESL_LOCKED_NOTES.bbq;
+		case 'g8FieldTrip':
+			return (
+				row.type === 'no_class' && row.target === 'G8' && row.note === ESL_LOCKED_NOTES.g8FieldTrip
+			);
 		case 'mock':
 			return row.type === 'g9_mock' && row.title === ESL_EVENT_TITLES.g9_mock;
 		case 'exam':
@@ -758,6 +809,7 @@ function familyPatch(
 		case 'makeup':
 		case 'sports':
 		case 'grad':
+		case 'g8FieldTrip':
 		case 'mock':
 			if (row.date !== desired.date) fields.date = desired.date;
 			return fields;

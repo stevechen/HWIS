@@ -140,7 +140,8 @@ export const ESL_LOCKED_NOTES = {
 	anniversaryMakeup: 'Anniversary makeup',
 	sportsDay: 'Sports Day',
 	graduation: 'Graduation',
-	bbq: 'BBQ from 12:00'
+	bbq: 'BBQ from 12:00',
+	g8FieldTrip: 'G8 Field Trip'
 } as const;
 
 /** The three locked exam titles — the exam dropdown options. */
@@ -711,6 +712,19 @@ export const EXAM_SEED_WEEKDAYS: Readonly<Record<string, number>> = {
 /** G9 mocks are fixed two-day ranges (#184 resolution). */
 export const G9_MOCK_SEED_DAYS = 2;
 
+/** G8 Field Trip is a fixed two-day school event in Semester 2. */
+export const G8_FIELD_TRIP_DAYS = 2;
+
+function consecutiveCalendarDates(startDate: string, count: number): string[] {
+	const dates: string[] = [];
+	let cursor = startDate;
+	for (let index = 0; index < count; index += 1) {
+		dates.push(cursor);
+		cursor = nextEslDate(cursor);
+	}
+	return dates;
+}
+
 /**
  * The single dates a G9 mock occupies (#217): the fixed two-day pair from
  * `startDate`, written as one single-date row each rather than as a range —
@@ -718,13 +732,14 @@ export const G9_MOCK_SEED_DAYS = 2;
  * `examGroup` to share. The seed's two-day rows walk the same way.
  */
 export function g9MockDates(startDate: string): string[] {
-	const dates: string[] = [];
-	let cursor = startDate;
-	for (let index = 0; index < G9_MOCK_SEED_DAYS; index += 1) {
-		dates.push(cursor);
-		cursor = nextEslDate(cursor);
-	}
-	return dates;
+	return consecutiveCalendarDates(startDate, G9_MOCK_SEED_DAYS);
+}
+
+/**
+ * The two consecutive single dates a G8 Field Trip occupies from `startDate`.
+ */
+export function g8FieldTripDates(startDate: string): string[] {
+	return consecutiveCalendarDates(startDate, G8_FIELD_TRIP_DAYS);
 }
 
 /**
