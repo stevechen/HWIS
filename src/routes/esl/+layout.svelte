@@ -36,17 +36,22 @@
 		></div>
 	</div>
 {:else if allowed}
-	<div class="bg-background min-h-screen">
+	<div class="bg-background min-h-screen print:min-h-0">
 		<nav
 			aria-label="ESL department"
 			data-testid="esl.nav"
-			class="border-b border-emerald-900 bg-emerald-700 text-white"
+			class="border-b border-emerald-900 bg-emerald-700 text-white print:hidden"
 		>
 			<div class="mx-auto flex h-12 max-w-6xl items-center gap-1 px-4">
 				<span
 					data-testid="esl.nav-badge"
 					class="bg-card mr-2 rounded px-2 py-0.5 text-xs font-bold tracking-wide text-emerald-900 dark:text-emerald-100"
 					>ESL</span
+				>
+				<a
+					href="/esl/classroom"
+					data-testid="esl.nav.classroom"
+					class="rounded px-3 py-1.5 text-sm font-medium hover:bg-white/15">Classroom</a
 				>
 				<a
 					href="/esl/schedule"

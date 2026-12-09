@@ -13,9 +13,17 @@
 		ESL Department
 	</h1>
 	<p data-testid="esl-dashboard.subtitle" class="text-muted-foreground mt-2">
-		Schedule, slips, ZipGrade, and administration for the ESL department.
+		Classroom seating, schedule, slips, ZipGrade, and administration for the ESL department.
 	</p>
 	<nav aria-label="ESL sections" class="mt-6 grid gap-4 sm:grid-cols-2">
+		<a href="/esl/classroom" data-testid="esl-dashboard.classroom" class="block">
+			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
+				<Card.Header>
+					<Card.Title class="text-lg">Classroom</Card.Title>
+					<Card.Description>Seating charts, student projection, and A4 sheets.</Card.Description>
+				</Card.Header>
+			</Card.Root>
+		</a>
 		<a href="/esl/schedule" data-testid="esl-dashboard.schedule" class="block">
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>

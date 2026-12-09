@@ -688,6 +688,12 @@ export default defineSchema({
 		/** Why the student is disabled (required when disabling). */
 		statusReason: v.optional(v.string()),
 		/**
+		 * Google Drive file ID of the student's photo in the shared ESL photos
+		 * folder, synced by matching `<schoolStudentId>.<ext>`. Stores only the ID
+		 * string (no image bytes in Convex).
+		 */
+		photoDriveFileId: v.optional(v.string()),
+		/**
 		 * Set only by end-to-end runs, so a test's roster can be removed
 		 * afterwards on the same tag pattern the other tables use. Absent in
 		 * every real import.
@@ -738,5 +744,80 @@ export default defineSchema({
 		movedAt: v.number()
 	})
 		.index('by_studentId', ['studentId'])
-		.index('by_year', ['year'])
+		.index('by_year', ['year']),
+
+	/**
+	 * A named classroom seating plan owned by an ESL class.
+	 *
+	 * Classes can keep multiple historical plans on file across a semester with
+	 * one marked `isActive` (loaded by default on `/esl/classroom` and by the
+	 * upcoming ClassDojo in-class overlay). `layout` is a discriminated union so
+	 * v1 runs a 6×5 grid while keeping the document shape open for future
+	 * non-grid/freeform layouts without a breaking migration.
+	 */
+	esl_seating_charts: defineTable({
+		classId: v.id('esl_classes'),
+		name: v.string(),
+		isActive: v.boolean(),
+		layout: v.union(
+			v.object({
+				kind: v.literal('grid'),
+				cols: v.number(),
+				rows: v.number(),
+				blackboardSide: v.literal('front')
+			}),
+			v.object({
+				kind: v.literal('freeform'),
+				width: v.number(),
+				height: v.number(),
+				blackboardSide: v.literal('front')
+			})
+		),
+		seats: v.array(
+			v.object({
+				seatId: v.string(),
+				studentId: v.id('esl_students'),
+				x: v.number(),
+				y: v.number()
+			})
+		),
+		createdBy: v.id('users'),
+		updatedBy: v.id('users'),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_classId', ['classId'])
+		.index('by_classId_isActive', ['classId', 'isActive'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	/**
+	 * Per-class seating preferences: separation ("keep apart") groups of 2+
+	 * students that carry across shuffles/plans, plus optional first-name
+	 * disambiguation suffixes for the A4 paper view when students share a name.
+	 */
+	esl_seating_rules: defineTable({
+		classId: v.id('esl_classes'),
+		avoidGroups: v.array(
+			v.object({
+				id: v.string(),
+				studentIds: v.array(v.id('esl_students'))
+			})
+		),
+		nameSuffixes: v.optional(
+			v.array(
+				v.object({
+					studentId: v.id('esl_students'),
+					suffix: v.string()
+				})
+			)
+		),
+		/** Students highlighted in Edit Mode so teachers can visually spot noisy clusters. */
+		noisyStudentIds: v.optional(v.array(v.id('esl_students'))),
+		updatedBy: v.id('users'),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_classId', ['classId'])
+		.index('by_e2eTag', ['e2eTag'])
 });

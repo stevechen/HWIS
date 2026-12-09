@@ -56,6 +56,8 @@ export const INTERNATIONAL_SNAPSHOT_TABLES = [
  * neither department's snapshot/restore.
  */
 export const ESL_SNAPSHOT_TABLES = [
+	'esl_seating_charts',
+	'esl_seating_rules',
 	'esl_student_transfers',
 	'teacher_notes',
 	'esl_class_meetings',
@@ -99,6 +101,8 @@ export type BackupSnapshot = {
 	teacherNotes: Doc<'teacher_notes'>[];
 	eslYearSignoffs: Doc<'esl_year_signoffs'>[];
 	eslStudentTransfers: Doc<'esl_student_transfers'>[];
+	eslSeatingCharts: Doc<'esl_seating_charts'>[];
+	eslSeatingRules: Doc<'esl_seating_rules'>[];
 };
 
 /**
@@ -139,7 +143,9 @@ export async function buildSnapshot(
 			eslStudents,
 			teacherNotes,
 			eslYearSignoffs,
-			eslStudentTransfers
+			eslStudentTransfers,
+			eslSeatingCharts,
+			eslSeatingRules
 		] = await Promise.all([
 			ctx.db.query('users').collect(),
 			ctx.db.query('esl_cohorts').collect(),
@@ -151,7 +157,9 @@ export async function buildSnapshot(
 			ctx.db.query('esl_students').collect(),
 			ctx.db.query('teacher_notes').collect(),
 			ctx.db.query('esl_year_signoffs').collect(),
-			ctx.db.query('esl_student_transfers').collect()
+			ctx.db.query('esl_student_transfers').collect(),
+			ctx.db.query('esl_seating_charts').collect(),
+			ctx.db.query('esl_seating_rules').collect()
 		]);
 
 		return {
@@ -175,7 +183,9 @@ export async function buildSnapshot(
 			eslStudents,
 			teacherNotes,
 			eslYearSignoffs,
-			eslStudentTransfers
+			eslStudentTransfers,
+			eslSeatingCharts,
+			eslSeatingRules
 		};
 	}
 
@@ -220,7 +230,9 @@ export async function buildSnapshot(
 		eslStudents: [],
 		teacherNotes: [],
 		eslYearSignoffs: [],
-		eslStudentTransfers: []
+		eslStudentTransfers: [],
+		eslSeatingCharts: [],
+		eslSeatingRules: []
 	};
 }
 

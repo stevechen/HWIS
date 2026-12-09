@@ -33,7 +33,9 @@ const ESL_TARGET_TABLES = new Set([
 	'esl_semesters',
 	'esl_events',
 	'esl_students',
-	'teacher_notes'
+	'teacher_notes',
+	'esl_seating_charts',
+	'esl_seating_rules'
 ]);
 
 // AuthIds created by the test seeding mutations (dataFactory, testE2E, etc.).
@@ -435,6 +437,20 @@ async function deleteEslByTag(teardown: TeardownContext) {
 		.collect()) {
 		meetingIds.add(meeting._id);
 	}
+	const seatingChartIds = new Set<Id<'esl_seating_charts'>>();
+	for (const chart of await ctx.db
+		.query('esl_seating_charts')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		seatingChartIds.add(chart._id);
+	}
+	const seatingRuleIds = new Set<Id<'esl_seating_rules'>>();
+	for (const rule of await ctx.db
+		.query('esl_seating_rules')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		seatingRuleIds.add(rule._id);
+	}
 	for (const cls of classes) {
 		for (const note of await ctx.db
 			.query('teacher_notes')
@@ -448,7 +464,27 @@ async function deleteEslByTag(teardown: TeardownContext) {
 			.collect()) {
 			meetingIds.add(meeting._id);
 		}
+		for (const chart of await ctx.db
+			.query('esl_seating_charts')
+			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			seatingChartIds.add(chart._id);
+		}
+		for (const rule of await ctx.db
+			.query('esl_seating_rules')
+			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			seatingRuleIds.add(rule._id);
+		}
 	}
+	for (const id of seatingChartIds) {
+		await ctx.db.delete(id);
+	}
+	if (seatingChartIds.size > 0) bump(teardown, 'esl_seating_charts', seatingChartIds.size);
+	for (const id of seatingRuleIds) {
+		await ctx.db.delete(id);
+	}
+	if (seatingRuleIds.size > 0) bump(teardown, 'esl_seating_rules', seatingRuleIds.size);
 	for (const id of noteIds) {
 		await ctx.db.delete(id);
 	}
@@ -554,6 +590,20 @@ async function deleteEslSweep(teardown: TeardownContext) {
 		.collect()) {
 		meetingIds.add(meeting._id);
 	}
+	const seatingChartIds = new Set<Id<'esl_seating_charts'>>();
+	for (const chart of await ctx.db
+		.query('esl_seating_charts')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		seatingChartIds.add(chart._id);
+	}
+	const seatingRuleIds = new Set<Id<'esl_seating_rules'>>();
+	for (const rule of await ctx.db
+		.query('esl_seating_rules')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		seatingRuleIds.add(rule._id);
+	}
 	for (const cls of classes) {
 		for (const note of await ctx.db
 			.query('teacher_notes')
@@ -567,7 +617,27 @@ async function deleteEslSweep(teardown: TeardownContext) {
 			.collect()) {
 			meetingIds.add(meeting._id);
 		}
+		for (const chart of await ctx.db
+			.query('esl_seating_charts')
+			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			seatingChartIds.add(chart._id);
+		}
+		for (const rule of await ctx.db
+			.query('esl_seating_rules')
+			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			seatingRuleIds.add(rule._id);
+		}
 	}
+	for (const id of seatingChartIds) {
+		await ctx.db.delete(id);
+	}
+	if (seatingChartIds.size > 0) bump(teardown, 'esl_seating_charts', seatingChartIds.size);
+	for (const id of seatingRuleIds) {
+		await ctx.db.delete(id);
+	}
+	if (seatingRuleIds.size > 0) bump(teardown, 'esl_seating_rules', seatingRuleIds.size);
 	for (const id of noteIds) {
 		await ctx.db.delete(id);
 	}

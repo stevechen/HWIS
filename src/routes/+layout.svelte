@@ -203,9 +203,11 @@
 	<title>{headerTitle ? `${headerTitle} — HWIS CAS` : 'HWIS CAS'}</title>
 </svelte:head>
 
-<div class="relative min-h-screen">
+<div class="relative min-h-screen print:min-h-0">
 	<!-- Background Logo -->
-	<div class="pointer-events-none fixed inset-0 -z-10 flex items-center justify-center">
+	<div
+		class="pointer-events-none fixed inset-0 -z-10 flex items-center justify-center print:hidden"
+	>
 		<img
 			src={logo}
 			alt=""
@@ -216,7 +218,7 @@
 		/>
 	</div>
 
-	<div class="flex min-h-screen flex-col">
+	<div class="flex min-h-screen flex-col print:block print:min-h-0">
 		{#if shouldShowModal}
 			<div class="fixed inset-0 z-9999 flex items-center justify-center bg-black/80">
 				<div class="bg-background text-foreground m-4 max-w-md rounded-lg border p-6 shadow-lg">
@@ -235,7 +237,7 @@
 				? houseColors[$headerHouseBadge.house]?.text || ''
 				: ''}
 			<div
-				class="sticky top-0 z-1000 {$headerHouseBadge
+				class="sticky top-0 z-1000 print:hidden {$headerHouseBadge
 					? houseColor
 					: 'bg-primary'} text-primary-foreground border-b"
 			>

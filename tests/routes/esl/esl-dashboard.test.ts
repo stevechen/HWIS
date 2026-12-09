@@ -29,6 +29,7 @@ describe('esl dashboard page', () => {
 		await render(EslPage);
 
 		await expect.element(page.getByTestId('esl-dashboard.title')).toBeInTheDocument();
+		await expect.element(page.getByTestId('esl-dashboard.classroom')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl-dashboard.schedule')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl-dashboard.calendar')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl-dashboard.slips')).toBeInTheDocument();

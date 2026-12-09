@@ -76,6 +76,8 @@ export type RestorePayload = Omit<
 	| 'teacherNotes'
 	| 'eslYearSignoffs'
 	| 'eslStudentTransfers'
+	| 'eslSeatingCharts'
+	| 'eslSeatingRules'
 > & {
 	exportedAt?: string;
 	version?: string;
@@ -165,6 +167,25 @@ type RestoreEslStudentTransfer = Omit<
 	toCohortId?: string;
 	movedBy: string;
 };
+type RestoreEslSeatingChart = Omit<
+	SerializedDocument<BackupSnapshot['eslSeatingCharts'][number]>,
+	'classId' | 'createdBy' | 'updatedBy' | 'seats'
+> & {
+	classId: string;
+	createdBy: string;
+	updatedBy: string;
+	seats: { seatId: string; studentId: string; x: number; y: number }[];
+};
+type RestoreEslSeatingRule = Omit<
+	SerializedDocument<BackupSnapshot['eslSeatingRules'][number]>,
+	'classId' | 'updatedBy' | 'avoidGroups' | 'nameSuffixes' | 'noisyStudentIds'
+> & {
+	classId: string;
+	updatedBy: string;
+	avoidGroups: { id: string; studentIds: string[] }[];
+	nameSuffixes?: { studentId: string; suffix: string }[];
+	noisyStudentIds?: string[];
+};
 
 export type EslRestorePayload = {
 	exportedAt?: string;
@@ -182,6 +203,10 @@ export type EslRestorePayload = {
 	eslYearSignoffs?: RestoreEslYearSignoff[];
 	/** Optional for backward compatibility with earlier v2.0 snapshots (ADR-0013). */
 	eslStudentTransfers?: RestoreEslStudentTransfer[];
+	/** Optional for backward compatibility with earlier v2.0 snapshots (ADR-0013). */
+	eslSeatingCharts?: RestoreEslSeatingChart[];
+	/** Optional for backward compatibility with earlier v2.0 snapshots (ADR-0013). */
+	eslSeatingRules?: RestoreEslSeatingRule[];
 };
 
 export type EslRestoreResult = {
@@ -225,7 +250,12 @@ export const ESL_REQUIRED_ARRAYS = [
 	'teacherNotes'
 ] as const;
 
-const ESL_OPTIONAL_ARRAYS = ['eslYearSignoffs', 'eslStudentTransfers'] as const;
+const ESL_OPTIONAL_ARRAYS = [
+	'eslYearSignoffs',
+	'eslStudentTransfers',
+	'eslSeatingCharts',
+	'eslSeatingRules'
+] as const;
 
 function restoreVersionOf(payload: unknown): unknown {
 	return (payload as { version?: unknown } | null | undefined)?.version;
@@ -845,6 +875,7 @@ export async function applyEslRestore(
 			enrolledAt: student.enrolledAt,
 			disabledAt: student.disabledAt,
 			statusReason: student.statusReason,
+			photoDriveFileId: student.photoDriveFileId,
 			e2eTag: student.e2eTag
 		});
 		studentIdMapping.set(student._id, newStudentId);
@@ -948,6 +979,96 @@ export async function applyEslRestore(
 			reason: transfer.reason,
 			movedBy: newMovedBy,
 			movedAt: transfer.movedAt
+		});
+	}
+
+	// Seating charts reference a class, students, and creator/editor users;
+	// earlier v2.0 snapshots omit this array and restore as empty.
+	for (const chart of payload.eslSeatingCharts ?? []) {
+		const newClassId = classIdMapping.get(chart.classId);
+		const newCreatedBy = userIdMapping.get(chart.createdBy);
+		const newUpdatedBy = userIdMapping.get(chart.updatedBy);
+		if (!newClassId) {
+			skippedReferences.push(`Seating chart ${chart._id}: class not found (${chart.classId})`);
+			continue;
+		}
+		if (!newCreatedBy || !newUpdatedBy) {
+			skippedReferences.push(`Seating chart ${chart._id}: user not found`);
+			continue;
+		}
+		const remappedSeats: {
+			seatId: string;
+			studentId: Id<'esl_students'>;
+			x: number;
+			y: number;
+		}[] = [];
+		for (const seat of chart.seats) {
+			const newStudentId = studentIdMapping.get(seat.studentId);
+			if (!newStudentId) continue;
+			remappedSeats.push({
+				seatId: seat.seatId,
+				studentId: newStudentId,
+				x: seat.x,
+				y: seat.y
+			});
+		}
+		await ctx.db.insert('esl_seating_charts', {
+			classId: newClassId,
+			name: chart.name,
+			isActive: chart.isActive,
+			layout: chart.layout,
+			seats: remappedSeats,
+			createdBy: newCreatedBy,
+			updatedBy: newUpdatedBy,
+			createdAt: chart.createdAt,
+			updatedAt: chart.updatedAt,
+			e2eTag: chart.e2eTag
+		});
+	}
+
+	// Seating rules reference a class, students, and editor user.
+	for (const rule of payload.eslSeatingRules ?? []) {
+		const newClassId = classIdMapping.get(rule.classId);
+		const newUpdatedBy = userIdMapping.get(rule.updatedBy);
+		if (!newClassId) {
+			skippedReferences.push(`Seating rules ${rule._id}: class not found (${rule.classId})`);
+			continue;
+		}
+		if (!newUpdatedBy) {
+			skippedReferences.push(`Seating rules ${rule._id}: user not found (${rule.updatedBy})`);
+			continue;
+		}
+		const remappedGroups = rule.avoidGroups
+			.map((group) => ({
+				id: group.id,
+				studentIds: group.studentIds
+					.map((id) => studentIdMapping.get(id))
+					.filter((id): id is Id<'esl_students'> => id !== undefined)
+			}))
+			.filter((group) => group.studentIds.length >= 2);
+		const remappedSuffixes = rule.nameSuffixes
+			?.map((entry) => {
+				const newStudentId = studentIdMapping.get(entry.studentId);
+				return newStudentId ? { studentId: newStudentId, suffix: entry.suffix } : null;
+			})
+			.filter(
+				(entry): entry is { studentId: Id<'esl_students'>; suffix: string } => entry !== null
+			);
+		const remappedNoisyIds = rule.noisyStudentIds
+			?.map((id) => studentIdMapping.get(id))
+			.filter((id): id is Id<'esl_students'> => id !== undefined);
+		await ctx.db.insert('esl_seating_rules', {
+			classId: newClassId,
+			avoidGroups: remappedGroups,
+			...(remappedSuffixes && remappedSuffixes.length > 0
+				? { nameSuffixes: remappedSuffixes }
+				: {}),
+			...(remappedNoisyIds && remappedNoisyIds.length > 0
+				? { noisyStudentIds: remappedNoisyIds }
+				: {}),
+			updatedBy: newUpdatedBy,
+			updatedAt: rule.updatedAt,
+			e2eTag: rule.e2eTag
 		});
 	}
 
