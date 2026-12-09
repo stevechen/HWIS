@@ -96,46 +96,139 @@ describe('Step 5 Panel', () => {
 		await expect.element(page.getByTestId('wizard.step-5-panel')).toBeInTheDocument();
 	});
 
-	it('shows calendar preview and event list side by side', async () => {
+	it('shows the calendar and unplaced/layer dock', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		// Calendar preview should be present
 		await expect.element(page.getByTestId('wizard.step-5-calendar')).toBeInTheDocument();
-
-		// Event list should be present
-		await expect.element(page.getByTestId('wizard.step-5-event-list')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.step-5-dock')).toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.step-5-layers')).toBeInTheDocument();
 	});
 
-	it('shows events from all previous steps in the list', async () => {
+	it('renders set events from all previous steps directly on the calendar', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		// Start of school event (short date, weekday dropped: "8/31")
-		await expect.element(page.getByText('Start of school')).toBeInTheDocument();
-		await expect.element(page.getByTestId('wizard.step-5-event-list')).toMatchTextContent('8/31');
-
-		// Off days and exams, scoped to the event list (the calendar
-		// shows the same names on its day chips). Notes are no longer
-		// printed on the row — only the title and its date.
-		const list = page.getByTestId('wizard.step-5-event-list');
-		await expect.element(list).toMatchTextContent('10/9');
-		await expect.element(list).toMatchTextContent('10/10');
-		await expect.element(list).toMatchTextContent('Exam 1');
-		await expect.element(list).toMatchTextContent('Exam 2');
-		await expect.element(list).toMatchTextContent('Final');
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		await expect
+			.element(calendar.getByTestId('wizard.step-5-calendar.date-2026-08-31'))
+			.toMatchTextContent('Start of school');
+		await expect
+			.element(calendar.getByTestId('wizard.step-5-calendar.date-2026-10-09'))
+			.toMatchTextContent('National Day');
+		await expect
+			.element(calendar.getByTestId('wizard.step-5-calendar.date-2026-10-07'))
+			.toMatchTextContent('Sports Day');
+		await expect.element(calendar).toMatchTextContent('Exam 1');
+		await expect.element(calendar).toMatchTextContent('Exam 2');
+		await expect.element(calendar).toMatchTextContent('Final');
+		await expect.element(calendar).toMatchTextContent('G9 Mock 1');
+		await expect.element(calendar).toMatchTextContent('Quiz 1');
 	});
 
-	it('orders the list by block and date and drops weekday text', async () => {
+	it('renders proportional duo-colored vertical block bars on block-bordering weeks', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		const list = page.getByTestId('wizard.step-5-event-list');
-		const text = list.element().textContent ?? '';
-		const order = ['Block 1', 'Exam 1', 'Block 2', 'Exam 2', 'Block 3', 'Final'];
-		const positions = order.map((label) => text.indexOf(label));
-		expect(positions.every((position) => position >= 0)).toBe(true);
-		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+		// In mockState, Exam 1 is Mon 10/5 – Tue 10/6 (Week 6): 2d Block 1 + 3d Block 2.
+		const blockBar = page.getByTestId('wizard.step-5-calendar.week-6-block-bar');
+		await expect.element(blockBar).toBeInTheDocument();
+		const segments = Array.from(
+			blockBar.element().querySelectorAll<HTMLElement>('[data-block-segment]')
+		);
+		expect(
+			segments.map((el) => ({
+				key: el.dataset.blockSegment,
+				days: el.dataset.blockDays
+			}))
+		).toEqual([
+			{ key: 'block-1', days: '2' },
+			{ key: 'block-2', days: '3' }
+		]);
+	});
 
-		// Weekday text is gone from the list (the calendar keeps its headers).
-		expect(text).not.toMatch(/\b(Mon|Tue|Wed|Thu|Fri)\b/);
+	it('renders darker month dividing lines including mid-week vertical splits', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		// Sep 2026 ends Wed 9/30; Oct 2026 starts Thu 10/1 (same week).
+		const sep30 = page.getByTestId('wizard.step-5-calendar.date-2026-09-30');
+		await expect.element(sep30).toHaveAttribute('data-month-boundary-right', 'true');
+		await expect.element(sep30).toHaveAttribute('data-month-boundary-bottom', 'true');
+		await expect.element(sep30).toHaveClass(/border-r-slate-600/);
+		await expect.element(sep30).toHaveClass(/border-b-slate-600/);
+		await expect.element(sep30).not.toHaveClass(/border-r-2|border-b-2/);
+
+		// Thu 9/24 & Fri 9/25 sit above Thu 10/1 & Fri 10/2 -> dark 1px bottom border.
+		const sep24 = page.getByTestId('wizard.step-5-calendar.date-2026-09-24');
+		await expect.element(sep24).toHaveAttribute('data-month-boundary-bottom', 'true');
+		await expect.element(sep24).toHaveClass(/border-b-slate-600/);
+		await expect.element(sep24).not.toHaveClass(/border-b-2/);
+
+		// Thu 10/1 shows "Oct 1" and has Oct 8 below and Oct 2 to its right -> neither boundary.
+		const oct1 = page.getByTestId('wizard.step-5-calendar.date-2026-10-01');
+		await expect.element(oct1).toMatchTextContent('Oct 1');
+		await expect.element(oct1).not.toHaveAttribute('data-month-boundary-right');
+		await expect.element(oct1).not.toHaveAttribute('data-month-boundary-bottom');
+
+		// Week 5 (Sep 28–30 + Oct 1–2) splits the month column proportionally: 3d SEP with dark divider + 2d OCT.
+		const week5MonthCell = page.getByTestId('wizard.step-5-calendar.week-5-month-cell');
+		const monthSegs = Array.from(
+			week5MonthCell.element().querySelectorAll<HTMLElement>('[data-month-segment]')
+		);
+		expect(
+			monthSegs.map((el) => ({
+				label: el.dataset.monthSegment,
+				days: el.dataset.monthDays,
+				dividerBottom: el.dataset.monthDividerBottom ?? null
+			}))
+		).toEqual([
+			{ label: 'SEP', days: '3', dividerBottom: 'true' },
+			{ label: 'OCT', days: '2', dividerBottom: null }
+		]);
+	});
+
+	it('solos a single layer exclusively while keeping Exams and Off days always visible', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		const layers = page.getByTestId('wizard.step-5-layers');
+		// Exams and Off days are always shown and not offered as layer toggles.
+		await expect.element(layers).not.toMatchTextContent('Exams');
+		await expect.element(layers).not.toMatchTextContent('Off days');
+
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		await expect.element(calendar).toMatchTextContent('Quiz 1');
+		await expect.element(calendar).toMatchTextContent('Sports Day');
+		await expect.element(calendar).toMatchTextContent('G9 Mock 1');
+
+		// Solo Quizzes: hides Sports Day & G9 Mock 1, keeps Quiz 1 + Exam 1 + National Day.
+		await page.getByTestId('wizard.step-5-layer-quiz').click();
+		await expect
+			.element(page.getByTestId('wizard.step-5-layer-quiz'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect.element(calendar).toMatchTextContent('Quiz 1');
+		await expect.element(calendar).toMatchTextContent('Exam 1');
+		await expect.element(calendar).toMatchTextContent('National Day');
+		await expect.element(calendar).not.toMatchTextContent('Sports Day');
+		await expect.element(calendar).not.toMatchTextContent('G9 Mock 1');
+
+		// Clicking another layer (G9 Mocks) toggles Quizzes off and solos G9 Mocks.
+		await page.getByTestId('wizard.step-5-layer-mock').click();
+		await expect
+			.element(page.getByTestId('wizard.step-5-layer-quiz'))
+			.toHaveAttribute('aria-pressed', 'false');
+		await expect
+			.element(page.getByTestId('wizard.step-5-layer-mock'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect.element(calendar).toMatchTextContent('G9 Mock 1');
+		await expect.element(calendar).toMatchTextContent('Exam 1');
+		await expect.element(calendar).not.toMatchTextContent('Quiz 1');
+		await expect.element(calendar).not.toMatchTextContent('Sports Day');
+
+		// Clicking the active layer again returns to All.
+		await page.getByTestId('wizard.step-5-layer-mock').click();
+		await expect
+			.element(page.getByTestId('wizard.step-5-layer-all'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect.element(calendar).toMatchTextContent('Quiz 1');
+		await expect.element(calendar).toMatchTextContent('Sports Day');
+		await expect.element(calendar).toMatchTextContent('G9 Mock 1');
 	});
 
 	it('labels an incomplete semester save as a draft', async () => {
@@ -165,18 +258,18 @@ describe('Step 5 Panel', () => {
 		await expect.element(page.getByRole('button', { name: 'Banner' })).toBeInTheDocument();
 	});
 
-	it('shows the event details popover from the Details action', async () => {
+	it('opens the event edit dialog when clicking an event directly on the calendar', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		await page.getByRole('button', { name: 'Edit details for Exam 1' }).click();
+		await page.getByRole('button', { name: 'Edit Exam 1' }).click();
 
-		// Popover should appear
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).toBeInTheDocument();
 	});
 
-	it('sets an exam range by selecting its row and clicking the shared calendar', async () => {
+	it('moves an exam range by clicking its calendar bar, choosing Move on calendar, and clicking a new date', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
+		await page.getByRole('button', { name: 'Edit Exam 1' }).click();
 		await page.getByRole('button', { name: 'Set or move dates for Exam 1' }).click();
 		await expect.element(page.getByRole('status')).toMatchTextContent('Choose a date');
 		await page.getByTestId('wizard.step-5-calendar.date-2026-09-02').click();
@@ -189,15 +282,66 @@ describe('Step 5 Panel', () => {
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
 	});
 
-	it('sets an odd quiz window from its placeholder row using three CLIL class days', async () => {
+	it('sets an odd quiz window from its placeholder row using the school week', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
 		// Quiz 3 closes Block 2 (10/7 – 11/1), so click a week inside it.
 		await page.getByRole('button', { name: 'Quiz 3', exact: true }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
 
-		expect(mockState.step4.ranges.q3).toEqual(['2026-10-12', '2026-10-14', '2026-10-16']);
+		expect(mockState.step4.ranges.q3).toEqual([
+			'2026-10-12',
+			'2026-10-13',
+			'2026-10-14',
+			'2026-10-15',
+			'2026-10-16'
+		]);
 		await expect.element(page.getByRole('status')).toMatchTextContent('Quiz 3 dates set');
+	});
+
+	it('keeps Quiz 1 anchored on 3/2 in Semester 2 when Monday 3/1 is a holiday', async () => {
+		const s2State: WizardState = {
+			...structuredClone(initialMockState),
+			step1: {
+				term: 'S2',
+				schoolYear: '2026-2027',
+				startDate: '2027-02-11',
+				eslRoomLimit: null,
+				eslCustomRooms: []
+			},
+			step2: {
+				endDate: '2027-06-30',
+				offDays: [{ date: '2027-03-01', name: 'Peace Memorial Day (observed)' }],
+				holidaysImported: true
+			},
+			step3: {
+				exams: [
+					{ label: 'Exam 1', dates: ['2027-03-25', '2027-03-26'] },
+					{ label: 'Exam 2', dates: ['2027-05-06', '2027-05-07'] },
+					{ label: 'Final', dates: ['2027-06-28', '2027-06-29', '2027-06-30'] }
+				]
+			},
+			step4: {
+				...structuredClone(initialMockState.step4),
+				ranges: {
+					...structuredClone(initialMockState.step4.ranges),
+					q1: ['2027-02-22', '2027-02-23', '2027-02-24', '2027-02-25', '2027-02-26']
+				}
+			}
+		};
+		const updateS2 = vi.fn((mutate: (draft: WizardState) => void) => mutate(s2State));
+		await render(Step5Panel, { state: s2State, update: updateS2 });
+
+		await page.getByRole('button', { name: 'Edit Quiz 1' }).click();
+		await page.getByRole('button', { name: 'Set or move dates for Quiz 1' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2027-03-02').click();
+
+		expect(s2State.step4.ranges.q1).toEqual([
+			'2027-03-02',
+			'2027-03-03',
+			'2027-03-04',
+			'2027-03-05'
+		]);
 	});
 
 	it('refuses G9 Mock starts whose second consecutive day lands on a weekend or exam/off day', async () => {
@@ -256,30 +400,46 @@ describe('Step 5 Panel', () => {
 	it('keeps imported holidays and semester start read-only on the calendar', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		const eventList = page.getByTestId('wizard.step-5-event-list');
-		await expect.element(eventList).toMatchTextContent('National Day');
-		await expect.element(eventList).toMatchTextContent('Double Ten Day');
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		await expect.element(calendar).toMatchTextContent('National Day');
 		await page.getByTestId('wizard.step-5-calendar.date-2026-10-09').click();
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-08-31').click();
 		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).not.toBeInTheDocument();
 	});
 
-	it('moves a dated School Event into its corresponding block', async () => {
-		await render(Step5Panel, { state: mockState, update: mockUpdate });
+	it('places an optional School Event from the dock onto the calendar and shades Anniversary makeup as a gray off-day cell', async () => {
+		const reactiveState = structuredClone(mockState);
+		const holder: {
+			rerender?: (props: { state: WizardState; update: typeof update }) => Promise<void>;
+		} = {};
+		function update(mutate: (draft: WizardState) => void) {
+			mutate(reactiveState);
+			void holder.rerender?.({ state: { ...reactiveState }, update });
+		}
+		const rendered = await render(Step5Panel, { state: reactiveState, update });
+		holder.rerender = rendered.rerender;
 
-		const eventList = page.getByTestId('wizard.step-5-event-list');
-		await expect.element(eventList).toMatchTextContent('School Events');
+		const dock = page.getByTestId('wizard.step-5-dock');
+		await expect.element(dock).toMatchTextContent('School Anniversary');
 		await page.getByRole('button', { name: 'School Anniversary' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-09-02').click();
 
-		expect(mockState.step4.singles.anniv).toBe('2026-09-02');
-		expect(mockState.step4.annivOn).toBe(true);
+		expect(reactiveState.step4.singles.anniv).toBe('2026-09-02');
+		expect(reactiveState.step4.singles.makeup).toBe('2026-09-03');
+		expect(reactiveState.step4.annivOn).toBe(true);
+
+		// Anniversary makeup date (2026-09-03) is an off day -> whole cell is shaded gray.
+		const makeupCell = page.getByTestId('wizard.step-5-calendar.date-2026-09-03');
+		await expect.element(makeupCell).toHaveAttribute('data-off-day', 'true');
+		await expect.element(makeupCell).toHaveClass(/bg-stone-200/);
+		await expect.element(makeupCell).toMatchTextContent('Anniversary makeup');
+
 		const sections = buildPreviewSections(
-			buildPreviewRows(mockState),
-			mockState.step3.exams,
-			mockState.step1.startDate,
-			mockState.step2.endDate
+			buildPreviewRows(reactiveState),
+			reactiveState.step3.exams,
+			reactiveState.step1.startDate,
+			reactiveState.step2.endDate
 		);
 		expect(sections.sections.find((section) => section.key === 'block-1')?.events).toContainEqual(
 			expect.objectContaining({
@@ -287,10 +447,9 @@ describe('Step 5 Panel', () => {
 				date: '2026-09-02'
 			})
 		);
-		await expect.element(eventList).toMatchTextContent('School Events');
 	});
 
-	it('moves an existing custom event from its list row while preserving its duration', async () => {
+	it('moves an existing custom event from the calendar while preserving its duration', async () => {
 		mockState.step5.customEvents.push({
 			id: 'custom-1',
 			type: 'banner',
@@ -301,6 +460,7 @@ describe('Step 5 Panel', () => {
 		});
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
+		await page.getByRole('button', { name: 'Edit Conference' }).click();
 		await page.getByRole('button', { name: 'Set or move dates for Conference' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-10-27').click();
 
@@ -408,10 +568,7 @@ describe('Step 5 Panel (even quizzes)', () => {
 		});
 	});
 
-	it('renders a derived window as an ordinary row and highlights its class days', async () => {
-		// The derived values become ordinary ranges, so seed them to render
-		// the same row a saved semester would show (the test harness state is
-		// not reactive; the mount sync still runs and keeps these values).
+	it('renders a derived window as a spanning bar on the calendar and highlights its class days on hover', async () => {
 		mockState.step4.ranges.q2 = [
 			'2026-09-28',
 			'2026-09-29',
@@ -421,10 +578,11 @@ describe('Step 5 Panel (even quizzes)', () => {
 		];
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
-		const list = page.getByTestId('wizard.step-5-event-list');
-		await expect.element(list).toMatchTextContent('9/28–10/2');
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		const quiz2Bar = calendar.getByRole('button', { name: 'Edit Quiz 2' });
+		await expect.element(quiz2Bar).toBeInTheDocument();
 
-		await page.getByRole('button', { name: 'Set or move dates for Quiz 2' }).hover();
+		await quiz2Bar.hover();
 
 		for (const date of ['2026-09-28', '2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02']) {
 			await expect
@@ -472,6 +630,7 @@ describe('Step 5 Panel (even quizzes)', () => {
 
 		// Move Exam 1 to Wed 10-14: the window grows into the exam week and
 		// drops National Day (10-09) from the stored class days.
+		await page.getByRole('button', { name: 'Edit Exam 1' }).click();
 		await page.getByRole('button', { name: 'Set or move dates for Exam 1' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
 
@@ -490,6 +649,7 @@ describe('Step 5 Panel (even quizzes)', () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 		await vi.waitFor(() => expect(mockUpdate).toHaveBeenCalled());
 
+		await page.getByRole('button', { name: 'Edit Exam 1' }).click();
 		await page.getByRole('button', { name: 'Set or move dates for Exam 1' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-09-30').click();
 
@@ -497,8 +657,8 @@ describe('Step 5 Panel (even quizzes)', () => {
 	});
 
 	it('lets the admin override a derived quiz by arming and clicking a week', async () => {
-		// Seed the derived window so the row is present, then replace it with
-		// the same manual three-CLIL-class window odd quizzes use.
+		// Seed the derived window so the row is present, then replace it by
+		// clicking another school week inside the block.
 		mockState.step4.ranges.q2 = [
 			'2026-09-28',
 			'2026-09-29',
@@ -508,10 +668,17 @@ describe('Step 5 Panel (even quizzes)', () => {
 		];
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
+		await page.getByRole('button', { name: 'Edit Quiz 2' }).click();
 		await page.getByRole('button', { name: 'Set or move dates for Quiz 2' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-09-16').click();
 
-		expect(mockState.step4.ranges.q2).toEqual(['2026-09-14', '2026-09-16', '2026-09-18']);
+		expect(mockState.step4.ranges.q2).toEqual([
+			'2026-09-14',
+			'2026-09-15',
+			'2026-09-16',
+			'2026-09-17',
+			'2026-09-18'
+		]);
 	});
 
 	it('leaves the quiz unset with a notice when the block has no room', async () => {
@@ -610,9 +777,16 @@ describe('Step 5 Panel (even quizzes)', () => {
 		});
 
 		// Manually moving Quiz 2 leaves Quiz 1 anchored where it is.
+		await page.getByRole('button', { name: 'Edit Quiz 2' }).click();
 		await page.getByRole('button', { name: 'Set or move dates for Quiz 2' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-09-23').click();
-		expect(mockState.step4.ranges.q2).toEqual(['2026-09-21', '2026-09-23', '2026-09-25']);
+		expect(mockState.step4.ranges.q2).toEqual([
+			'2026-09-21',
+			'2026-09-22',
+			'2026-09-23',
+			'2026-09-24',
+			'2026-09-25'
+		]);
 		expect(mockState.step4.ranges.q1).toEqual([
 			'2026-09-07',
 			'2026-09-08',
@@ -622,6 +796,7 @@ describe('Step 5 Panel (even quizzes)', () => {
 		]);
 
 		// Moving Exam 1 later to Wed Oct 14 shifts Block 1's odd quiz from Sep 7–11 to Sep 14–18.
+		await page.getByRole('button', { name: 'Edit Exam 1' }).click();
 		await page.getByRole('button', { name: 'Set or move dates for Exam 1' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
 
@@ -634,6 +809,7 @@ describe('Step 5 Panel (even quizzes)', () => {
 		]);
 
 		// Moving Final earlier to Mon Jan 11 shifts Passport Check and Workbook Check back 1 week.
+		await page.getByRole('button', { name: 'Edit Final' }).click();
 		await page.getByRole('button', { name: 'Set or move dates for Final' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2027-01-11').click();
 
@@ -852,7 +1028,7 @@ describe('Step 5 Panel (S2 G8 Field Trip)', () => {
 				pairs: {
 					mock1: ['2027-03-01', '2027-03-02'],
 					mock2: ['2027-04-12', '2027-04-13'],
-					mock3: ['2027-05-17', '2027-05-18'],
+					mock3: null,
 					g8FieldTrip: null
 				},
 				ranges: {
@@ -922,61 +1098,83 @@ describe('Step 5 Panel (S2 G8 Field Trip)', () => {
 		return rendered;
 	}
 
-	it('places two consecutive weekdays on calendar click, rejects Fridays/collisions, and moves into its block', async () => {
+	it('places 3 consecutive weekdays by default on calendar click, rejects Thu/Fri starts, and moves into its block', async () => {
 		const s2 = s2State();
 		await renderReactive(s2);
 
 		await page.getByRole('button', { name: 'G8 Field Trip', exact: true }).click();
-		// Friday 2027-04-16 cannot start a 2-weekday trip.
-		await page.getByTestId('wizard.step-5-calendar.date-2027-04-16').click();
+		// Thursday 2027-04-15 cannot start a 3-weekday trip (3rd day is Saturday).
+		await page.getByTestId('wizard.step-5-calendar.date-2027-04-15').click();
 		expect(s2.step4.pairs.g8FieldTrip).toBeNull();
 		await expect.element(page.getByText(/does not fit G8 Field Trip/)).toBeInTheDocument();
 
-		// Valid Wed 2027-04-14 sets Wed–Thu and moves into Block 2.
+		// Valid Wed 2027-04-14 sets Wed–Fri (3 days) and renders directly on the calendar.
 		await page.getByTestId('wizard.step-5-calendar.date-2027-04-14').click();
-		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15', '2027-04-16']);
 		await expect
-			.element(page.getByRole('button', { name: 'Set or move dates for G8 Field Trip' }))
+			.element(
+				page
+					.getByTestId('wizard.step-5-calendar')
+					.getByRole('button', { name: 'Edit G8 Field Trip' })
+			)
 			.toBeInTheDocument();
-		await expect
-			.element(page.getByTestId('wizard.step-5-event-list'))
-			.toMatchTextContent('4/14–4/15');
 		await expect.element(page.getByTestId('wizard.step-5-save')).toHaveTextContent('Save semester');
 	});
 
-	it('shows Date-only in Details popover, validates start date, and shifts both days on save', async () => {
+	it('lets admin edit Date and End date in Edit dialog (hiding Note), validates spans, and preserves edited duration on calendar move', async () => {
 		const s2 = s2State();
-		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15'];
-		await render(Step5Panel, {
-			state: s2,
-			update: (mutate: (draft: WizardState) => void) => mutate(s2)
-		});
+		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15', '2027-04-16'];
+		await renderReactive(s2);
 
-		await page.getByRole('button', { name: 'Edit details for G8 Field Trip' }).click();
+		await page.getByRole('button', { name: 'Edit G8 Field Trip' }).click();
 		const popover = page.getByTestId('wizard.step-5-edit-popover');
 		await expect.element(popover).toBeInTheDocument();
-		await expect.element(popover.getByLabelText('Date')).toBeInTheDocument();
-		await expect.element(popover.getByLabelText(/End date/)).not.toBeInTheDocument();
+		const startInput = popover.getByLabelText('Date', { exact: true });
+		const endInput = popover.getByLabelText(/End date/);
+		await expect.element(startInput).toBeInTheDocument();
+		await expect.element(endInput).toBeInTheDocument();
 		await expect.element(popover.getByLabelText('Note')).not.toBeInTheDocument();
 
-		// Friday start is rejected inside Details without closing.
-		await popover.getByLabelText('Date').fill('2027-04-16');
+		// Invalid range (end before start) is rejected without closing.
+		await endInput.fill('2027-04-13');
 		await popover.getByRole('button', { name: 'Save changes' }).click();
 		await expect.element(popover).toBeInTheDocument();
-		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15', '2027-04-16']);
 
-		// Valid Tue 2027-04-20 shifts both days to Tue–Wed and closes.
-		await popover.getByLabelText('Date').fill('2027-04-20');
+		// Shorten duration from 3 days to 2 days (4/14–4/15).
+		await endInput.fill('2027-04-15');
 		await popover.getByRole('button', { name: 'Save changes' }).click();
 		await expect.element(popover).not.toBeInTheDocument();
-		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-20', '2027-04-21']);
+		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+
+		// Moving on the calendar preserves the edited 2-day duration (e.g. Thu 4/22 -> Thu–Fri).
+		await page.getByRole('button', { name: 'Edit G8 Field Trip' }).click();
+		await page.getByRole('button', { name: 'Set or move dates for G8 Field Trip' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2027-04-22').click();
+		expect(s2.step4.pairs.g8FieldTrip).toEqual(['2027-04-22', '2027-04-23']);
+
+		// Changing start Date in Edit dialog auto-shifts End date, and End date can still be stretched to 4 days.
+		await page.getByRole('button', { name: 'Edit G8 Field Trip' }).click();
+		await expect.element(popover).toBeInTheDocument();
+		await popover.getByLabelText('Date', { exact: true }).fill('2027-04-20');
+		await expect.element(popover.getByLabelText(/End date/)).toHaveValue('2027-04-21');
+		await popover.getByLabelText(/End date/).fill('2027-04-23');
+		await popover.getByRole('button', { name: 'Save changes' }).click();
+		await expect.element(popover).not.toBeInTheDocument();
+		expect(s2.step4.pairs.g8FieldTrip).toEqual([
+			'2027-04-20',
+			'2027-04-21',
+			'2027-04-22',
+			'2027-04-23'
+		]);
 	});
 
 	it('cancels G8 Field Trip back to unchecked School Events and unblocks Save semester', async () => {
 		const s2 = s2State();
-		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15'];
+		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15', '2027-04-16'];
 		await renderReactive(s2);
 
+		await page.getByRole('button', { name: 'Edit G8 Field Trip' }).click();
 		await page.getByRole('button', { name: 'Cancel G8 Field Trip for this semester' }).click();
 		expect(s2.step4.g8FieldTripOn).toBe(false);
 		expect(s2.step4.pairs.g8FieldTrip).toBeNull();
@@ -984,5 +1182,73 @@ describe('Step 5 Panel (S2 G8 Field Trip)', () => {
 			.element(page.getByRole('checkbox', { name: 'G8 Field Trip happens this semester' }))
 			.not.toBeChecked();
 		await expect.element(page.getByTestId('wizard.step-5-save')).toHaveTextContent('Save semester');
+	});
+
+	it('shows only G9 Mock 1 and G9 Mock 2 in S2 without G9 Mock 3', async () => {
+		const s2 = s2State();
+		s2.step4.pairs.mock1 = null;
+		s2.step4.pairs.mock2 = null;
+		s2.step4.pairs.mock3 = null;
+		await render(Step5Panel, {
+			state: s2,
+			update: (mutate: (draft: WizardState) => void) => mutate(s2)
+		});
+
+		const dock = page.getByTestId('wizard.step-5-dock');
+		await expect.element(dock).toMatchTextContent('G9 Mock 1');
+		await expect.element(dock).toMatchTextContent('G9 Mock 2');
+		await expect.element(dock).not.toMatchTextContent('G9 Mock 3');
+	});
+
+	it('shows a cursor-following label when armed, previews valid dates, flags invalid cells, and disarms on Escape or Cancel', async () => {
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		const cursorLabel = page.getByTestId('wizard.step-5-cursor-label');
+		await expect.element(cursorLabel).not.toBeInTheDocument();
+
+		// Clicking Quiz 3 arms it and shows the cursor label immediately
+		const quiz3Button = page.getByRole('button', { name: 'Quiz 3', exact: true });
+		await quiz3Button.click();
+		await expect.element(cursorLabel).toBeInTheDocument();
+		await expect.element(cursorLabel).toHaveTextContent('Setting: Quiz 3');
+		await expect.element(cursorLabel).toHaveAttribute('data-invalid', 'false');
+
+		// Hovering a valid day inside Block 2 previews the full quiz week on the calendar
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').hover();
+		await expect.element(cursorLabel).toHaveAttribute('data-invalid', 'false');
+		await expect
+			.element(page.getByTestId('wizard.step-5-calendar.date-2026-10-12'))
+			.toHaveClass(/ring-emerald-600/);
+		await expect
+			.element(page.getByTestId('wizard.step-5-calendar.date-2026-10-16'))
+			.toHaveClass(/ring-emerald-600/);
+
+		// Hovering a day in Block 1 switches the cursor label to red invalid with reason and clears preview highlight
+		await page.getByTestId('wizard.step-5-calendar.date-2026-09-14').hover();
+		await expect.element(cursorLabel).toHaveAttribute('data-invalid', 'true');
+		await expect.element(cursorLabel).toMatchTextContent('Setting: Quiz 3 · outside Block 2');
+		await expect
+			.element(page.getByTestId('wizard.step-5-calendar.date-2026-09-14'))
+			.not.toHaveClass(/ring-emerald-600/);
+
+		// Pressing Escape disarms and hides the cursor label
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+		await expect.element(cursorLabel).not.toBeInTheDocument();
+
+		// Arming Sports Day from its edit dialog, hovering a new valid day washes out the old date (10/7) and highlights the new date
+		await page.getByRole('button', { name: 'Edit Sports Day' }).click();
+		await page.getByRole('button', { name: 'Set or move dates for Sports Day' }).click();
+		await expect.element(cursorLabel).toHaveTextContent('Setting: Sports Day');
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').hover();
+		await expect
+			.element(page.getByTestId('wizard.step-5-calendar.date-2026-10-14'))
+			.toHaveClass(/ring-emerald-600/);
+		await expect
+			.element(page.getByTestId('wizard.step-5-calendar.date-2026-10-07'))
+			.toHaveClass(/ring-emerald-200/);
+
+		// Clicking Cancel in the armed status banner disarms and hides the cursor label
+		await page.getByRole('status').getByRole('button', { name: 'Cancel' }).click();
+		await expect.element(cursorLabel).not.toBeInTheDocument();
 	});
 });

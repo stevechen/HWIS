@@ -712,8 +712,8 @@ export const EXAM_SEED_WEEKDAYS: Readonly<Record<string, number>> = {
 /** G9 mocks are fixed two-day ranges (#184 resolution). */
 export const G9_MOCK_SEED_DAYS = 2;
 
-/** G8 Field Trip is a fixed two-day school event in Semester 2. */
-export const G8_FIELD_TRIP_DAYS = 2;
+/** G8 Field Trip defaults to three consecutive weekdays in Semester 2. */
+export const G8_FIELD_TRIP_DEFAULT_DAYS = 3;
 
 function consecutiveCalendarDates(startDate: string, count: number): string[] {
 	const dates: string[] = [];
@@ -736,10 +736,34 @@ export function g9MockDates(startDate: string): string[] {
 }
 
 /**
- * The two consecutive single dates a G8 Field Trip occupies from `startDate`.
+ * The consecutive single dates a G8 Field Trip occupies from `startDate`
+ * (defaults to 3 days; callers may pass a custom day count).
  */
-export function g8FieldTripDates(startDate: string): string[] {
-	return consecutiveCalendarDates(startDate, G8_FIELD_TRIP_DAYS);
+export function g8FieldTripDates(
+	startDate: string,
+	dayCount: number = G8_FIELD_TRIP_DEFAULT_DAYS
+): string[] {
+	if (dayCount < 1) return [];
+	return consecutiveCalendarDates(startDate, dayCount);
+}
+
+/**
+ * Inclusive consecutive calendar dates from `startDate` through `endDate`
+ * (empty when `endDate < startDate` or either date is invalid).
+ */
+export function g8FieldTripRange(startDate: string, endDate: string): string[] {
+	if (!isValidEslDate(startDate) || !isValidEslDate(endDate) || endDate < startDate) {
+		return [];
+	}
+	const dates: string[] = [];
+	for (
+		let cursor = startDate;
+		cursor <= endDate && dates.length < 30;
+		cursor = nextEslDate(cursor)
+	) {
+		dates.push(cursor);
+	}
+	return dates;
 }
 
 /**

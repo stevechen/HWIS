@@ -355,4 +355,46 @@ describe('Step 3: Exam Dates', () => {
 			.element(page.getByTestId('wizard.step-3-tab-final'))
 			.toHaveAttribute('aria-pressed', 'true');
 	});
+
+	it('shows a cursor-following label inside the calendar, flags invalid cells, and hides on leave', async () => {
+		const initialState = makeState({
+			step1: { term: 'S1', schoolYear: '2026-2027', startDate: '2026-08-31' },
+			step2: {
+				endDate: '2027-01-20',
+				offDays: [{ date: '2026-09-07', name: 'Labor Day' }],
+				holidaysImported: true
+			},
+			step3: { exams: [{ label: 'Exam 1', dates: ['2026-10-05', '2026-10-06'] }] }
+		});
+		await render(Step3Harness, { initialState });
+
+		const cursorLabel = page.getByTestId('wizard.step-3-cursor-label');
+		await expect.element(cursorLabel).not.toBeInTheDocument();
+
+		// Hovering a valid day for Exam 2 shows the emerald cursor label
+		const validCell = page.getByTestId('wizard.step-3-calendar.date-2026-11-02');
+		await validCell.hover();
+		await expect.element(cursorLabel).toBeInTheDocument();
+		await expect.element(cursorLabel).toHaveTextContent('Setting: Exam 2');
+		await expect.element(cursorLabel).toHaveAttribute('data-invalid', 'false');
+
+		// Moving pointer onto a disabled cell (Exam 1's date) switches to red invalid state
+		const exam1Cell = page.getByTestId('wizard.step-3-calendar.date-2026-10-05').element();
+		const exam1Rect = exam1Cell.getBoundingClientRect();
+		const monthCol = page.getByTestId('wizard.step-3-calendar.month-col').element();
+		monthCol.dispatchEvent(
+			new PointerEvent('pointermove', {
+				bubbles: true,
+				clientX: exam1Rect.left + exam1Rect.width / 2,
+				clientY: exam1Rect.top + exam1Rect.height / 2,
+				pointerType: 'mouse'
+			})
+		);
+		await expect.element(cursorLabel).toHaveAttribute('data-invalid', 'true');
+		await expect.element(cursorLabel).toMatchTextContent('Setting: Exam 2 · taken by Exam 1');
+
+		// Moving the pointer outside the calendar hides the cursor label
+		await page.getByTestId('wizard.step-3-tab-exam-2').hover();
+		await expect.element(cursorLabel).not.toBeInTheDocument();
+	});
 });

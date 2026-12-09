@@ -8,6 +8,7 @@ import {
 	weekdayOf,
 	monthRuns,
 	nextUnsetExamSlot,
+	quizWeekDates,
 	schoolYearForTerm,
 	startPickerMondays,
 	suggestSemester,
@@ -453,5 +454,40 @@ describe('nextUnsetExamSlot', () => {
 
 	it('advances to Final when Final was explicitly cleared', () => {
 		expect(nextUnsetExamSlot([exam1, exam2], 'Exam 2')).toBe('Final');
+	});
+});
+
+describe('quizWeekDates', () => {
+	it('returns all Mon–Fri school days in the clicked week', () => {
+		expect(
+			quizWeekDates('2026-10-14', new Set(), { start: '2026-10-07', end: '2026-11-01' })
+		).toEqual(['2026-10-12', '2026-10-13', '2026-10-14', '2026-10-15', '2026-10-16']);
+	});
+
+	it('starts on 3/2 in Semester 2 when Monday 3/1 is Peace Memorial Day', () => {
+		expect(
+			quizWeekDates('2027-03-02', new Set(['2027-03-01']), {
+				start: '2027-02-11',
+				end: '2027-03-24'
+			})
+		).toEqual(['2027-03-02', '2027-03-03', '2027-03-04', '2027-03-05']);
+	});
+
+	it('drops a Friday holiday without spilling into the following week', () => {
+		expect(
+			quizWeekDates('2026-12-21', new Set(['2026-12-25']), {
+				start: '2026-11-04',
+				end: '2027-01-17'
+			})
+		).toEqual(['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24']);
+	});
+
+	it('clips to the block window and refuses clicks outside the block even in a straddling exam week', () => {
+		// Exam 1 is Tue 2027-03-23 .. Wed 2027-03-24; Block 1 ends Mon 2027-03-22.
+		const block1 = { start: '2027-02-11', end: '2027-03-22' };
+		const exams = new Set(['2027-03-23', '2027-03-24']);
+		expect(quizWeekDates('2027-03-22', exams, block1)).toEqual(['2027-03-22']);
+		// Thu 2027-03-25 is in Block 2 (same calendar week as Mon 2027-03-22): refused.
+		expect(quizWeekDates('2027-03-25', exams, block1)).toEqual([]);
 	});
 });

@@ -236,14 +236,10 @@ export function loadWizardState(
 		(row) => row.target === 'G8' && row.note === ESL_LOCKED_NOTES.g8FieldTrip
 	);
 	for (const row of g8FieldTripRows) use(row);
-	if (semester.term === 'S2') {
-		for (let i = 0; i < g8FieldTripRows.length - 1; i += 1) {
-			const first = g8FieldTripRows[i];
-			const second = g8FieldTripRows[i + 1];
-			if (addDays(first.date, 1) === second.date) {
-				pairs.g8FieldTrip = [first.date, second.date];
-				break;
-			}
+	if (semester.term === 'S2' && g8FieldTripRows.length > 0) {
+		const firstRun = contiguousRuns(g8FieldTripRows.map((row) => row.date))[0];
+		if (firstRun !== undefined && firstRun.length > 0) {
+			pairs.g8FieldTrip = firstRun;
 		}
 	}
 	const g8FieldTripOn = pairs.g8FieldTrip !== null;

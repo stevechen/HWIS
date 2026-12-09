@@ -401,7 +401,7 @@ describe('esl/wizards.saveSemester', () => {
 		expect(semesters).toHaveLength(0);
 	});
 
-	it('saves S2 G8 Field Trip as two G8 no_class rows and rejects S1 or invalid pairs', async () => {
+	it('saves S2 G8 Field Trip as consecutive G8 no_class rows and rejects S1 or invalid spans', async () => {
 		const t = await convexTest(schema, modules);
 		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
 
@@ -410,7 +410,7 @@ describe('esl/wizards.saveSemester', () => {
 		await expect(
 			t.mutation(api.esl.wizards.saveSemester, {
 				...s1Args,
-				pairs: { ...s1Args.pairs, g8FieldTrip: ['2026-10-14', '2026-10-15'] }
+				pairs: { ...s1Args.pairs, g8FieldTrip: ['2026-10-14', '2026-10-15', '2026-10-16'] }
 			})
 		).rejects.toThrow(/only available in Semester 2/);
 		await expect(
@@ -436,7 +436,7 @@ describe('esl/wizards.saveSemester', () => {
 				mock1: null,
 				mock2: null,
 				mock3: null,
-				g8FieldTrip: ['2027-04-16', '2027-04-17'] // Friday + Saturday -> invalid
+				g8FieldTrip: ['2027-04-15', '2027-04-16', '2027-04-17'] // Thu–Sat -> includes Saturday
 			},
 			ranges: {
 				q1: null,
@@ -459,17 +459,23 @@ describe('esl/wizards.saveSemester', () => {
 		};
 
 		await expect(t.mutation(api.esl.wizards.saveSemester, s2Base)).rejects.toThrow(
-			/two consecutive weekdays/
+			/one or more consecutive weekdays/
 		);
+		await expect(
+			t.mutation(api.esl.wizards.saveSemester, {
+				...s2Base,
+				pairs: { ...s2Base.pairs, g8FieldTrip: ['2027-04-14', '2027-04-16'] } // non-consecutive
+			})
+		).rejects.toThrow(/one or more consecutive weekdays/);
 
-		// Valid Wed-Thu pair saves two no_class G8 rows and round-trips through loadWizardState.
+		// Valid Wed–Fri 3-day trip saves three no_class G8 rows and round-trips through loadWizardState.
 		const saved = await t.mutation(api.esl.wizards.saveSemester, {
 			...s2Base,
-			pairs: { ...s2Base.pairs, g8FieldTrip: ['2027-04-14', '2027-04-15'] }
+			pairs: { ...s2Base.pairs, g8FieldTrip: ['2027-04-14', '2027-04-15', '2027-04-16'] }
 		});
 		const rows = await t.query(api.esl.events.listBySemester, { semesterId: saved.semesterId });
 		const tripRows = rows.filter((row) => row.note === 'G8 Field Trip');
-		expect(tripRows).toHaveLength(2);
+		expect(tripRows).toHaveLength(3);
 		expect(
 			tripRows.map((row) => ({
 				type: row.type,
@@ -479,7 +485,8 @@ describe('esl/wizards.saveSemester', () => {
 			}))
 		).toEqual([
 			{ type: 'no_class', title: 'No class', target: 'G8', date: '2027-04-14' },
-			{ type: 'no_class', title: 'No class', target: 'G8', date: '2027-04-15' }
+			{ type: 'no_class', title: 'No class', target: 'G8', date: '2027-04-15' },
+			{ type: 'no_class', title: 'No class', target: 'G8', date: '2027-04-16' }
 		]);
 
 		const loaded = loadWizardState(
@@ -487,6 +494,10 @@ describe('esl/wizards.saveSemester', () => {
 			rows
 		);
 		expect(loaded.state.step4.g8FieldTripOn).toBe(true);
-		expect(loaded.state.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+		expect(loaded.state.step4.pairs.g8FieldTrip).toEqual([
+			'2027-04-14',
+			'2027-04-15',
+			'2027-04-16'
+		]);
 	});
 });

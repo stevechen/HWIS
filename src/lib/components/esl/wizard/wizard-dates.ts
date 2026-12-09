@@ -184,17 +184,6 @@ export function examOrderViolation(
 }
 
 /** The Monday of the week containing `date` (`date` itself when Monday). */
-function previousCLIL(date: string, skipSet: Set<string>): string | null {
-	let cursor = addDays(date, -1);
-	while (cursor >= '2026-01-01') {
-		if (CLIL_CLASS_WEEKDAYS.includes(weekdayOf(cursor)) && !skipSet.has(cursor)) {
-			return cursor;
-		}
-		cursor = addDays(cursor, -1);
-	}
-	return null;
-}
-
 export function mondayOfWeek(date: string): string {
 	return addDays(date, -((weekdayOf(date) + 6) % 7));
 }
@@ -405,95 +394,21 @@ export function collectClassDays(from: string, count: number, offDays: Set<strin
 export const CLIL_CLASS_WEEKDAYS: readonly number[] = [1, 3, 5];
 
 /**
- * How many CLIL class days a quiz window spans. The teacher needs a real
- * chance to run the quiz, and three classes is that measure — not "a calendar
- * week". The two differ whenever a holiday eats a class day: the week of
- * Mon 2026-12-21 has only Mon 21 and Wed 23 before Christmas on Fri 25, so
- * the window runs on to 2026-12-28 and still delivers three classes.
+ * School days (Mon–Fri, skipping holidays and exam days) of the week
+ * containing `date`, clipped to `[block.start, block.end]`. Matches the
+ * school-week quiz windows derived by `oddQuizClassDays` and
+ * `evenQuizClassDays`, so clicking any school day in a week selects that
+ * week's real school days rather than filtering to Mon/Wed/Fri. Returns `[]`
+ * when `date` itself falls outside the block so clicking a day in an
+ * adjacent block never snaps across an exam boundary.
  */
-export const CLIL_CLASSES_PER_QUIZ = 3;
-
-/**
- * The school week (Mon–Sun) containing `date`, as its 7 calendar days.
- * Every day of the week anchors the same window, so clicking any day of a week
- * selects that window.
- */
-export function weekOf(date: string): string[] {
-	const monday = mondayOfWeek(date);
-	return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
-}
-
-/**
- * The `count` CLIL class days of a quiz window anchored on the school week
- * containing `date`, walking FORWARD and skipping days that are not school days
- * (`skipSet` = weekends, imported off days, exam days).
- *
- * Anchoring on the week's Monday is what makes every day of a week equivalent:
- * clicking Mon 21 or Thu 24 both resolve to 21, 23, 28. The window may reach
- * into the following week when a holiday removed one of this week's classes —
- * that is how it still delivers `count` classes. Returns fewer than `count`
- * when the term boundary or a block edge cuts the run short.
- */
-export function clilQuizWindow(
+export function quizWeekDates(
 	date: string,
-	skipSet: Set<string>,
-	count = CLIL_CLASSES_PER_QUIZ,
-	gateEnd: string | null = null
+	skipSet: ReadonlySet<string>,
+	block: ExamBlockRange
 ): string[] {
-	// Find 3 CLIL class days starting from the week's Monday, going forward.
-	// Anchoring on the Monday is what makes every day of a week select the
-	// same window.
-	// If 1 or 2 of the next forward classes fall past `gateEnd` (exam/block
-	// boundary), backfill that many from the previous CLIL days.
-	const fwdPool: string[] = [];
-	let cursor = mondayOfWeek(date);
-	let i = 0;
-	while (fwdPool.length < count + 2 && i < 366) {
-		if (CLIL_CLASS_WEEKDAYS.includes(weekdayOf(cursor)) && !skipSet.has(cursor)) {
-			fwdPool.push(cursor);
-		}
-		cursor = addDays(cursor, 1);
-		i++;
-	}
-
-	// Default: first 3 going forward.
-	const base = fwdPool.slice(0, count);
-	if (base.length < count) return base;
-
-	if (!gateEnd) return base;
-
-	// Count how many of the 2 additional forward days are past the gate.
-	// base[0] = date (must be included), base[1] = +1, base[2] = +2.
-	const past1 = base[1] > gateEnd;
-	const past2 = base[2] > gateEnd ? true : false;
-
-	if (!past1 && !past2) {
-		return base; // 0 past: [date, fwd1, fwd2]
-	}
-
-	if (!past1 && past2) {
-		// 1 past (fwd2): backfill 1 from previous CLIL day.
-		const prev = previousCLIL(date, skipSet);
-		if (prev !== null && prev < base[1]) {
-			return [prev, base[0], base[1]];
-		}
-		return base.slice(0, count);
-	}
-
-	if (past1 && past2) {
-		// 2 past (fwd1, fwd2): backfill 2 from previous CLIL days.
-		const prev2 = previousCLIL(date, skipSet);
-		const prev1 = prev2 !== null ? previousCLIL(prev2, skipSet) : null;
-		if (prev1 !== null && prev2 !== null) {
-			return [prev1, prev2, base[0]];
-		}
-		if (prev2 !== null) {
-			return [prev2, base[0]]; // only 2 available
-		}
-		return [base[0]];
-	}
-
-	return base.slice(0, count);
+	if (date < block.start || date > block.end) return [];
+	return schoolWeekDates(date, skipSet).filter((day) => day >= block.start && day <= block.end);
 }
 
 /**
@@ -521,7 +436,7 @@ export function dueWindowDates(
  * week containing `date`. Used for passport/recording checks that point to
  * a full week rather than specific class days.
  */
-export function schoolWeekDates(date: string, skipSet: Set<string>): string[] {
+export function schoolWeekDates(date: string, skipSet: ReadonlySet<string>): string[] {
 	const monday = mondayOfWeek(date);
 	const dates: string[] = [];
 	for (let i = 0; i < 5; i++) {

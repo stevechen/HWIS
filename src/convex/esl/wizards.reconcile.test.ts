@@ -642,13 +642,13 @@ describe('esl/wizards.updateSemester — loader-driven no-op', () => {
 		});
 		expect(noopSummary).toMatchObject({ added: 0, changed: 0, removed: 0 });
 
-		// 2. Add G8 Field Trip in Edit mode -> inserts 2 rows.
+		// 2. Add 3-day G8 Field Trip in Edit mode -> inserts 3 rows.
 		const addedSummary = await t.mutation(api.esl.wizards.updateSemester, {
 			...baseS2,
-			pairs: { ...baseS2.pairs, g8FieldTrip: ['2027-04-14', '2027-04-15'] },
+			pairs: { ...baseS2.pairs, g8FieldTrip: ['2027-04-14', '2027-04-15', '2027-04-16'] },
 			semesterId: created.semesterId
 		});
-		expect(addedSummary).toMatchObject({ added: 2, changed: 0, removed: 0 });
+		expect(addedSummary).toMatchObject({ added: 3, changed: 0, removed: 0 });
 		const afterAdd = await t.query(api.esl.events.listBySemester, {
 			semesterId: created.semesterId
 		});
@@ -656,33 +656,58 @@ describe('esl/wizards.updateSemester — loader-driven no-op', () => {
 			.filter((row) => row.note === 'G8 Field Trip')
 			.map((row) => row._id)
 			.sort();
-		expect(originalIds).toHaveLength(2);
+		expect(originalIds).toHaveLength(3);
 
-		// 3. Move G8 Field Trip -> patches both rows in place (same IDs).
+		// 3. Move 3-day G8 Field Trip -> patches all 3 rows in place (same IDs).
 		const movedSummary = await t.mutation(api.esl.wizards.updateSemester, {
 			...baseS2,
-			pairs: { ...baseS2.pairs, g8FieldTrip: ['2027-04-21', '2027-04-22'] },
+			pairs: { ...baseS2.pairs, g8FieldTrip: ['2027-04-21', '2027-04-22', '2027-04-23'] },
 			semesterId: created.semesterId
 		});
-		expect(movedSummary).toMatchObject({ added: 0, changed: 2, removed: 0 });
+		expect(movedSummary).toMatchObject({ added: 0, changed: 3, removed: 0 });
 		const afterMove = await t.query(api.esl.events.listBySemester, {
 			semesterId: created.semesterId
 		});
 		const movedTripRows = afterMove.filter((row) => row.note === 'G8 Field Trip');
 		expect(movedTripRows.map((row) => row._id).sort()).toEqual(originalIds);
-		expect(movedTripRows.map((row) => row.date).sort()).toEqual(['2027-04-21', '2027-04-22']);
+		expect(movedTripRows.map((row) => row.date).sort()).toEqual([
+			'2027-04-21',
+			'2027-04-22',
+			'2027-04-23'
+		]);
 
-		// 4. Cancel G8 Field Trip -> dry-run reports 2 removals and apply deletes both rows.
+		// 4. Shorten G8 Field Trip from 3 days to 2 days -> removes 1 row cleanly.
+		const shortenSummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...baseS2,
+			pairs: { ...baseS2.pairs, g8FieldTrip: ['2027-04-21', '2027-04-22'] },
+			semesterId: created.semesterId
+		});
+		expect(shortenSummary).toMatchObject({ added: 0, changed: 0, removed: 1 });
+
+		// 5. Extend G8 Field Trip from 2 days to 4 days -> inserts 2 rows.
+		const extendSummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...baseS2,
+			pairs: {
+				...baseS2.pairs,
+				g8FieldTrip: ['2027-04-20', '2027-04-21', '2027-04-22', '2027-04-23']
+			},
+			semesterId: created.semesterId
+		});
+		expect(extendSummary).toMatchObject({ added: 2, changed: 0, removed: 0 });
+
+		// 6. Cancel G8 Field Trip -> dry-run reports 4 removals and apply deletes all rows.
 		const dryCancel = await t.mutation(api.esl.wizards.updateSemester, {
 			...baseS2,
 			pairs: { ...baseS2.pairs, g8FieldTrip: null },
 			semesterId: created.semesterId,
 			dryRun: true
 		});
-		expect(dryCancel).toMatchObject({ added: 0, changed: 0, removed: 2 });
+		expect(dryCancel).toMatchObject({ added: 0, changed: 0, removed: 4 });
 		expect(dryCancel.removedEvents.map((row) => row.date).sort()).toEqual([
+			'2027-04-20',
 			'2027-04-21',
-			'2027-04-22'
+			'2027-04-22',
+			'2027-04-23'
 		]);
 
 		const cancelSummary = await t.mutation(api.esl.wizards.updateSemester, {
@@ -690,7 +715,7 @@ describe('esl/wizards.updateSemester — loader-driven no-op', () => {
 			pairs: { ...baseS2.pairs, g8FieldTrip: null },
 			semesterId: created.semesterId
 		});
-		expect(cancelSummary).toMatchObject({ added: 0, changed: 0, removed: 2 });
+		expect(cancelSummary).toMatchObject({ added: 0, changed: 0, removed: 4 });
 		const afterCancel = await t.query(api.esl.events.listBySemester, {
 			semesterId: created.semesterId
 		});

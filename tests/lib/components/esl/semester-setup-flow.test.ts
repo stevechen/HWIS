@@ -74,15 +74,12 @@ describe('semester setup flow', () => {
 
 		await expect.element(page.getByTestId('wizard.step-5-calendar')).toBeInTheDocument();
 		await expect.element(page.getByTestId('wizard.step-3-calendar')).not.toBeInTheDocument();
-		const eventList = page.getByTestId('wizard.step-5-event-list');
-		await expect
-			.element(eventList.getByRole('button', { name: 'Set or move dates for Final' }))
-			.toBeInTheDocument();
-		await expect.element(eventList).toMatchTextContent('National Day');
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		await expect.element(calendar.getByRole('button', { name: 'Edit Final' })).toBeInTheDocument();
 		await expect
 			.element(page.getByTestId('wizard.step-5-calendar.date-2026-10-09'))
 			.toMatchTextContent('National Day');
-		await expect.element(eventList).not.toMatchTextContent('End of school');
+		await expect.element(calendar).not.toMatchTextContent('End of school');
 		await expect
 			.element(page.getByTestId('wizard.event-date-setup-toggle'))
 			.not.toBeInTheDocument();

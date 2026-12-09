@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import CalendarPreview from './CalendarPreview.svelte';
+	import WizardCursorLabel from './WizardCursorLabel.svelte';
 	import { applyExamDerivedDefaults } from './exam-defaults';
+	import { step3HoverInvalidReason } from './wizard-placement';
 	import type { WizardState } from './wizard-state';
 	import {
 		EXAM_SLOT_CLASS_DAYS,
@@ -146,11 +148,50 @@
 		)
 	});
 
-	// Hover preview
+	// Hover preview & cursor label (calendar-only in Step 3)
 	let hoverStart = $state<string | null>(null);
+	let hoveredAnyDate = $state<string | null>(null);
+	let cursorPos = $state<{ x: number; y: number } | null>(null);
+	let calendarWrapEl = $state<HTMLDivElement | null>(null);
 	const hoverHighlight = $derived(
 		hoverStart === null ? [] : collectClassDays(hoverStart, rangeLength, offDates)
 	);
+	const cursorInvalidReason = $derived(
+		hoveredAnyDate === null
+			? null
+			: step3HoverInvalidReason({
+					date: hoveredAnyDate,
+					activeExam,
+					startDate,
+					endDate,
+					offDates,
+					exams,
+					overflowStarts,
+					orderViolationDates: orderViolations.dates
+				})
+	);
+
+	$effect(() => {
+		if (calendarWrapEl === null) return;
+		const el = calendarWrapEl;
+		const onPointerMove = (event: PointerEvent) => {
+			if (event.pointerType === 'touch') {
+				cursorPos = null;
+				return;
+			}
+			cursorPos = { x: event.clientX, y: event.clientY };
+		};
+		const onPointerLeave = () => {
+			cursorPos = null;
+			hoveredAnyDate = null;
+		};
+		el.addEventListener('pointermove', onPointerMove);
+		el.addEventListener('pointerleave', onPointerLeave);
+		return () => {
+			el.removeEventListener('pointermove', onPointerMove);
+			el.removeEventListener('pointerleave', onPointerLeave);
+		};
+	});
 
 	const activeExamDates = $derived(exams.find((exam) => exam.label === activeExam)?.dates ?? []);
 
@@ -392,7 +433,7 @@
 
 	<!-- Calendar + Sticky exam list side by side -->
 	<div class="grid gap-4 lg:grid-cols-[1fr_280px] lg:items-start">
-		<div>
+		<div bind:this={calendarWrapEl}>
 			<CalendarPreview
 				{weeks}
 				interactive
@@ -402,6 +443,7 @@
 				disabledTooltips={examDisabledTooltips}
 				onDateClick={setExamDate}
 				onDateHover={(date) => (hoverStart = date)}
+				onAnyDateHover={(date) => (hoveredAnyDate = date)}
 				testId="wizard.step-3-calendar"
 			/>
 		</div>
@@ -502,4 +544,12 @@
 			</Button>
 		</div>
 	{/if}
+
+	<WizardCursorLabel
+		label={activeExam}
+		invalidReason={cursorInvalidReason}
+		x={cursorPos?.x ?? null}
+		y={cursorPos?.y ?? null}
+		testId="wizard.step-3-cursor-label"
+	/>
 </div>

@@ -355,27 +355,30 @@ function buildWizardWrites(payload: WizardSavePayload): DesiredRow[] {
 		}
 	}
 
-	// G8 Field Trip (S2 only): two consecutive weekdays as G8 no_class rows.
+	// G8 Field Trip (S2 only): one or more consecutive weekdays as G8 no_class rows.
 	const g8FieldTrip = payload.pairs.g8FieldTrip ?? null;
 	if (g8FieldTrip !== null) {
 		if (payload.term !== 'S2') {
 			throw new Error('G8 Field Trip is only available in Semester 2.');
 		}
-		if (g8FieldTrip.length !== 2) {
-			throw new Error('G8 Field Trip must span two consecutive weekdays (Mon–Thu start).');
+		if (g8FieldTrip.length < 1) {
+			throw new Error('G8 Field Trip must span one or more consecutive weekdays.');
 		}
-		const [start, second] = g8FieldTrip;
+		const start = g8FieldTrip[0];
 		if (!isValidEslDate(start)) {
 			throw new Error(`${start} is not a valid date. Use YYYY-MM-DD.`);
 		}
-		const dates = g8FieldTripDates(start);
+		const expected = g8FieldTripDates(start, g8FieldTrip.length);
+		const isConsecutive =
+			expected.length === g8FieldTrip.length &&
+			expected.every((date, index) => g8FieldTrip[index] === date);
 		if (
-			second !== dates[1] ||
-			dates.some((date) => !isValidEslDate(date) || isWeekendEslDate(date))
+			!isConsecutive ||
+			expected.some((date) => !isValidEslDate(date) || isWeekendEslDate(date))
 		) {
-			throw new Error('G8 Field Trip must span two consecutive weekdays (Mon–Thu start).');
+			throw new Error('G8 Field Trip must span one or more consecutive weekdays.');
 		}
-		for (const date of dates) {
+		for (const date of expected) {
 			writes.push({
 				type: 'no_class',
 				title: ESL_EVENT_TITLES.no_class,

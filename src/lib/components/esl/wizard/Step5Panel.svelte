@@ -1,10 +1,13 @@
 <script lang="ts">
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import { CalendarPlus, CornerDownRight, Filter, Move, Plus, Trash2, X } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import {
+		G8_FIELD_TRIP_DEFAULT_DAYS,
 		g8FieldTripDates,
+		g8FieldTripRange,
 		g9MockDates,
 		isNoteHiddenForEventType
 	} from '$convex/shared/esl_events';
@@ -12,31 +15,44 @@
 	import type { Id } from '$convex/_generated/dataModel';
 	import { Button } from '$lib/components/ui/button';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
-	import CalendarPreview from './CalendarPreview.svelte';
 	import PeriodPicker from './PeriodPicker.svelte';
+	import WizardCursorLabel from './WizardCursorLabel.svelte';
 	import { EVEN_QUIZ_KEYS, evenQuizDefaults, type EvenQuizKey } from './even-quiz';
 	import { applyExamDerivedDefaults } from './exam-defaults';
+	import {
+		STEP5_TOGGLEABLE_LAYERS,
+		blockBandsForSemester,
+		blockForDate,
+		blockSegmentsForWeek,
+		dayMonthBoundary,
+		eventCategory,
+		eventVisual,
+		formatCalendarDayLabel,
+		isMultiDayEvent,
+		layoutWeekBars,
+		monthSegmentsForWeek,
+		targetDisplayLabel,
+		type Step5EventCategory,
+		type WeekBlockSegment
+	} from './step5-calendar';
+	import { evaluateStep5Placement } from './wizard-placement';
 	import {
 		EXAM_SLOT_CLASS_DAYS,
 		addDays,
 		buildPreviewWeeks,
-		clilQuizWindow,
 		collectClassDays,
 		examOrderViolation,
 		isWeekend,
 		mondayOfWeek,
+		monthRuns,
+		quizWeekDates,
 		schoolWeekDates,
 		type ExamSlot,
 		type MockOffDay,
 		type PreviewWeek
 	} from './wizard-dates';
 	import { buildPreviewRows, buildSavePayload, type PreviewRow } from './wizard-save';
-	import {
-		buildPreviewSections,
-		formatPreviewDateRange,
-		formatSectionRange,
-		formatShortDate
-	} from './wizard-blocks';
+	import { formatPreviewDateRange, formatShortDate } from './wizard-blocks';
 	import {
 		clearWizardState,
 		type WizardEventEdit,
@@ -84,10 +100,8 @@
 
 	/**
 	 * Create mode only: fill exam-derived defaults (dues, even/odd quizzes,
-	 * Passport/Workbook Checks) whenever all three exam ranges are present — a
-	 * restored session, or the older five-step flow where the exams were placed
-	 * before this panel mounted. Edit mode never writes on open, so a saved
-	 * semester's windows stay exactly as loaded.
+	 * Passport/Workbook Checks) whenever all three exam ranges are present.
+	 * Edit mode never writes on open, so a saved semester's windows stay as loaded.
 	 */
 	let examDefaultsSyncSignature = '';
 	$effect(() => {
@@ -100,6 +114,7 @@
 		examDefaultsSyncSignature = signature;
 		update((draft) => applyExamDerivedDefaults(draft, draft.step3.exams));
 	});
+
 	type OptionalSchoolEvent =
 		| {
 				kind: 'single';
@@ -154,16 +169,17 @@
 		wizardState.step1.term === 'S2' ? ALL_OPTIONAL_SCHOOL_EVENTS : BASE_OPTIONAL_SCHOOL_EVENTS
 	);
 
-	// Preview rows (Steps 1-5, edits applied) share one builder with the
-	// save payload, so preview and saved events can never disagree.
+	// Preview rows (Steps 1–5, edits applied) share one builder with the
+	// save payload, so calendar display and saved events can never disagree.
 	const unifiedEvents = $derived(buildPreviewRows(wizardState));
-	const listEvents = $derived(unifiedEvents);
+
 	function isOptionalSchoolEventOn(item: OptionalSchoolEvent): boolean {
 		if (item.kind === 'pair') {
 			return wizardState.step4.g8FieldTripOn ?? wizardState.step1.term === 'S2';
 		}
 		return wizardState.step4[item.key] ?? false;
 	}
+
 	function optionalSchoolEventDates(item: OptionalSchoolEvent): string[] {
 		if (item.kind === 'pair') {
 			return wizardState.step4.pairs.g8FieldTrip ?? [];
@@ -171,19 +187,20 @@
 		const date = wizardState.step4.singles[item.id];
 		return date ? [date] : [];
 	}
+
 	const unconfiguredSchoolEvents = $derived(
 		optionalSchoolEvents.filter(
 			(item) => !unifiedEvents.some((event) => event.key === item.eventKey)
 		)
 	);
+
 	const setupPlaceholders = $derived.by(() => {
 		const configured = new Set(unifiedEvents.map((event) => event.key));
 		const mocks =
 			wizardState.step1.term === 'S2'
 				? [
 						{ key: 'step4:pairs:mock1', title: 'G9 Mock 1', block: 'block-1' },
-						{ key: 'step4:pairs:mock2', title: 'G9 Mock 2', block: 'block-2' },
-						{ key: 'step4:pairs:mock3', title: 'G9 Mock 3', block: 'block-3' }
+						{ key: 'step4:pairs:mock2', title: 'G9 Mock 2', block: 'block-2' }
 					]
 				: [
 						{ key: 'step4:pairs:mock1', title: 'G9 Mock 1', block: 'block-1' },
@@ -200,7 +217,7 @@
 			{
 				block: 'block-3',
 				beforeEvenQuiz: ['q5'],
-				mock: wizardState.step1.term === 'S2' ? mocks[2] : mocks[1],
+				mock: wizardState.step1.term === 'S2' ? undefined : mocks[1],
 				afterEvenQuiz: ['q6'],
 				checks: [
 					{ key: 'step4:ranges:pcheck', title: 'Passport Check' },
@@ -230,9 +247,14 @@
 			return items.filter((item) => !configured.has(item.key));
 		});
 	});
-	/** Even quiz rows shown before the block structure can exist. */
+
 	const evenQuizPlaceholderKeys = new Set<string>(
 		EVEN_QUIZ_KEYS.map((key) => `step4:ranges:${key}`)
+	);
+	const displayedPlaceholders = $derived(
+		examsComplete
+			? setupPlaceholders
+			: setupPlaceholders.filter((item) => evenQuizPlaceholderKeys.has(item.key))
 	);
 	const requiredEventsComplete = $derived(
 		setupPlaceholders.length === 0 &&
@@ -240,11 +262,99 @@
 				(item) => !isOptionalSchoolEventOn(item) || optionalSchoolEventDates(item).length > 0
 			)
 	);
+
+	// Exclusive single-layer solo filter: Exams and Off days are always visible.
+	let selectedLayer = $state<Exclude<Step5EventCategory, 'exam' | 'off'> | null>(null);
+	const visibleEvents = $derived(
+		selectedLayer === null
+			? unifiedEvents
+			: unifiedEvents.filter((event) => {
+					const cat = eventCategory(event);
+					return cat === 'exam' || cat === 'off' || cat === selectedLayer;
+				})
+	);
+
+	const multiDayEvents = $derived(visibleEvents.filter((event) => isMultiDayEvent(event)));
+	const noSchoolDates = $derived.by(() => {
+		const dates = new SvelteSet<string>(offDays.map((day) => day.date));
+		for (const event of unifiedEvents) {
+			if (event.type !== 'no_school' || !event.date) continue;
+			const end = event.endDate ?? event.date;
+			for (let d = event.date; d <= end; d = addDays(d, 1)) {
+				dates.add(d);
+			}
+		}
+		return dates;
+	});
+	const singleDayEventsByDate = $derived.by(() => {
+		const map = new SvelteMap<string, PreviewRow[]>();
+		for (const event of visibleEvents) {
+			if (isMultiDayEvent(event) || !event.date) continue;
+			const list = map.get(event.date);
+			if (list) list.push(event);
+			else map.set(event.date, [event]);
+		}
+		return map;
+	});
+
+	function toggleLayer(cat: Exclude<Step5EventCategory, 'exam' | 'off'>) {
+		selectedLayer = selectedLayer === cat ? null : cat;
+	}
+
+	// Calendar grid derivations
+	const weeks: PreviewWeek[] = $derived(
+		startDate && endDate
+			? buildPreviewWeeks(
+					startDate,
+					endDate,
+					offDays,
+					exams.map((exam) => ({ label: exam.label, dates: exam.dates }))
+				)
+			: []
+	);
+	const runs = $derived(monthRuns(weeks));
+	const blockBands = $derived(blockBandsForSemester(startDate, endDate ?? null, exams));
+
+	const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] as const;
+
+	function shortBlockCode(label: string): string {
+		if (label.startsWith('Block ')) return `B${label.slice(6)}`;
+		if (label === 'After Final') return 'AF';
+		return label;
+	}
+
+	function weekBlockTooltip(weekIndex: number, segments: readonly WeekBlockSegment[]): string {
+		if (segments.length === 0) return `Week ${weekIndex}`;
+		if (segments.length === 1) return `Week ${weekIndex} · ${segments[0]!.band.label}`;
+		const detail = segments.map((seg) => `${seg.band.label} (${seg.days}d)`).join(' → ');
+		return `Week ${weekIndex} · ${detail}`;
+	}
+
+	function isCleanWeekBoundary(rowIndex: number): boolean {
+		if (rowIndex === 0) return false;
+		const prevSegs = blockSegmentsForWeek(weeks[rowIndex - 1]!, blockBands);
+		const currSegs = blockSegmentsForWeek(weeks[rowIndex]!, blockBands);
+		const prevEnd = prevSegs.at(-1)?.band.key;
+		const currStart = currSegs[0]?.band.key;
+		return prevEnd !== undefined && currStart !== undefined && prevEnd !== currStart;
+	}
+
+	// Placement / arming & hover state
 	let hoveredEventKey = $state<string | null>(null);
 	let armedEventKey = $state<string | null>(null);
+	let hoveredCalendarDate = $state<string | null>(null);
+	let cursorPos = $state<{ x: number; y: number } | null>(null);
+	let lastPointerType = 'mouse';
 	let selectionNotice = $state('');
-	const hoveredEventDates = $derived.by(() => {
-		const activeKey = hoveredEventKey ?? armedEventKey;
+	const hasDockTopRow = $derived(
+		displayedPlaceholders.length > 0 ||
+			unconfiguredSchoolEvents.length > 0 ||
+			armedEventKey !== null ||
+			selectionNotice !== ''
+	);
+
+	function datesForEventKey(activeKey: string | null): string[] {
+		if (activeKey === null) return [];
 		const event = unifiedEvents.find((candidate) => candidate.key === activeKey);
 		if (event === undefined) {
 			const optional = ALL_OPTIONAL_SCHOOL_EVENTS.find((item) => item.eventKey === activeKey);
@@ -256,28 +366,88 @@
 			dates.push(date);
 		}
 		return dates;
+	}
+
+	const hoveredEventDates = $derived(datesForEventKey(hoveredEventKey ?? armedEventKey));
+	const armedExistingDates = $derived(datesForEventKey(armedEventKey));
+	const armedEventTitle = $derived(armedEventKey !== null ? eventTitle(armedEventKey) : null);
+	const armedHoverResult = $derived(
+		armedEventKey !== null && hoveredCalendarDate !== null
+			? evaluateStep5Placement({
+					eventKey: armedEventKey,
+					date: hoveredCalendarDate,
+					wizardState,
+					unifiedEvents
+				})
+			: null
+	);
+	const armedCursorInvalidReason = $derived(
+		armedHoverResult !== null && !armedHoverResult.ok ? armedHoverResult.reason : null
+	);
+	const highlightedDates = $derived(
+		new Set(
+			armedEventKey !== null && armedHoverResult !== null
+				? armedHoverResult.ok
+					? armedHoverResult.dates
+					: []
+				: hoveredEventDates
+		)
+	);
+	const oldHighlightedDates = $derived(
+		new Set(armedEventKey !== null && armedHoverResult !== null ? armedExistingDates : [])
+	);
+
+	function disarmEvent(clearNotice = true) {
+		armedEventKey = null;
+		hoveredCalendarDate = null;
+		cursorPos = null;
+		if (clearNotice) selectionNotice = '';
+	}
+
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const trackPointerType = (event: PointerEvent) => {
+			lastPointerType = event.pointerType;
+			if (event.pointerType === 'touch') cursorPos = null;
+		};
+		window.addEventListener('pointerdown', trackPointerType, { passive: true });
+		return () => {
+			window.removeEventListener('pointerdown', trackPointerType);
+		};
 	});
 
-	// Block axis: one section per ESL block (each closes on its exam), plus a
-	// tail for anything after the Final. Missing exam anchors fall back to a
-	// flat date sort (see wizard-blocks).
-	const previewSections = $derived(
-		buildPreviewSections(listEvents, exams, startDate ?? null, endDate ?? null)
-	);
+	$effect(() => {
+		if (typeof window === 'undefined' || armedEventKey === null) return;
+		const onPointerMove = (event: PointerEvent) => {
+			lastPointerType = event.pointerType;
+			if (event.pointerType === 'touch') {
+				cursorPos = null;
+				return;
+			}
+			cursorPos = { x: event.clientX, y: event.clientY };
+		};
+		const onLeaveWindow = () => {
+			cursorPos = null;
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				disarmEvent();
+			}
+		};
+		window.addEventListener('pointermove', onPointerMove);
+		document.addEventListener('pointerleave', onLeaveWindow);
+		window.addEventListener('blur', onLeaveWindow);
+		window.addEventListener('keydown', onKeyDown);
+		return () => {
+			window.removeEventListener('pointermove', onPointerMove);
+			document.removeEventListener('pointerleave', onLeaveWindow);
+			window.removeEventListener('blur', onLeaveWindow);
+			window.removeEventListener('keydown', onKeyDown);
+		};
+	});
 
-	// Calendar preview weeks
-	const weeks: PreviewWeek[] = $derived(
-		startDate && endDate
-			? buildPreviewWeeks(
-					startDate,
-					endDate,
-					offDays,
-					exams.map((exam) => ({ label: exam.label, dates: exam.dates }))
-				)
-			: []
-	);
-
-	// UI state
+	// Custom modal & edit dialog state
 	let showCustomModal = $state(false);
 	let customType = $state<'meeting' | 'banner'>('meeting');
 	let customDate = $state('');
@@ -288,27 +458,10 @@
 	let customClassPeriods = $state<number[]>([]);
 	let customPeriodWarning = $state(false);
 	let customBannerText = $state('');
-	let editPopover: { event: PreviewRow | null; x: number; y: number } = $state({
-		event: null,
-		x: 0,
-		y: 0
-	});
-	/** The rendered popover element — measured after paint to clamp position. */
-	let editPopoverEl = $state<HTMLDivElement | null>(null);
-	/** Key of the row serving as the CSS anchor while the popover is open. */
-	let editAnchorKey = $state<string | null>(null);
-	/**
-	 * CSS anchor positioning (Baseline 2026 — Chrome 125+, Firefox 147+,
-	 * Safari 27+) places the popover from the stylesheet relative to the
-	 * clicked row; JS measurement below only runs on older browsers, and
-	 * inline `left`/`top` must not be emitted when it does, or the inline
-	 * insets would override the CSS placement.
-	 */
-	const cssAnchor =
-		typeof window !== 'undefined' &&
-		typeof CSS !== 'undefined' &&
-		CSS.supports('anchor-name: --esl-edit-probe');
+
+	let editingEvent = $state<PreviewRow | null>(null);
 	let editDate = $state('');
+	let editPrevDate = $state('');
 	let editEndDate = $state('');
 	let editNote = $state('');
 	let editTarget = $state<'all' | 'CLIL' | 'Comm' | 'G7' | 'G8' | 'G9' | 'H1'>('all');
@@ -318,192 +471,8 @@
 	let saveStatus: 'idle' | 'saving' | 'success' | 'error' = $state('idle');
 	let saveError = $state<string | null>(null);
 
-	// ---- Block connectors (best effort, Step 5 only) -------------------
-	// Four lines: one across the top, then one per block. Each block line
-	// leaves the calendar at the bottom of the week that closes the block
-	// (the Exam 1 / Exam 2 / Final week) and lands at the bottom of that
-	// block's last event row. The two columns have different row heights, so
-	// the lines slant — that slant is the grouping. Below `lg` the columns
-	// stack, so the overlay is cleared.
-	let panelEl = $state<HTMLElement>();
-	let listEl = $state<HTMLElement>();
-	let calendarEl = $state<HTMLElement>();
-	let listPad = $state(0);
-	let connectors = $state<{ key: string; d: string }[]>([]);
-	const axisKey = $derived(
-		previewSections.sections.map((section) => `${section.key}:${section.events.length}`).join('|')
-	);
-
-	type Rect = { top: number; bottom: number };
-
-	/** Every rendered calendar day cell, in viewport coordinates. */
-	function calendarRects(): Record<string, Rect> {
-		const rects: Record<string, Rect> = {};
-		if (panelEl === undefined) return rects;
-		for (const cell of panelEl.querySelectorAll<HTMLElement>('[data-date]')) {
-			const date = cell.dataset.date;
-			if (date === undefined) continue;
-			const rect = cell.getBoundingClientRect();
-			if (rect.height <= 0) continue;
-			rects[date] = { top: rect.top, bottom: rect.bottom };
-		}
-		return rects;
-	}
-
-	function spanForRange(rects: Record<string, Rect>, start: string, end: string): Rect | null {
-		let top = Number.POSITIVE_INFINITY;
-		let bottom = Number.NEGATIVE_INFINITY;
-		for (const [date, rect] of Object.entries(rects)) {
-			if (date < start || date > end) continue;
-			if (rect.top < top) top = rect.top;
-			if (rect.bottom > bottom) bottom = rect.bottom;
-		}
-		return top === Number.POSITIVE_INFINITY ? null : { top, bottom };
-	}
-
-	function calendarGrid(): HTMLElement | null {
-		if (panelEl === undefined) return null;
-		return panelEl.querySelector<HTMLElement>('[data-testid="wizard.step-5-calendar.month-col"]');
-	}
-
-	function clearAlignment() {
-		if (listPad !== 0) listPad = 0;
-		if (connectors.length > 0) connectors = [];
-	}
-
-	/** Nudge the list down (never up) so "above Block 1" sits level with the
-	 * calendar's top edge — that makes connector 1 horizontal. */
-	function measureAlignment() {
-		if (!previewSections.aligned || panelEl === undefined || listEl === undefined) {
-			clearAlignment();
-			return;
-		}
-		if (typeof window === 'undefined' || !window.matchMedia('(min-width: 1024px)').matches) {
-			clearAlignment();
-			return;
-		}
-		const grid = calendarGrid();
-		const firstSection = listEl.querySelector<HTMLElement>('[data-block-section]');
-		if (grid === null || firstSection === null) {
-			clearAlignment();
-			return;
-		}
-		const pad = Math.max(
-			0,
-			Math.round(
-				grid.getBoundingClientRect().top - firstSection.getBoundingClientRect().top + listPad
-			)
-		);
-		if (pad !== listPad) listPad = pad;
-		requestAnimationFrame(() => requestAnimationFrame(measureConnectors));
-	}
-
-	function measureConnectors() {
-		if (!previewSections.aligned || panelEl === undefined || listEl === undefined) {
-			connectors = [];
-			return;
-		}
-		if (typeof window === 'undefined' || !window.matchMedia('(min-width: 1024px)').matches) {
-			connectors = [];
-			return;
-		}
-		const grid = calendarGrid();
-		if (grid === null) {
-			connectors = [];
-			return;
-		}
-		const panelRect = panelEl.getBoundingClientRect();
-		const gridRect = grid.getBoundingClientRect();
-		const listRect = listEl.getBoundingClientRect();
-		const x1 = Math.round(gridRect.right - panelRect.left);
-		const x2 = Math.round(listRect.left - panelRect.left);
-		if (x2 - x1 < 8) {
-			connectors = [];
-			return;
-		}
-		const rects = calendarRects();
-		const next: { key: string; d: string }[] = [];
-
-		// Top line starts on the corner under 'Fri': the bottom of the
-		// Friday column header (right edge of the calendar, first week top).
-		const firstCellTop = Object.values(rects).reduce(
-			(min, r) => (r.top < min ? r.top : min),
-			Number.POSITIVE_INFINITY
-		);
-		const topStartY =
-			firstCellTop === Number.POSITIVE_INFINITY
-				? Math.round(gridRect.top - panelRect.top)
-				: Math.round(firstCellTop - panelRect.top);
-
-		// 1. Calendar top → above the Block 1 header.
-		const firstSection = listEl.querySelector<HTMLElement>('[data-block-section]');
-		const listTop = Math.round(
-			(firstSection?.getBoundingClientRect().top ?? listRect.top) - panelRect.top
-		);
-		const midX1 = Math.round((x1 + x2) / 2);
-		next.push({
-			key: 'top',
-			d: `M ${x1} ${topStartY} C ${midX1} ${topStartY}, ${midX1} ${listTop}, ${x2} ${listTop}`
-		});
-
-		// 2–4. One line per block: closing week bottom → last event row bottom.
-		for (const section of previewSections.sections) {
-			if (section.kind !== 'block') continue;
-			if (section.start === null || section.end === null || section.events.length === 0) continue;
-			const span = spanForRange(rects, section.start, section.end);
-			if (span === null) continue;
-			const sectionEl = listEl.querySelector<HTMLElement>(`[data-block-section="${section.key}"]`);
-			if (sectionEl === null) continue;
-			const rows = sectionEl.querySelectorAll<HTMLElement>('[data-event-row]');
-			const lastRow: Element = rows.length > 0 ? rows[rows.length - 1]! : sectionEl;
-			const calBottom = section.key === 'block-3' ? gridRect.bottom : span.bottom;
-			const y1 = Math.round(calBottom - panelRect.top);
-			const y2 = Math.round(lastRow.getBoundingClientRect().bottom - panelRect.top);
-			const midX = Math.round((x1 + x2) / 2);
-			next.push({
-				key: section.key,
-				d: `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`
-			});
-		}
-
-		if (JSON.stringify(next) !== JSON.stringify(connectors)) connectors = next;
-	}
-
-	function connectorTone(key: string): string {
-		switch (key) {
-			case 'block-1':
-				return 'text-emerald-500';
-			case 'block-2':
-				return 'text-sky-500';
-			case 'block-3':
-				return 'text-amber-500';
-			default:
-				return 'text-muted-foreground';
-		}
-	}
-
-	$effect(() => {
-		// Re-measure after paint whenever the block axis changes.
-		if (axisKey.length === 0 && previewSections.sections.length === 0) return;
-		const frame = requestAnimationFrame(() => measureAlignment());
-		return () => cancelAnimationFrame(frame);
-	});
-
-	$effect(() => {
-		if (typeof window === 'undefined') return;
-		const remeasure = () => measureAlignment();
-		window.addEventListener('resize', remeasure);
-		const observer = new ResizeObserver(remeasure);
-		if (calendarEl !== undefined) observer.observe(calendarEl);
-		if (listEl !== undefined) observer.observe(listEl);
-		if (panelEl !== undefined) observer.observe(panelEl);
-		return () => {
-			window.removeEventListener('resize', remeasure);
-			observer.disconnect();
-		};
-	});
-
 	function openCustomModal(type: 'meeting' | 'banner' = 'meeting') {
+		disarmEvent();
 		customType = type;
 		customDate = '';
 		customEndDate = '';
@@ -512,6 +481,7 @@
 		customNote = '';
 		customClassPeriods = [];
 		customPeriodWarning = false;
+		customBannerText = '';
 		showCustomModal = true;
 	}
 
@@ -556,24 +526,32 @@
 				(edit) => edit.eventKey !== item.eventKey
 			);
 		});
-		if (armedEventKey === item.eventKey) armedEventKey = null;
+		if (armedEventKey === item.eventKey) disarmEvent(false);
+		if (editingEvent?.key === item.eventKey) closeEditPopover();
 		selectionNotice = `${item.label} cancelled for this semester.`;
 	}
 
-	function validG8FieldTripDates(date: string): string[] | null {
+	function cancelSchoolEventByKey(eventKey: string) {
+		const item = optionalSchoolEventByKey(eventKey);
+		if (item !== undefined) cancelSchoolEvent(item);
+	}
+
+	function validG8FieldTripRange(start: string, end: string): string[] | null {
 		if (
 			wizardState.step1.term !== 'S2' ||
 			!startDate ||
 			!endDate ||
-			!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-			date < startDate ||
-			date > endDate
+			!/^\d{4}-\d{2}-\d{2}$/.test(start) ||
+			!/^\d{4}-\d{2}-\d{2}$/.test(end) ||
+			start < startDate ||
+			end > endDate ||
+			end < start
 		) {
 			return null;
 		}
-		const dates = g8FieldTripDates(date);
+		const dates = g8FieldTripRange(start, end);
 		if (
-			dates.length !== 2 ||
+			dates.length === 0 ||
 			dates.some((d) => isWeekend(d) || unavailableDates.has(d) || d < startDate || d > endDate)
 		) {
 			return null;
@@ -581,9 +559,30 @@
 		return dates;
 	}
 
-	function cancelSchoolEventByKey(eventKey: string) {
-		const item = optionalSchoolEventByKey(eventKey);
-		if (item !== undefined) cancelSchoolEvent(item);
+	function validG8FieldTripFromStart(start: string, dayCount: number): string[] | null {
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || dayCount < 1) return null;
+		const dates = g8FieldTripDates(start, dayCount);
+		const last = dates.at(-1);
+		if (last === undefined) return null;
+		return validG8FieldTripRange(start, last);
+	}
+
+	function handleEditDateInput() {
+		if (editingEvent?.key !== 'step4:pairs:g8FieldTrip') return;
+		if (
+			/^\d{4}-\d{2}-\d{2}$/.test(editPrevDate) &&
+			/^\d{4}-\d{2}-\d{2}$/.test(editDate) &&
+			/^\d{4}-\d{2}-\d{2}$/.test(editEndDate) &&
+			editEndDate >= editPrevDate
+		) {
+			const spanDays = Math.round(
+				(new Date(`${editEndDate}T12:00:00Z`).getTime() -
+					new Date(`${editPrevDate}T12:00:00Z`).getTime()) /
+					86_400_000
+			);
+			editEndDate = addDays(editDate, spanDays);
+		}
+		editPrevDate = editDate;
 	}
 
 	function blockWindowForEvent(key: string) {
@@ -669,18 +668,29 @@
 		});
 	}
 
-	function armEvent(eventKey: string) {
+	function armEvent(eventKey: string, event?: MouseEvent) {
 		if (eventKey === 'step1:startDate' || eventKey.startsWith('step2:offDays:')) return;
-		// An even quiz is derived from its block's exam; before the exams
-		// exist there is nothing to place around, so the row stays inert.
 		const evenQuizKey = EVEN_QUIZ_KEYS.find((key) => eventKey === `step4:ranges:${key}`);
 		if (evenQuizKey !== undefined && !examsComplete) return;
+		if (armedEventKey === eventKey) {
+			disarmEvent();
+			return;
+		}
 		armedEventKey = eventKey;
+		hoveredCalendarDate = null;
 		selectionNotice = `Choose a date on the calendar for ${eventTitle(eventKey)}.`;
+		if (
+			event !== undefined &&
+			lastPointerType !== 'touch' &&
+			(event.detail !== 0 || event.clientX !== 0 || event.clientY !== 0)
+		) {
+			cursorPos = { x: event.clientX, y: event.clientY };
+		} else {
+			cursorPos = null;
+		}
 		closeEditPopover();
 	}
 
-	/** Placeholder status for an even quiz row: pending exams, no room, or set. */
 	function evenQuizPlaceholderState(key: EvenQuizKey): 'pending' | 'no-room' {
 		if (!examsComplete) return 'pending';
 		return evenQuizDerived[key].length === 0 ? 'no-room' : 'pending';
@@ -727,7 +737,8 @@
 		if (parts[1] === 'pairs') {
 			const id = parts[2] as keyof WizardState['step4']['pairs'] | undefined;
 			if (id === 'g8FieldTrip') {
-				const dates = validG8FieldTripDates(date);
+				const dayCount = wizardState.step4.pairs.g8FieldTrip?.length ?? G8_FIELD_TRIP_DEFAULT_DAYS;
+				const dates = validG8FieldTripFromStart(date, dayCount);
 				if (dates === null) return false;
 				update((draft) => {
 					draft.step4.pairs.g8FieldTrip = dates;
@@ -739,8 +750,6 @@
 				return true;
 			}
 			if (!id || isWeekend(date) || unavailableDates.has(date)) return false;
-			// Match `createG9MockGroup` (`g9MockDates`): two consecutive calendar weekdays,
-			// neither falling on a weekend, off day, or exam day.
 			const dates = g9MockDates(date);
 			if (
 				dates.length !== 2 ||
@@ -773,7 +782,7 @@
 		let dates: string[] = [];
 		if (id.startsWith('q')) {
 			const block = blockWindowForEvent(eventKey);
-			dates = block ? clilQuizWindow(date, unavailableDates, 3, block.end) : [];
+			dates = block ? quizWeekDates(date, unavailableDates, block) : [];
 		} else {
 			dates = weekEventDates(eventKey, date);
 		}
@@ -901,44 +910,41 @@
 		closeCustomModal();
 	}
 
-	/** A selected event row owns the next calendar click; otherwise open the event editor. */
-	function openCalendarEdit(date: string, event?: MouseEvent) {
+	function openCalendarEdit(date: string) {
 		if (armedEventKey !== null) {
+			const title = eventTitle(armedEventKey);
 			if (placeSelectedEvent(date)) {
-				selectionNotice = `${eventTitle(armedEventKey)} dates set to ${formatShortDate(date)}.`;
-				armedEventKey = null;
+				selectionNotice = `${title} dates set to ${formatShortDate(date)}.`;
+				disarmEvent(false);
 			} else {
-				selectionNotice = `That date does not fit ${eventTitle(armedEventKey)}. Choose another date.`;
+				selectionNotice = `That date does not fit ${title}. Choose another date.`;
 			}
 			return;
 		}
-		const row = unifiedEvents.find(
+		const row = visibleEvents.find(
 			(candidate) => candidate.date <= date && date <= (candidate.endDate ?? candidate.date)
 		);
 		if (row === undefined || row.source === 'step2' || row.key === 'step1:startDate') return;
-		openEditPopover(row, event?.clientX ?? 0, event?.clientY ?? 0);
+		openEditPopover(row);
 	}
 
-	function openEditPopover(event: PreviewRow, clientX: number, clientY: number) {
-		if (!event.editable) return;
-		editAnchorKey = event.key;
-		if (!cssAnchor) {
-			// Seed from a rough estimate so the first paint lands near the
-			// click; the measure-and-clamp effect below corrects it against
-			// the real rendered size. With CSS anchor positioning this is
-			// skipped — the stylesheet owns placement there.
-			const popoverWidth = 300;
-			const popoverHeight = 380;
-			const vw = typeof window !== 'undefined' ? window.innerWidth : clientX + popoverWidth;
-			const vh = typeof window !== 'undefined' ? window.innerHeight : clientY + popoverHeight;
-			const x = Math.max(8, Math.min(clientX, vw - popoverWidth - 8));
-			const y = Math.max(8, Math.min(clientY, vh - popoverHeight - 8));
-			editPopover = { event, x, y };
-		} else {
-			editPopover = { event, x: 0, y: 0 };
+	function handleCalendarEventClick(event: PreviewRow, e: MouseEvent) {
+		e.stopPropagation();
+		if (armedEventKey !== null) {
+			openCalendarEdit(event.date);
+			return;
 		}
+		if (event.source === 'step2' || event.key === 'step1:startDate') return;
+		openEditPopover(event);
+	}
+
+	function openEditPopover(event: PreviewRow) {
+		if (!event.editable) return;
+		disarmEvent(false);
+		editingEvent = event;
 		editDate = event.date;
-		editEndDate = event.endDate ?? '';
+		editPrevDate = event.date;
+		editEndDate = event.endDate ?? (event.key === 'step4:pairs:g8FieldTrip' ? event.date : '');
 		editNote = event.note ?? '';
 		editTarget = event.target;
 		editClassPeriods = event.classPeriods ? [...event.classPeriods] : [];
@@ -947,38 +953,18 @@
 	}
 
 	function closeEditPopover() {
-		editPopover = { event: null, x: 0, y: 0 };
-		editAnchorKey = null;
+		editingEvent = null;
 		editPopoverError = null;
 	}
 
-	/**
-	 * Fallback for browsers without CSS anchor positioning: keep the open
-	 * popover inside the viewport by measuring the element after it
-	 * renders. Runs whenever the popover opens or moves; settling on
-	 * unchanged values ends the cycle, so it never loops.
-	 */
-	$effect(() => {
-		if (cssAnchor || editPopover.event === null || editPopoverEl === null) return;
-		const margin = 8;
-		const width = editPopoverEl.offsetWidth;
-		const height = editPopoverEl.offsetHeight;
-		if (width === 0 || height === 0) return;
-		const x = Math.max(margin, Math.min(editPopover.x, window.innerWidth - width - margin));
-		const y = Math.max(margin, Math.min(editPopover.y, window.innerHeight - height - margin));
-		if (x !== editPopover.x || y !== editPopover.y) {
-			editPopover = { ...editPopover, x, y };
-		}
-	});
-
 	function saveEdit() {
-		const key = editPopover.event?.key;
+		const key = editingEvent?.key;
 		if (key === undefined) return;
 		if (key === 'step4:pairs:g8FieldTrip') {
-			const dates = validG8FieldTripDates(editDate);
+			const dates = validG8FieldTripRange(editDate, editEndDate || editDate);
 			if (dates === null) {
 				editPopoverError =
-					'Choose a Monday–Thursday start date whose two consecutive weekdays are free of holidays and exams.';
+					'Choose consecutive weekdays within the semester that are free of holidays and exams (end date on or after start date).';
 				return;
 			}
 			update((draft) => {
@@ -989,10 +975,8 @@
 			closeEditPopover();
 			return;
 		}
-		// Target is only editable on custom events (Step 5 popover); fixed
-		// rows (grad = G9, exams = all) keep their programmed targets.
 		const targetOverride =
-			editPopover.event?.customId !== undefined && editTarget !== editPopover.event.target
+			editingEvent?.customId !== undefined && editTarget !== editingEvent.target
 				? editTarget
 				: undefined;
 		update((draft) => {
@@ -1021,11 +1005,10 @@
 				(e) => !e.eventKey.startsWith(`custom:${customId}`)
 			);
 		});
+		if (editingEvent?.customId === customId) closeEditPopover();
 	}
 
 	let savedSemesterId = $state<string | null>(null);
-	// Friendly slug for the post-save link (`2026-2027-S1`), from the same
-	// Step 1 year + term the save payload carries.
 	const savedSlug = $derived(
 		wizardState.step1.schoolYear !== null && wizardState.step1.term !== null
 			? `${wizardState.step1.schoolYear}-${wizardState.step1.term}`
@@ -1041,7 +1024,6 @@
 			const payload = buildSavePayload(wizardState, e2eTagFromUrl());
 			const result = await client.mutation(api.esl.wizards.saveSemester, payload);
 
-			// Clear wizard state on success; the notice below links onward.
 			const storage = typeof window !== 'undefined' ? window.sessionStorage : null;
 			clearWizardState(storage);
 
@@ -1059,16 +1041,11 @@
 		goto('/esl/admin/semesters');
 	}
 
-	// ---- Edit mode (ticket #255): "Save changes" = dry-run reconcile →
-	// change summary → confirm when rows are removed → real save. A save
-	// that would drop a protected row (exam/graduation) throws on the
-	// backend even in dry-run; that refusal surfaces in the error region.
+	// ---- Edit mode (ticket #255): dry-run reconcile → summary → confirm → real save ----
 	let editStatus: 'idle' | 'checking' | 'review' | 'saving' | 'success' | 'error' = $state('idle');
 	let editSummary = $state<ReconcileSummary | null>(null);
 	let editError = $state<string | null>(null);
 
-	/** The summary's removal warning (the confirm) — always the backend's
-	 * own list, so nothing we cannot remove is ever offered here. */
 	const removing = $derived(editSummary === null ? null : editSummary.removed);
 
 	type EditActionPayload = ReturnType<typeof buildSavePayload> & {
@@ -1076,17 +1053,10 @@
 	};
 
 	function editPayload(semesterId: Id<'esl_semesters'>): EditActionPayload {
-		// `buildSavePayload` carries the Step 1 year/term verbatim, so the
-		// immutable fields always match the loaded semester.
 		const payload = buildSavePayload(wizardState, e2eTagFromUrl());
 		return { ...payload, semesterId };
 	}
 
-	/**
-	 * `WizardState.semesterId` is a plain string (it survives sessionStorage),
-	 * but in edit mode it is always the loader's echo of the real `_id`, so
-	 * branding it here is sound — the null check above proves presence.
-	 */
 	function loadedSemesterId(): Id<'esl_semesters'> | null {
 		const id = wizardState.semesterId;
 		return id === null ? null : (id as Id<'esl_semesters'>);
@@ -1127,11 +1097,7 @@
 				...editPayload(semesterId),
 				dryRun: false
 			});
-			// Disarm the unsaved guard before redirecting — the state still
-			// differs from the loaded snapshot, so an armed guard would veto it.
 			markSaved();
-			// Success clears the session wizard state (create path semantics);
-			// the browser then walks back to the semesters list.
 			const storage = typeof window !== 'undefined' ? window.sessionStorage : null;
 			clearWizardState(storage);
 			editStatus = 'success';
@@ -1147,148 +1113,36 @@
 		editStatus = 'idle';
 		editError = null;
 	}
-
-	// Event type colors for list
-	function getEventColor(event: PreviewRow): string {
-		switch (event.type) {
-			case 'no_school':
-				return 'bg-muted text-foreground border-border';
-			case 'no_class':
-				return 'bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-100 border-amber-200 dark:border-amber-800';
-			case 'partial':
-				// The first day of school is a partial now (#293) but keeps the
-				// green it has always worn in the preview list.
-				if (event.key === 'step1:startDate') {
-					return 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-900 dark:text-emerald-100 border-emerald-200 dark:border-emerald-800';
-				}
-				return 'bg-sky-100 dark:bg-sky-900/40 text-sky-900 dark:text-sky-100 border-sky-200 dark:border-sky-800';
-			case 'exam':
-				return 'bg-red-100 dark:bg-red-900/40 text-red-900 dark:text-red-100 border-red-200 dark:border-red-800';
-			case 'reminder':
-				if (event.isBanner)
-					return 'bg-purple-100 text-purple-900 dark:text-purple-100 border-purple-200 dark:border-purple-800';
-				if (event.reminderKind === 'quiz')
-					return 'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-900 dark:text-indigo-100 border-indigo-200 dark:border-indigo-800';
-				if (event.reminderKind === 'passport' || event.reminderKind === 'recording')
-					return 'bg-cyan-100 text-cyan-900 dark:text-cyan-100 border-cyan-200 dark:border-cyan-800';
-				if (event.reminderKind === 'task')
-					return 'bg-violet-100 dark:bg-violet-900/40 text-violet-900 dark:text-violet-100 border-violet-200 dark:border-violet-800';
-				return 'bg-blue-100 text-blue-900 dark:text-blue-100 border-blue-200 dark:border-blue-800';
-			case 'g9_mock':
-				return 'bg-orange-100 text-orange-900 dark:text-orange-100 border-orange-200 dark:border-orange-800';
-			default:
-				return 'bg-muted text-foreground border-border';
-		}
-	}
-
-	// Target badge
-	function getTargetBadge(event: PreviewRow): string {
-		if (event.target === 'all') return '';
-		return event.target;
-	}
 </script>
 
-{#snippet eventListItem(event: PreviewRow)}
-	<div
-		role="group"
-		aria-label={event.title}
-		data-event-row
-		class:esl-edit-anchor={editAnchorKey === event.key}
-		class="hover:bg-muted flex flex-wrap items-center gap-x-2 gap-y-1 rounded border px-2 py-1 text-xs leading-snug transition-colors {getEventColor(
-			event
-		)} {armedEventKey === event.key ? 'ring-2 ring-emerald-500' : ''}"
-		aria-current={armedEventKey === event.key ? 'true' : undefined}
-		title={event.note ?? undefined}
-		onmouseenter={() => (hoveredEventKey = event.key)}
-		onmouseleave={() => {
-			if (hoveredEventKey === event.key) hoveredEventKey = null;
-		}}
-		onfocus={() => (hoveredEventKey = event.key)}
-		onblur={() => {
-			if (hoveredEventKey === event.key) hoveredEventKey = null;
-		}}
-	>
-		{#if event.source !== 'step2'}
-			<input type="checkbox" checked disabled tabindex="-1" aria-hidden="true" />
-		{/if}
-		<button
-			type="button"
-			class="min-w-0 text-left font-medium hover:underline"
-			onclick={() => armEvent(event.key)}
-			disabled={event.source === 'step2' || event.key === 'step1:startDate'}
-			aria-pressed={armedEventKey === event.key}
-			aria-label={`Set or move dates for ${event.title}`}
-		>
-			<span class="wrap-break-words">{event.title}</span>
-		</button>
-		{#if event.examGroup && event.examGroup !== event.title}
-			<span class="bg-card/70 rounded px-1 py-0.5 text-[10px] font-medium">{event.examGroup}</span>
-		{/if}
-		<!-- target badges intentionally omitted (spec: keep the list compact) -->
-		{#if event.customId}
-			<span class="bg-card/70 rounded px-1 py-0.5 text-[10px] font-medium">Custom</span>
-		{/if}
-		<span class="ml-auto shrink-0 text-[11px] tabular-nums opacity-75">
-			{formatPreviewDateRange(event.date, event.endDate)}
-		</span>
-		{#if event.editable && event.source !== 'step2' && event.key !== 'step1:startDate'}
-			<button
-				type="button"
-				class="text-[10px] underline"
-				aria-label={`Edit details for ${event.title}`}
-				onclick={(e) => {
-					e.stopPropagation();
-					openEditPopover(event, e.clientX, e.clientY);
-				}}
-			>
-				Details
-			</button>
-		{/if}
-		{#if event.customId}
-			<button
-				type="button"
-				class="shrink-0 text-[11px] text-red-600 hover:underline"
-				onclick={(e) => {
-					e.stopPropagation();
-					removeCustomEvent(event.customId!);
-				}}
-				aria-label={`Remove custom event ${event.title}`}
-			>
-				Remove
-			</button>
-		{/if}
-		{#if optionalSchoolEventByKey(event.key) !== undefined}
-			<button
-				type="button"
-				class="shrink-0 text-[11px] underline"
-				aria-label={`Cancel ${event.title} for this semester`}
-				onclick={(e) => {
-					e.stopPropagation();
-					cancelSchoolEventByKey(event.key);
-				}}
-			>
-				Cancel
-			</button>
-		{/if}
-	</div>
-{/snippet}
-
-<div bind:this={panelEl} data-testid="wizard.step-5-panel" class="relative space-y-4">
+<div data-testid="wizard.step-5-panel" class="relative space-y-2.5">
 	<!-- Header with actions -->
-	<div class="flex flex-wrap items-center justify-between gap-3">
+	<div class="flex flex-wrap items-center justify-between gap-2">
+		<div class="flex items-baseline gap-2">
+			<h2 class="text-foreground text-base font-semibold">
+				{wizardState.step1.schoolYear ?? ''}
+				{wizardState.step1.term ?? ''} Semester Calendar
+			</h2>
+			<span class="text-muted-foreground text-xs tabular-nums">
+				{unifiedEvents.length} events
+			</span>
+		</div>
 		<div class="flex items-center gap-2">
 			<Button
+				size="sm"
 				variant="outline"
 				onclick={() => openCustomModal()}
 				data-testid="wizard.step-5-add-custom"
 			>
+				<CalendarPlus class="mr-1.5 size-3.5" />
 				Add custom event
 			</Button>
-			<Button variant="outline" onclick={cancelWizard} data-testid="wizard.step-5-cancel">
+			<Button size="sm" variant="outline" onclick={cancelWizard} data-testid="wizard.step-5-cancel">
 				Cancel
 			</Button>
 			{#if mode === 'edit'}
 				<Button
+					size="sm"
 					disabled={editStatus === 'checking' || editStatus === 'saving' || editStatus === 'review'}
 					onclick={startSave}
 					data-testid="wizard.step-5-save"
@@ -1298,6 +1152,7 @@
 				</Button>
 			{:else}
 				<Button
+					size="sm"
 					disabled={saveStatus === 'saving' || unifiedEvents.length === 0}
 					onclick={saveSemester}
 					data-testid="wizard.step-5-save"
@@ -1313,7 +1168,7 @@
 		</div>
 	</div>
 
-	<!-- Save status messages (create path; edit path has its own below) -->
+	<!-- Save status messages (create path) -->
 	{#if mode === 'create' && saveStatus === 'success'}
 		<div
 			data-testid="wizard.step-5-save-success"
@@ -1403,192 +1258,459 @@
 		</div>
 	{/if}
 
-	<!-- Calendar preview + Event list side by side. The calendar keeps its
-		intrinsic width so the gutter (the grid gap) stays narrow enough to
-		draw block connectors between the two columns. -->
-	<div class="grid gap-x-10 gap-y-6 lg:grid-cols-[auto_minmax(0,1fr)]">
-		<!-- Calendar Preview -->
-		<div class="min-w-0" bind:this={calendarEl}>
-			<h3 class="text-foreground mb-2 text-sm font-semibold">Calendar preview</h3>
-			<CalendarPreview
-				{weeks}
-				interactive
-				clickableChips
-				highlighted={hoveredEventDates}
-				onDateClick={openCalendarEdit}
-				testId="wizard.step-5-calendar"
-			/>
-		</div>
+	<!-- Sticky Unplaced & School Events Dock + Layer Filter Bar -->
+	<div
+		data-testid="wizard.step-5-dock"
+		class="bg-muted/40 sticky top-2 z-20 space-y-1.5 rounded-lg border px-2.5 py-1.5 backdrop-blur"
+	>
+		<!-- Needs placement & optional school events (auto-collapses once everything is placed) -->
+		{#if hasDockTopRow}
+			<div class="flex flex-wrap items-center gap-1.5">
+				{#if displayedPlaceholders.length > 0 || unconfiguredSchoolEvents.length > 0}
+					<span class="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
+						Needs placement ({displayedPlaceholders.length + unconfiguredSchoolEvents.length}):
+					</span>
 
-		<!-- Event List -->
-		<aside
-			bind:this={listEl}
-			data-testid="wizard.step-5-event-list"
-			class="min-w-0 space-y-3 lg:max-w-65"
-		>
-			<h3 class="text-foreground text-sm font-semibold">
-				Semester events ({listEvents.length +
-					setupPlaceholders.length +
-					optionalSchoolEvents.length})
-			</h3>
-			{#if armedEventKey}
-				<p class="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs" role="status">
-					{selectionNotice}
-					<button class="ml-2 underline" type="button" onclick={() => (armedEventKey = null)}>
-						Cancel
-					</button>
-				</p>
-			{:else if selectionNotice}
-				<p class="text-muted-foreground text-xs" role="status">{selectionNotice}</p>
-			{/if}
-
-			{#if listEvents.length === 0 && setupPlaceholders.length === 0}
-				<p class="text-muted-foreground text-sm">No events configured yet.</p>
-			{:else}
-				<!-- Ordered by block, then date (wizard-blocks). No inner scroll:
-					the page grows so blocks stay on one unbroken vertical axis. -->
-				<div class="space-y-3" style:padding-top={listPad > 0 ? `${listPad}px` : undefined}>
-					{#each previewSections.sections as section (section.key)}
-						{@const sectionPlaceholders = previewSections.aligned
-							? setupPlaceholders.filter((item) => item.block === section.key)
-							: section.key === 'all'
-								? // Before the exams exist there are no blocks to attach
-									// rows to; still show the even quizzes so the admin
-									// knows they will be set from the exam dates.
-									setupPlaceholders.filter((item) => evenQuizPlaceholderKeys.has(item.key))
-								: []}
-						{@const sectionEventCount = section.events.length + sectionPlaceholders.length}
-						<section data-block-section={section.key} class="space-y-1">
-							{#if section.label}
-								<h4
-									class="text-muted-foreground flex flex-wrap items-baseline gap-x-1.5 text-xs font-medium tracking-wide uppercase"
+					{#each displayedPlaceholders as item (item.key)}
+						{@const evenQuizKey = EVEN_QUIZ_KEYS.find((key) => item.key === `step4:ranges:${key}`)}
+						{@const evenQuizState = evenQuizKey ? evenQuizPlaceholderState(evenQuizKey) : null}
+						<div
+							class="inline-flex items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-xs transition-all {armedEventKey ===
+							item.key
+								? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+								: 'border-orange-400 bg-orange-50 text-orange-900 dark:border-orange-600 dark:bg-orange-950/40 dark:text-orange-100'}"
+						>
+							<button
+								type="button"
+								onclick={(e) => armEvent(item.key, e)}
+								disabled={evenQuizKey !== undefined && !examsComplete}
+								aria-pressed={armedEventKey === item.key}
+								class="inline-flex items-center gap-1 font-medium enabled:hover:underline disabled:opacity-60"
+							>
+								<Plus class="size-3" />
+								{item.title}
+							</button>
+							{#if evenQuizState === 'pending'}
+								<span
+									data-testid={`wizard.step-5-even-quiz-${evenQuizKey}-status`}
+									class="text-[10px] opacity-80"
 								>
-									<span>{section.label}</span>
-									{#if section.start !== null}
-										<span class="text-muted-foreground font-normal tracking-normal normal-case"
-											>· {formatSectionRange(section)} · {sectionEventCount}
-											{sectionEventCount === 1 ? 'event' : 'events'}</span
-										>
-									{/if}
-								</h4>
-							{/if}
-							{#if sectionEventCount === 0}
-								<p class="text-muted-foreground px-1 text-xs">No events</p>
-							{:else}
-								{#each section.events as event (event.key)}
-									{@render eventListItem(event)}
-								{/each}
-							{/if}
-							{#each sectionPlaceholders as item (item.key)}
-								{@const evenQuizKey = EVEN_QUIZ_KEYS.find(
-									(key) => item.key === `step4:ranges:${key}`
-								)}
-								{@const evenQuizState = evenQuizKey ? evenQuizPlaceholderState(evenQuizKey) : null}
-								<div
-									class="flex items-center gap-2 rounded border border-dashed px-2 py-1 text-xs {armedEventKey ===
-									item.key
-										? 'ring-2 ring-emerald-500'
-										: ''}"
+									· Set from exam dates
+								</span>
+							{:else if evenQuizState === 'no-room'}
+								<span
+									data-testid={`wizard.step-5-even-quiz-${evenQuizKey}-status`}
+									class="text-[10px] opacity-80"
 								>
-									<input type="checkbox" disabled aria-label={`${item.title} not set up`} />
-									<button
-										type="button"
-										class="text-left font-medium hover:underline"
-										onclick={() => armEvent(item.key)}
-										disabled={evenQuizKey !== undefined && !examsComplete}
-										aria-pressed={armedEventKey === item.key}
-									>
-										{item.title}
-									</button>
-									<span
-										class="ml-auto"
-										data-testid={evenQuizKey
-											? `wizard.step-5-even-quiz-${evenQuizKey}-status`
-											: undefined}
-									>
-										{#if evenQuizState === 'pending'}
-											Set from exam dates
-										{:else if evenQuizState === 'no-room'}
-											No room before this exam — place it manually
-										{:else}
-											Not set up
-										{/if}
-									</span>
-								</div>
-							{/each}
-						</section>
+									· No room before this exam — place it manually
+								</span>
+							{/if}
+						</div>
 					{/each}
-					{#if unconfiguredSchoolEvents.length > 0}
-						<section data-block-section="outside-blocks" class="space-y-1 rounded border p-2">
-							<h4 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-								School Events
-							</h4>
-							{#each unconfiguredSchoolEvents as optionalEvent (optionalEvent.key)}
-								{@const dates = optionalSchoolEventDates(optionalEvent)}
-								{@const isOn = isOptionalSchoolEventOn(optionalEvent)}
-								<div
-									role="group"
-									aria-label={optionalEvent.label}
-									class="flex items-center gap-2 rounded border px-2 py-1 text-xs"
-									onmouseenter={() => (hoveredEventKey = optionalEvent.eventKey)}
-									onmouseleave={() => (hoveredEventKey = null)}
+
+					{#each unconfiguredSchoolEvents as optionalEvent (optionalEvent.key)}
+						{@const dates = optionalSchoolEventDates(optionalEvent)}
+						{@const isOn = isOptionalSchoolEventOn(optionalEvent)}
+						<div
+							role="group"
+							aria-label={optionalEvent.label}
+							aria-current={armedEventKey === optionalEvent.eventKey ? 'true' : undefined}
+							onmouseenter={() => (hoveredEventKey = optionalEvent.eventKey)}
+							onmouseleave={() => {
+								if (hoveredEventKey === optionalEvent.eventKey) hoveredEventKey = null;
+							}}
+							class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-all {armedEventKey ===
+							optionalEvent.eventKey
+								? 'border-emerald-600 bg-emerald-600 text-white'
+								: 'bg-card border-border text-foreground'}"
+						>
+							<input
+								type="checkbox"
+								checked={isOn}
+								onchange={(event) =>
+									setOptionalSchoolEvent(optionalEvent.key, event.currentTarget.checked)}
+								aria-label={`${optionalEvent.label} happens this semester`}
+							/>
+							<button
+								type="button"
+								onclick={(e) => armEvent(optionalEvent.eventKey, e)}
+								aria-pressed={armedEventKey === optionalEvent.eventKey}
+								class="font-medium hover:underline"
+							>
+								{optionalEvent.label}
+							</button>
+							{#if dates.length > 0}
+								<span class="text-[10px] tabular-nums opacity-75">
+									{formatPreviewDateRange(dates[0], dates.at(-1))}
+								</span>
+							{/if}
+							{#if isOn}
+								<button
+									type="button"
+									class="ml-0.5 text-[10px] underline opacity-80 hover:opacity-100"
+									aria-label={`Cancel ${optionalEvent.label} for this semester`}
+									onclick={() => cancelSchoolEvent(optionalEvent)}
 								>
-									<input
-										type="checkbox"
-										checked={isOn}
-										onchange={(event) =>
-											setOptionalSchoolEvent(optionalEvent.key, event.currentTarget.checked)}
-										aria-label={`${optionalEvent.label} happens this semester`}
-									/>
-									<button
-										type="button"
-										class="text-left font-medium hover:underline"
-										onclick={() => armEvent(optionalEvent.eventKey)}
-										aria-pressed={armedEventKey === optionalEvent.eventKey}
-									>
-										{optionalEvent.label}
-									</button>
-									<span class="ml-auto tabular-nums">
-										{dates.length > 0
-											? formatPreviewDateRange(dates[0], dates.at(-1))
-											: 'Choose date'}
-									</span>
-									{#if isOn}
-										<button
-											type="button"
-											class="text-[11px] underline"
-											aria-label={`Cancel ${optionalEvent.label} for this semester`}
-											onclick={() => cancelSchoolEvent(optionalEvent)}
-										>
-											Cancel
-										</button>
-									{/if}
-								</div>
-							{/each}
-						</section>
-					{/if}
+									Cancel
+								</button>
+							{/if}
+						</div>
+					{/each}
+				{/if}
+
+				{#if armedEventKey}
+					<p
+						role="status"
+						class="ml-auto flex items-center gap-2 rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-medium text-white"
+					>
+						<span>{selectionNotice}</span>
+						<button type="button" onclick={() => disarmEvent()} class="underline">Cancel</button>
+						<span class="text-[10px] opacity-80">(Esc)</span>
+					</p>
+				{:else if selectionNotice}
+					<p role="status" class="text-muted-foreground ml-auto text-xs">{selectionNotice}</p>
+				{/if}
+			</div>
+		{/if}
+
+		<!-- Exclusive single-layer toggle strip + Block legend -->
+		<div
+			data-testid="wizard.step-5-layers"
+			class="flex flex-wrap items-center gap-1.5 {hasDockTopRow ? 'border-t pt-1.5' : ''}"
+		>
+			<span
+				class="text-muted-foreground mr-1 inline-flex items-center gap-1 text-[11px] font-medium"
+			>
+				<Filter class="size-3" />
+				Layers:
+			</span>
+			<button
+				type="button"
+				onclick={() => (selectedLayer = null)}
+				aria-pressed={selectedLayer === null}
+				data-testid="wizard.step-5-layer-all"
+				class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors {selectedLayer ===
+				null
+					? 'border-emerald-700 bg-emerald-700 text-white'
+					: 'bg-card border-border text-muted-foreground hover:text-foreground'}"
+			>
+				All
+			</button>
+			{#each STEP5_TOGGLEABLE_LAYERS as cat (cat.id)}
+				{@const selected = selectedLayer === cat.id}
+				{@const dimmed = selectedLayer !== null && !selected}
+				<button
+					type="button"
+					onclick={() => toggleLayer(cat.id)}
+					aria-pressed={selected}
+					data-testid={`wizard.step-5-layer-${cat.id}`}
+					class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-all {selected
+						? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-600 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100'
+						: dimmed
+							? 'border-border/60 text-muted-foreground bg-transparent opacity-55 hover:opacity-100'
+							: 'bg-card border-border text-foreground hover:bg-muted/60'}"
+				>
+					<span class="size-2 rounded-full {cat.dotClass}"></span>
+					{cat.label}
+				</button>
+			{/each}
+
+			{#if blockBands.length > 0}
+				<div class="ml-auto flex items-center gap-3 text-[11px]">
+					{#each blockBands as band (band.key)}
+						<span class="inline-flex items-center gap-1 font-medium {band.accentText}">
+							<span class="h-2.5 w-1 rounded-full {band.accentBg}"></span>
+							{band.label}
+						</span>
+					{/each}
 				</div>
 			{/if}
-		</aside>
+		</div>
 	</div>
 
-	<!-- Block connectors: link each block's calendar span to its event group
-		in the gutter, the way Kaleidoscope joins diff hunks. Decoration only. -->
-	<svg
-		class="pointer-events-none absolute inset-0 hidden h-full w-full lg:block"
-		aria-hidden="true"
+	<!-- Full-width Calendar Grid with Spanning Bars -->
+	<div
+		data-testid="wizard.step-5-calendar"
+		class="bg-card overflow-x-auto rounded-lg border shadow-xs"
 	>
-		{#each connectors as connector (connector.key)}
-			<path
-				d={connector.d}
-				fill="none"
-				stroke="currentColor"
-				stroke-width="1.5"
-				stroke-linejoin="round"
-				class={connectorTone(connector.key)}
-			/>
-		{/each}
-	</svg>
+		<div class="min-w-[740px]" data-testid="wizard.step-5-calendar.month-col">
+			<!-- Header row -->
+			<div
+				class="bg-muted/50 text-muted-foreground grid grid-cols-[2.75rem_3rem_repeat(5,minmax(0,1fr))] border-b text-[11px] font-bold tracking-wider uppercase"
+			>
+				<div class="flex items-center justify-center py-1.5">MTH</div>
+				<div class="flex items-center justify-center border-r py-1.5">WK</div>
+				{#each WEEKDAYS as day (day)}
+					<div class="border-r px-2 py-1.5 text-right last:border-r-0">{day}</div>
+				{/each}
+			</div>
+
+			<!-- Calendar Body: single outer grid so month bands merge cleanly -->
+			<div class="grid grid-cols-[2.75rem_3rem_minmax(0,1fr)]">
+				<!-- Centered Month Labels Overlay -->
+				{#each runs as run (run.label)}
+					<div
+						data-testid={`wizard.step-5-calendar.month-${run.label}`}
+						style="grid-column: 1; grid-row: {run.startRow + 1} / span {run.rows};"
+						class="pointer-events-none z-10 flex items-center justify-center text-[10px] font-bold tracking-widest {run.outOfRange
+							? 'text-muted-foreground'
+							: 'text-foreground'}"
+					>
+						{run.label}
+					</div>
+				{/each}
+
+				<!-- Week Rows -->
+				{#each weeks as week, rowIdx (week.monday)}
+					{@const weekdays = week.days.filter((d) => !d.isWeekend)}
+					{@const weekLayout = layoutWeekBars(week, multiDayEvents)}
+					{@const weekBlockSegments = blockSegmentsForWeek(week, blockBands)}
+					{@const weekMonthSegments = monthSegmentsForWeek(week)}
+					{@const nextWeekFirstMonth =
+						rowIdx < weeks.length - 1
+							? (monthSegmentsForWeek(weeks[rowIdx + 1]!)[0]?.monthKey ?? null)
+							: null}
+					{@const boundary = isCleanWeekBoundary(rowIdx)}
+					{@const isSplitWeek = weekBlockSegments.length > 1}
+					{@const isLastWeek = rowIdx === weeks.length - 1}
+
+					<!-- Month Gutter Cell with Proportional Divider on Straddle Weeks -->
+					<div
+						data-testid={`wizard.step-5-calendar.week-${week.weekIndex}-month-cell`}
+						style="grid-column: 1; grid-row: {rowIdx + 1};"
+						class="flex flex-col border-r"
+					>
+						{#each weekMonthSegments as seg, segIdx (seg.monthKey)}
+							{@const hasDarkBottom =
+								segIdx < weekMonthSegments.length - 1 ||
+								(!isLastWeek && nextWeekFirstMonth !== null && nextWeekFirstMonth !== seg.monthKey)}
+							<div
+								data-month-segment={seg.label}
+								data-month-days={seg.days}
+								data-month-divider-bottom={hasDarkBottom ? 'true' : undefined}
+								style="flex-grow: {seg.days};"
+								title={seg.label}
+								class="w-full {seg.outOfRange ? 'bg-muted/60' : 'bg-muted/30'} {hasDarkBottom
+									? 'border-b border-b-slate-600 dark:border-b-slate-300'
+									: ''}"
+							></div>
+						{/each}
+					</div>
+
+					<!-- Week Number Gutter Cell with Proportional Block Bar -->
+					<div
+						data-testid={`wizard.step-5-calendar.week-${week.weekIndex}-number`}
+						style="grid-column: 2; grid-row: {rowIdx + 1};"
+						class="relative flex flex-col items-center justify-center border-r bg-emerald-950 pl-1 text-white {isLastWeek
+							? 'border-b-0'
+							: 'border-b'} {boundary ? 'border-t-foreground/30 border-t-2' : ''}"
+						title={weekBlockTooltip(week.weekIndex, weekBlockSegments)}
+					>
+						{#if weekBlockSegments.length > 0}
+							<div
+								data-testid={`wizard.step-5-calendar.week-${week.weekIndex}-block-bar`}
+								class="absolute inset-y-0 left-0 flex w-1.5 flex-col overflow-hidden"
+							>
+								{#each weekBlockSegments as seg (seg.band.key)}
+									<span
+										data-block-segment={seg.band.key}
+										data-block-days={seg.days}
+										class="w-full {seg.band.accentBg}"
+										style="flex-grow: {seg.days};"
+									></span>
+								{/each}
+							</div>
+						{/if}
+						<span class="text-xs font-extrabold">{week.weekIndex}</span>
+						{#if isSplitWeek}
+							<span class="text-[8px] font-semibold tracking-tight uppercase opacity-85">
+								{weekBlockSegments.map((s) => shortBlockCode(s.band.label)).join('/')}
+							</span>
+						{:else if boundary && weekBlockSegments[0]}
+							<span class="text-[8px] font-semibold tracking-wider uppercase opacity-80">
+								{shortBlockCode(weekBlockSegments[0].band.label)}
+							</span>
+						{/if}
+					</div>
+
+					<!-- Mon–Fri Week Canvas -->
+					<div
+						style="grid-column: 3; grid-row: {rowIdx + 1};"
+						class="relative {boundary ? 'border-t-foreground/30 border-t-2' : ''}"
+					>
+						<!-- Layer 1: Day Cell Backdrops & Single-day Event Chips -->
+						<div class="grid grid-cols-5">
+							{#each weekdays as day, colIdx (day.date)}
+								{@const isHighlighted = highlightedDates.has(day.date)}
+								{@const isOldHighlighted = oldHighlightedDates.has(day.date)}
+								{@const dayEvents = singleDayEventsByDate.get(day.date) ?? []}
+								{@const isOffDay = day.offName !== null || noSchoolDates.has(day.date)}
+								{@const prevDay = colIdx > 0 ? weekdays[colIdx - 1] : null}
+								{@const dayBand = day.inRange ? blockForDate(day.date, blockBands) : null}
+								{@const prevDayBand =
+									prevDay && prevDay.inRange ? blockForDate(prevDay.date, blockBands) : null}
+								{@const isMidWeekBlockSplit =
+									dayBand !== null && prevDayBand !== null && dayBand.key !== prevDayBand.key}
+								{@const monthEdge = dayMonthBoundary(weeks, rowIdx, colIdx)}
+								<div
+									role="button"
+									tabindex={day.inRange ? 0 : -1}
+									aria-label={day.date}
+									data-testid={`wizard.step-5-calendar.date-${day.date}`}
+									data-date={day.date}
+									data-off-day={isOffDay ? 'true' : undefined}
+									data-month-boundary-right={monthEdge.right ? 'true' : undefined}
+									data-month-boundary-bottom={monthEdge.bottom ? 'true' : undefined}
+									onclick={() => day.inRange && openCalendarEdit(day.date)}
+									onkeydown={(e) => {
+										if (day.inRange && (e.key === 'Enter' || e.key === ' ')) {
+											e.preventDefault();
+											openCalendarEdit(day.date);
+										}
+									}}
+									onmouseenter={() => (hoveredCalendarDate = day.date)}
+									onmouseleave={() => {
+										if (hoveredCalendarDate === day.date) hoveredCalendarDate = null;
+									}}
+									class="group relative flex min-h-9 flex-col transition-colors {colIdx === 4
+										? 'border-r-0'
+										: monthEdge.right
+											? 'border-r border-r-slate-600 dark:border-r-slate-300'
+											: 'border-r'} {isLastWeek
+										? 'border-b-0'
+										: monthEdge.bottom
+											? 'border-b border-b-slate-600 dark:border-b-slate-300'
+											: 'border-b'} {isMidWeekBlockSplit
+										? `border-l-2 ${dayBand.borderLeftClass}`
+										: ''} {day.inRange
+										? isHighlighted
+											? 'bg-emerald-100/80 ring-2 ring-emerald-600 ring-inset dark:bg-emerald-900/40'
+											: isOldHighlighted
+												? 'bg-emerald-50/70 ring-1 ring-emerald-200 ring-inset dark:bg-emerald-950/30 dark:ring-emerald-800'
+												: isOffDay
+													? 'text-muted-foreground bg-stone-200/75 dark:bg-stone-800/70'
+													: 'bg-card hover:bg-muted/30'
+										: 'bg-muted/50 text-muted-foreground/40'} {day.inRange
+										? armedEventKey
+											? 'cursor-crosshair'
+											: 'cursor-pointer'
+										: 'cursor-default'}"
+								>
+									<!-- Date Number Header -->
+									<div class="flex items-center justify-between px-1.5 pt-0.5">
+										{#if isHighlighted && armedEventTitle}
+											<span
+												class="truncate rounded bg-emerald-600/20 px-1 text-[9px] leading-4 font-bold text-emerald-900 dark:text-emerald-100"
+											>
+												{armedEventTitle}
+											</span>
+										{:else}
+											<span></span>
+										{/if}
+										<span
+											class="text-[11px] leading-4 tabular-nums {day.inRange
+												? day.date.endsWith('-01')
+													? 'text-foreground font-bold'
+													: 'text-foreground/80 font-semibold'
+												: 'text-muted-foreground/40 font-semibold'}"
+										>
+											{formatCalendarDayLabel(day.date)}
+										</span>
+									</div>
+
+									<!-- Spacer matching the week's spanning bar lanes -->
+									{#if weekLayout.laneCount > 0}
+										<div style="height: {weekLayout.laneCount * 20 + 3}px;"></div>
+									{/if}
+
+									<!-- Single-day event chips (omitted when empty to keep rows compact) -->
+									{#if dayEvents.length > 0}
+										<div
+											class="mt-auto flex flex-col gap-0.5 px-1 pb-1 {weekLayout.laneCount === 0
+												? 'pt-0.5'
+												: ''} {armedEventKey ? 'pointer-events-none' : ''}"
+										>
+											{#each dayEvents as ev (ev.key)}
+												{@const vis = eventVisual(ev)}
+												{@const readOnly = ev.source === 'step2' || ev.key === 'step1:startDate'}
+												<button
+													type="button"
+													data-event-key={ev.key}
+													onclick={(e) => handleCalendarEventClick(ev, e)}
+													onmouseenter={() => (hoveredEventKey = ev.key)}
+													onmouseleave={() => {
+														if (hoveredEventKey === ev.key) hoveredEventKey = null;
+													}}
+													aria-label={readOnly
+														? `${ev.title} on ${formatShortDate(ev.date)}`
+														: `Edit ${ev.title}`}
+													class="flex h-[18px] w-full items-center gap-1 rounded border px-1.5 text-left text-[10px] leading-normal font-medium transition-all {vis.chipClass} {readOnly
+														? 'cursor-default'
+														: 'cursor-pointer hover:brightness-95'} {editingEvent?.key === ev.key ||
+													hoveredEventKey === ev.key
+														? 'ring-2 ring-emerald-500'
+														: ''}"
+													title={`${ev.title}${ev.note && ev.note !== ev.title ? ` — ${ev.note}` : ''}`}
+												>
+													<span class="size-1.5 shrink-0 rounded-full {vis.dotClass}"></span>
+													<span class="truncate">{vis.shortTitle}</span>
+												</button>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/each}
+						</div>
+
+						<!-- Layer 2: Multi-day Spanning Bars overlaid right below the date numbers -->
+						{#if weekLayout.bars.length > 0}
+							<div
+								class="pointer-events-none absolute inset-x-0 top-[19px] grid grid-cols-5 gap-y-0.5"
+							>
+								{#each weekLayout.bars as bar (`${bar.event.key}-${bar.lane}`)}
+									{@const vis = eventVisual(bar.event)}
+									{@const isHighlighted =
+										editingEvent?.key === bar.event.key || hoveredEventKey === bar.event.key}
+									<button
+										type="button"
+										data-event-key={bar.event.key}
+										style="grid-column: {bar.colStart} / span {bar.colSpan}; grid-row: {bar.lane +
+											1};"
+										onclick={(e) => handleCalendarEventClick(bar.event, e)}
+										onmouseenter={() => (hoveredEventKey = bar.event.key)}
+										onmouseleave={() => {
+											if (hoveredEventKey === bar.event.key) hoveredEventKey = null;
+										}}
+										aria-label={`Edit ${bar.event.title}`}
+										class="{armedEventKey
+											? 'pointer-events-none'
+											: 'pointer-events-auto'} flex h-[18px] items-center gap-1 overflow-hidden border px-1.5 text-left text-[10px] leading-normal font-semibold shadow-2xs transition-all {vis.barClass} {bar.continuesLeft
+											? 'ml-0 rounded-l-none border-l-0'
+											: 'ml-1 rounded-l'} {bar.continuesRight
+											? 'mr-0 rounded-r-none border-r-0'
+											: 'mr-1 rounded-r'} {isHighlighted
+											? 'z-10 ring-2 ring-emerald-400 ring-offset-1'
+											: 'hover:brightness-105'}"
+										title={`${bar.event.title} (${formatPreviewDateRange(bar.event.date, bar.event.endDate)}) · ${targetDisplayLabel(bar.event.target)}`}
+									>
+										{#if bar.continuesLeft}
+											<CornerDownRight class="size-2.5 shrink-0 opacity-85" aria-hidden="true" />
+										{/if}
+										<span class="truncate">{bar.event.title}</span>
+										{#if bar.colSpan >= 2 && !bar.continuesLeft}
+											<span class="ml-auto shrink-0 text-[9px] opacity-80">
+												{targetDisplayLabel(bar.event.target)}
+											</span>
+										{/if}
+									</button>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		</div>
+	</div>
 
 	<!-- Custom Event Modal -->
 	{#if showCustomModal}
@@ -1599,12 +1721,11 @@
 			data-testid="wizard.step-5-custom-modal"
 			class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
 		>
-			<div class="bg-card w-full max-w-md space-y-4 rounded-lg p-6 shadow-xl">
+			<div class="bg-card w-full max-w-md space-y-4 rounded-lg border p-6 shadow-xl">
 				<h3 class="text-lg font-semibold text-emerald-900 dark:text-emerald-100">
 					Add custom event
 				</h3>
 
-				<!-- Type selector -->
 				<div class="flex gap-2">
 					<button
 						type="button"
@@ -1628,7 +1749,6 @@
 					</button>
 				</div>
 
-				<!-- Meeting-specific fields -->
 				{#if customType === 'meeting'}
 					<div class="space-y-3">
 						<div>
@@ -1639,7 +1759,7 @@
 								id="custom-date"
 								type="date"
 								bind:value={customDate}
-								class="border-border w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							/>
 						</div>
 						<div>
@@ -1650,7 +1770,7 @@
 								id="custom-target"
 								bind:value={customTarget}
 								data-testid="wizard.step-5-custom-target-meeting"
-								class="border-border w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							>
 								<option value="all">All grades</option>
 								<option value="CLIL">CLIL</option>
@@ -1668,7 +1788,7 @@
 							<select
 								id="custom-type"
 								bind:value={customSubType}
-								class="border-border w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							>
 								<option value="partial">Partial day (no class for some periods)</option>
 								<option value="no_class">No class (all day)</option>
@@ -1683,11 +1803,10 @@
 								id="custom-note"
 								bind:value={customNote}
 								rows={3}
-								class="border-border w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 								placeholder="Required detail text"></textarea>
 						</div>
 						{#if customSubType === 'partial'}
-							<!-- Period checkbox picker -->
 							<div>
 								<span class="text-muted-foreground mb-1 block text-xs font-medium"
 									>Class Periods</span
@@ -1700,7 +1819,6 @@
 						{/if}
 					</div>
 				{:else}
-					<!-- Banner fields: text doubles as the note (spec #215 story 28) -->
 					<div class="space-y-3">
 						<div>
 							<label
@@ -1711,7 +1829,7 @@
 								id="custom-banner-target"
 								bind:value={customTarget}
 								data-testid="wizard.step-5-custom-target-banner"
-								class="border-border w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							>
 								<option value="all">All grades</option>
 								<option value="CLIL">CLIL</option>
@@ -1731,7 +1849,7 @@
 								id="custom-banner-start"
 								type="date"
 								bind:value={customDate}
-								class="border-border w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							/>
 						</div>
 						<div>
@@ -1742,7 +1860,7 @@
 								id="custom-banner-end"
 								type="date"
 								bind:value={customEndDate}
-								class="border-border w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							/>
 						</div>
 						<div>
@@ -1754,14 +1872,13 @@
 								type="text"
 								bind:value={customBannerText}
 								data-testid="wizard.step-5-custom-text"
-								class="border-border w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 								placeholder="Text to show on the week banner"
 							/>
 						</div>
 					</div>
 				{/if}
 
-				<!-- Modal actions -->
 				<div class="flex justify-end gap-2 pt-2">
 					<Button variant="outline" onclick={closeCustomModal}>Cancel</Button>
 					<Button
@@ -1780,28 +1897,74 @@
 		</div>
 	{/if}
 
-	<!-- Inline Edit Popover -->
-	{#if editPopover.event}
+	<!-- Event Edit Dialog -->
+	{#if editingEvent}
+		{@const vis = eventVisual(editingEvent)}
 		<div
-			data-testid="wizard.step-5-edit-popover"
-			class="edit-popover bg-card fixed z-50 rounded-lg p-3 [box-shadow:0_20px_25px_-5px_#0000001a,0_8px_10px_-6px_#0000001a] [border:1px_solid_var(--border)]"
-			bind:this={editPopoverEl}
-			style={cssAnchor ? undefined : `left: ${editPopover.x}px; top: ${editPopover.y}px;`}
+			class="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
 			role="dialog"
+			aria-modal="true"
 			aria-label="Edit event"
+			data-testid="wizard.step-5-edit-popover"
 		>
-			<div class="min-w-70 space-y-3">
-				<div class="flex items-center justify-between">
-					<h4 class="text-foreground font-medium">{editPopover.event.title}</h4>
+			<div class="bg-card w-full max-w-md space-y-3 rounded-xl border p-5 shadow-2xl">
+				<div class="flex items-start justify-between gap-2">
+					<div class="space-y-1">
+						<div class="flex items-center gap-2">
+							<span class="size-2.5 rounded-full {vis.dotClass}"></span>
+							<span class="text-muted-foreground text-xs font-medium">{vis.categoryLabel}</span>
+							<span class="bg-muted rounded px-1.5 py-0.5 text-[10px] font-medium">
+								{targetDisplayLabel(editingEvent.target)}
+							</span>
+						</div>
+						<h4 class="text-foreground text-base font-semibold">{editingEvent.title}</h4>
+					</div>
 					<button
 						type="button"
-						class="text-muted-foreground hover:text-muted-foreground"
+						class="text-muted-foreground hover:text-foreground rounded p-1"
 						onclick={closeEditPopover}
 						aria-label="Close"
 					>
-						✕
+						<X class="size-4" />
 					</button>
 				</div>
+
+				<!-- Direct calendar re-placement action -->
+				<div class="flex flex-wrap items-center gap-2 border-y py-2.5">
+					<Button
+						size="sm"
+						variant="outline"
+						onclick={(e) => editingEvent && armEvent(editingEvent.key, e)}
+						aria-label={`Set or move dates for ${editingEvent.title}`}
+					>
+						<Move class="mr-1.5 size-3.5" />
+						Move on calendar
+					</Button>
+					{#if optionalSchoolEventByKey(editingEvent.key) !== undefined}
+						<Button
+							size="sm"
+							variant="outline"
+							class="text-destructive ml-auto"
+							aria-label={`Cancel ${editingEvent.title} for this semester`}
+							onclick={() => editingEvent && cancelSchoolEventByKey(editingEvent.key)}
+						>
+							<Trash2 class="mr-1.5 size-3.5" />
+							Cancel for semester
+						</Button>
+					{:else if editingEvent.customId !== undefined}
+						<Button
+							size="sm"
+							variant="outline"
+							class="text-destructive ml-auto"
+							aria-label={`Remove custom event ${editingEvent.title}`}
+							onclick={() => editingEvent?.customId && removeCustomEvent(editingEvent.customId)}
+						>
+							<Trash2 class="mr-1.5 size-3.5" />
+							Remove
+						</Button>
+					{/if}
+				</div>
+
 				<div>
 					<label for="edit-event-date" class="text-muted-foreground mb-1 block text-xs font-medium"
 						>Date</label
@@ -1810,10 +1973,11 @@
 						id="edit-event-date"
 						type="date"
 						bind:value={editDate}
-						class="border-border w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+						oninput={handleEditDateInput}
+						class="border-border bg-background w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 					/>
 				</div>
-				{#if (editPopover.event.endDate || editPopover.event.type === 'reminder') && editPopover.event.key !== 'step4:pairs:g8FieldTrip'}
+				{#if editingEvent.endDate || editingEvent.type === 'reminder' || editingEvent.key === 'step4:pairs:g8FieldTrip'}
 					<div>
 						<label
 							for="edit-event-end-date"
@@ -1824,11 +1988,11 @@
 							id="edit-event-end-date"
 							type="date"
 							bind:value={editEndDate}
-							class="border-border w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+							class="border-border bg-background w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 						/>
 					</div>
 				{/if}
-				{#if editPopover.event !== null && !isNoteHiddenForEventType(editPopover.event.type, editPopover.event.reminderKind) && editPopover.event.key !== 'step4:pairs:g8FieldTrip'}
+				{#if !isNoteHiddenForEventType(editingEvent.type, editingEvent.reminderKind) && editingEvent.key !== 'step4:pairs:g8FieldTrip'}
 					<div>
 						<label
 							for="edit-event-note"
@@ -1838,14 +2002,14 @@
 							id="edit-event-note"
 							bind:value={editNote}
 							rows={2}
-							class="border-border w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+							class="border-border bg-background w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							placeholder="Optional detail"></textarea>
 					</div>
 				{/if}
 				{#if editPopoverError}
 					<p class="text-destructive text-xs" role="alert">{editPopoverError}</p>
 				{/if}
-				{#if editPopover.event?.customId !== undefined}
+				{#if editingEvent.customId !== undefined}
 					<div>
 						<label
 							for="edit-event-target"
@@ -1854,7 +2018,7 @@
 						<select
 							id="edit-event-target"
 							bind:value={editTarget}
-							class="border-border w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+							class="border-border bg-background w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 						>
 							<option value="all">All grades</option>
 							<option value="CLIL">CLIL</option>
@@ -1866,9 +2030,7 @@
 						</select>
 					</div>
 				{/if}
-				{#if editPopover.event?.type === 'partial' && editPopover.event.key !== 'step1:startDate' && editPopover.event.key !== 'step4:singles:bbq'}
-					<!-- Period checkbox picker (ticket #290). The first day's window
-					     is fixed at P3 (#293), so it carries no picker. -->
+				{#if editingEvent.type === 'partial' && editingEvent.key !== 'step1:startDate' && editingEvent.key !== 'step4:singles:bbq'}
 					<div>
 						<span class="text-muted-foreground mb-1 block text-xs font-medium">Class Periods</span>
 						<PeriodPicker
@@ -1885,55 +2047,12 @@
 			</div>
 		</div>
 	{/if}
+
+	<WizardCursorLabel
+		label={armedEventTitle}
+		invalidReason={armedCursorInvalidReason}
+		x={cursorPos?.x ?? null}
+		y={cursorPos?.y ?? null}
+		testId="wizard.step-5-cursor-label"
+	/>
 </div>
-
-<style>
-	/*
-	 * Edit-popover placement via CSS anchor positioning (Baseline 2026).
-	 * The clicked row takes `anchor-name`; the popover adopts it through
-	 * `position-anchor` and sits below the row, horizontally centered on
-	 * it. `position-try-fallbacks` flips the popover above or across when
-	 * `bottom` would overflow the viewport, so it can never be clipped.
-	 * (Physical + logical keyword mixes like `bottom span-inline-start`
-	 * are invalid and silently drop both declarations — single-axis
-	 * values plus flip keywords are the supported grammar.) A JS
-	 * measure-and-clamp fallback in the script covers browsers before
-	 * Firefox 147 / Safari 27.
-	 */
-	.esl-edit-anchor {
-		anchor-name: --esl-edit-anchor;
-	}
-
-	/*
-	 * The border and shadow are arbitrary PROPERTIES on the element, not
-	 * `border`/`shadow-xl` utilities, because WebKit drops
-	 * `@property`-registered Tailwind vars (`--tw-border-style`,
-	 * `--tw-shadow`, …) while a `@position-try` rule is active — which erased
-	 * the border and shadow exactly in the flipped state. See ADR-0031 and the
-	 * same rule documented in src/lib/components/esl/AnchoredPanel.svelte.
-	 */
-	.edit-popover {
-		position-anchor: --esl-edit-anchor;
-		position-area: bottom;
-		position-try-fallbacks:
-			--esl-popover-top,
-			flip-inline,
-			flip-block flip-inline;
-		/* Gap between the popover and its anchor row. */
-		margin: 6px;
-		max-height: calc(100vh - 16px);
-		overflow-y: auto;
-	}
-
-	/*
-	 * Flipped above the anchor. A wider bottom margin than the normal 6px gap
-	 * keeps the popover clear of the row it is editing, so the shadow does not
-	 * sit on top of the row's own border. (This margin was originally added to
-	 * "un-clip" the shadow; that diagnosis was wrong — the border and shadow
-	 * were being dropped, not clipped. See ADR-0031.)
-	 */
-	@position-try --esl-popover-top {
-		position-area: top;
-		margin-bottom: 20px;
-	}
-</style>

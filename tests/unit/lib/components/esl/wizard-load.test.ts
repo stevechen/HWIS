@@ -129,8 +129,8 @@ describe('loadWizardState — recovery rules', () => {
 		});
 	});
 
-	it('recovers S2 G8 Field Trip pair and leaves g8FieldTripOn false when absent', () => {
-		const withTrip = loadWizardState(semesterSource('S2'), [
+	it('recovers variable-length S2 G8 Field Trip runs and leaves g8FieldTripOn false when absent', () => {
+		const withThreeDayTrip = loadWizardState(semesterSource('S2'), [
 			startRow('2027-02-15'),
 			row({
 				type: 'no_class',
@@ -145,11 +145,35 @@ describe('loadWizardState — recovery rules', () => {
 				target: 'G8',
 				date: '2027-04-15',
 				note: 'G8 Field Trip'
+			}),
+			row({
+				type: 'no_class',
+				title: 'No class',
+				target: 'G8',
+				date: '2027-04-16',
+				note: 'G8 Field Trip'
 			})
 		]);
-		expect(withTrip.state.step4.g8FieldTripOn).toBe(true);
-		expect(withTrip.state.step4.pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
-		expect(withTrip.state.step5.customEvents).toEqual([]);
+		expect(withThreeDayTrip.state.step4.g8FieldTripOn).toBe(true);
+		expect(withThreeDayTrip.state.step4.pairs.g8FieldTrip).toEqual([
+			'2027-04-14',
+			'2027-04-15',
+			'2027-04-16'
+		]);
+		expect(withThreeDayTrip.state.step5.customEvents).toEqual([]);
+
+		const withOneDayTrip = loadWizardState(semesterSource('S2'), [
+			startRow('2027-02-15'),
+			row({
+				type: 'no_class',
+				title: 'No class',
+				target: 'G8',
+				date: '2027-04-14',
+				note: 'G8 Field Trip'
+			})
+		]);
+		expect(withOneDayTrip.state.step4.g8FieldTripOn).toBe(true);
+		expect(withOneDayTrip.state.step4.pairs.g8FieldTrip).toEqual(['2027-04-14']);
 
 		const withoutTrip = loadWizardState(semesterSource('S2'), [startRow('2027-02-15')]);
 		expect(withoutTrip.state.step4.g8FieldTripOn).toBe(false);

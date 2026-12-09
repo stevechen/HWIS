@@ -63,6 +63,7 @@
 		disabledTooltips = {},
 		onDateClick = () => {},
 		onDateHover = () => {},
+		onAnyDateHover = () => {},
 		testId = 'calendar-preview'
 	}: {
 		weeks: PreviewWeek[];
@@ -81,8 +82,50 @@
 		disabledTooltips?: Record<string, string>;
 		onDateClick?: (date: string, event?: MouseEvent) => void;
 		onDateHover?: (date: string | null) => void;
+		/** Fires for any calendar cell under the pointer, including disabled and out-of-range days. */
+		onAnyDateHover?: (date: string | null) => void;
 		testId?: string;
 	} = $props();
+
+	let lastAnyHoveredDate: string | null = null;
+	let gridEl = $state<HTMLDivElement | null>(null);
+
+	function reportAnyDateHover(date: string | null): void {
+		if (date === lastAnyHoveredDate) return;
+		lastAnyHoveredDate = date;
+		onAnyDateHover(date);
+	}
+
+	$effect(() => {
+		if (!interactive || gridEl === null) return;
+		const el = gridEl;
+		const onPointerMove = (event: PointerEvent) => {
+			const targetEl = event.target instanceof Element ? event.target : null;
+			const fromTarget = targetEl?.closest<HTMLElement>('[data-date]');
+			if (fromTarget?.dataset.date) {
+				reportAnyDateHover(fromTarget.dataset.date);
+				return;
+			}
+			// Disabled <button> cells do not dispatch pointer events themselves;
+			// hit-test from viewport coordinates so callers still get the cell date.
+			const hit =
+				typeof document !== 'undefined'
+					? document
+							.elementFromPoint(event.clientX, event.clientY)
+							?.closest<HTMLElement>('[data-date]')
+					: null;
+			reportAnyDateHover(hit?.dataset.date ?? null);
+		};
+		const onPointerLeave = () => {
+			reportAnyDateHover(null);
+		};
+		el.addEventListener('pointermove', onPointerMove);
+		el.addEventListener('pointerleave', onPointerLeave);
+		return () => {
+			el.removeEventListener('pointermove', onPointerMove);
+			el.removeEventListener('pointerleave', onPointerLeave);
+		};
+	});
 
 	const highlight = $derived(new Set(highlighted));
 	const oldHighlight = $derived(new Set(oldHighlighted));
@@ -180,6 +223,7 @@
 	</div>
 
 	<div
+		bind:this={gridEl}
 		data-testid={`${testId}.month-col`}
 		class="grid w-max grid-cols-[2.5rem_2.5rem_repeat(5,7.2rem)] gap-0"
 	>
@@ -265,8 +309,14 @@
 							data-date={day.date}
 							disabled={!clickable}
 							onclick={(e) => onDateClick(day.date, e)}
-							onmouseenter={() => onDateHover(clickable ? day.date : null)}
-							onmouseleave={() => onDateHover(null)}
+							onmouseenter={() => {
+								onDateHover(clickable ? day.date : null);
+								reportAnyDateHover(day.date);
+							}}
+							onmouseleave={() => {
+								onDateHover(null);
+								reportAnyDateHover(null);
+							}}
 							title={cellTitle}
 							style={placement}
 							class="{box} border-r border-b {clickable

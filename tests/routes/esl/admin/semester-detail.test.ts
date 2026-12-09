@@ -128,14 +128,17 @@ describe('ESL admin semester edit wizard ([slug] route)', () => {
 		await expect.element(page.getByTestId('wizard.step-1-tab')).not.toBeInTheDocument();
 	});
 
-	it('renders the loaded semester data on the Step 5 summary', async () => {
+	it('renders the loaded semester data directly on the Step 5 calendar', async () => {
 		routeParams.slug = '2026-2027-S1';
 		await render(EditPage);
 
-		const list = page.getByTestId('wizard.step-5-event-list');
-		await expect.element(list).toMatchTextContent('Start of school');
-		await expect.element(list).toMatchTextContent('🎉 Mid-Autumn Festival');
-		await expect.element(list).toMatchTextContent('9/25');
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		await expect
+			.element(calendar.getByTestId('wizard.step-5-calendar.date-2026-08-31'))
+			.toMatchTextContent('Start of school');
+		await expect
+			.element(calendar.getByTestId('wizard.step-5-calendar.date-2026-09-25'))
+			.toMatchTextContent('🎉 Mid-Autumn Festival');
 	});
 
 	it('opens the delete confirmation dialog and deletes the semester on confirm', async () => {

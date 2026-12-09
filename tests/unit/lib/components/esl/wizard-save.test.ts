@@ -123,11 +123,11 @@ describe('buildPreviewRows', () => {
 		expect(buildSavePayload(state).singles.anniv).toBe(null);
 	});
 
-	it('maps S2 G8 Field Trip to a two-day G8 no_class row and omits it in S1 or when off', () => {
+	it('maps S2 G8 Field Trip to a multi-day or single-day G8 no_class row and omits it in S1 or when off', () => {
 		const s2 = s1State();
 		s2.step1.term = 'S2';
 		s2.step4.g8FieldTripOn = true;
-		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15'];
+		s2.step4.pairs.g8FieldTrip = ['2027-04-14', '2027-04-15', '2027-04-16'];
 
 		const rows = buildPreviewRows(s2);
 		expect(rows.find((row) => row.key === 'step4:pairs:g8FieldTrip')).toMatchObject({
@@ -136,9 +136,20 @@ describe('buildPreviewRows', () => {
 			note: 'G8 Field Trip',
 			target: 'G8',
 			date: '2027-04-14',
-			endDate: '2027-04-15'
+			endDate: '2027-04-16'
 		});
-		expect(buildSavePayload(s2).pairs.g8FieldTrip).toEqual(['2027-04-14', '2027-04-15']);
+		expect(buildSavePayload(s2).pairs.g8FieldTrip).toEqual([
+			'2027-04-14',
+			'2027-04-15',
+			'2027-04-16'
+		]);
+
+		// Single-day duration also maps cleanly without endDate.
+		s2.step4.pairs.g8FieldTrip = ['2027-04-14'];
+		const singleRow = buildPreviewRows(s2).find((row) => row.key === 'step4:pairs:g8FieldTrip');
+		expect(singleRow).toMatchObject({ date: '2027-04-14', target: 'G8' });
+		expect(singleRow?.endDate).toBeUndefined();
+		expect(buildSavePayload(s2).pairs.g8FieldTrip).toEqual(['2027-04-14']);
 
 		// Unchecked in S2 omits it from preview and payload.
 		s2.step4.g8FieldTripOn = false;
@@ -148,7 +159,7 @@ describe('buildPreviewRows', () => {
 		// S1 always omits G8 Field Trip even if dates were staged.
 		const s1 = s1State();
 		s1.step4.g8FieldTripOn = true;
-		s1.step4.pairs.g8FieldTrip = ['2026-10-14', '2026-10-15'];
+		s1.step4.pairs.g8FieldTrip = ['2026-10-14', '2026-10-15', '2026-10-16'];
 		expect(buildPreviewRows(s1).some((row) => row.key === 'step4:pairs:g8FieldTrip')).toBe(false);
 		expect(buildSavePayload(s1).pairs.g8FieldTrip).toBeNull();
 	});

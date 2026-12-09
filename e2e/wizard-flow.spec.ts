@@ -93,12 +93,12 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 	}
 
 	/**
-	 * Arm an unconfigured placeholder or optional school event on Step5Panel and
+	 * Arm an unconfigured placeholder or optional school event in the Step 5 dock and
 	 * click the first enabled calendar date that accepts it.
 	 */
 	async function placeStep5Event(page: Page, title: string, pickFraction = 0.25) {
-		const list = page.getByTestId('wizard.step-5-event-list');
-		const trigger = list.getByRole('button', { name: title, exact: true });
+		const dock = page.getByTestId('wizard.step-5-dock');
+		const trigger = dock.getByRole('button', { name: title, exact: true });
 		await expect(trigger).toBeVisible({ timeout: 5000 });
 		await trigger.click();
 
@@ -108,7 +108,7 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 		expect(count).toBeGreaterThan(0);
 		const startIdx = Math.min(count - 1, Math.floor(count * pickFraction));
 		// Try the preferred offset first, then scan outward (forward then backward) so
-		// later events (e.g. G9 Mock 3) stay near their target region instead of jumping to idx 0.
+		// later events (e.g. G9 Mock 2) stay near their target region instead of jumping to idx 0.
 		const indices: number[] = [startIdx];
 		for (let offset = 1; indices.length < Math.min(count, 40); offset++) {
 			if (startIdx + offset < count) indices.push(startIdx + offset);
@@ -173,18 +173,18 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 
 		// --- Single-screen calendar editor: place remaining required events, inline edit, save ---
 		let semesterId = '';
-		const mockCount = 3;
+		const mockCount = 2;
 		await test.step('Place remaining events, edit Sports Day note, and save semester', async () => {
-			const list = page.getByTestId('wizard.step-5-event-list');
-			await expect(list).toContainText('Start of school');
-			await expect(list).toContainText('Exam 1');
-			await expect(list).toContainText('Exam 2');
-			await expect(list).toContainText('Quiz 1');
-			await expect(list).toContainText('Quiz 2');
-			await expect(list).toContainText('Quiz 3');
-			await expect(list).toContainText('Quiz 5');
-			await expect(list).toContainText('Passport Check');
-			await expect(list).toContainText('Workbook Check');
+			const calendar = page.getByTestId('wizard.step-5-calendar');
+			await expect(calendar).toContainText('Start of school');
+			await expect(calendar).toContainText('Exam 1');
+			await expect(calendar).toContainText('Exam 2');
+			await expect(calendar).toContainText('Quiz 1');
+			await expect(calendar).toContainText('Quiz 2');
+			await expect(calendar).toContainText('Quiz 3');
+			await expect(calendar).toContainText('Quiz 5');
+			await expect(calendar).toContainText('Passport Check');
+			await expect(calendar).toContainText('Workbook Check');
 
 			// Place G9 mocks and Sports Day (quizzes and end-of-term checks auto-select from exams).
 			for (let m = 1; m <= mockCount; m++) {
@@ -192,18 +192,18 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 			}
 			await placeStep5Event(page, 'Sports Day', 0.2);
 
-			await expect(list).toContainText('G9 Mock 1');
+			await expect(calendar).toContainText('G9 Mock 1');
 
 			// Inline edit: change Sports Day note and verify it persists in popover.
-			await page.getByRole('button', { name: 'Edit details for Sports Day' }).click();
+			await calendar.getByRole('button', { name: 'Edit Sports Day' }).click();
 			await expect(page.getByTestId('wizard.step-5-edit-popover')).toBeVisible();
 			await page.getByPlaceholder('Optional detail').fill('E2E field day');
 			await page.getByRole('button', { name: 'Save changes' }).click();
-			await page.getByRole('button', { name: 'Edit details for Sports Day' }).click();
+			await calendar.getByRole('button', { name: 'Edit Sports Day' }).click();
 			await expect(page.getByPlaceholder('Optional detail')).toHaveValue('E2E field day');
 			await page
 				.getByTestId('wizard.step-5-edit-popover')
-				.getByRole('button', { name: 'Cancel' })
+				.getByRole('button', { name: 'Cancel', exact: true })
 				.click();
 
 			const saveButton = page.getByTestId('wizard.step-5-save');
@@ -343,11 +343,9 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 
 		await page.goto(`/esl/admin/semesters/${year}-S1`);
 		await page.waitForSelector('body.hydrated');
-		const eventList = page.getByTestId('wizard.step-5-event-list');
-		await expect(eventList).toBeVisible({ timeout: 20000 });
-		await expect(
-			eventList.getByRole('button', { name: 'Set or move dates for Final' })
-		).toBeVisible({
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		await expect(calendar).toBeVisible({ timeout: 20000 });
+		await expect(calendar.getByRole('button', { name: 'Edit Final' })).toBeVisible({
 			timeout: 15000
 		});
 	});
@@ -383,17 +381,18 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 		await ensureExam(page, 'exam-1', 0.25);
 		await ensureExam(page, 'exam-2', 0.5);
 
-		const list = page.getByTestId('wizard.step-5-event-list');
-		await expect(list).toBeVisible({ timeout: 10000 });
-		await expect(list).toContainText('G9 Mock 1');
-		await expect(list).toContainText('G9 Mock 2');
-		await expect(list).toContainText('G9 Mock 3');
-		await expect(list).toContainText('Passport Due 1');
-		await expect(list).toContainText('Passport Due 2');
-		await expect(list).toContainText('Passport Due 3');
-		await expect(list).toContainText('Recording Due 1');
-		await expect(list).toContainText('Recording Due 2');
-		await expect(list).toContainText('Recording Due 3');
-		await expect(list).toContainText('School Anniversary');
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		const dock = page.getByTestId('wizard.step-5-dock');
+		await expect(calendar).toBeVisible({ timeout: 10000 });
+		await expect(dock).toContainText('G9 Mock 1');
+		await expect(dock).toContainText('G9 Mock 2');
+		await expect(dock).not.toContainText('G9 Mock 3');
+		await expect(calendar).toContainText('Passport Due 1');
+		await expect(calendar).toContainText('Passport Due 2');
+		await expect(calendar).toContainText('Passport Due 3');
+		await expect(calendar).toContainText('Recording Due 1');
+		await expect(calendar).toContainText('Recording Due 2');
+		await expect(calendar).toContainText('Recording Due 3');
+		await expect(dock).toContainText('School Anniversary');
 	});
 });
