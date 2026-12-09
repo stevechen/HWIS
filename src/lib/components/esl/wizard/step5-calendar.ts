@@ -1,4 +1,10 @@
-import type { EslEventTarget } from '$convex/shared/esl_events';
+import {
+	eslTargetLabel,
+	eslTargetShortLabel,
+	formatPeriodRanges,
+	offPeriodsFromClassPeriods,
+	type EslEventTarget
+} from '$convex/shared/esl_events';
 import { addDays, type ExamSlot, type PreviewWeek } from './wizard-dates';
 import type { PreviewRow } from './wizard-save';
 
@@ -140,7 +146,19 @@ export function eventVisual(event: PreviewRow): Step5EventVisual {
 				shortTitle: event.title,
 				categoryLabel: 'G9 Mock'
 			};
-		case 'custom':
+		case 'custom': {
+			let shortTitle = event.title;
+			let categoryLabel = 'Custom';
+			if (event.type === 'partial') {
+				const offLabel = formatPeriodRanges(offPeriodsFromClassPeriods(event.classPeriods ?? []));
+				const targetLabel = eslTargetShortLabel(event.target);
+				shortTitle = offLabel ? `${targetLabel} · off ${offLabel}` : `${targetLabel} · Partial`;
+				categoryLabel = 'Partial Day';
+			} else if (event.type === 'no_class') {
+				const targetLabel = eslTargetShortLabel(event.target);
+				shortTitle = event.target === 'all' ? 'No class' : `${targetLabel} · No class`;
+				categoryLabel = 'No class';
+			}
 			return {
 				category,
 				barClass:
@@ -148,9 +166,10 @@ export function eventVisual(event: PreviewRow): Step5EventVisual {
 				chipClass:
 					'bg-purple-100 text-purple-950 border-purple-300 dark:bg-purple-950/70 dark:text-purple-100 dark:border-purple-700',
 				dotClass: 'bg-purple-600',
-				shortTitle: event.title,
-				categoryLabel: 'Custom'
+				shortTitle,
+				categoryLabel
 			};
+		}
 		case 'school':
 		default:
 			if (event.type === 'partial') {
@@ -476,16 +495,5 @@ export function monthSegmentsForWeek(week: PreviewWeek): WeekMonthSegment[] {
 }
 
 export function targetDisplayLabel(target: EslEventTarget): string {
-	switch (target) {
-		case 'all':
-			return 'All grades';
-		case 'CLIL':
-			return 'CLIL';
-		case 'Comm':
-			return 'Comm (G7–G9)';
-		case 'H1':
-			return 'Grade 10';
-		default:
-			return target;
-	}
+	return eslTargetLabel(target);
 }

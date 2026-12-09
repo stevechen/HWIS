@@ -54,6 +54,7 @@ export async function assertExclusive(
 		semesterId: Doc<'esl_semesters'>['_id'];
 		type: EslEventType;
 		title?: string;
+		target?: EslEventTarget;
 		date: string;
 		endDate?: string;
 		/** The row being edited — its own dates never collide with itself. */
@@ -72,6 +73,7 @@ export async function assertExclusive(
 		{
 			type: args.type,
 			title: args.title ?? args.type,
+			...(args.target === undefined ? {} : { target: args.target }),
 			date: args.date,
 			...(args.endDate === undefined ? {} : { endDate: args.endDate })
 		},
@@ -289,6 +291,7 @@ export const create = mutation({
 		await assertExclusive(ctx, {
 			semesterId: args.semesterId,
 			type: args.type,
+			target,
 			date: args.date,
 			endDate: args.endDate
 		});
@@ -397,6 +400,7 @@ export const update = mutation({
 			semesterId: event.semesterId,
 			type,
 			title,
+			target,
 			date,
 			endDate,
 			excludeId: args.eventId

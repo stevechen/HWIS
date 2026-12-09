@@ -4,6 +4,8 @@ import {
 	EXAM_SEED_WEEKDAYS,
 	expandExamDays,
 	isChecklistDraftEvent,
+	isEslEventTarget,
+	type EslEventTarget,
 	type EslEventType,
 	type EslReminderKind
 } from '$convex/shared/esl_events';
@@ -87,11 +89,8 @@ const EXAM_LABELS: Record<string, 'Exam 1' | 'Exam 2' | 'Final'> = {
 /** The note strings singles recover from (locked at save). */
 const LOCKED_SINGLE_NOTES = new Set<string>(Object.values(ESL_LOCKED_NOTES));
 
-const TARGET_VALUES = ['all', 'CLIL', 'Comm', 'G7', 'G8', 'G9', 'H1'] as const;
-type LoaderTarget = (typeof TARGET_VALUES)[number];
-
-function isLoaderTarget(value: string): value is LoaderTarget {
-	return (TARGET_VALUES as readonly string[]).includes(value);
+function isLoaderTarget(value: string): value is EslEventTarget {
+	return isEslEventTarget(value);
 }
 
 /** Whether a leftover row cannot become a custom banner/meeting. */

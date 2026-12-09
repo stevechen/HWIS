@@ -533,6 +533,7 @@ export default defineSchema({
 		 */
 		target: v.union(
 			v.literal('all'),
+			v.literal('Junior'),
 			v.literal('CLIL'),
 			v.literal('Comm'),
 			v.literal('G7'),

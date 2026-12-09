@@ -18,7 +18,7 @@ import {
 	type ExamSlot,
 	type Term
 } from './wizard-dates';
-import type { EslEventTarget } from '$convex/shared/esl_events';
+import { isEslEventTarget, type EslEventTarget } from '$convex/shared/esl_events';
 import { isEslRoomLimit } from '$convex/shared/esl_rooms';
 
 export type WizardStepNumber = 1 | 2 | 3 | 4 | 5;
@@ -166,7 +166,7 @@ export interface WizardCustomEvent {
 	type: 'meeting' | 'banner';
 	// Meeting-specific fields
 	date?: string;
-	target?: 'all' | 'CLIL' | 'Comm' | 'G7' | 'G8' | 'G9' | 'H1';
+	target?: EslEventTarget;
 	subType?: 'partial' | 'no_class' | 'task';
 	note?: string;
 	/** Periods that still meet, for partial-day events (#293). */
@@ -186,8 +186,7 @@ export interface WizardEventEdit {
 	target?: EslEventTarget; // custom events only — programmed rows keep their fixed targets
 }
 
-/** Every valid event target, for round-trip parsing of a persisted edit. */
-const EVENT_TARGETS: readonly EslEventTarget[] = ['all', 'CLIL', 'Comm', 'G7', 'G8', 'G9', 'H1'];
+/** Step 5 state: custom events and inline edits. */
 
 export interface WizardStep5State {
 	customEvents: WizardCustomEvent[];
@@ -420,9 +419,8 @@ function parseStep5(raw: unknown, seeded: WizardStep5State): WizardStep5State {
 							type: 'meeting',
 							date: parseDate(event.date) ?? undefined,
 							target:
-								typeof event.target === 'string' &&
-								['all', 'CLIL', 'Comm', 'G7', 'G8', 'G9', 'H1'].includes(event.target)
-									? (event.target as 'all' | 'CLIL' | 'Comm' | 'G7' | 'G8' | 'G9' | 'H1')
+								typeof event.target === 'string' && isEslEventTarget(event.target)
+									? event.target
 									: undefined,
 							subType:
 								typeof event.subType === 'string' &&
@@ -443,7 +441,11 @@ function parseStep5(raw: unknown, seeded: WizardStep5State): WizardStep5State {
 							startDate: parseDate(event.startDate) ?? undefined,
 							endDate: parseDate(event.endDate) ?? undefined,
 							bannerText: typeof event.bannerText === 'string' ? event.bannerText : undefined,
-							note: typeof event.note === 'string' ? event.note : undefined
+							note: typeof event.note === 'string' ? event.note : undefined,
+							target:
+								typeof event.target === 'string' && isEslEventTarget(event.target)
+									? event.target
+									: undefined
 						}
 					];
 				}
@@ -463,9 +465,10 @@ function parseStep5(raw: unknown, seeded: WizardStep5State): WizardStep5State {
 						classPeriods: Array.isArray(edit.classPeriods)
 							? edit.classPeriods.filter((p): p is number => typeof p === 'number')
 							: undefined,
-						target: EVENT_TARGETS.includes(edit.target as EslEventTarget)
-							? (edit.target as EslEventTarget)
-							: undefined
+						target:
+							typeof edit.target === 'string' && isEslEventTarget(edit.target)
+								? edit.target
+								: undefined
 					}
 				];
 			})

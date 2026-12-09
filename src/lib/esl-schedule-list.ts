@@ -1,11 +1,15 @@
 import { slash, weekIndexOf } from '$convex/shared/esl_dates';
-import { ESL_EXAM_TITLES, type EslReminderKind } from '$convex/shared/esl_events';
+import {
+	ESL_EVENT_TARGETS,
+	ESL_EXAM_TITLES,
+	type EslReminderKind
+} from '$convex/shared/esl_events';
 import { type ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 
 export { slash, weekIndexOf };
 
-/** Client-side class-type filter for the teacher list view. G10 has no target of its own. */
-export const SCHEDULE_TARGET_FILTERS = ['all', 'CLIL', 'Comm', 'G7', 'G8', 'G9', 'H1'] as const;
+/** Client-side class-type filter for the teacher list view. */
+export const SCHEDULE_TARGET_FILTERS = ESL_EVENT_TARGETS;
 export type ScheduleTargetFilter = (typeof SCHEDULE_TARGET_FILTERS)[number];
 
 /** Lookup key joining an event's date to its title, shared by rows and dues. */

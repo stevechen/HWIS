@@ -1,99 +1,138 @@
 <script lang="ts">
+	import {
+		classPeriodsFromOffPeriods,
+		formatPeriodRanges,
+		offPeriodsFromClassPeriods
+	} from '$convex/shared/esl_events';
+
 	/**
-	 * Reusable P1–P8 partial-day period picker (with Morning / Afternoon toggles)
-	 * enforcing the 1–7 period limit (not 0 or 8).
+	 * Reusable P1–P8 partial-day period picker.
+	 *
+	 * The admin selects the periods with NO class (highlighted amber); the bound
+	 * `periods` prop stays in the stored `classPeriods` representation (the
+	 * periods that still meet, 1–7).
 	 */
 	let {
 		periods = $bindable<number[]>([]),
 		warning = $bindable(false),
-		gapClass = 'gap-2'
+		gapClass = 'gap-1.5',
+		disabled = false
 	}: {
 		periods?: number[];
 		warning?: boolean;
 		gapClass?: string;
+		disabled?: boolean;
 	} = $props();
 
 	const MORNING = [1, 2, 3, 4] as const;
 	const AFTERNOON = [5, 6, 7, 8] as const;
 
-	function toggleGroup(group: readonly number[]) {
-		const hasAll = group.every((p) => periods.includes(p));
-		if (hasAll) {
-			periods = periods.filter((p) => !group.includes(p));
-			warning = false;
+	const offPeriods = $derived(offPeriodsFromClassPeriods(periods));
+	const offSummary = $derived(formatPeriodRanges(offPeriods));
+	const classSummary = $derived(formatPeriodRanges(periods));
+
+	function applyOffPeriods(nextOff: number[]) {
+		if (nextOff.length >= 8) {
+			warning = true;
 			return;
 		}
-		const next = [...new Set([...periods, ...group])].sort((a, b) => a - b);
-		if (next.length <= 7) {
-			periods = next;
-			warning = false;
-		} else {
-			warning = true;
+		periods = classPeriodsFromOffPeriods(nextOff);
+		warning = false;
+	}
+
+	function toggleGroup(group: readonly number[]) {
+		const hasAll = group.every((p) => offPeriods.includes(p));
+		if (hasAll) {
+			applyOffPeriods(offPeriods.filter((p) => !group.includes(p)));
+			return;
 		}
+		const next = [...new Set([...offPeriods, ...group])].sort((a, b) => a - b);
+		applyOffPeriods(next);
 	}
 
 	function togglePeriod(p: number) {
-		const idx = periods.indexOf(p);
+		const idx = offPeriods.indexOf(p);
 		if (idx >= 0) {
-			periods = periods.toSpliced(idx, 1);
-			warning = false;
-		} else if (periods.length < 7) {
-			periods = [...periods, p].sort((a, b) => a - b);
-			warning = false;
+			applyOffPeriods(offPeriods.toSpliced(idx, 1));
 		} else {
-			warning = true;
+			applyOffPeriods([...offPeriods, p].sort((a, b) => a - b));
 		}
 	}
 
 	function isGroupActive(group: readonly number[]): boolean {
-		return periods.length === group.length && group.every((p) => periods.includes(p));
+		return offPeriods.length === group.length && group.every((p) => offPeriods.includes(p));
 	}
 </script>
 
-<div class="grid grid-cols-5 {gapClass}">
-	<button
-		type="button"
-		onclick={() => toggleGroup(MORNING)}
-		class="rounded border px-1.5 py-0.5 text-[10px] font-medium {isGroupActive(MORNING)
-			? 'border-emerald-700 bg-emerald-700 text-white'
-			: 'border-border bg-card text-foreground hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}"
-	>
-		Morning
-	</button>
-	{#each MORNING as p (p)}
+<div class="space-y-1.5">
+	<div class="grid grid-cols-5 {gapClass}">
 		<button
 			type="button"
-			onclick={() => togglePeriod(p)}
-			class="rounded border px-1 py-0.5 text-[10px] font-semibold {periods.includes(p)
-				? 'border-emerald-700 bg-emerald-700 text-white'
-				: 'border-border bg-card text-foreground hover:bg-muted'}"
+			{disabled}
+			aria-pressed={isGroupActive(MORNING)}
+			onclick={() => toggleGroup(MORNING)}
+			class="rounded border px-1.5 py-1 text-[11px] font-medium transition-colors {isGroupActive(
+				MORNING
+			)
+				? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-600'
+				: 'border-border bg-card text-foreground hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'}"
 		>
-			P{p}
+			Morning
 		</button>
-	{/each}
-	<button
-		type="button"
-		onclick={() => toggleGroup(AFTERNOON)}
-		class="rounded border px-1.5 py-0.5 text-[10px] font-medium {isGroupActive(AFTERNOON)
-			? 'border-emerald-700 bg-emerald-700 text-white'
-			: 'border-border bg-card text-foreground hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}"
-	>
-		Afternoon
-	</button>
-	{#each AFTERNOON as p (p)}
+		{#each MORNING as p (p)}
+			{@const isOff = offPeriods.includes(p)}
+			<button
+				type="button"
+				{disabled}
+				aria-pressed={isOff}
+				aria-label={`Period ${p} no class`}
+				onclick={() => togglePeriod(p)}
+				class="rounded border px-1 py-1 text-[11px] font-semibold transition-colors {isOff
+					? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-600'
+					: 'border-border bg-card text-foreground hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'}"
+			>
+				P{p}
+			</button>
+		{/each}
 		<button
 			type="button"
-			onclick={() => togglePeriod(p)}
-			class="rounded border px-1 py-0.5 text-[10px] font-semibold {periods.includes(p)
-				? 'border-emerald-700 bg-emerald-700 text-white'
-				: 'border-border bg-card text-foreground hover:bg-muted'}"
+			{disabled}
+			aria-pressed={isGroupActive(AFTERNOON)}
+			onclick={() => toggleGroup(AFTERNOON)}
+			class="rounded border px-1.5 py-1 text-[11px] font-medium transition-colors {isGroupActive(
+				AFTERNOON
+			)
+				? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-600'
+				: 'border-border bg-card text-foreground hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'}"
 		>
-			P{p}
+			Afternoon
 		</button>
-	{/each}
-</div>
-<div class="mt-1 flex gap-1">
-	{#if warning}
-		<span class="text-[10px] text-red-600">A partial day needs 1–7 periods (not 0 or 8).</span>
-	{/if}
+		{#each AFTERNOON as p (p)}
+			{@const isOff = offPeriods.includes(p)}
+			<button
+				type="button"
+				{disabled}
+				aria-pressed={isOff}
+				aria-label={`Period ${p} no class`}
+				onclick={() => togglePeriod(p)}
+				class="rounded border px-1 py-1 text-[11px] font-semibold transition-colors {isOff
+					? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-600'
+					: 'border-border bg-card text-foreground hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'}"
+			>
+				P{p}
+			</button>
+		{/each}
+	</div>
+	<div class="min-h-4 text-[11px] leading-snug">
+		{#if warning}
+			<span class="font-medium text-red-600 dark:text-red-400" role="alert">
+				For all 8 periods, use All day instead.
+			</span>
+		{:else if offPeriods.length > 0}
+			<span class="font-medium text-amber-700 dark:text-amber-400">Off: {offSummary}</span>
+			<span class="text-muted-foreground"> · Class: {classSummary}</span>
+		{:else}
+			<span class="text-muted-foreground">Select 1–7 periods with no class</span>
+		{/if}
+	</div>
 </div>

@@ -500,4 +500,75 @@ describe('esl/wizards.saveSemester', () => {
 			'2027-04-16'
 		]);
 	});
+
+	it('updates a semester with multiple disjoint partial days on one date and rejects overlapping ones', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+
+		const args = await saveArgs();
+		const saved = await t.mutation(api.esl.wizards.saveSemester, args);
+
+		await t.mutation(api.esl.wizards.updateSemester, {
+			...args,
+			semesterId: saved.semesterId,
+			customs: [
+				{
+					id: 'custom-1',
+					type: 'meeting',
+					date: '2026-12-16',
+					target: 'Junior',
+					subType: 'partial',
+					note: 'Assembly',
+					classPeriods: [4, 5, 6, 7, 8]
+				},
+				{
+					id: 'custom-2',
+					type: 'meeting',
+					date: '2026-12-16',
+					target: 'H1',
+					subType: 'partial',
+					note: 'Senior off P2-P4',
+					classPeriods: [1, 5, 6, 7, 8]
+				}
+			]
+		});
+
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId: saved.semesterId });
+		const dec16Partials = rows.filter((row) => row.type === 'partial' && row.date === '2026-12-16');
+		expect(dec16Partials).toHaveLength(2);
+		expect(dec16Partials.map((row) => ({ target: row.target, periods: row.classPeriods }))).toEqual(
+			expect.arrayContaining([
+				{ target: 'Junior', periods: [4, 5, 6, 7, 8] },
+				{ target: 'H1', periods: [1, 5, 6, 7, 8] }
+			])
+		);
+
+		// Overlapping Junior + G7 on the same date is refused atomically.
+		await expect(
+			t.mutation(api.esl.wizards.updateSemester, {
+				...args,
+				semesterId: saved.semesterId,
+				customs: [
+					{
+						id: 'custom-1',
+						type: 'meeting',
+						date: '2026-12-16',
+						target: 'Junior',
+						subType: 'partial',
+						note: 'Assembly',
+						classPeriods: [4, 5, 6, 7, 8]
+					},
+					{
+						id: 'custom-2',
+						type: 'meeting',
+						date: '2026-12-16',
+						target: 'G7',
+						subType: 'partial',
+						note: 'G7 overlap',
+						classPeriods: [1, 2, 3, 4]
+					}
+				]
+			})
+		).rejects.toThrow(/overlaps/i);
+	});
 });

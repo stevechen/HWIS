@@ -1028,4 +1028,95 @@ describe('esl/schedule.teacherDays', () => {
 			}
 		}
 	});
+
+	it('resolves disjoint same-date partials independently for Junior and Senior (H1) classes', async () => {
+		const { t, teacherId, semesterId, clilId } = await setupTeacherWorld();
+		// Add two Grade 10 (H1) cohorts taught by the same teacher:
+		// H101A meets Wed P1 / Fri P5 (in-window on Wed) and H102A meets Wed P3 / Fri P6 (off on Wed).
+		const { classIds: h101aIds } = await t.mutation(api.esl.cohorts.create, {
+			year: YEAR,
+			grade: 10,
+			level: 'A',
+			classNumber: '01'
+		});
+		await t.mutation(api.esl.cohorts.create, {
+			year: YEAR,
+			grade: 10,
+			level: 'B',
+			classNumber: '01'
+		});
+		const h101aId = h101aIds[0];
+		await t.mutation(api.esl.classes.setSchedule, {
+			classId: h101aId,
+			year: YEAR,
+			meetings: [
+				{ day: 'Wednesday', period: 1 },
+				{ day: 'Friday', period: 5 }
+			]
+		});
+		await t.mutation(api.esl.classes.assignTeacher, { id: h101aId, teacherId });
+
+		const { classIds: h102aIds } = await t.mutation(api.esl.cohorts.create, {
+			year: YEAR,
+			grade: 10,
+			level: 'A',
+			classNumber: '02'
+		});
+		await t.mutation(api.esl.cohorts.create, {
+			year: YEAR,
+			grade: 10,
+			level: 'B',
+			classNumber: '02'
+		});
+		const h102aId = h102aIds[0];
+		await t.mutation(api.esl.classes.setSchedule, {
+			classId: h102aId,
+			year: YEAR,
+			meetings: [
+				{ day: 'Wednesday', period: 3 },
+				{ day: 'Friday', period: 6 }
+			]
+		});
+		await t.mutation(api.esl.classes.assignTeacher, { id: h102aId, teacherId });
+
+		// Wed 2025-09-10: Juniors start at P4 (off P1–P3), Seniors off P2–P4 (meet P1, P5–P8).
+		await createEvent(t, semesterId, {
+			type: 'partial',
+			title: 'No class',
+			target: 'Junior',
+			note: 'Junior late start',
+			date: '2025-09-10',
+			classPeriods: [4, 5, 6, 7, 8]
+		});
+		await createEvent(t, semesterId, {
+			type: 'partial',
+			title: 'No class',
+			target: 'H1',
+			note: 'Senior activity',
+			date: '2025-09-10',
+			classPeriods: [1, 5, 6, 7, 8]
+		});
+		asTeacher();
+
+		const days = await readDays(t, teacherId, semesterId, {
+			fromDate: '2025-09-10',
+			toDate: '2025-09-10'
+		});
+
+		// G7 CLIL Wed P2 is out of the Junior window (P4–P8) -> no_class.
+		expect(days.find((d) => d.classId === clilId && d.period === 2)).toMatchObject({
+			status: 'no_class',
+			cause: 'Junior late start'
+		});
+		// Senior H101A Wed P1 is inside the H1 window (P1, P5–P8) -> teaching.
+		expect(days.find((d) => d.classId === h101aId && d.period === 1)).toMatchObject({
+			status: 'teaching',
+			cause: 'Senior activity'
+		});
+		// Senior H102A Wed P3 is outside the H1 window (P2–P4 off) -> no_class.
+		expect(days.find((d) => d.classId === h102aId && d.period === 3)).toMatchObject({
+			status: 'no_class',
+			cause: 'Senior activity'
+		});
+	});
 });

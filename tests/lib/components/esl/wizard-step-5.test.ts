@@ -248,14 +248,16 @@ describe('Step 5 Panel', () => {
 			.toBeInTheDocument();
 	});
 
-	it('opens custom event modal when Add Custom Event is clicked', async () => {
+	it('opens custom event modal with No class / Partial and Reminder tabs', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
 		await page.getByRole('button', { name: 'Add custom event' }).click();
 
 		await expect.element(page.getByTestId('wizard.step-5-custom-modal')).toBeInTheDocument();
-		await expect.element(page.getByText('Meeting-specific')).toBeInTheDocument();
-		await expect.element(page.getByRole('button', { name: 'Banner' })).toBeInTheDocument();
+		await expect
+			.element(page.getByRole('tab', { name: /No class \/ Partial/ }))
+			.toBeInTheDocument();
+		await expect.element(page.getByRole('tab', { name: /Reminder/ })).toBeInTheDocument();
 	});
 
 	it('opens the event edit dialog when clicking an event directly on the calendar', async () => {
@@ -471,37 +473,119 @@ describe('Step 5 Panel', () => {
 		});
 	});
 
-	it('offers the ticket target list with a required text on custom events', async () => {
+	it('offers the target list including Junior (G7–G9) and requires note + periods', async () => {
 		await render(Step5Panel, { state: mockState, update: mockUpdate });
 
 		await page.getByRole('button', { name: 'Add custom event' }).click();
-		// Both modes carry the ticket target list (meeting shown by default).
 		for (const testId of [
 			'wizard.step-5-custom-target-meeting',
 			'wizard.step-5-custom-target-banner'
 		] as const) {
 			if (testId.endsWith('-banner')) {
-				await page.getByRole('button', { name: 'Banner' }).click();
+				await page.getByRole('tab', { name: /Reminder/ }).click();
 			}
 			const target = page.getByTestId(testId);
 			await expect.element(target).toBeInTheDocument();
-			// Native options are not in the accessibility tree until opened —
-			// read them off the DOM node (the ticket's target list, nothing more).
 			const select = target.element() as HTMLSelectElement;
 			expect(Array.from(select.options).map((option) => option.value)).toEqual([
 				'all',
+				'Junior',
+				'H1',
 				'CLIL',
 				'Comm',
 				'G7',
 				'G8',
-				'G9',
-				'H1'
+				'G9'
 			]);
 		}
-		await page.getByRole('button', { name: 'Meeting-specific' }).click();
+		await page.getByRole('tab', { name: /No class \/ Partial/ }).click();
 
-		// Meeting with a date but no text keeps Add disabled (text is required).
-		await expect.element(page.getByRole('button', { name: 'Add event' })).toBeDisabled();
+		await expect.element(page.getByTestId('wizard.step-5-custom-add')).toBeDisabled();
+	});
+
+	it('adds multiple disjoint partial groups on one date (Junior off P1–P3 + Senior off P2–P4) and shows target chips', async () => {
+		const screen = await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		await page.getByRole('button', { name: 'Add custom event' }).click();
+		await page.getByLabelText('Date').fill('2026-12-16');
+		await page.getByLabelText('Note').fill('School activity');
+
+		// Clicking "Add another group" flips the default All row to Junior and adds Senior (H1).
+		await page.getByTestId('wizard.step-5-add-group').click();
+		const row0 = page.getByTestId('wizard.step-5-group-row-0');
+		const row1 = page.getByTestId('wizard.step-5-group-row-1');
+		await expect.element(row0.getByLabelText('Group 1 target')).toHaveValue('Junior');
+		await expect.element(row1.getByLabelText('Group 2 target')).toHaveValue('H1');
+
+		// Group 1 (Junior): no class P1, P2, P3 -> classPeriods [4, 5, 6, 7, 8]
+		await row0.getByRole('button', { name: 'Period 1 no class' }).click();
+		await row0.getByRole('button', { name: 'Period 2 no class' }).click();
+		await row0.getByRole('button', { name: 'Period 3 no class' }).click();
+		await expect.element(row0.getByText('Off: P1–P3')).toBeInTheDocument();
+
+		// Group 2 (Senior): no class P2, P3, P4 -> classPeriods [1, 5, 6, 7, 8]
+		await row1.getByRole('button', { name: 'Period 2 no class' }).click();
+		await row1.getByRole('button', { name: 'Period 3 no class' }).click();
+		await row1.getByRole('button', { name: 'Period 4 no class' }).click();
+		await expect.element(row1.getByText('Off: P2–P4')).toBeInTheDocument();
+
+		await page.getByRole('button', { name: 'Add 2 events' }).click();
+		await expect.element(page.getByTestId('wizard.step-5-custom-modal')).not.toBeInTheDocument();
+
+		expect(mockState.step5.customEvents).toEqual([
+			expect.objectContaining({
+				date: '2026-12-16',
+				target: 'Junior',
+				subType: 'partial',
+				note: 'School activity',
+				classPeriods: [4, 5, 6, 7, 8]
+			}),
+			expect.objectContaining({
+				date: '2026-12-16',
+				target: 'H1',
+				subType: 'partial',
+				note: 'School activity',
+				classPeriods: [1, 5, 6, 7, 8]
+			})
+		]);
+
+		// Calendar renders both chips with target + off-period summary once state propagates.
+		await screen.rerender({ state: structuredClone(mockState), update: mockUpdate });
+		await expect.element(page.getByText('Junior · off P1–P3')).toBeInTheDocument();
+		await expect.element(page.getByText('Senior · off P2–P4')).toBeInTheDocument();
+	});
+
+	it('blocks overlapping partial groups live in the modal and supports adding a group from the edit dialog', async () => {
+		mockState.step5.customEvents = [
+			{
+				id: 'custom-1',
+				type: 'meeting',
+				date: '2026-12-16',
+				target: 'Junior',
+				subType: 'partial',
+				note: 'Assembly',
+				classPeriods: [4, 5, 6, 7, 8]
+			}
+		];
+		await render(Step5Panel, { state: mockState, update: mockUpdate });
+
+		// Open existing chip -> click "Add group on date"
+		await page.getByText('Junior · off P1–P3').click();
+		await expect.element(page.getByTestId('wizard.step-5-edit-popover')).toBeInTheDocument();
+		await page.getByTestId('wizard.step-5-edit-add-group').click();
+
+		// Pre-filled with Dec 16, shows existing Junior partial, and defaults target to H1 (non-overlapping).
+		await expect
+			.element(page.getByTestId('wizard.step-5-custom-existing-partials'))
+			.toBeInTheDocument();
+		await expect.element(page.getByLabelText('Group 1 target')).toHaveValue('H1');
+
+		// Switching target to G7 triggers live overlap warning against Junior and disables submit.
+		await page.getByLabelText('Group 1 target').selectOptions('G7');
+		await expect
+			.element(page.getByTestId('wizard.step-5-custom-conflict'))
+			.toMatchTextContent(/overlaps/i);
+		await expect.element(page.getByTestId('wizard.step-5-custom-add')).toBeDisabled();
 	});
 
 	it('shows an inline error when saving fails', async () => {

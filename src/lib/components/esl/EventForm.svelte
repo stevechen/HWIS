@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import { Label } from '$lib/components/ui/label';
-	import { ESL_PERIOD_NUMBERS } from '$convex/shared/esl_timetable';
 	import {
 		ESL_EVENT_TARGETS,
 		ESL_EVENT_TITLES,
@@ -12,6 +11,7 @@
 		ESL_REMINDER_KINDS,
 		ESL_REMINDER_TITLES,
 		EXAM_SEED_WEEKDAYS,
+		eslTargetLabel,
 		isNoteHiddenForEventType,
 		isNoteRequiredForEventType,
 		isRangedEventType,
@@ -30,6 +30,7 @@
 	} from '$lib/components/esl/wizard/wizard-dates';
 	import WeekPicker from '$lib/components/esl/wizard/WeekPicker.svelte';
 	import ExamRangePicker from '$lib/components/esl/wizard/ExamRangePicker.svelte';
+	import PeriodPicker from '$lib/components/esl/wizard/PeriodPicker.svelte';
 	import RecalculateHint from '$lib/components/esl/wizard/RecalculateHint.svelte';
 
 	export type EventFormInput = {
@@ -389,7 +390,7 @@
 					class="rounded border px-2 py-1 text-sm"
 				>
 					{#each ESL_EVENT_TARGETS as option (option)}
-						<option value={option}>{option === 'all' ? 'All' : option}</option>
+						<option value={option}>{eslTargetLabel(option)}</option>
 					{/each}
 				</select>
 			{/if}
@@ -479,94 +480,13 @@
 			</div>
 		{/if}
 		{#if partial}
-			<div class="flex flex-col gap-1">
-				<span class="text-sm font-medium">Periods with class</span>
-				<div class="grid grid-cols-8 gap-1" data-testid="event-form.class-periods">
-					{#each ESL_PERIOD_NUMBERS as period (period)}
-						<button
-							type="button"
-							disabled={busy}
-							aria-pressed={draft.classPeriods.includes(period)}
-							aria-label={`Period ${period}`}
-							onclick={() => {
-								const idx = draft.classPeriods.indexOf(period);
-								if (idx >= 0) {
-									draft.classPeriods = draft.classPeriods.toSpliced(idx, 1);
-									periodWarning = false;
-								} else if (draft.classPeriods.length < 7) {
-									draft.classPeriods = [...draft.classPeriods, period].sort((a, b) => a - b);
-									periodWarning = false;
-								} else {
-									periodWarning = true;
-								}
-							}}
-							class="rounded border px-1 py-1 text-xs font-semibold {draft.classPeriods.includes(
-								period
-							)
-								? 'border-emerald-700 bg-emerald-700 text-white'
-								: 'border-border bg-card text-foreground hover:bg-muted'}"
-						>
-							P{period}
-						</button>
-					{/each}
-				</div>
-				<div class="flex flex-wrap items-center gap-1">
-					<button
-						type="button"
-						disabled={busy}
-						onclick={() => {
-							const morning = [1, 2, 3, 4];
-							const all = draft.classPeriods;
-							const hasAll = morning.every((p) => all.includes(p));
-							if (hasAll) {
-								draft.classPeriods = all.filter((p) => !morning.includes(p));
-								periodWarning = false;
-							} else {
-								const next = [...new Set([...all, ...morning])].sort((a, b) => a - b);
-								if (next.length <= 7) {
-									draft.classPeriods = next;
-									periodWarning = false;
-								} else {
-									periodWarning = true;
-								}
-							}
-						}}
-						class="rounded border px-1.5 py-0.5 text-[11px] font-medium {draft.classPeriods
-							.length === 4 && [1, 2, 3, 4].every((p) => draft.classPeriods.includes(p))
-							? 'border-emerald-700 bg-emerald-700 text-white'
-							: 'border-border bg-card text-foreground hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}"
-						>Morning</button
-					>
-					<button
-						type="button"
-						disabled={busy}
-						onclick={() => {
-							const afternoon = [5, 6, 7, 8];
-							const all = draft.classPeriods;
-							const hasAll = afternoon.every((p) => all.includes(p));
-							if (hasAll) {
-								draft.classPeriods = all.filter((p) => !afternoon.includes(p));
-								periodWarning = false;
-							} else {
-								const next = [...new Set([...all, ...afternoon])].sort((a, b) => a - b);
-								if (next.length <= 7) {
-									draft.classPeriods = next;
-									periodWarning = false;
-								} else {
-									periodWarning = true;
-								}
-							}
-						}}
-						class="rounded border px-1.5 py-0.5 text-[11px] font-medium {draft.classPeriods
-							.length === 4 && [5, 6, 7, 8].every((p) => draft.classPeriods.includes(p))
-							? 'border-emerald-700 bg-emerald-700 text-white'
-							: 'border-border bg-card text-foreground hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}"
-						>Afternoon</button
-					>
-					{#if periodWarning}
-						<span class="text-xs text-red-600">A partial day needs 1–7 periods (not 0 or 8).</span>
-					{/if}
-				</div>
+			<div class="flex flex-col gap-1" data-testid="event-form.class-periods">
+				<span class="text-sm font-medium">No-class periods</span>
+				<PeriodPicker
+					bind:periods={draft.classPeriods}
+					bind:warning={periodWarning}
+					disabled={busy}
+				/>
 			</div>
 		{/if}
 	</div>

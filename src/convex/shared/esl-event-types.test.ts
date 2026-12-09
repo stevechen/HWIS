@@ -11,18 +11,25 @@ import {
 	ESL_PARTIAL_TITLES,
 	ESL_START_SCHOOL_CLASS_PERIODS,
 	ESL_START_SCHOOL_TITLE,
+	assertEventSetExclusivity,
 	assertValidEslEvent,
 	assertValidEslTarget,
 	assertValidEslTitle,
+	classPeriodsFromOffPeriods,
 	defaultTargetForEventType,
 	describeEslEventError,
 	dueWindowDates,
+	eslTargetsOverlap,
+	eventReachesClass,
+	findEventExclusivityError,
+	formatPeriodRanges,
 	g9MockDates,
 	isEslEventType,
 	isEslReminderKind,
 	isProtectedSeedEvent,
 	isRangedEventType,
 	lockedTargetForReminderKind,
+	offPeriodsFromClassPeriods,
 	type EslEventType
 } from './esl_events';
 import { migrateLegacyEslEvent, migrateToReminderEslEvent } from './esl_legacy_migrations';
@@ -383,5 +390,81 @@ describe('esl wizard write rules (#217)', () => {
 		expect(dueWindowDates({ startDate: '2025-10-22', dayCount: 5, blockedDates: blocked })).toEqual(
 			[]
 		);
+	});
+
+	it('reaches all junior high grades (G7-G9) with Junior target and excludes grade 10', () => {
+		expect(eventReachesClass('Junior', 'CLIL', 7)).toBe(true);
+		expect(eventReachesClass('Junior', 'Comm', 7)).toBe(true);
+		expect(eventReachesClass('Junior', 'CLIL', 8)).toBe(true);
+		expect(eventReachesClass('Junior', 'Comm', 8)).toBe(true);
+		expect(eventReachesClass('Junior', 'G9', 9)).toBe(true);
+		expect(eventReachesClass('Junior', 'H10A', 10)).toBe(false);
+		expect(eventReachesClass('Junior', 'H10B', 10)).toBe(false);
+	});
+
+	it('detects overlapping vs disjoint event targets from eventReachesClass', () => {
+		// Disjoint pairs
+		expect(eslTargetsOverlap('Junior', 'H1')).toBe(false);
+		expect(eslTargetsOverlap('G7', 'G8')).toBe(false);
+		expect(eslTargetsOverlap('G7', 'G9')).toBe(false);
+		expect(eslTargetsOverlap('G8', 'H1')).toBe(false);
+		expect(eslTargetsOverlap('CLIL', 'Comm')).toBe(false);
+		expect(eslTargetsOverlap('CLIL', 'G9')).toBe(false);
+		expect(eslTargetsOverlap('Comm', 'H1')).toBe(false);
+
+		// Overlapping pairs
+		expect(eslTargetsOverlap('all', 'H1')).toBe(true);
+		expect(eslTargetsOverlap('all', 'Junior')).toBe(true);
+		expect(eslTargetsOverlap('Junior', 'G7')).toBe(true);
+		expect(eslTargetsOverlap('Junior', 'G9')).toBe(true);
+		expect(eslTargetsOverlap('Junior', 'CLIL')).toBe(true);
+		expect(eslTargetsOverlap('Junior', 'Comm')).toBe(true);
+		expect(eslTargetsOverlap('Comm', 'G9')).toBe(true);
+		expect(eslTargetsOverlap('G7', 'CLIL')).toBe(true);
+		expect(eslTargetsOverlap('H1', 'H1')).toBe(true);
+	});
+
+	it('allows disjoint partial days on the same date and refuses overlapping ones', () => {
+		const juniorPartial = {
+			type: 'partial' as const,
+			title: 'No class',
+			target: 'Junior' as const,
+			date: '2026-12-16'
+		};
+		const seniorPartial = {
+			type: 'partial' as const,
+			title: 'No class',
+			target: 'H1' as const,
+			date: '2026-12-16'
+		};
+		const g7Partial = {
+			type: 'partial' as const,
+			title: 'No class',
+			target: 'G7' as const,
+			date: '2026-12-16'
+		};
+
+		expect(findEventExclusivityError(seniorPartial, [juniorPartial])).toBeNull();
+		expect(() => assertEventSetExclusivity([juniorPartial, seniorPartial])).not.toThrow();
+
+		expect(findEventExclusivityError(g7Partial, [juniorPartial])).toMatch(/overlaps/i);
+		expect(() => assertEventSetExclusivity([juniorPartial, g7Partial])).toThrow(/overlaps/i);
+	});
+
+	it('converts between off periods and stored classPeriods and formats ranges compactly', () => {
+		expect(offPeriodsFromClassPeriods([])).toEqual([]);
+		expect(offPeriodsFromClassPeriods([4, 5, 6, 7, 8])).toEqual([1, 2, 3]);
+		expect(offPeriodsFromClassPeriods([1, 5, 6, 7, 8])).toEqual([2, 3, 4]);
+
+		expect(classPeriodsFromOffPeriods([])).toEqual([]);
+		expect(classPeriodsFromOffPeriods([1, 2, 3])).toEqual([4, 5, 6, 7, 8]);
+		expect(classPeriodsFromOffPeriods([2, 3, 4])).toEqual([1, 5, 6, 7, 8]);
+		expect(classPeriodsFromOffPeriods([1, 2, 3, 4, 5, 6, 7, 8])).toEqual([]);
+
+		expect(formatPeriodRanges([])).toBe('');
+		expect(formatPeriodRanges([1, 2, 3])).toBe('P1–P3');
+		expect(formatPeriodRanges([1, 5, 6, 7, 8])).toBe('P1, P5–P8');
+		expect(formatPeriodRanges([2, 3, 4])).toBe('P2–P4');
+		expect(formatPeriodRanges([5])).toBe('P5');
 	});
 });

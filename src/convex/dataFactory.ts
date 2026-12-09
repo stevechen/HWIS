@@ -608,6 +608,7 @@ const eslEventTypeValidator = v.union(
 
 const eslEventTargetValidator = v.union(
 	v.literal('all'),
+	v.literal('Junior'),
 	v.literal('CLIL'),
 	v.literal('Comm'),
 	v.literal('G7'),

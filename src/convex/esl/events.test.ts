@@ -656,6 +656,41 @@ describe('esl/events.update', () => {
 		).rejects.toThrow(/partial/i);
 	});
 
+	it('allows disjoint partials on one date (Junior + H1) and refuses overlapping targets', async () => {
+		const { t, semesterId } = await seededSemester();
+		await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'partial',
+			title: 'No class',
+			target: 'Junior',
+			note: 'Assembly',
+			date: '2026-12-16',
+			classPeriods: [4, 5, 6, 7, 8]
+		});
+		// Senior (H1) is disjoint from Junior — succeeds on the same date.
+		await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'partial',
+			title: 'No class',
+			target: 'H1',
+			note: 'Senior rehearsal',
+			date: '2026-12-16',
+			classPeriods: [1, 5, 6, 7, 8]
+		});
+		// G7 overlaps Junior — refused.
+		await expect(
+			t.mutation(api.esl.events.create, {
+				semesterId,
+				type: 'partial',
+				title: 'No class',
+				target: 'G7',
+				note: 'Conflict',
+				date: '2026-12-16',
+				classPeriods: [1, 2, 3, 4]
+			})
+		).rejects.toThrow(/partial/i);
+	});
+
 	it('refuses updates from non-admin staff', async () => {
 		const { t, semesterId } = await seededSemester();
 		const created = await t.mutation(api.esl.events.create, {

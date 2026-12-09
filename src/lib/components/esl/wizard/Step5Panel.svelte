@@ -5,11 +5,18 @@
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import {
+		ESL_EVENT_TARGETS,
 		G8_FIELD_TRIP_DEFAULT_DAYS,
+		eslTargetLabel,
+		eslTargetShortLabel,
+		eslTargetsOverlap,
+		formatPeriodRanges,
 		g8FieldTripDates,
 		g8FieldTripRange,
 		g9MockDates,
-		isNoteHiddenForEventType
+		isNoteHiddenForEventType,
+		offPeriodsFromClassPeriods,
+		type EslEventTarget
 	} from '$convex/shared/esl_events';
 	import type { ReconcileSummary } from '$convex/esl/wizards';
 	import type { Id } from '$convex/_generated/dataModel';
@@ -447,42 +454,189 @@
 		};
 	});
 
+	type CustomGroupRow = {
+		rowId: number;
+		target: EslEventTarget;
+		mode: 'partial' | 'no_class';
+		classPeriods: number[];
+		periodWarning: boolean;
+		useCustomNote: boolean;
+		note: string;
+	};
+
+	const GROUP_TARGET_FALLBACK_ORDER: readonly EslEventTarget[] = [
+		'Junior',
+		'H1',
+		'G7',
+		'G8',
+		'G9',
+		'CLIL',
+		'Comm',
+		'all'
+	];
+
+	function nextNonOverlappingTarget(usedTargets: readonly EslEventTarget[]): EslEventTarget {
+		if (usedTargets.length === 0) return 'all';
+		const found = GROUP_TARGET_FALLBACK_ORDER.find((candidate) =>
+			usedTargets.every((existing) => !eslTargetsOverlap(candidate, existing))
+		);
+		return found ?? 'H1';
+	}
+
 	// Custom modal & edit dialog state
 	let showCustomModal = $state(false);
-	let customType = $state<'meeting' | 'banner'>('meeting');
+	let customTab = $state<'no_class' | 'reminder'>('no_class');
 	let customDate = $state('');
-	let customEndDate = $state('');
-	let customTarget = $state<'all' | 'CLIL' | 'Comm' | 'G7' | 'G8' | 'G9' | 'H1'>('all');
-	let customSubType = $state<'partial' | 'no_class' | 'task'>('task');
 	let customNote = $state('');
-	let customClassPeriods = $state<number[]>([]);
-	let customPeriodWarning = $state(false);
-	let customBannerText = $state('');
+	let nextGroupRowId = $state(2);
+	let customGroups = $state<CustomGroupRow[]>([
+		{
+			rowId: 1,
+			target: 'all',
+			mode: 'partial',
+			classPeriods: [],
+			periodWarning: false,
+			useCustomNote: false,
+			note: ''
+		}
+	]);
+	let reminderTarget = $state<EslEventTarget>('all');
+	let reminderStartDate = $state('');
+	let reminderEndDate = $state('');
+	let reminderText = $state('');
 
 	let editingEvent = $state<PreviewRow | null>(null);
 	let editDate = $state('');
 	let editPrevDate = $state('');
 	let editEndDate = $state('');
 	let editNote = $state('');
-	let editTarget = $state<'all' | 'CLIL' | 'Comm' | 'G7' | 'G8' | 'G9' | 'H1'>('all');
+	let editTarget = $state<EslEventTarget>('all');
 	let editClassPeriods = $state<number[]>([]);
 	let editPeriodWarning = $state(false);
 	let editPopoverError = $state<string | null>(null);
 	let saveStatus: 'idle' | 'saving' | 'success' | 'error' = $state('idle');
 	let saveError = $state<string | null>(null);
 
-	function openCustomModal(type: 'meeting' | 'banner' = 'meeting') {
+	const existingPartialsOnCustomDate = $derived(
+		customDate === ''
+			? []
+			: unifiedEvents.filter((event) => event.type === 'partial' && event.date === customDate)
+	);
+
+	const customPartialConflict = $derived.by((): string | null => {
+		if (customTab !== 'no_class' || customDate === '') return null;
+		const partialRows = customGroups.filter((row) => row.mode === 'partial');
+		for (const row of partialRows) {
+			for (const existing of existingPartialsOnCustomDate) {
+				if (eslTargetsOverlap(row.target, existing.target)) {
+					return `${formatShortDate(customDate)} already has a partial day for ${eslTargetLabel(existing.target)}, which overlaps with ${eslTargetLabel(row.target)}.`;
+				}
+			}
+		}
+		for (let i = 0; i < partialRows.length; i += 1) {
+			for (let j = i + 1; j < partialRows.length; j += 1) {
+				const a = partialRows[i];
+				const b = partialRows[j];
+				if (eslTargetsOverlap(a.target, b.target)) {
+					return `${eslTargetLabel(a.target)} and ${eslTargetLabel(b.target)} overlap — partial groups on the same date cannot share classes.`;
+				}
+			}
+		}
+		return null;
+	});
+
+	const canAddCustom = $derived.by((): boolean => {
+		if (customTab === 'no_class') {
+			if (!customDate || customGroups.length === 0 || customPartialConflict !== null) return false;
+			return customGroups.every((row) => {
+				const effectiveNote = (row.useCustomNote ? row.note : customNote).trim();
+				if (effectiveNote === '') return false;
+				if (row.mode === 'partial' && row.classPeriods.length === 0) return false;
+				return true;
+			});
+		}
+		if (!reminderStartDate || reminderText.trim() === '') return false;
+		if (reminderEndDate !== '' && reminderEndDate < reminderStartDate) return false;
+		return true;
+	});
+
+	const editPartialConflict = $derived.by((): string | null => {
+		if (!editingEvent || editingEvent.type !== 'partial' || editDate === '') return null;
+		const target = editingEvent.customId !== undefined ? editTarget : editingEvent.target;
+		for (const other of unifiedEvents) {
+			if (other.key === editingEvent.key) continue;
+			if (other.type !== 'partial' || other.date !== editDate) continue;
+			if (eslTargetsOverlap(target, other.target)) {
+				return `${formatShortDate(editDate)} already has a partial day for ${eslTargetLabel(other.target)}, which overlaps with ${eslTargetLabel(target)}.`;
+			}
+		}
+		return null;
+	});
+
+	function openCustomModal(tab: 'no_class' | 'reminder' = 'no_class', prefillDate = '') {
 		disarmEvent();
-		customType = type;
-		customDate = '';
-		customEndDate = '';
-		customTarget = 'all';
-		customSubType = 'task';
+		customTab = tab;
+		customDate = prefillDate;
 		customNote = '';
-		customClassPeriods = [];
-		customPeriodWarning = false;
-		customBannerText = '';
+		const existingTargets =
+			prefillDate === ''
+				? []
+				: unifiedEvents
+						.filter((event) => event.type === 'partial' && event.date === prefillDate)
+						.map((event) => event.target);
+		const initialTarget = nextNonOverlappingTarget(existingTargets);
+		nextGroupRowId = 2;
+		customGroups = [
+			{
+				rowId: 1,
+				target: initialTarget,
+				mode: 'partial',
+				classPeriods: [],
+				periodWarning: false,
+				useCustomNote: false,
+				note: ''
+			}
+		];
+		reminderTarget = 'all';
+		reminderStartDate = prefillDate;
+		reminderEndDate = '';
+		reminderText = '';
 		showCustomModal = true;
+	}
+
+	function addCustomGroupRow() {
+		const usedTargets = [
+			...existingPartialsOnCustomDate.map((event) => event.target),
+			...customGroups.filter((row) => row.mode === 'partial').map((row) => row.target)
+		];
+		// If the only row so far was still defaulting to 'all', flip it to 'Junior'
+		// so adding a second group naturally sets up Junior + Senior (G10).
+		if (
+			customGroups.length === 1 &&
+			customGroups[0].target === 'all' &&
+			existingPartialsOnCustomDate.length === 0
+		) {
+			customGroups[0].target = 'Junior';
+			usedTargets.splice(0, usedTargets.length, 'Junior');
+		}
+		const target = nextNonOverlappingTarget(usedTargets);
+		customGroups = [
+			...customGroups,
+			{
+				rowId: nextGroupRowId++,
+				target,
+				mode: 'partial',
+				classPeriods: [],
+				periodWarning: false,
+				useCustomNote: false,
+				note: ''
+			}
+		];
+	}
+
+	function removeCustomGroupRow(rowId: number) {
+		if (customGroups.length <= 1) return;
+		customGroups = customGroups.filter((row) => row.rowId !== rowId);
 	}
 
 	function closeCustomModal() {
@@ -863,48 +1017,56 @@
 	}
 
 	function addCustomEvent() {
-		if (customType === 'meeting') {
-			if (!customDate || customNote.trim() === '') return;
-			const maxId = Math.max(
-				0,
-				...wizardState.step5.customEvents.map((c) => {
-					const m = c.id.match(/custom-(\d+)/);
-					return m ? Number(m[1]) : 0;
-				})
-			);
-			const id = `custom-${maxId + 1}`;
+		if (!canAddCustom) return;
+		const maxId = Math.max(
+			0,
+			...wizardState.step5.customEvents.map((c) => {
+				const m = c.id.match(/custom-(\d+)/);
+				return m ? Number(m[1]) : 0;
+			})
+		);
+		if (customTab === 'no_class') {
 			update((draft) => {
-				draft.step5.customEvents.push({
-					id,
-					type: 'meeting',
-					date: customDate,
-					target: customTarget,
-					subType: customSubType,
-					note: customNote || undefined,
-					...(customSubType === 'partial' && customClassPeriods.length > 0
-						? { classPeriods: [...customClassPeriods] }
-						: {})
+				customGroups.forEach((row, index) => {
+					const id = `custom-${maxId + 1 + index}`;
+					const effectiveNote = (row.useCustomNote ? row.note : customNote).trim();
+					draft.step5.customEvents.push({
+						id,
+						type: 'meeting',
+						date: customDate,
+						target: row.target,
+						subType: row.mode,
+						note: effectiveNote,
+						...(row.mode === 'partial' && row.classPeriods.length > 0
+							? { classPeriods: [...row.classPeriods] }
+							: {})
+					});
 				});
 			});
 		} else {
-			if (!customDate || !customEndDate || !customBannerText) return;
-			const maxId = Math.max(
-				0,
-				...wizardState.step5.customEvents.map((c) => {
-					const m = c.id.match(/custom-(\d+)/);
-					return m ? Number(m[1]) : 0;
-				})
-			);
 			const id = `custom-${maxId + 1}`;
+			const text = reminderText.trim();
+			const isMultiDay = reminderEndDate !== '' && reminderEndDate > reminderStartDate;
 			update((draft) => {
-				draft.step5.customEvents.push({
-					id,
-					type: 'banner',
-					target: customTarget,
-					startDate: customDate,
-					endDate: customEndDate,
-					bannerText: customBannerText
-				});
+				if (isMultiDay) {
+					draft.step5.customEvents.push({
+						id,
+						type: 'banner',
+						target: reminderTarget,
+						startDate: reminderStartDate,
+						endDate: reminderEndDate,
+						bannerText: text
+					});
+				} else {
+					draft.step5.customEvents.push({
+						id,
+						type: 'meeting',
+						date: reminderStartDate,
+						target: reminderTarget,
+						subType: 'task',
+						note: text
+					});
+				}
 			});
 		}
 		closeCustomModal();
@@ -960,6 +1122,19 @@
 	function saveEdit() {
 		const key = editingEvent?.key;
 		if (key === undefined) return;
+		if (editPartialConflict !== null) {
+			editPopoverError = editPartialConflict;
+			return;
+		}
+		if (
+			editingEvent?.type === 'partial' &&
+			key !== 'step1:startDate' &&
+			key !== 'step4:singles:bbq' &&
+			editClassPeriods.length === 0
+		) {
+			editPopoverError = 'Select 1–7 periods with no class.';
+			return;
+		}
 		if (key === 'step4:pairs:g8FieldTrip') {
 			const dates = validG8FieldTripRange(editDate, editEndDate || editDate);
 			if (dates === null) {
@@ -1650,7 +1825,9 @@
 													hoveredEventKey === ev.key
 														? 'ring-2 ring-emerald-500'
 														: ''}"
-													title={`${ev.title}${ev.note && ev.note !== ev.title ? ` — ${ev.note}` : ''}`}
+													title={ev.type === 'partial' && ev.customId !== undefined
+														? `${vis.shortTitle}${ev.note ? ` — ${ev.note}` : ''}`
+														: `${ev.title}${ev.note && ev.note !== ev.title ? ` — ${ev.note}` : ''}`}
 												>
 													<span class="size-1.5 shrink-0 rounded-full {vis.dotClass}"></span>
 													<span class="truncate">{vis.shortTitle}</span>
@@ -1721,35 +1898,59 @@
 			data-testid="wizard.step-5-custom-modal"
 			class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
 		>
-			<div class="bg-card w-full max-w-md space-y-4 rounded-lg border p-6 shadow-xl">
-				<h3 class="text-lg font-semibold text-emerald-900 dark:text-emerald-100">
-					Add custom event
-				</h3>
-
-				<div class="flex gap-2">
+			<div
+				class="bg-card max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-lg border p-6 shadow-xl"
+			>
+				<div class="flex items-center justify-between gap-2">
+					<h3 class="text-lg font-semibold text-emerald-900 dark:text-emerald-100">
+						Add custom event
+					</h3>
 					<button
 						type="button"
-						class="flex-1 rounded border px-3 py-2 text-sm font-medium transition-colors {customType ===
-						'meeting'
-							? 'border-emerald-700 bg-emerald-700 text-white'
-							: 'border-border bg-card text-foreground hover:bg-muted'}"
-						onclick={() => (customType = 'meeting')}
+						class="text-muted-foreground hover:text-foreground rounded p-1"
+						onclick={closeCustomModal}
+						aria-label="Close"
 					>
-						Meeting-specific
-					</button>
-					<button
-						type="button"
-						class="flex-1 rounded border px-3 py-2 text-sm font-medium transition-colors {customType ===
-						'banner'
-							? 'border-emerald-700 bg-emerald-700 text-white'
-							: 'border-border bg-card text-foreground hover:bg-muted'}"
-						onclick={() => (customType = 'banner')}
-					>
-						Banner
+						<X class="size-4" />
 					</button>
 				</div>
 
-				{#if customType === 'meeting'}
+				<div class="grid grid-cols-2 gap-2" role="tablist" aria-label="Custom event type">
+					<button
+						type="button"
+						role="tab"
+						aria-selected={customTab === 'no_class'}
+						class="rounded border px-3 py-2 text-left transition-colors {customTab === 'no_class'
+							? 'border-amber-600 bg-amber-600 text-white'
+							: 'border-border bg-card text-foreground hover:bg-muted'}"
+						onclick={() => (customTab = 'no_class')}
+					>
+						<span class="block text-sm font-medium">No class / Partial</span>
+						<span
+							class="block text-[11px] {customTab === 'no_class'
+								? 'text-amber-100'
+								: 'text-muted-foreground'}">Cancel all or some periods</span
+						>
+					</button>
+					<button
+						type="button"
+						role="tab"
+						aria-selected={customTab === 'reminder'}
+						class="rounded border px-3 py-2 text-left transition-colors {customTab === 'reminder'
+							? 'border-emerald-700 bg-emerald-700 text-white'
+							: 'border-border bg-card text-foreground hover:bg-muted'}"
+						onclick={() => (customTab = 'reminder')}
+					>
+						<span class="block text-sm font-medium">Reminder</span>
+						<span
+							class="block text-[11px] {customTab === 'reminder'
+								? 'text-emerald-100'
+								: 'text-muted-foreground'}">Day note or week banner</span
+						>
+					</button>
+				</div>
+
+				{#if customTab === 'no_class'}
 					<div class="space-y-3">
 						<div>
 							<label for="custom-date" class="text-foreground mb-1 block text-sm font-medium"
@@ -1759,121 +1960,244 @@
 								id="custom-date"
 								type="date"
 								bind:value={customDate}
-								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500"
 							/>
 						</div>
-						<div>
-							<label for="custom-target" class="text-foreground mb-1 block text-sm font-medium"
-								>Target</label
+
+						{#if existingPartialsOnCustomDate.length > 0}
+							<div
+								data-testid="wizard.step-5-custom-existing-partials"
+								class="rounded border border-amber-300/80 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
 							>
-							<select
-								id="custom-target"
-								bind:value={customTarget}
-								data-testid="wizard.step-5-custom-target-meeting"
-								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
-							>
-								<option value="all">All grades</option>
-								<option value="CLIL">CLIL</option>
-								<option value="Comm">Communication (G7–G9)</option>
-								<option value="G7">Grade 7</option>
-								<option value="G8">Grade 8</option>
-								<option value="G9">Grade 9</option>
-								<option value="H1">Grade 10</option>
-							</select>
-						</div>
-						<div>
-							<label for="custom-type" class="text-foreground mb-1 block text-sm font-medium"
-								>Type</label
-							>
-							<select
-								id="custom-type"
-								bind:value={customSubType}
-								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
-							>
-								<option value="partial">Partial day (no class for some periods)</option>
-								<option value="no_class">No class (all day)</option>
-								<option value="task">Task / Reminder</option>
-							</select>
-						</div>
+								<span class="font-medium">Already on {formatShortDate(customDate)}:</span>
+								{#each existingPartialsOnCustomDate as existing, i (existing.key)}
+									{@const off = formatPeriodRanges(
+										offPeriodsFromClassPeriods(existing.classPeriods ?? [])
+									)}
+									{#if i > 0},
+									{/if}
+									{eslTargetShortLabel(existing.target)}{off ? ` (off ${off})` : ''}
+								{/each}
+							</div>
+						{/if}
+
 						<div>
 							<label for="custom-note" class="text-foreground mb-1 block text-sm font-medium"
 								>Note</label
 							>
-							<textarea
+							<input
 								id="custom-note"
+								type="text"
 								bind:value={customNote}
-								rows={3}
-								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
-								placeholder="Required detail text"></textarea>
+								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500"
+								placeholder="Reason shown on schedules (e.g. Assembly, Rehearsal)"
+							/>
 						</div>
-						{#if customSubType === 'partial'}
-							<div>
-								<span class="text-muted-foreground mb-1 block text-xs font-medium"
-									>Class Periods</span
+
+						<div class="space-y-2.5">
+							<div class="flex items-center justify-between">
+								<span class="text-foreground text-sm font-medium">Groups</span>
+								<button
+									type="button"
+									onclick={addCustomGroupRow}
+									data-testid="wizard.step-5-add-group"
+									class="inline-flex items-center gap-1 rounded border border-amber-600/40 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
 								>
-								<PeriodPicker
-									bind:periods={customClassPeriods}
-									bind:warning={customPeriodWarning}
-								/>
+									<Plus class="size-3.5" />
+									Add another group
+								</button>
 							</div>
+
+							{#each customGroups as group, idx (group.rowId)}
+								<div
+									data-testid={`wizard.step-5-group-row-${idx}`}
+									class="bg-muted/30 space-y-2.5 rounded-lg border p-3"
+								>
+									<div class="flex flex-wrap items-center gap-2">
+										<select
+											aria-label={`Group ${idx + 1} target`}
+											bind:value={group.target}
+											data-testid={idx === 0
+												? 'wizard.step-5-custom-target-meeting'
+												: `wizard.step-5-custom-target-${idx}`}
+											class="border-border bg-background min-w-36 flex-1 rounded border px-2.5 py-1.5 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500"
+										>
+											{#each ESL_EVENT_TARGETS as option (option)}
+												<option value={option}>{eslTargetLabel(option)}</option>
+											{/each}
+										</select>
+
+										<div
+											class="border-border bg-background inline-flex rounded border p-0.5 text-xs"
+											role="group"
+											aria-label={`Group ${idx + 1} scope`}
+										>
+											<button
+												type="button"
+												aria-pressed={group.mode === 'partial'}
+												onclick={() => (group.mode = 'partial')}
+												class="rounded px-2 py-1 font-medium transition-colors {group.mode ===
+												'partial'
+													? 'bg-amber-600 text-white'
+													: 'text-muted-foreground hover:text-foreground'}"
+											>
+												Partial
+											</button>
+											<button
+												type="button"
+												aria-pressed={group.mode === 'no_class'}
+												onclick={() => {
+													group.mode = 'no_class';
+													group.classPeriods = [];
+													group.periodWarning = false;
+												}}
+												class="rounded px-2 py-1 font-medium transition-colors {group.mode ===
+												'no_class'
+													? 'bg-amber-600 text-white'
+													: 'text-muted-foreground hover:text-foreground'}"
+											>
+												All day
+											</button>
+										</div>
+
+										{#if customGroups.length > 1}
+											<button
+												type="button"
+												onclick={() => removeCustomGroupRow(group.rowId)}
+												aria-label={`Remove group ${idx + 1}`}
+												class="text-muted-foreground hover:text-destructive rounded p-1"
+											>
+												<Trash2 class="size-3.5" />
+											</button>
+										{/if}
+									</div>
+
+									{#if group.mode === 'partial'}
+										<div>
+											<span class="text-muted-foreground mb-1 block text-xs font-medium"
+												>No-class periods</span
+											>
+											<PeriodPicker
+												bind:periods={group.classPeriods}
+												bind:warning={group.periodWarning}
+											/>
+										</div>
+									{:else}
+										<p class="text-muted-foreground text-xs">
+											All periods cancelled for {eslTargetLabel(group.target)}.
+										</p>
+									{/if}
+
+									{#if customGroups.length > 1}
+										{#if group.useCustomNote}
+											<div class="flex items-center gap-2">
+												<input
+													type="text"
+													aria-label={`Group ${idx + 1} note`}
+													bind:value={group.note}
+													placeholder="Custom note for this group"
+													class="border-border bg-background flex-1 rounded border px-2.5 py-1 text-xs outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500"
+												/>
+												<button
+													type="button"
+													onclick={() => {
+														group.useCustomNote = false;
+														group.note = '';
+													}}
+													class="text-muted-foreground hover:text-foreground text-[11px] underline"
+												>
+													Use shared note
+												</button>
+											</div>
+										{:else}
+											<button
+												type="button"
+												onclick={() => {
+													group.useCustomNote = true;
+													group.note = customNote;
+												}}
+												class="text-muted-foreground hover:text-foreground text-[11px] underline"
+											>
+												Different note for this group
+											</button>
+										{/if}
+									{/if}
+								</div>
+							{/each}
+						</div>
+
+						{#if customPartialConflict}
+							<p
+								data-testid="wizard.step-5-custom-conflict"
+								role="alert"
+								class="rounded border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
+							>
+								{customPartialConflict}
+							</p>
 						{/if}
 					</div>
 				{:else}
 					<div class="space-y-3">
 						<div>
 							<label
-								for="custom-banner-target"
+								for="custom-reminder-target"
 								class="text-foreground mb-1 block text-sm font-medium">Target</label
 							>
 							<select
-								id="custom-banner-target"
-								bind:value={customTarget}
+								id="custom-reminder-target"
+								bind:value={reminderTarget}
 								data-testid="wizard.step-5-custom-target-banner"
 								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 							>
-								<option value="all">All grades</option>
-								<option value="CLIL">CLIL</option>
-								<option value="Comm">Communication (G7–G9)</option>
-								<option value="G7">Grade 7</option>
-								<option value="G8">Grade 8</option>
-								<option value="G9">Grade 9</option>
-								<option value="H1">Grade 10</option>
+								{#each ESL_EVENT_TARGETS as option (option)}
+									<option value={option}>{eslTargetLabel(option)}</option>
+								{/each}
 							</select>
 						</div>
+						<div class="grid grid-cols-2 gap-3">
+							<div>
+								<label
+									for="custom-reminder-start"
+									class="text-foreground mb-1 block text-sm font-medium">Date</label
+								>
+								<input
+									id="custom-reminder-start"
+									type="date"
+									bind:value={reminderStartDate}
+									class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								/>
+							</div>
+							<div>
+								<label
+									for="custom-reminder-end"
+									class="text-foreground mb-1 block text-sm font-medium"
+									>End date <span class="text-muted-foreground font-normal">(optional)</span></label
+								>
+								<input
+									id="custom-reminder-end"
+									type="date"
+									bind:value={reminderEndDate}
+									min={reminderStartDate || undefined}
+									class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+								/>
+							</div>
+						</div>
+						<p class="text-muted-foreground text-xs">
+							Leave end date blank for a single-day note, or add an end date to span a banner across
+							the week. Classes still run as usual.
+						</p>
 						<div>
 							<label
-								for="custom-banner-start"
-								class="text-foreground mb-1 block text-sm font-medium">Start date</label
+								for="custom-reminder-text"
+								class="text-foreground mb-1 block text-sm font-medium">Reminder text</label
 							>
 							<input
-								id="custom-banner-start"
-								type="date"
-								bind:value={customDate}
-								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
-							/>
-						</div>
-						<div>
-							<label for="custom-banner-end" class="text-foreground mb-1 block text-sm font-medium"
-								>End date</label
-							>
-							<input
-								id="custom-banner-end"
-								type="date"
-								bind:value={customEndDate}
-								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
-							/>
-						</div>
-						<div>
-							<label for="custom-banner-text" class="text-foreground mb-1 block text-sm font-medium"
-								>Banner text</label
-							>
-							<input
-								id="custom-banner-text"
+								id="custom-reminder-text"
 								type="text"
-								bind:value={customBannerText}
+								bind:value={reminderText}
 								data-testid="wizard.step-5-custom-text"
 								class="border-border bg-background w-full rounded border px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
-								placeholder="Text to show on the week banner"
+								placeholder="e.g. Speech contest week, Collect permission slips"
 							/>
 						</div>
 					</div>
@@ -1882,15 +2206,13 @@
 				<div class="flex justify-end gap-2 pt-2">
 					<Button variant="outline" onclick={closeCustomModal}>Cancel</Button>
 					<Button
-						disabled={customType === 'meeting'
-							? !customDate ||
-								customNote.trim() === '' ||
-								(customSubType === 'partial' && customClassPeriods.length === 0)
-							: !customDate || !customEndDate || !customBannerText}
+						disabled={!canAddCustom}
 						onclick={addCustomEvent}
 						data-testid="wizard.step-5-custom-add"
 					>
-						Add event
+						{customTab === 'no_class' && customGroups.length > 1
+							? `Add ${customGroups.length} events`
+							: 'Add event'}
 					</Button>
 				</div>
 			</div>
@@ -1940,6 +2262,21 @@
 						<Move class="mr-1.5 size-3.5" />
 						Move on calendar
 					</Button>
+					{#if editingEvent.customId !== undefined && (editingEvent.type === 'partial' || editingEvent.type === 'no_class')}
+						<Button
+							size="sm"
+							variant="outline"
+							data-testid="wizard.step-5-edit-add-group"
+							onclick={() => {
+								const dateToReuse = editDate || editingEvent?.date || '';
+								closeEditPopover();
+								openCustomModal('no_class', dateToReuse);
+							}}
+						>
+							<Plus class="mr-1.5 size-3.5" />
+							Add group on date
+						</Button>
+					{/if}
 					{#if optionalSchoolEventByKey(editingEvent.key) !== undefined}
 						<Button
 							size="sm"
@@ -2006,8 +2343,10 @@
 							placeholder="Optional detail"></textarea>
 					</div>
 				{/if}
-				{#if editPopoverError}
-					<p class="text-destructive text-xs" role="alert">{editPopoverError}</p>
+				{#if editPopoverError || editPartialConflict}
+					<p class="text-destructive text-xs" role="alert">
+						{editPartialConflict ?? editPopoverError}
+					</p>
 				{/if}
 				{#if editingEvent.customId !== undefined}
 					<div>
@@ -2020,19 +2359,17 @@
 							bind:value={editTarget}
 							class="border-border bg-background w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
 						>
-							<option value="all">All grades</option>
-							<option value="CLIL">CLIL</option>
-							<option value="Comm">Communication (G7–G9)</option>
-							<option value="G7">Grade 7</option>
-							<option value="G8">Grade 8</option>
-							<option value="G9">Grade 9</option>
-							<option value="H1">Grade 10</option>
+							{#each ESL_EVENT_TARGETS as option (option)}
+								<option value={option}>{eslTargetLabel(option)}</option>
+							{/each}
 						</select>
 					</div>
 				{/if}
 				{#if editingEvent.type === 'partial' && editingEvent.key !== 'step1:startDate' && editingEvent.key !== 'step4:singles:bbq'}
 					<div>
-						<span class="text-muted-foreground mb-1 block text-xs font-medium">Class Periods</span>
+						<span class="text-muted-foreground mb-1 block text-xs font-medium"
+							>No-class periods</span
+						>
 						<PeriodPicker
 							bind:periods={editClassPeriods}
 							bind:warning={editPeriodWarning}
@@ -2042,7 +2379,17 @@
 				{/if}
 				<div class="flex justify-end gap-2 pt-1">
 					<Button variant="outline" size="sm" onclick={closeEditPopover}>Cancel</Button>
-					<Button size="sm" onclick={saveEdit}>Save changes</Button>
+					<Button
+						size="sm"
+						disabled={editPartialConflict !== null ||
+							(editingEvent.type === 'partial' &&
+								editingEvent.key !== 'step1:startDate' &&
+								editingEvent.key !== 'step4:singles:bbq' &&
+								editClassPeriods.length === 0)}
+						onclick={saveEdit}
+					>
+						Save changes
+					</Button>
 				</div>
 			</div>
 		</div>

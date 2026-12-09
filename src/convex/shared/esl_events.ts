@@ -162,17 +162,120 @@ export const ESL_EVENT_TYPE_LABELS: Record<EslEventType, string> = {
 };
 
 /**
- * Which classes an event reaches: everyone, one lesson, or one grade.
+ * Which classes an event reaches: everyone, junior/senior division, one lesson,
+ * or one grade.
  *
- * Single-select, defaulting to `all`. `G7`/`G8` reach every class of that
- * grade (both its CLIL and its Comm class); `H1` reaches the grade 10
- * classes, which have no target of their own and otherwise see `all`
- * events only. `CLIL`/`Comm` name the *lessons*: `Comm` reaches a G7/G8
- * cohort's `Comm` class and a G9 cohort's single class, both being
- * communication lessons (ADR-0030).
+ * Single-select, defaulting to `all`. `Junior` reaches every junior-high class
+ * (G7–G9: CLIL, Comm, and G9); `H1` reaches the senior-high (grade 10) classes.
+ * `G7`/`G8` reach every class of that grade (both its CLIL and its Comm class).
+ * `CLIL`/`Comm` name the *lessons*: `Comm` reaches a G7/G8 cohort's `Comm`
+ * class and a G9 cohort's single class, both being communication lessons
+ * (ADR-0030).
  */
-export const ESL_EVENT_TARGETS = ['all', 'CLIL', 'Comm', 'G7', 'G8', 'G9', 'H1'] as const;
+export const ESL_EVENT_TARGETS = ['all', 'Junior', 'H1', 'CLIL', 'Comm', 'G7', 'G8', 'G9'] as const;
 export type EslEventTarget = (typeof ESL_EVENT_TARGETS)[number];
+
+/** Human-readable target labels for dropdowns and validation errors. */
+export function eslTargetLabel(target: EslEventTarget): string {
+	switch (target) {
+		case 'all':
+			return 'All grades';
+		case 'Junior':
+			return 'Junior (G7–G9)';
+		case 'H1':
+			return 'Senior (G10)';
+		case 'CLIL':
+			return 'CLIL';
+		case 'Comm':
+			return 'Comm (G7–G9)';
+		case 'G7':
+			return 'Grade 7';
+		case 'G8':
+			return 'Grade 8';
+		case 'G9':
+			return 'Grade 9';
+	}
+}
+
+/** Compact target labels for calendar chips and badges. */
+export function eslTargetShortLabel(target: EslEventTarget): string {
+	switch (target) {
+		case 'all':
+			return 'All';
+		case 'Junior':
+			return 'Junior';
+		case 'H1':
+			return 'Senior';
+		default:
+			return target;
+	}
+}
+
+/**
+ * Canonical `(classType, cohortGrade)` buckets covering every class the ESL
+ * program runs (ADR-0023). Used by `eslTargetsOverlap` so target overlap is
+ * derived directly from `eventReachesClass` and can never drift from it.
+ */
+const ESL_CANONICAL_CLASS_SLOTS: readonly { type: EslClassType; grade: number }[] = [
+	{ type: 'CLIL', grade: 7 },
+	{ type: 'Comm', grade: 7 },
+	{ type: 'CLIL', grade: 8 },
+	{ type: 'Comm', grade: 8 },
+	{ type: 'G9', grade: 9 },
+	{ type: 'H10A', grade: 10 }
+];
+
+/** Whether two event targets reach at least one ESL class in common. */
+export function eslTargetsOverlap(a: EslEventTarget, b: EslEventTarget): boolean {
+	if (a === b || a === 'all' || b === 'all') return true;
+	return ESL_CANONICAL_CLASS_SLOTS.some(
+		(slot) =>
+			eventReachesClass(a, slot.type, slot.grade) && eventReachesClass(b, slot.type, slot.grade)
+	);
+}
+
+/**
+ * Convert stored `classPeriods` (periods that still meet) to off/no-class
+ * periods. Returns `[]` for an unset draft (`classPeriods` empty).
+ */
+export function offPeriodsFromClassPeriods(classPeriods: readonly number[]): number[] {
+	if (classPeriods.length === 0) return [];
+	return ESL_PERIOD_NUMBERS.filter((p) => !classPeriods.includes(p));
+}
+
+/**
+ * Convert picked off/no-class periods to stored `classPeriods` (periods that
+ * still meet). Returns `[]` when unset (0) or invalid full-day (8).
+ */
+export function classPeriodsFromOffPeriods(offPeriods: readonly number[]): number[] {
+	const unique = ESL_PERIOD_NUMBERS.filter((p) => offPeriods.includes(p));
+	if (unique.length === 0 || unique.length >= ESL_PERIOD_NUMBERS.length) return [];
+	return ESL_PERIOD_NUMBERS.filter((p) => !unique.includes(p));
+}
+
+/**
+ * Format a set of period numbers compactly with en-dash ranges, e.g.
+ * `[1, 2, 3]` → `P1–P3`, `[1, 5, 6, 7, 8]` → `P1, P5–P8`.
+ */
+export function formatPeriodRanges(periods: readonly number[]): string {
+	const sorted = ESL_PERIOD_NUMBERS.filter((p) => periods.includes(p));
+	if (sorted.length === 0) return '';
+	const parts: string[] = [];
+	let start = sorted[0];
+	let end = sorted[0];
+	for (let i = 1; i < sorted.length; i += 1) {
+		const p = sorted[i];
+		if (p === end + 1) {
+			end = p;
+		} else {
+			parts.push(start === end ? `P${start}` : `P${start}–P${end}`);
+			start = p;
+			end = p;
+		}
+	}
+	parts.push(start === end ? `P${start}` : `P${start}–P${end}`);
+	return parts.join(', ');
+}
 
 /** Whether a string names one of the seven event targets. */
 export function isEslEventTarget(target: string): target is EslEventTarget {
@@ -472,10 +575,11 @@ export function validateEslEventWrite(input: {
 	return { title, target };
 }
 
-/** Minimal event shape required for exclusivity and one-partial-per-date checks. */
+/** Minimal event shape required for exclusivity and partial-overlap checks. */
 export type EslExclusivityEvent = {
 	type: EslEventType;
 	title: string;
+	target?: EslEventTarget;
 	date: string;
 	endDate?: string;
 };
@@ -504,16 +608,29 @@ function exclusivityMessage(date: string, occupant: EslExclusivityEvent): string
 	return `${date} already holds ${cause}. No-school and exam days are exclusive — move one of them first.`;
 }
 
+function partialOverlapMessage(
+	date: string,
+	existingTarget: EslEventTarget,
+	incomingTarget: EslEventTarget
+): string {
+	if (existingTarget === incomingTarget) {
+		return `${date} already has a partial day for ${eslTargetLabel(existingTarget)}. Only one partial per target per date.`;
+	}
+	return `${date} already has a partial day for ${eslTargetLabel(existingTarget)}, which overlaps with ${eslTargetLabel(incomingTarget)}. Partial days on the same date cannot overlap classes.`;
+}
+
 function eventEndDate(event: EslExclusivityEvent): string {
 	return event.endDate && event.endDate > event.date ? event.endDate : event.date;
 }
 
 /**
- * Pure exclusivity + one-partial-per-date check for inserting or updating
+ * Pure exclusivity + disjoint-partials-per-date check for inserting or updating
  * `candidate` against `existing` rows of the same semester.
  *
  * Rules:
- * - At most one `partial` event per date.
+ * - Multiple `partial` events may share a date only when their targets are
+ *   disjoint (reach no ESL class in common — e.g. `Junior` + `H1`, or
+ *   `G7` + `G8` + `H1`). Overlapping targets on the same date are refused.
  * - `exam` may not share a date with any event or fall anywhere inside/at the
  *   endpoints of a ranged event.
  * - `no_school` may not share a start date with any existing event, but may
@@ -529,7 +646,12 @@ export function findEventExclusivityError(
 	const candidateEnd = eventEndDate(candidate);
 	for (const other of existing) {
 		if (candidate.type === 'partial' && other.type === 'partial' && candidate.date === other.date) {
-			return `${candidate.date} already has a partial day. Only one partial per date.`;
+			const candidateTarget = candidate.target ?? 'all';
+			const otherTarget = other.target ?? 'all';
+			if (eslTargetsOverlap(candidateTarget, otherTarget)) {
+				return partialOverlapMessage(candidate.date, otherTarget, candidateTarget);
+			}
+			continue;
 		}
 		if (candidate.type === 'exam') {
 			const otherEnd = eventEndDate(other);
@@ -558,8 +680,8 @@ export function findEventExclusivityError(
 }
 
 /**
- * Validate exclusivity and one-partial-per-date across an entire merged set of
- * semester events (used by atomic wizard saves and reconciles).
+ * Validate exclusivity and disjoint-partials-per-date across an entire merged
+ * set of semester events (used by atomic wizard saves and reconciles).
  */
 export function assertEventSetExclusivity(rows: readonly EslExclusivityEvent[]): void {
 	for (let i = 0; i < rows.length; i += 1) {
@@ -567,7 +689,12 @@ export function assertEventSetExclusivity(rows: readonly EslExclusivityEvent[]):
 		for (let j = i + 1; j < rows.length; j += 1) {
 			const other = rows[j];
 			if (row.type === 'partial' && other.type === 'partial' && row.date === other.date) {
-				throw new Error(`${row.date} already has a partial day. Only one partial per date.`);
+				const rowTarget = row.target ?? 'all';
+				const otherTarget = other.target ?? 'all';
+				if (eslTargetsOverlap(rowTarget, otherTarget)) {
+					throw new Error(partialOverlapMessage(row.date, rowTarget, otherTarget));
+				}
+				continue;
 			}
 			if (row.date === other.date) {
 				if (isExclusiveEventType(row.type)) {
@@ -683,6 +810,7 @@ export function eventReachesClass(
 	if (target === 'all') return true;
 	if (target === 'H1') return cohortGrade === 10;
 	if (cohortGrade === 10) return false;
+	if (target === 'Junior') return cohortGrade === 7 || cohortGrade === 8 || cohortGrade === 9;
 	if (target === 'CLIL') return classType === 'CLIL';
 	if (target === 'Comm') return isCommunicationLessonClassType(classType);
 	if (target === 'G7') return cohortGrade === 7;
