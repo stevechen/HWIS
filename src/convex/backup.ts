@@ -145,14 +145,22 @@ export const restoreFromBackupPayload = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
+		const payloadDepartment = (args.backupData as { department?: 'international' | 'esl' } | null)
+			?.department;
 		// Default to the payload's own department when the caller omits it, so a
 		// legacy International payload restores as International and an ESL
 		// snapshot cannot be applied through the International path by accident.
-		const department = normalizeDepartment(
-			args.department ??
-				(args.backupData as { department?: 'international' | 'esl' } | null)?.department
-		);
+		const department = normalizeDepartment(args.department ?? payloadDepartment);
 		await requireDepartmentAdminForSensitiveOperation(ctx, department);
+		if (
+			args.department !== undefined &&
+			payloadDepartment !== undefined &&
+			normalizeDepartment(args.department) !== normalizeDepartment(payloadDepartment)
+		) {
+			throw new Error(
+				`Cannot restore a ${payloadDepartment} backup into the ${department} department`
+			);
+		}
 		// Validate the payload before the safety snapshot is written, so an
 		// incompatible upload rejects with no writes at all.
 		if (department === 'esl') {

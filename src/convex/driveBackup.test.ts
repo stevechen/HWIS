@@ -438,7 +438,7 @@ describe('backup snapshot parity across destinations', () => {
 });
 
 describe('scheduled department backups', () => {
-	it('wires a separate nightly cron per department with the department argument', async () => {
+	it('wires the nightly HWIS backup cron and leaves ESL nightly cron paused pre-launch', async () => {
 		const { default: crons } = await import('./crons');
 		const scheduled = (
 			crons as unknown as {
@@ -450,8 +450,7 @@ describe('scheduled department backups', () => {
 		const esl = scheduled['daily-drive-backup-esl'];
 
 		expect(hwis.name).toContain('scheduledBackup');
-		expect(esl.name).toContain('scheduledBackup');
 		expect(hwis.args).toEqual([expect.objectContaining({ department: 'international' })]);
-		expect(esl.args).toEqual([expect.objectContaining({ department: 'esl' })]);
+		expect(esl).toBeUndefined();
 	});
 });

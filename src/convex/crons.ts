@@ -13,12 +13,10 @@ crons.daily(
 	{ department: 'international' }
 );
 
-crons.daily(
-	'daily-drive-backup-esl',
-	{ hourUTC: 20, minuteUTC: 15 },
-	internal.driveBackup.scheduledBackup,
-	{ department: 'esl' }
-);
+// NOTE: `daily-drive-backup-esl` is intentionally paused while ESL is pre-launch
+// and holds no live production data. Manual backups remain available at
+// `/esl/admin/backup`. Re-enable this cron (and add `'esl'` back to
+// `WATCHED_DEPARTMENTS` in `backupWatchdog.ts`) once ESL goes live.
 
 crons.daily(
 	'daily-retention-prune',

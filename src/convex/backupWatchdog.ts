@@ -83,12 +83,21 @@ type DepartmentFreshness = {
 	filename: string | null;
 };
 
+/**
+ * Departments actively monitored by the nightly backup watchdog.
+ *
+ * ESL nightly Drive backups are paused while ESL is pre-launch; add `'esl'`
+ * here alongside re-enabling `daily-drive-backup-esl` in `crons.ts`.
+ */
+const WATCHED_DEPARTMENTS: readonly Department[] = ['international'];
+
 async function assessDepartments(
 	runQuery: (department: Department) => Promise<Heartbeat | null>,
-	now: number
+	now: number,
+	targetDepartments: readonly Department[] = BACKUP_DEPARTMENTS
 ): Promise<DepartmentFreshness[]> {
 	return await Promise.all(
-		BACKUP_DEPARTMENTS.map(async (department) => {
+		targetDepartments.map(async (department) => {
 			const latest = await runQuery(department);
 			return {
 				department,
@@ -127,9 +136,10 @@ export const getBackupFreshness = query({
 			(department) => findLatestHeartbeat(ctx, department),
 			Date.now()
 		);
+		const watched = departments.filter((entry) => WATCHED_DEPARTMENTS.includes(entry.department));
 		const reported = requested
 			? departments.find((entry) => entry.department === requested)!
-			: (departments.find((entry) => !entry.freshness.ok) ?? departments[0]);
+			: (watched.find((entry) => !entry.freshness.ok) ?? watched[0]);
 
 		return {
 			department: reported.department,
@@ -151,12 +161,16 @@ export const getBackupFreshness = query({
 export const checkBackupFreshness = internalAction({
 	args: {},
 	handler: async (ctx) => {
-		const departments = await assessDepartments(async (department) => {
-			const latest = (await ctx.runQuery(anyApi.backupWatchdog.latestHeartbeat, {
-				department
-			})) as Heartbeat | null;
-			return latest;
-		}, Date.now());
+		const departments = await assessDepartments(
+			async (department) => {
+				const latest = (await ctx.runQuery(anyApi.backupWatchdog.latestHeartbeat, {
+					department
+				})) as Heartbeat | null;
+				return latest;
+			},
+			Date.now(),
+			WATCHED_DEPARTMENTS
+		);
 
 		const failing = departments.filter((entry) => !entry.freshness.ok);
 		if (failing.length > 0) {

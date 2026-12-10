@@ -15,7 +15,9 @@
 	 * Reads only the Convex heartbeat table, never Drive, so this renders even
 	 * when the Drive credential is the thing that broke.
 	 */
-	const freshness = useQuery(api.backupWatchdog.getBackupFreshness, {});
+	const freshness = useQuery(api.backupWatchdog.getBackupFreshness, {
+		department: 'international'
+	});
 </script>
 
 {#if freshness.data && !freshness.data.freshness.ok}

@@ -673,4 +673,44 @@ describe('restoreFromBackup department routing', () => {
 		expect(await t.run(async (ctx) => ctx.db.query('backups').collect())).toHaveLength(1);
 		expect(await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect())).toHaveLength(1);
 	});
+
+	test('rejects uploading an ESL backup into International restore without wiping live HWIS data', async () => {
+		const t = await convexTest(schema, modules);
+		await createStudentWithClass(t, {
+			englishName: 'Live HWIS Student',
+			chineseName: '在校生',
+			studentId: 'STU999',
+			grade: 10,
+			classNum: '1',
+			status: 'Enrolled'
+		});
+		const eslPayload = serialize(await t.run(async (ctx) => buildSnapshot(ctx, 'esl')));
+
+		await expect(
+			t.mutation(api.backup.restoreFromBackupPayload, {
+				backupData: eslPayload,
+				department: 'international'
+			})
+		).rejects.toThrow(/Cannot restore a esl backup into the international department/i);
+
+		expect(await t.run(async (ctx) => ctx.db.query('students').collect())).toHaveLength(1);
+		expect(await t.run(async (ctx) => ctx.db.query('backups').collect())).toHaveLength(0);
+	});
+
+	test('rejects uploading an International backup into ESL restore without wiping live ESL data', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin-auth', eslRole: 'admin' });
+		await seedEslGraph(t);
+		const hwisPayload = serialize(await t.run(async (ctx) => buildSnapshot(ctx, 'international')));
+
+		await expect(
+			t.mutation(api.backup.restoreFromBackupPayload, {
+				backupData: hwisPayload,
+				department: 'esl'
+			})
+		).rejects.toThrow(/Cannot restore a international backup into the esl department/i);
+
+		expect(await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect())).toHaveLength(1);
+		expect(await t.run(async (ctx) => ctx.db.query('backups').collect())).toHaveLength(0);
+	});
 });

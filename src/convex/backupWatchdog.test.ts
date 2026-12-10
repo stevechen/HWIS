@@ -85,15 +85,19 @@ describe('backupWatchdog freshness', () => {
 		expect(freshness.freshness.ok).toBe(true);
 	});
 
-	it('surfaces a stale ESL archive even when HWIS is healthy', async () => {
+	it('ignores an unmonitored ESL archive in default freshness while ESL cron is paused', async () => {
 		const t = await adminTest();
 		await record(t, 'international');
 		await record(t, 'esl', Date.now() - STALE_AFTER_MS - 60_000);
 
 		const freshness = await t.query(api.backupWatchdog.getBackupFreshness, {});
 
-		expect(freshness.department).toBe('esl');
-		expect(freshness.freshness).toMatchObject({ ok: false, reason: 'stale' });
+		expect(freshness.department).toBe('international');
+		expect(freshness.freshness.ok).toBe(true);
+
+		const esl = await t.query(api.backupWatchdog.getBackupFreshness, { department: 'esl' });
+		expect(esl.department).toBe('esl');
+		expect(esl.freshness).toMatchObject({ ok: false, reason: 'stale' });
 	});
 
 	it('can report a single requested department', async () => {
@@ -110,36 +114,26 @@ describe('backupWatchdog freshness', () => {
 		expect(esl.department).toBe('esl');
 	});
 
-	it('fails the cron watchdog when either department has never backed up', async () => {
+	it('passes the cron watchdog when International is fresh even if ESL has never backed up', async () => {
 		const t = await convexTest(schema, modules);
 		await record(t, 'international');
-
-		await expect(t.action(internal.backupWatchdog.checkBackupFreshness, {})).rejects.toThrow(
-			/esl: no successful backup/
-		);
-	});
-
-	it('fails the cron watchdog when either department is stale', async () => {
-		const t = await convexTest(schema, modules);
-		await record(t, 'international');
-		await record(t, 'esl', Date.now() - STALE_AFTER_MS - 60_000);
-
-		await expect(t.action(internal.backupWatchdog.checkBackupFreshness, {})).rejects.toThrow(
-			/esl: last successful backup/
-		);
-	});
-
-	it('passes the cron watchdog when both departments are fresh', async () => {
-		const t = await convexTest(schema, modules);
-		await record(t, 'international');
-		await record(t, 'esl');
 
 		const result = await t.action(internal.backupWatchdog.checkBackupFreshness, {});
 
 		expect(result.ok).toBe(true);
-		expect(result.departments.map((entry) => entry.department).sort()).toEqual([
-			'esl',
-			'international'
-		]);
+		expect(result.departments.map((entry) => entry.department)).toEqual(['international']);
+	});
+
+	it('fails the cron watchdog when International has never backed up or is stale', async () => {
+		const t = await convexTest(schema, modules);
+
+		await expect(t.action(internal.backupWatchdog.checkBackupFreshness, {})).rejects.toThrow(
+			/international: no successful backup/
+		);
+
+		await record(t, 'international', Date.now() - STALE_AFTER_MS - 60_000);
+		await expect(t.action(internal.backupWatchdog.checkBackupFreshness, {})).rejects.toThrow(
+			/international: last successful backup/
+		);
 	});
 });

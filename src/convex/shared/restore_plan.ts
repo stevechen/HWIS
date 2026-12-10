@@ -306,6 +306,12 @@ function readId(value: unknown): string | undefined {
  */
 export function assertHwisRestorePayload(payload: unknown): asserts payload is RestorePayload {
 	assertRestoreVersion(payload, HWIS_RESTORE_VERSIONS, 'International');
+	const payloadDepartment = (payload as { department?: unknown }).department;
+	if (payloadDepartment !== undefined && payloadDepartment !== 'international') {
+		throw new Error(
+			`Cannot restore a ${String(payloadDepartment)} backup into the International department`
+		);
+	}
 	for (const key of HWIS_REQUIRED_ARRAYS) requireArray(payload, key);
 	for (const key of HWIS_OPTIONAL_ARRAYS) requireOptionalArray(payload, key);
 
@@ -348,6 +354,10 @@ export function assertHwisRestorePayload(payload: unknown): asserts payload is R
  */
 export function assertEslRestorePayload(payload: unknown): asserts payload is EslRestorePayload {
 	assertRestoreVersion(payload, ESL_RESTORE_VERSIONS, 'ESL');
+	const payloadDepartment = (payload as { department?: unknown }).department;
+	if (payloadDepartment !== undefined && payloadDepartment !== 'esl') {
+		throw new Error(`Cannot restore a ${String(payloadDepartment)} backup into the ESL department`);
+	}
 	for (const key of ESL_REQUIRED_ARRAYS) requireArray(payload, key);
 	for (const key of ESL_OPTIONAL_ARRAYS) requireOptionalArray(payload, key);
 
