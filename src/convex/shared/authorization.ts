@@ -57,19 +57,12 @@ export function getEvaluationCapabilities(
 ): EvaluationCapabilities {
 	if (actor.kind === 'staff') {
 		const { subject } = actor;
-		const active = isActiveStaff(subject);
-		const own =
-			active &&
-			(subject.role === 'teacher' || isAdmin(subject)) &&
-			(evaluation === undefined || evaluation.teacherId === subject._id);
+		const active = isActiveInternationalStaff(subject);
+		const own = active && (evaluation === undefined || evaluation.teacherId === subject._id);
 		const unlocked = evaluation === undefined || evaluation.isUnlocked;
-		const canViewOwn =
-			active &&
-			(isAdmin(subject) || subject.role === 'teacher') &&
-			(evaluation === undefined || evaluation.teacherId === subject._id);
 		return {
-			viewAnyEvaluation: active && isAdmin(subject),
-			viewOwnEvaluation: canViewOwn,
+			viewAnyEvaluation: active && isInternationalAdmin(subject),
+			viewOwnEvaluation: own,
 			editOwnEvaluation: own && unlocked,
 			editAnyEvaluation: active && isSuper(subject) && unlocked
 		};
@@ -105,27 +98,27 @@ export function isActiveStaff(subject: AccessSubject): boolean {
 	return isStaff(subject) && subject.status === 'active';
 }
 
-/** True when the subject may enter the Admin area: Admin/Super role and Active status. */
+/** True when the subject may enter the Admin area: active International Admin or Super. */
 export function canAccessAdminArea(subject: AccessSubject): boolean {
-	return isAdmin(subject) && subject.status === 'active';
+	return isAdmin(subject) && isInternationalAdmin(subject) && subject.status === 'active';
 }
 
 /**
  * Normalizes the department assignment of a subject.
  *
- * Legacy rows (and the test-token profiles) only carry the global `role`, so a
- * staff role is read as an International assignment. An explicit
- * `departmentRoles` object always wins, which is what lets an ESL-only admin
- * exist without inheriting International access.
+ * Legacy rows (where `departmentRoles` is `undefined`) only carry the global
+ * `role`, so a staff role is read as an International assignment. Once an
+ * explicit `departmentRoles` object is stored — including `{}` after a user's
+ * last department is removed — it always wins and never falls back to
+ * International.
  *
- * Note that this resolver does not widen access: the base `role` column keeps
- * feeding the legacy `isAdmin`/`isActiveStaff` predicates, so ESL-only staff are
- * stored with base role `teacher`. Super users are handled by the department
- * predicates below rather than by fabricating roles here.
+ * Note that this resolver does not widen access: ESL-only staff are stored with
+ * base role `teacher` and `departmentRoles: { esl: ... }`. Super users are
+ * handled by the department predicates below rather than by fabricating roles.
  */
 export function resolveDepartmentRoles(subject: AccessSubject): DepartmentRoles {
 	const explicit = subject.departmentRoles;
-	if (explicit && (explicit.international || explicit.esl)) {
+	if (explicit !== undefined) {
 		return {
 			international: explicit.international,
 			esl: explicit.esl
@@ -202,30 +195,33 @@ export function isEnrolledStudent(subject: AccessSubject): boolean {
  * guard so Pending users land on the landing page instead of redirect-looping.
  */
 export function hasApplicationAccess(subject: AccessSubject): boolean {
-	return isActiveStaff(subject) || isEnrolledStudent(subject);
+	return (
+		(isActiveStaff(subject) && (isInternationalStaff(subject) || isEslStaff(subject))) ||
+		isEnrolledStudent(subject)
+	);
 }
 
-/** True when an active Teacher may use the authored-evaluation history interface. */
+/** True when an active International Teacher may use the authored-evaluation history interface. */
 export function canReadTeacherHistory(subject: AccessSubject): boolean {
-	return isActiveStaff(subject) && subject.role === 'teacher';
+	return isActiveInternationalStaff(subject) && !isInternationalAdmin(subject);
 }
 
-/** True when active Admin/Super users or the active authoring Teacher may read an evaluation. */
+/** True when active International Admin/Super users or the active authoring International Teacher may read an evaluation. */
 export function canReadEvaluation(
 	subject: AccessSubject & { _id?: Id<'users'> },
 	evaluation: { teacherId: Id<'users'> }
 ): boolean {
-	if (!isActiveStaff(subject)) return false;
-	if (isAdmin(subject)) return true;
-	return subject.role === 'teacher' && evaluation.teacherId === subject._id;
+	if (!isActiveInternationalStaff(subject)) return false;
+	if (isInternationalAdmin(subject)) return true;
+	return evaluation.teacherId === subject._id;
 }
 
-/** True when an active staff member may edit an evaluation before the calendar lock. */
+/** True when an active International staff member may edit an evaluation before the calendar lock. */
 export function canEditEvaluation(
 	subject: AccessSubject & { _id?: Id<'users'> },
 	evaluation: { teacherId: Id<'users'> }
 ): boolean {
-	if (!isActiveStaff(subject)) return false;
+	if (!isActiveInternationalStaff(subject)) return false;
 	return isSuper(subject) || evaluation.teacherId === subject._id;
 }
 
@@ -304,19 +300,22 @@ export function requireEvaluationDelete(
 	subject: AccessSubject & { _id?: Id<'users'> },
 	evaluation: { teacherId: Id<'users'> }
 ): void {
-	if (!isActiveStaff(subject) || (!isSuper(subject) && evaluation.teacherId !== subject._id)) {
+	if (
+		!isActiveInternationalStaff(subject) ||
+		(!isSuper(subject) && evaluation.teacherId !== subject._id)
+	) {
 		throw new Error('Not authorized to delete this evaluation');
 	}
 }
 
 /**
  * Named create guard. Backed by `getEvaluationCapabilities`: only active
- * staff (Teacher/Admin/Super) may author evaluations. The `editOwn`/
+ * International staff (Teacher/Admin/Super) may author evaluations. The `editOwn`/
  * `editAny` capabilities imply `create` since writing requires the same
  * role/status predicate.
  */
 export function requireEvaluationCreate(subject: AccessSubject & { _id?: Id<'users'> }): void {
-	if (!isActiveStaff(subject)) {
+	if (!isActiveInternationalStaff(subject)) {
 		throw new Error('Not authorized to create evaluations');
 	}
 }

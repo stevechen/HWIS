@@ -183,24 +183,62 @@ describe('ESL admin users page', () => {
 		await expect.element(page.getByTestId('esl-admin-users.delete')).not.toBeInTheDocument();
 	});
 
-	it('allows super users to open the delete dialog and confirm deletion', async () => {
+	it('allows super users to delete ESL-only users while guarding International users', async () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(buildViewerSession({ role: 'super', status: 'active' }));
 
 		await render(UsersPage);
 
-		await page.getByRole('button', { name: 'Delete Theo Teacher' }).click();
+		// Theo Teacher holds an International role — delete is hidden, Remove International is shown.
+		await expect
+			.element(page.getByRole('button', { name: 'Delete Theo Teacher' }))
+			.not.toBeInTheDocument();
+		await page.getByRole('button', { name: 'Remove International role for Theo Teacher' }).click();
+		await vi.waitFor(() =>
+			expect(mockMutation).toHaveBeenCalledWith(api.esl.staff.setInternationalRole, {
+				userId: 'user_teacher',
+				internationalRole: null
+			})
+		);
+		mockMutation.mockClear();
+
+		// Ada Admin is ESL-only (internationalRole: null) — Super can open delete dialog and confirm.
+		await page.getByRole('button', { name: 'Delete Ada Admin' }).click();
 		await expect.element(page.getByTestId('esl-admin-users.delete-dialog')).toBeInTheDocument();
 		await page.getByTestId('esl-admin-users.delete-dialog.cancel').click();
 		await expect.element(page.getByTestId('esl-admin-users.delete-dialog')).not.toBeInTheDocument();
 		expect(mockMutation).not.toHaveBeenCalled();
 
-		await page.getByRole('button', { name: 'Delete Theo Teacher' }).click();
+		await page.getByRole('button', { name: 'Delete Ada Admin' }).click();
 		await page.getByTestId('esl-admin-users.delete-dialog.delete').click();
 
 		await vi.waitFor(() =>
 			expect(mockMutation).toHaveBeenCalledWith(api.esl.staff.deleteUser, {
-				userId: 'user_teacher'
+				userId: 'user_admin'
+			})
+		);
+	});
+
+	it('allows ESL admins to approve a pending signup as ESL-only', async () => {
+		withStaff([
+			...STAFF,
+			{
+				_id: 'user_pending',
+				name: 'Pat Pending',
+				role: 'teacher' as const,
+				status: 'pending' as const,
+				eslRole: null,
+				internationalRole: 'teacher' as const
+			}
+		]);
+
+		await render(UsersPage);
+
+		await page.getByRole('button', { name: 'Approve Pat Pending as ESL-only' }).click();
+		await vi.waitFor(() =>
+			expect(mockMutation).toHaveBeenCalledWith(api.esl.staff.approveAsEslOnly, {
+				userId: 'user_pending',
+				eslRole: 'teacher'
 			})
 		);
 	});

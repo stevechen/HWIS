@@ -216,7 +216,7 @@ describe('esl staff', () => {
 			expect(await storedRoles(t, targetId)).toEqual({ international: 'admin' });
 		});
 
-		it('clears the whole column for an ESL-only user leaving the department', async () => {
+		it('writes an explicit empty object when an ESL-only user leaves the department so International fallback cannot trigger', async () => {
 			const { t } = await asEslAdmin();
 			const targetId = await seedUser(t, {
 				authId: 'esl-only',
@@ -226,8 +226,7 @@ describe('esl staff', () => {
 
 			await t.mutation(api.esl.staff.setEslRole, { userId: targetId, eslRole: null });
 
-			// Convex reads a cleared optional field back as `null`.
-			expect(await storedRoles(t, targetId)).toBeNull();
+			expect(await storedRoles(t, targetId)).toEqual({});
 		});
 
 		it('rejects a write from an ESL teacher', async () => {
@@ -520,6 +519,100 @@ describe('esl staff', () => {
 			await expect(
 				t.query(api.esl.staff.getProfile, { userId: teacherId, year: '2025-2026' })
 			).rejects.toThrow('Unauthorized');
+		});
+	});
+
+	describe('approveAsEslOnly & setInternationalRole & deleteUser guards', () => {
+		it('approves a pending signup directly as active ESL-only without International access', async () => {
+			const { t } = await asEslAdmin();
+			const pendingId = await seedUser(t, {
+				authId: 'new-esl-signup',
+				role: 'teacher',
+				status: 'pending',
+				departmentRoles: { international: 'teacher' }
+			});
+
+			await t.mutation(api.esl.staff.approveAsEslOnly, {
+				userId: pendingId,
+				eslRole: 'teacher'
+			});
+
+			const updated = await t.run((ctx) => ctx.db.get(pendingId));
+			expect(updated?.status).toBe('active');
+			expect(updated?.departmentRoles).toEqual({ esl: 'teacher' });
+		});
+
+		it('refuses approveAsEslOnly on an already-active International staff member', async () => {
+			const { t } = await asEslAdmin();
+			const activeId = await seedUser(t, {
+				authId: 'active-intl',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { international: 'teacher' }
+			});
+
+			await expect(
+				t.mutation(api.esl.staff.approveAsEslOnly, { userId: activeId, eslRole: 'teacher' })
+			).rejects.toThrow('Only pending users can be approved as ESL-only');
+		});
+
+		it('lets Super remove International role while preserving ESL role', async () => {
+			const t = await convexTest(schema, modules);
+			mockAuthUser({ authId: 'super-actor' });
+			await seedUser(t, { authId: 'super-actor', role: 'super', status: 'active' });
+			const hybridId = await seedUser(t, {
+				authId: 'hybrid-target',
+				role: 'admin',
+				status: 'active',
+				departmentRoles: { international: 'admin', esl: 'teacher' }
+			});
+
+			await t.mutation(api.esl.staff.setInternationalRole, {
+				userId: hybridId,
+				internationalRole: null
+			});
+
+			const updated = await t.run((ctx) => ctx.db.get(hybridId));
+			expect(updated?.role).toBe('teacher');
+			expect(updated?.departmentRoles).toEqual({ esl: 'teacher' });
+		});
+
+		it('blocks Super from deleting a user who holds an International role or HWIS references', async () => {
+			const t = await convexTest(schema, modules);
+			mockAuthUser({ authId: 'super-actor' });
+			await seedUser(t, { authId: 'super-actor', role: 'super', status: 'active' });
+
+			const intlId = await seedUser(t, {
+				authId: 'intl-teacher',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { international: 'teacher', esl: 'teacher' }
+			});
+			await expect(t.mutation(api.esl.staff.deleteUser, { userId: intlId })).rejects.toThrow(
+				'Cannot delete a user with an International role'
+			);
+
+			const eslWithHomeroomId = await seedUser(t, {
+				authId: 'esl-with-homeroom',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'teacher' }
+			});
+			await t.run((ctx) =>
+				ctx.db.insert('classes', { grade: 10, class: 'A', homeroomTeacherId: eslWithHomeroomId })
+			);
+			await expect(
+				t.mutation(api.esl.staff.deleteUser, { userId: eslWithHomeroomId })
+			).rejects.toThrow('Cannot delete a user referenced by International records');
+
+			const pureEslId = await seedUser(t, {
+				authId: 'pure-esl',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'teacher' }
+			});
+			await t.mutation(api.esl.staff.deleteUser, { userId: pureEslId });
+			expect(await t.run((ctx) => ctx.db.get(pureEslId))).toBeNull();
 		});
 	});
 });

@@ -448,6 +448,14 @@ export const requireActiveStaffForSensitiveOperation = async (ctx: AuthCtx, test
 	return await requireActiveStaff(ctx, effectiveTestToken);
 };
 
+export const requireInternationalStaffForSensitiveOperation = async (
+	ctx: AuthCtx,
+	testToken?: string
+) => {
+	const effectiveTestToken = resolveEffectiveTestToken(testToken);
+	return await requireInternationalStaff(ctx, effectiveTestToken);
+};
+
 export const requireSuperForSensitiveOperation = async (ctx: AuthCtx, testToken?: string) => {
 	const effectiveTestToken = resolveEffectiveTestToken(testToken);
 	return await requireSuperRole(ctx, effectiveTestToken);

@@ -7,7 +7,7 @@ import {
 	requireAdminForSensitiveOperation,
 	getAuthenticatedUser,
 	requireUserProfile,
-	requireActiveStaff,
+	requireInternationalStaff,
 	requireUserProfileForSensitiveOperation,
 	isTestRuntime
 } from './auth';
@@ -308,7 +308,7 @@ export const getWeeklyReportDetail = query({
 export const getStudent = query({
 	args: { studentId: v.id('students') },
 	handler: async (ctx, args) => {
-		await requireActiveStaff(ctx);
+		await requireInternationalStaff(ctx);
 		return await ctx.db.get(args.studentId);
 	}
 });
@@ -317,7 +317,7 @@ export const getStudent = query({
 export const getStudentByStudentIdCode = query({
 	args: { studentIdCode: v.string() },
 	handler: async (ctx, args) => {
-		await requireActiveStaff(ctx);
+		await requireInternationalStaff(ctx);
 		return await ctx.db
 			.query('students')
 			.withIndex('by_studentId', (q) => q.eq('studentId', args.studentIdCode))
@@ -331,7 +331,7 @@ export const getStudentEvaluationsByTeacher = query({
 		studentId: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		const user = await requireActiveStaff(ctx);
+		const user = await requireInternationalStaff(ctx);
 		if (!canReadTeacherHistory(user)) throw new Error('Forbidden: Teacher history access required');
 
 		return await readEvaluations(ctx, {
@@ -350,7 +350,7 @@ export const getStudentEvaluationsByTeacherByStudentIdCode = query({
 		studentIdCode: v.string()
 	},
 	handler: async (ctx, args) => {
-		const user = await requireActiveStaff(ctx);
+		const user = await requireInternationalStaff(ctx);
 		if (!canReadTeacherHistory(user)) throw new Error('Forbidden: Teacher history access required');
 
 		// Look up student by custom studentId code to get the Convex ID
@@ -381,7 +381,7 @@ export const getStudentEvaluationsAllByTeacher = query({
 		studentId: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		const user = await requireActiveStaff(ctx);
+		const user = await requireInternationalStaff(ctx);
 		if (!canReadTeacherHistory(user)) throw new Error('Forbidden: Teacher history access required');
 
 		return await readEvaluations(ctx, {
@@ -399,7 +399,7 @@ export const getStudentEvaluationsAllByTeacherByStudentIdCode = query({
 		studentIdCode: v.string()
 	},
 	handler: async (ctx, args) => {
-		const user = await requireActiveStaff(ctx);
+		const user = await requireInternationalStaff(ctx);
 		if (!canReadTeacherHistory(user)) throw new Error('Forbidden: Teacher history access required');
 
 		const student = await ctx.db

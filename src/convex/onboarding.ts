@@ -63,13 +63,16 @@ export const ensureUserProfile = mutation({
 
 		const role = allowlistedRole ?? 'teacher';
 		const status = allowlistedRole ? 'active' : (existing?.status ?? 'pending');
-		const eslRole = mapRoleToEsl(role);
 		const internationalRole = mapRoleToInternational(role);
+		// ESL access is strictly opt-in: only allowlisted owner accounts receive
+		// both departments automatically; every other new staff signup starts as
+		// International-only pending approval.
+		const eslRole = allowlistedRole !== null ? mapRoleToEsl(role) : undefined;
 
-		const departmentRoles = {
-			international: internationalRole,
-			esl: eslRole
-		};
+		const departmentRoles =
+			eslRole !== undefined
+				? { international: internationalRole, esl: eslRole }
+				: { international: internationalRole };
 
 		if (existing) {
 			if (allowlistedRole !== null) {

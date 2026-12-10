@@ -211,10 +211,15 @@ export const listAssignable = query({
 });
 
 /**
- * Permanently delete a staff user account (Super only).
+ * Permanently delete an ESL-only staff user account (Super only).
+ *
+ * Refuses to delete any user who holds an International role or has HWIS
+ * references (homeroom classes, evaluations, or audit logs) — those accounts
+ * are governed by HWIS's 5-year retention flow (`users.deleteUserAfter5Years`).
  *
  * Unassigns `teacherId` on any `esl_classes` held by the deleted teacher so
- * cohorts, timetable meetings, and teacher notes remain intact.
+ * cohorts, timetable meetings, and teacher notes remain intact, and cleans up
+ * linked Better Auth rows when present.
  */
 export const deleteUser = mutation({
 	args: {
@@ -228,6 +233,34 @@ export const deleteUser = mutation({
 		const user = await ctx.db.get(args.userId);
 		if (!user) throw new Error('User not found');
 		if (staffRole(user.role) === null) throw new Error('Only staff users can be deleted here');
+
+		const roles = resolveDepartmentRoles(user);
+		if (roles.international !== undefined) {
+			throw new Error(
+				'Cannot delete a user with an International role from ESL admin; use International user management instead'
+			);
+		}
+
+		const [homerooms, evaluationRef, auditRef] = await Promise.all([
+			ctx.db.query('classes').take(200),
+			ctx.db
+				.query('evaluations')
+				.withIndex('by_teacherId', (q) => q.eq('teacherId', args.userId))
+				.first(),
+			ctx.db
+				.query('audit_logs')
+				.withIndex('by_performerId', (q) => q.eq('performerId', args.userId))
+				.first()
+		]);
+		if (
+			homerooms.some((cls) => cls.homeroomTeacherId === args.userId) ||
+			evaluationRef !== null ||
+			auditRef !== null
+		) {
+			throw new Error(
+				'Cannot delete a user referenced by International records; use International user management instead'
+			);
+		}
 
 		// Unassign the teacher from their ESL classes without deleting classes or meetings.
 		const assigned = await ctx.db
@@ -245,8 +278,108 @@ export const deleteUser = mutation({
 			.collect();
 		for (const s of sessions) await ctx.db.delete(s._id);
 
+		// Best-effort cleanup of linked Better Auth identity so the deleted user
+		// cannot reuse an orphaned Better Auth session.
+		if (user.authId) {
+			try {
+				const adapter = await authComponent.adapter(ctx)({
+					user: { fields: undefined }
+				});
+				const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as BetterAuthUser[];
+				const match = baUsers.find(
+					(u) => u._id === user.authId || u.id === user.authId || u.email === user.authId
+				);
+				const baId = match?.id ?? match?._id;
+				if (baId) {
+					await adapter.deleteMany({
+						model: 'session',
+						where: [{ field: 'userId', value: baId }]
+					});
+					await adapter.deleteMany({
+						model: 'account',
+						where: [{ field: 'userId', value: baId }]
+					});
+					await adapter.deleteMany({
+						model: 'user',
+						where: [{ field: 'id', value: baId }]
+					});
+				}
+			} catch (e) {
+				console.error('esl.staff.deleteUser: BetterAuth cleanup failed', e);
+			}
+		}
+
 		await ctx.db.delete(args.userId);
 		return { success: true, userId: args.userId };
+	}
+});
+
+/**
+ * Approve a pending staff signup directly as an ESL-only member.
+ *
+ * New staff signups land as `pending` with International-only default; this
+ * lets an ESL admin onboard an ESL-only teacher or admin without first
+ * granting them International (HWIS) access.
+ */
+export const approveAsEslOnly = mutation({
+	args: {
+		userId: v.id('users'),
+		eslRole: v.union(v.literal('admin'), v.literal('teacher'))
+	},
+	handler: async (ctx, args) => {
+		await requireEslAdmin(ctx);
+
+		const user = await ctx.db.get(args.userId);
+		if (!user) throw new Error('User not found');
+		if (staffRole(user.role) === null) throw new Error('Students cannot hold ESL roles');
+		if (user.status !== 'pending') {
+			throw new Error('Only pending users can be approved as ESL-only');
+		}
+
+		await ctx.db.patch(args.userId, {
+			role: 'teacher',
+			status: 'active',
+			deactivatedAt: undefined,
+			departmentRoles: { esl: args.eslRole }
+		});
+
+		return { success: true, userId: args.userId, eslRole: args.eslRole };
+	}
+});
+
+/**
+ * Set or remove a staff member's International department assignment (Super only).
+ *
+ * Lets Super convert an existing hybrid/International staff member into
+ * ESL-only (or restore International access) while preserving their ESL slot.
+ */
+export const setInternationalRole = mutation({
+	args: {
+		userId: v.id('users'),
+		internationalRole: v.union(v.literal('admin'), v.literal('teacher'), v.null())
+	},
+	handler: async (ctx, args) => {
+		const actor = await requireEslAdmin(ctx);
+		if (!isSuper(actor)) throw new Error('Only Super can change International department roles');
+		if (args.userId === actor._id) throw new Error('You cannot change your own International role');
+
+		const user = await ctx.db.get(args.userId);
+		if (!user) throw new Error('User not found');
+		if (staffRole(user.role) === null) throw new Error('Students cannot hold staff roles');
+		if (user.role === 'super') throw new Error('Cannot modify a Super user department assignment');
+
+		const current = resolveDepartmentRoles(user);
+		const next: { international?: DepartmentRole; esl?: DepartmentRole } = {
+			...(args.internationalRole ? { international: args.internationalRole } : {}),
+			...(current.esl ? { esl: current.esl } : {})
+		};
+
+		await ctx.db.patch(args.userId, {
+			role: args.internationalRole === 'admin' ? 'admin' : 'teacher',
+			departmentRoles: next
+		});
+
+		return { success: true, userId: args.userId, internationalRole: args.internationalRole };
 	}
 });
 
@@ -256,7 +389,8 @@ export const deleteUser = mutation({
  * Only the `esl` slot is touched: the International assignment is rewritten
  * from the value already in effect, so saving an ESL role never silently drops
  * a legacy International fallback. Passing `null` removes the ESL assignment,
- * which is how a teacher leaves the department.
+ * writing an explicit `{}` when no departments remain so `resolveDepartmentRoles`
+ * never falls back to International access.
  *
  * cost: 1 point read + 1 patch.
  */
@@ -282,13 +416,13 @@ export const setEslRole = mutation({
 		}
 
 		const international = current.international;
-		const next = {
+		const next: { international?: DepartmentRole; esl?: DepartmentRole } = {
 			...(international ? { international } : {}),
 			...(args.eslRole ? { esl: args.eslRole } : {})
 		};
 
 		await ctx.db.patch(args.userId, {
-			departmentRoles: Object.keys(next).length > 0 ? next : undefined
+			departmentRoles: next
 		});
 
 		return { success: true, userId: args.userId, eslRole: args.eslRole };

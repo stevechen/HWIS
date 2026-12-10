@@ -167,7 +167,7 @@
 			{/if}
 		</h1>
 		<div class="flex flex-wrap items-end gap-3">
-			{#if session.viewer?.role === 'super'}
+			{#if session.viewer?.role === 'super' && profile && !profile.internationalRole && !isSelf()}
 				<Button
 					variant="outline"
 					size="sm"

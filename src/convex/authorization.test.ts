@@ -450,10 +450,30 @@ describe('resolveDepartmentRoles', () => {
 		expect(resolveDepartmentRoles({})).toEqual({});
 	});
 
-	it('treats an empty departmentRoles object as absent and falls back', () => {
-		expect(resolveDepartmentRoles(makeUser({ role: 'teacher', departmentRoles: {} }))).toEqual({
-			international: 'teacher'
+	it('treats an explicit empty departmentRoles object as zero departments (no fallback)', () => {
+		const emptyStaff = makeUser({ role: 'teacher', departmentRoles: {} });
+		expect(resolveDepartmentRoles(emptyStaff)).toEqual({
+			international: undefined,
+			esl: undefined
 		});
+		expect(isInternationalStaff(emptyStaff)).toBe(false);
+		expect(isEslStaff(emptyStaff)).toBe(false);
+		expect(hasApplicationAccess(emptyStaff)).toBe(false);
+	});
+
+	it('blocks ESL-only staff from International evaluation capabilities and admin area', () => {
+		const eslTeacher = makeUser({ role: 'teacher', departmentRoles: { esl: 'teacher' } });
+		const eslAdmin = makeUser({ role: 'teacher', departmentRoles: { esl: 'admin' } });
+		expect(getEvaluationCapabilities({ kind: 'staff', subject: eslTeacher })).toEqual(
+			noEvaluationCapabilities
+		);
+		expect(getEvaluationCapabilities({ kind: 'staff', subject: eslAdmin })).toEqual(
+			noEvaluationCapabilities
+		);
+		expect(canReadTeacherHistory(eslTeacher)).toBe(false);
+		expect(canAccessAdminArea(eslAdmin)).toBe(false);
+		expect(hasApplicationAccess(eslTeacher)).toBe(true);
+		expect(hasApplicationAccess(eslAdmin)).toBe(true);
 	});
 
 	it('prefers an explicit assignment over the legacy role fallback', () => {

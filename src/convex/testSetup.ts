@@ -2,6 +2,8 @@ import { mutation } from './_generated/server';
 import { v } from 'convex/values';
 import {
 	authComponent,
+	getEnvValue,
+	isProdDeployment,
 	requireAdminForSensitiveOperation,
 	requireSuperForSensitiveOperation
 } from './auth';
@@ -95,6 +97,13 @@ export const setupTestUsers = mutation({
 		department: v.optional(departmentArg)
 	},
 	handler: async (ctx, args) => {
+		if (
+			isProdDeployment ||
+			getEnvValue('NODE_ENV') === 'production' ||
+			(getEnvValue('CONVEX_DEPLOYMENT')?.startsWith('prod:') ?? false)
+		) {
+			throw new Error('Forbidden: test-only mutation is disabled in production');
+		}
 		await requireAdminForSensitiveOperation(ctx, args.testToken);
 		const adapter = await authComponent.adapter(ctx)({
 			user: { fields: undefined }
@@ -218,6 +227,13 @@ export const setEslRoleByEmail = mutation({
 		testToken: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
+		if (
+			isProdDeployment ||
+			getEnvValue('NODE_ENV') === 'production' ||
+			(getEnvValue('CONVEX_DEPLOYMENT')?.startsWith('prod:') ?? false)
+		) {
+			throw new Error('Forbidden: test-only mutation is disabled in production');
+		}
 		await requireAdminForSensitiveOperation(ctx, args.testToken);
 
 		const adapter = await authComponent.adapter(ctx)({
@@ -249,7 +265,7 @@ export const setEslRoleByEmail = mutation({
 		if (args.eslRole) next.esl = args.eslRole;
 
 		await ctx.db.patch(profile._id, {
-			departmentRoles: Object.keys(next).length > 0 ? next : undefined
+			departmentRoles: next
 		});
 
 		return { success: true, userId: profile._id, eslRole: args.eslRole };

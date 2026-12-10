@@ -29,7 +29,7 @@ describe('onboarding.ensureUserProfile', () => {
 			created: true,
 			role: 'teacher',
 			status: 'pending',
-			eslRole: 'teacher'
+			eslRole: undefined
 		});
 
 		const users = await t.run((ctx) => ctx.db.query('users').collect());
@@ -38,8 +38,9 @@ describe('onboarding.ensureUserProfile', () => {
 			authId: 'teacher-email@hwhs.tc.edu.tw',
 			role: 'teacher',
 			status: 'pending',
-			departmentRoles: { international: 'teacher', esl: 'teacher' }
+			departmentRoles: { international: 'teacher' }
 		});
+		expect(users[0].departmentRoles?.esl).toBeUndefined();
 		expect(typeof users[0].createdAt).toBe('number');
 	});
 

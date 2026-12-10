@@ -111,8 +111,10 @@
 		}
 		if (isEvaluationsPage) {
 			const isStudentEvaluationPage = $page.url.pathname.startsWith('/evaluations/student/');
+			const isActiveInternational =
+				(session.isAdmin || session.isTeacher) && session.isInternationalStaff;
 			return (
-				!(session.isAdmin || session.isTeacher) &&
+				!isActiveInternational &&
 				!(isStudentEvaluationPage && session.isStudent && session.isEnrolled)
 			);
 		}

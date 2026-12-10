@@ -1196,7 +1196,22 @@ describe('evaluations.getStudentByStudentIdCode (real handler)', () => {
 
 		await expect(
 			t.query(api.evaluations.getStudentByStudentIdCode, { studentIdCode: 'S1001' })
-		).rejects.toThrow('Active staff access required');
+		).rejects.toThrow('International staff access required');
+	});
+
+	it('rejects ESL-only staff from student lookup', async () => {
+		const t = await convexTest(schema, modules);
+		mockAuthUser({ authId: 'esl-only-teacher' });
+		await seedUser(t, {
+			authId: 'esl-only-teacher',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'teacher' }
+		});
+
+		await expect(
+			t.query(api.evaluations.getStudentByStudentIdCode, { studentIdCode: 'S1001' })
+		).rejects.toThrow('International staff access required');
 	});
 });
 
@@ -1348,7 +1363,23 @@ describe('evaluation read authorization (real handlers)', () => {
 
 		await expect(
 			t.query(api.evaluations.getStudentEvaluationsByTeacher, { studentId })
-		).rejects.toThrow('Active staff access required');
+		).rejects.toThrow('International staff access required');
+	});
+
+	it('rejects ESL-only staff from teacher history reads', async () => {
+		const t = await convexTest(schema, modules);
+		mockAuthUser({ authId: 'esl-only-teacher' });
+		await seedUser(t, {
+			authId: 'esl-only-teacher',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'teacher' }
+		});
+		const studentId = await seedStudent(t, 'ESL-READ-001');
+
+		await expect(
+			t.query(api.evaluations.getStudentEvaluationsByTeacher, { studentId })
+		).rejects.toThrow('International staff access required');
 	});
 
 	it('hides evaluations from inactive admins', async () => {

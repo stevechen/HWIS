@@ -10,7 +10,7 @@ import {
 	isTestRuntime,
 	isProdDeployment,
 	getEnvValue,
-	requireActiveStaffForSensitiveOperation
+	requireInternationalStaffForSensitiveOperation
 } from './auth';
 import { hasApplicationAccess } from './shared/authorization';
 import { resolveStudentFromEmail } from './shared/student';
@@ -68,7 +68,7 @@ export const list = query({
 	},
 	handler: async (ctx, args) => {
 		try {
-			await requireActiveStaffForSensitiveOperation(ctx);
+			await requireInternationalStaffForSensitiveOperation(ctx);
 		} catch (e) {
 			const msg = e instanceof Error ? e.message : String(e);
 			if (msg === 'Unauthorized') {
