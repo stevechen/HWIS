@@ -3,7 +3,7 @@
 	import { ChevronDown, MapPin, NotebookPen, Timer, Users } from '@lucide/svelte';
 	import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 	import { buttonLabel, currentRowNow, isOffTime, nextRemainingRow } from './calendar-now';
-	import { marked } from 'marked';
+	import { renderSafeNoteMarkdown } from '$lib/esl/note-markdown';
 	import {
 		calendarCardKey,
 		calendarClassLabel,
@@ -238,11 +238,9 @@
 		return d.toLocaleDateString('en-US', { weekday: 'long' });
 	}
 
-	// Render note preview as clamped Markdown
+	// Render note preview as clamped, sanitized Markdown
 	function renderNotePreview(text: string): string {
-		if (!text.trim()) return '';
-		const html = marked.parse(text, { async: false });
-		return html as string;
+		return renderSafeNoteMarkdown(text);
 	}
 
 	onMount(() => {

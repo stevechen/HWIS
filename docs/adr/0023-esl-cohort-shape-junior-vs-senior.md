@@ -4,7 +4,7 @@
 
 Accepted. Rule 5 is superseded in part by
 [ADR-0025](0025-record-the-chinese-class-per-esl-student.md) and rule 6 by
-[ADR-0027](0027-esl-class-day-period-and-room.md); the rest stands.
+[ADR-0033](0033-esl-class-day-period-and-room.md); the rest stands.
 
 ## Context
 
@@ -85,7 +85,7 @@ Concretely, and these are the rules the code has to satisfy:
 6. **Contact time is not modelled yet.** The periods per week above are recorded
    here because the class scheduler needs them, and because they are the reason G9
    and G10 are not simply "grades 7 and 8 with fewer classes". **Superseded by
-   [ADR-0027](0027-esl-class-day-period-and-room.md)**, which stores the day and
+   [ADR-0033](0033-esl-class-day-period-and-room.md)**, which stores the day and
    period of every meeting. The periods-per-week table above is now enforced in code
    rather than merely noted here.
 7. **A grade 10 `A`/`B` pair meets at identical slots, in different rooms.**
@@ -102,7 +102,7 @@ Concretely, and these are the rules the code has to satisfy:
      rather than moving the sibling silently.
    - **A mismatched pair is rejected at the write.** `setSchedule` refuses a grade 10
      section whose slots differ from its partner's, naming the slot and the partner.
-     This is deliberately _not_ the advisory treatment ADR-0027 gives room and
+     This is deliberately _not_ the advisory treatment ADR-0033 gives room and
      teacher clashes: there is no half-built state to record here, and a timetable the
      department would never run is worse than a save that failed with a sentence
      explaining why.
@@ -138,7 +138,7 @@ Two points that are easy to get wrong:
 
 Grade 10 is the exception throughout: the school writes it as a single token, with
 the level letter as its only mark of ability. That is why grade 10 class names carry
-no level _word_ while the levelled grades' do — and, per ADR-0022, why the level has
+no level _word_ while the levelled grades' do — and, per ADR-0032, why the level has
 to be spelled out separately in the grade 10 cohort key.
 
 ## Consequences
@@ -160,14 +160,14 @@ to be spelled out separately in the grade 10 cohort key.
   partner's name.
 - **Two grade 10 sections of one Chinese class are now one scheduling decision, not
   two.** This is the sharpest departure from the "each class has its own schedule"
-  shape everywhere else in ADR-0027, and it is why that ADR's advisory treatment of
+  shape everywhere else in ADR-0033, and it is why that ADR's advisory treatment of
   clashes does not extend to the pair.
 
 ## What this corrects
 
-ADR-0022 states, for grade 10, that "the unit is the base class, not the group", on
+ADR-0032 states, for grade 10, that "the unit is the base class, not the group", on
 the grounds that a base class is one Chinese class and `A`/`B` are sections of it.
 The sheet-level half of that is right — one sheet is one Chinese class — but the
 cohort-level conclusion follows from calling `A`/`B` sections, and that is the error.
-They are levels. ADR-0022's other grade 10 claims, that the file is never matched
+They are levels. ADR-0032's other grade 10 claims, that the file is never matched
 across years and that the ID space identifies the grade, are unaffected.

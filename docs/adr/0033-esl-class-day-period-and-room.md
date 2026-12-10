@@ -1,4 +1,4 @@
-# ADR-0027: Every ESL class carries its weekly day, period and room
+# ADR-0033: Every ESL class carries its weekly day, period and room
 
 ## Status
 

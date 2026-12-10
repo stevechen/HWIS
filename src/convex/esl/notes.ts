@@ -1,7 +1,7 @@
 import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
-import { requireUserProfile } from '../auth';
+import { requireEslStaff } from '../auth';
 import { isValidEslDate } from '../shared/esl_dates';
 
 /**
@@ -23,11 +23,12 @@ const MAX_NOTE_LENGTH = 10000;
 type NotesCtx = QueryCtx | MutationCtx;
 
 /**
- * The viewer, when they teach this class. Refuses anyone else — including
- * staff and admins — so notes stay visible only to their owner.
+ * The viewer, when they are active ESL staff and teach this class. Refuses
+ * deactivated or ESL-revoked users as well as other staff/admins so notes
+ * stay visible only to their active owner.
  */
 async function requireAssignedTeacher(ctx: NotesCtx, classId: Id<'esl_classes'>) {
-	const viewer = await requireUserProfile(ctx);
+	const viewer = await requireEslStaff(ctx);
 	const classRecord = await ctx.db.get(classId);
 	if (!classRecord) throw new Error('Class not found');
 	if (classRecord.teacherId !== viewer._id) {

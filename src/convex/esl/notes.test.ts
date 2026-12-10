@@ -348,4 +348,20 @@ describe('esl/notes teacher notes', () => {
 		).resolves.toBeNull();
 		expect(await readNote(t, clilId, '2025-09-09')).toBeNull();
 	});
+
+	it('refuses a deactivated or ESL-revoked teacher even if still assigned to the class', async () => {
+		const { t, teacherId, clilId } = await setupNotesWorld();
+		asTeacher();
+
+		await t.run((ctx) => ctx.db.patch(teacherId, { status: 'pending' }));
+		await expect(readNote(t, clilId, '2025-09-01')).rejects.toThrow(/ESL staff/i);
+		await expect(
+			t.mutation(api.esl.notes.upsert, { classId: clilId, date: '2025-09-01', text: 'Blocked' })
+		).rejects.toThrow(/ESL staff/i);
+
+		await t.run((ctx) =>
+			ctx.db.patch(teacherId, { status: 'active', departmentRoles: { international: 'teacher' } })
+		);
+		await expect(readNote(t, clilId, '2025-09-01')).rejects.toThrow(/ESL staff/i);
+	});
 });

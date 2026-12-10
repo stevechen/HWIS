@@ -3,7 +3,7 @@
 ## Status
 
 Accepted. Extends the atomic-pair idea of [ADR-0023](0023-esl-cohort-shape-junior-vs-senior.md)
-rule 7 and [ADR-0027](0027-esl-class-day-period-and-room.md), whose gate it reuses.
+rule 7 and [ADR-0033](0033-esl-class-day-period-and-room.md), whose gate it reuses.
 
 ## Context
 

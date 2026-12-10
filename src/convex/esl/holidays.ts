@@ -18,7 +18,7 @@
 import { action, mutation, query } from '../_generated/server';
 import { internal } from '../_generated/api';
 import { v } from 'convex/values';
-import { requireEslAdmin } from '../auth';
+import { requireEslAdmin, requireEslStaff } from '../auth';
 import {
 	decodeHolidayBytes,
 	parseHolidayCsv,
@@ -458,6 +458,7 @@ export const importGovOffDays = action({
 export const getByYear = query({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
+		await requireEslStaff(ctx);
 		const rows = await ctx.db
 			.query('esl_holiday_cache')
 			.withIndex('by_year', (q) => q.eq('year', args.year))

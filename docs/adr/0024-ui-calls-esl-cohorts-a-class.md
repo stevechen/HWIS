@@ -77,7 +77,7 @@ change.
   out-of-band can only be repaired from the CLI, by re-inserting the rows — and the CLI
   repairs that do exist do not do this.
 - Grade 10's class-number field is labelled **Chinese class**, not _Base class_. _Base
-  class_ was ADR-0022's term and ADR-0023 overturned it: grade 10 is keyed by Chinese
+  class_ was ADR-0032's term and ADR-0023 overturned it: grade 10 is keyed by Chinese
   class, and the school writes it `H101`. Grades 7–9 keep **Class number**, which names a
   real numbered class within a level.
 - Any future rename of the schema has to reckon with this ADR, which has already spent the

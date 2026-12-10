@@ -32,4 +32,4 @@ Not yet implemented. Proposed adapter interface to sketch in next step:
 - Component interface stays small; complexity moves behind the adapter seam.
 - Mobile or print views can swap adapter without touching shell.
 - Note-dialog locality preserved — dialog stays with the user interaction surface.
-- No ADR conflicts: ADR-0027 (ESL class-day) and ADR-0021 (Convex quota) are orthogonal to presentation-layer seams.
+- No ADR conflicts: ADR-0033 (ESL class-day) and ADR-0021 (Convex quota) are orthogonal to presentation-layer seams.

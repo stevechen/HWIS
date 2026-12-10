@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { convexTest, modules, seedEslStaff } from '../test.setup';
+import { convexTest, modules, mockAuthUser, seedEslStaff, seedUser } from '../test.setup';
 import { api } from '../_generated/api';
 import schema from '../schema';
 import {
@@ -345,6 +345,27 @@ describe('holidays.upload', () => {
 			caption: '開國紀念日',
 			needsTranslation: false
 		});
+	});
+
+	it('refuses unauthenticated or non-ESL callers from reading cached holidays via getByYear', async () => {
+		const t = await adminHarness();
+		await t.mutation(api.esl.holidays.upload, { year: '2025', csvText: UPLOAD_V1 });
+
+		mockAuthUser(null);
+		await expect(t.query(api.esl.holidays.getByYear, { year: '2025' })).rejects.toThrow(
+			/Unauthorized/i
+		);
+
+		await seedUser(t, {
+			authId: 'intl-only',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { international: 'teacher' }
+		});
+		mockAuthUser({ authId: 'intl-only' });
+		await expect(t.query(api.esl.holidays.getByYear, { year: '2025' })).rejects.toThrow(
+			/ESL staff/i
+		);
 	});
 });
 

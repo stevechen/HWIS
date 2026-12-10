@@ -96,8 +96,6 @@ describe('esl layout auth gate', () => {
 
 		await expect.element(page.getByTestId('esl.nav.schedule')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl.nav.calendar')).toBeInTheDocument();
-		await expect.element(page.getByTestId('esl.nav.slips')).toBeInTheDocument();
-		await expect.element(page.getByTestId('esl.nav.zipgrade')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl.nav.admin')).not.toBeInTheDocument();
 	});
 

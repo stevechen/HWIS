@@ -14,7 +14,7 @@ slip therefore has to carry the homeroom, or the teacher cannot act on it. Teach
 admins also need it to talk to the right homeroom teacher about a student.
 
 The workbooks have always carried the fact. The levelled grades have a `C Class` column
-and grade 10 a `Class` column (ADR-0022), and the import read past it and discarded it —
+and grade 10 a `Class` column (ADR-0032), and the import read past it and discarded it —
 `detectColumns` had no alias for it and `esl_students` had no field to put it in.
 
 ADR-0023 rule 5 said not to. Its reasoning was: "Chinese-class composition is
@@ -55,7 +55,7 @@ stored        derived at read time
 '01'     →    chineseClassCode(9, '01') === 'J301'
 ```
 
-This follows ADR-0022's own premise — anything derivable is derived, so a naming
+This follows ADR-0032's own premise — anything derivable is derived, so a naming
 convention the school can change without notice is not baked into several hundred
 stored strings. It also means the derivation doubles as a **check**: a `C Class` cell
 reading `J201` in a grade 7 workbook is provably wrong, which is an error the previous
@@ -83,7 +83,7 @@ rebuild the full name on read with `chineseClassCode(grade, classNumber)`.**
    and the `H1nn` group are the same fact said twice; a disagreement means one is a typo
    and there is no basis for choosing which.
 
-5. **A misfiled `ESL Group` row now refuses the file, where ADR-0022 imported it with a
+5. **A misfiled `ESL Group` row now refuses the file, where ADR-0032 imported it with a
    warning.** This reverses that decision. The two rows measured across the 2026-27
    workbooks (`G7 Basic 5` holding a `G7 Elementary 4`, `G8 Inter 1` holding a
    `G8 Intermediate 2`) are typos the department will fix. A wrong ability band is

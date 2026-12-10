@@ -35,7 +35,7 @@ passport or recording dues at all, and their teachers saw no due banners in the
 schedule list or the calendar — the bug in #278.
 
 The department's own rule is that G9 runs two days a week, **communication
-only, with no CLIL** ([ADR-0023](0023-esl-cohort-shape-junior-vs-senior.md), [ADR-0027](0027-esl-class-day-period-and-room.md)). A G9 lesson _is_ a communication
+only, with no CLIL** ([ADR-0023](0023-esl-cohort-shape-junior-vs-senior.md), [ADR-0033](0033-esl-class-day-period-and-room.md)). A G9 lesson _is_ a communication
 lesson. The event target was the thing that had never been taught that.
 
 ### What this is not
