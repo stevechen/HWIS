@@ -304,6 +304,14 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 
 				await teacherPage.goto('/esl/schedule/calendar');
 				await teacherPage.waitForSelector('body.hydrated');
+				// During Taipei daytime (00:00–16:59) when no period is live, TeacherCalendar
+				// auto-opens a "There is no class now" modal whose backdrop intercepts clicks.
+				const noClassDialog = teacherPage.getByRole('dialog', {
+					name: 'There is no class now'
+				});
+				await teacherPage.addLocatorHandler(noClassDialog, async () => {
+					await noClassDialog.getByRole('button', { name: /^(Stay|Close)$/ }).click();
+				});
 				await expect(teacherPage.getByTestId('teacher-calendar.root')).toBeVisible({
 					timeout: 15000
 				});
@@ -311,14 +319,12 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 				if ((await calendarSemesterPicker.count()) > 0) {
 					await calendarSemesterPicker.selectOption({ label: `${schoolYear} ${term}` });
 				}
-				// Calendar shows one class at a time; Quiz 1 targets CLIL, so ensure a CLIL class is selected.
+				// Calendar shows one class at a time; Quiz 1 targets CLIL, so select a CLIL class.
 				const classMenuTrigger = teacherPage.locator('button[aria-haspopup="menu"]');
 				await expect(classMenuTrigger).toBeVisible({ timeout: 15000 });
-				const currentClassLabel = (await classMenuTrigger.textContent()) ?? '';
-				if (!currentClassLabel.includes('CLIL')) {
-					await classMenuTrigger.click();
-					await teacherPage.getByRole('menuitemradio', { name: /CLIL/ }).first().click();
-				}
+				await classMenuTrigger.click();
+				await teacherPage.getByRole('menuitemradio', { name: /CLIL/ }).first().click();
+				await expect(classMenuTrigger).toContainText('CLIL');
 				await expect(teacherPage.getByText('Exam 1').first()).toBeVisible();
 				await expect(teacherPage.getByText(/Quiz 1/).first()).toBeVisible();
 			} finally {
