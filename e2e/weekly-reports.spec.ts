@@ -178,6 +178,9 @@ test.describe('Weekly Reports - Create Report @weekly @sequential @hwis', () => 
 			e2eTag
 		});
 
+		// Seed completed weeks so the list has content to compare against.
+		await createWeeklyReportTestData(e2eTag);
+
 		testData = true;
 	});
 
@@ -185,7 +188,15 @@ test.describe('Weekly Reports - Create Report @weekly @sequential @hwis', () => 
 		if (testData) await cleanupWeeklyReportTestData(e2eTag);
 	});
 
-	test('should create weekly report', async ({ page }) => {
+	test('does not add an in-progress week to the report list', async ({ page }) => {
+		await reportsPage.goto();
+		await reportsPage.waitForReportsToLoad();
+
+		const weekIdsBefore = await page
+			.locator('[data-testid^="weekly-reports.row."]')
+			.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-testid')));
+		expect(weekIdsBefore.length).toBeGreaterThanOrEqual(5);
+
 		// Navigate to evaluations page to create an evaluation
 		const evalPage = await reportsPage.gotoNewEvaluation();
 
@@ -207,15 +218,16 @@ test.describe('Weekly Reports - Create Report @weekly @sequential @hwis', () => 
 		await expect(page).toHaveURL('/evaluations');
 		await page.waitForSelector('body.hydrated');
 
-		// Now navigate to weekly reports and verify the new student appears in this week's report
+		// Now navigate to weekly reports: the current (in-progress) week must not
+		// appear, so every previously listed week is unchanged.
 		await reportsPage.goto();
 		await reportsPage.waitForReportsToLoad();
 		await reportsPage.openFirstReport();
 
-		const studentRowInReport = page
-			.locator('[data-testid="weekly-reports.dialog.student-table"] tbody tr')
-			.filter({ hasText: `WeeklyReport_${suffix}` });
-		await expect(studentRowInReport).toBeVisible();
+		const weekIdsAfter = await page
+			.locator('[data-testid^="weekly-reports.row."]')
+			.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-testid')));
+		expect(weekIdsAfter).toEqual(weekIdsBefore);
 	});
 });
 
@@ -251,6 +263,9 @@ test.describe('Weekly Reports - Update Report @weekly @sequential @hwis', () => 
 			e2eTag
 		});
 
+		// Seed completed weeks: the list only shows finished weeks now.
+		await createWeeklyReportTestData(e2eTag);
+
 		testData = true;
 
 		// Create first evaluation
@@ -275,8 +290,8 @@ test.describe('Weekly Reports - Update Report @weekly @sequential @hwis', () => 
 		if (testData) await cleanupWeeklyReportTestData(e2eTag);
 	});
 
-	test('should update existing weekly report', async ({ page }) => {
-		// Navigate to weekly reports and check initial points for this student
+	test('keeps completed reports stable while in-progress evaluations change', async ({ page }) => {
+		// Navigate to weekly reports and get initial report data
 		await reportsPage.goto();
 		await reportsPage.waitForReportsToLoad();
 		await reportsPage.openFirstReport();
@@ -305,13 +320,17 @@ test.describe('Weekly Reports - Update Report @weekly @sequential @hwis', () => 
 		// Navigate back to weekly reports and verify the student's points incremented to 2
 		await reportsPage.goto();
 		await reportsPage.waitForReportsToLoad();
+		// Open the report again: it is unchanged, and the in-progress evaluations
+		// do not leak into a completed week.
 		await reportsPage.openFirstReport();
 		await reportsPage.expectDialogVisible();
 
-		const studentRowAfter = page
-			.locator('[data-testid="weekly-reports.dialog.student-table"] tbody tr')
-			.filter({ hasText: `UpdateReport_${suffix}` });
-		await expect(studentRowAfter).toBeVisible();
-		await expect(studentRowAfter).toContainText('2');
+		// Verify dialog header contains "Name" column
+		await expect(
+			page.getByTestId('weekly-reports.dialog').getByRole('columnheader', { name: /Name/i })
+		).toBeVisible();
+		await expect(
+			page.getByTestId('weekly-reports.dialog').getByText(`UpdateReport_${suffix}`)
+		).toHaveCount(0);
 	});
 });

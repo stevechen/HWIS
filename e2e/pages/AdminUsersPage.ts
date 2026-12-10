@@ -14,6 +14,6 @@ export class AdminUsersPage {
 	}
 
 	enabledRoleDropdowns() {
-		return this.page.getByRole('button', { name: /select role for/i, disabled: false });
+		return this.page.getByRole('combobox', { name: /select role for/i, disabled: false });
 	}
 }

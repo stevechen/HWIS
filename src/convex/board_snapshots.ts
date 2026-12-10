@@ -73,19 +73,29 @@ async function liveCategoryNames(ctx: QueryCtx): Promise<string[]> {
 
 // Two narrow public queries (not one union-returning query) so the boards get
 // the exact house/class shapes instead of a widened union.
+/**
+ * Precomputed house leaderboard stats for live TV displays and signed-in viewers.
+ * Free-Quota Impact: 1 indexed lookup on `displays.by_tokenHash` (or auth check) +
+ * 1 indexed read on `leaderboard_snapshots.by_board` + bounded `.take(100)` on `point_categories`.
+ */
 export const getHouseStats = query({
-	args: {},
-	handler: async (ctx): Promise<HousesStats> => {
-		await assertBoardViewer(ctx);
+	args: { displayToken: v.optional(v.string()) },
+	handler: async (ctx, args): Promise<HousesStats> => {
+		await assertBoardViewer(ctx, args.displayToken);
 		const stats = await readSnapshot(ctx, 'houses', () => fetchHouseStats(ctx));
 		return { ...stats, categories: await liveCategoryNames(ctx) };
 	}
 });
 
+/**
+ * Precomputed class leaderboard stats for live TV displays and signed-in viewers.
+ * Free-Quota Impact: 1 indexed lookup on `displays.by_tokenHash` (or auth check) +
+ * 1 indexed read on `leaderboard_snapshots.by_board` + bounded `.take(100)` on `point_categories`.
+ */
 export const getClassStats = query({
-	args: {},
-	handler: async (ctx): Promise<ClassStats> => {
-		await assertBoardViewer(ctx);
+	args: { displayToken: v.optional(v.string()) },
+	handler: async (ctx, args): Promise<ClassStats> => {
+		await assertBoardViewer(ctx, args.displayToken);
 		const stats = await readSnapshot(ctx, 'classes', () => fetchClassStats(ctx));
 		return { ...stats, categories: await liveCategoryNames(ctx) };
 	}
@@ -166,13 +176,16 @@ export type RecentActivityItem = {
 	timestamp: number;
 };
 
-// Lightweight live feed for the boards' activity overlay (ADR-0020): the last
-// few evaluations with names/labels attached. A `by_timestamp` desc take plus
-// a handful of indexed point-gets keeps this near-free even when reactive.
+/**
+ * Lightweight live feed for the boards' activity overlay (ADR-0020): the last
+ * 10 evaluations with names/labels attached.
+ * Free-Quota Impact: 1 indexed take(10) on `evaluations.by_timestamp` + batch point-gets
+ * for up to 10 students/categories + bounded `.take(100)` on `classes`.
+ */
 export const getRecentActivity = query({
-	args: {},
-	handler: async (ctx): Promise<RecentActivityItem[]> => {
-		await assertBoardViewer(ctx);
+	args: { displayToken: v.optional(v.string()) },
+	handler: async (ctx, args): Promise<RecentActivityItem[]> => {
+		await assertBoardViewer(ctx, args.displayToken);
 		const recent = await ctx.db
 			.query('evaluations')
 			.withIndex('by_timestamp')

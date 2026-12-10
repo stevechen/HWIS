@@ -125,7 +125,7 @@ describe('Admin Evaluations Page', () => {
 	describe('Empty State', () => {
 		it('shows empty state when no evaluations', async () => {
 			await render(AdminEvaluationsPage);
-			await expect.element(page.getByText('No evaluations found')).toBeInTheDocument();
+			await expect.element(page.getByText(/No evaluations found/)).toBeInTheDocument();
 		});
 	});
 

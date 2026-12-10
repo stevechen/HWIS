@@ -7,6 +7,7 @@
 
 export async function waitForHydration(): Promise<void> {
 	// Wait for body to have 'hydrated' class
+	// Wait for body to have 'hydrated' class
 	try {
 		document.querySelector('body.hydrated');
 	} catch {

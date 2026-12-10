@@ -1,0 +1,296 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { browser } from '$app/environment';
+	import { page } from '$app/state';
+	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { api } from '$convex/_generated/api';
+	import type { Id } from '$convex/_generated/dataModel';
+	import { formatPairingCode, HEARTBEAT_THROTTLE_MS } from '$convex/shared/display_pairing';
+	import {
+		clearStoredDisplayToken,
+		DEFAULT_LOCAL_MEDIA_BASE_URL,
+		readStoredDisplayToken,
+		writeStoredDisplayToken
+	} from '$lib/display-storage';
+	import SlideshowStandby from '$lib/components/SlideshowStandby.svelte';
+	import SlideshowPlayer from '$lib/components/SlideshowPlayer.svelte';
+	import { MonitorSmartphone, RefreshCw } from '@lucide/svelte';
+
+	type PairingRequestState = {
+		requestId: Id<'display_pairing_requests'>;
+		code: string;
+		claimSecret: string;
+		expiresAt: number;
+	};
+
+	const client = useConvexClient();
+
+	let initialized = $state(false);
+	let displayToken = $state<string | null>(null);
+	let pairingRequest = $state<PairingRequestState | null>(null);
+	let pairingError = $state('');
+	let isRequestingCode = $state(false);
+	let isClaiming = $state(false);
+	let nowMs = $state(Date.now());
+
+	const pairingStatusQuery = useQuery(api.displays.watchPairingStatus, () =>
+		!displayToken && pairingRequest
+			? {
+					requestId: pairingRequest.requestId,
+					claimSecret: pairingRequest.claimSecret
+				}
+			: 'skip'
+	);
+
+	const sessionQuery = useQuery(api.displays.getSession, () =>
+		displayToken ? { displayToken } : 'skip'
+	);
+
+	const playlistQuery = useQuery(api.slideshow.getForDisplay, () =>
+		displayToken && sessionQuery.data?.valid ? { displayToken } : 'skip'
+	);
+
+	// Allow local loopback override via ?mediaBase= (for tests/dev); restrict to loopback/same-origin
+	const localMediaBaseUrl = $derived.by(() => {
+		const raw = page.url.searchParams.get('mediaBase')?.trim();
+		if (!raw) return DEFAULT_LOCAL_MEDIA_BASE_URL;
+		try {
+			const parsed = new URL(raw);
+			const isLoopback =
+				parsed.hostname === '127.0.0.1' ||
+				parsed.hostname === 'localhost' ||
+				parsed.origin === page.url.origin;
+			return isLoopback ? parsed.origin : DEFAULT_LOCAL_MEDIA_BASE_URL;
+		} catch {
+			return DEFAULT_LOCAL_MEDIA_BASE_URL;
+		}
+	});
+
+	const secondsRemaining = $derived.by(() => {
+		if (!pairingRequest) return 0;
+		return Math.max(0, Math.ceil((pairingRequest.expiresAt - nowMs) / 1000));
+	});
+
+	const formattedCountdown = $derived.by(() => {
+		const mins = Math.floor(secondsRemaining / 60);
+		const secs = secondsRemaining % 60;
+		return `${mins}:${String(secs).padStart(2, '0')}`;
+	});
+
+	async function startPairingRequest() {
+		if (isRequestingCode) return;
+		isRequestingCode = true;
+		pairingError = '';
+		try {
+			const res = await client.mutation(api.displays.requestPairing, {});
+			pairingRequest = {
+				requestId: res.requestId,
+				code: res.code,
+				claimSecret: res.claimSecret,
+				expiresAt: res.expiresAt
+			};
+			nowMs = Date.now();
+		} catch (err) {
+			pairingError = err instanceof Error ? err.message : 'Unable to start pairing request';
+		} finally {
+			isRequestingCode = false;
+		}
+	}
+
+	async function claimApprovedToken(req: PairingRequestState) {
+		if (isClaiming) return;
+		isClaiming = true;
+		pairingError = '';
+		try {
+			const claimed = await client.mutation(api.displays.claimDisplayToken, {
+				requestId: req.requestId,
+				claimSecret: req.claimSecret
+			});
+			writeStoredDisplayToken(claimed.displayToken);
+			displayToken = claimed.displayToken;
+			pairingRequest = null;
+		} catch (err) {
+			pairingError = err instanceof Error ? err.message : 'Unable to complete pairing';
+			pairingRequest = null;
+			void startPairingRequest();
+		} finally {
+			isClaiming = false;
+		}
+	}
+
+	onMount(() => {
+		if (!browser) return;
+		document.documentElement.style.overflow = 'hidden';
+		document.body.style.overflow = 'hidden';
+
+		const saved = readStoredDisplayToken();
+		displayToken = saved;
+		initialized = true;
+		if (!saved) {
+			void startPairingRequest();
+		}
+
+		const tick = setInterval(() => {
+			nowMs = Date.now();
+		}, 1000);
+
+		return () => {
+			clearInterval(tick);
+			document.documentElement.style.overflow = '';
+			document.body.style.overflow = '';
+		};
+	});
+
+	// Claim the display token as soon as an Admin approves our pending code
+	$effect(() => {
+		if (
+			!displayToken &&
+			pairingRequest &&
+			!isClaiming &&
+			pairingStatusQuery.data?.status === 'approved'
+		) {
+			void claimApprovedToken(pairingRequest);
+		}
+	});
+
+	// Auto-refresh expired pairing codes so an unattended TV always displays a valid code
+	$effect(() => {
+		if (
+			initialized &&
+			!displayToken &&
+			pairingRequest &&
+			!isRequestingCode &&
+			!isClaiming &&
+			nowMs >= pairingRequest.expiresAt
+		) {
+			pairingRequest = null;
+			void startPairingRequest();
+		}
+	});
+
+	// Push the active display token to the local Pi media daemon (best-effort;
+	// harmless no-op when previewing in a desktop browser without the daemon).
+	$effect(() => {
+		if (!browser || !displayToken || !sessionQuery.data?.valid) return;
+		const token = displayToken;
+		const base = localMediaBaseUrl.replace(/\/+$/, '');
+		void fetch(`${base}/token`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ displayToken: token })
+		}).catch(() => {
+			// Local daemon not running on this machine
+		});
+	});
+
+	// Disconnect immediately if an Admin revokes this display
+	$effect(() => {
+		if (displayToken && sessionQuery.data && sessionQuery.data.valid === false) {
+			const base = localMediaBaseUrl.replace(/\/+$/, '');
+			void fetch(`${base}/token`, { method: 'DELETE' }).catch(() => {});
+			clearStoredDisplayToken();
+			displayToken = null;
+			pairingRequest = null;
+			void startPairingRequest();
+		}
+	});
+
+	// Throttled last-seen heartbeats while paired and active
+	$effect(() => {
+		if (!browser || !displayToken || !sessionQuery.data?.valid) return;
+		const token = displayToken;
+		const sendHeartbeat = () => {
+			void client.mutation(api.displays.heartbeat, { displayToken: token }).catch(() => {
+				// Ignore transient network errors; next interval retries
+			});
+		};
+		sendHeartbeat();
+		const id = setInterval(sendHeartbeat, HEARTBEAT_THROTTLE_MS);
+		return () => clearInterval(id);
+	});
+</script>
+
+<svelte:head>
+	<title>HWIS Lobby Display</title>
+</svelte:head>
+
+{#if !initialized}
+	<SlideshowStandby message="Initializing display..." />
+{:else if displayToken && sessionQuery.isLoading}
+	<SlideshowStandby message="Connecting to HWIS..." />
+{:else if displayToken && sessionQuery.data?.valid}
+	{#if playlistQuery.data}
+		<SlideshowPlayer
+			{displayToken}
+			displayName={sessionQuery.data.name}
+			slides={playlistQuery.data.slides}
+			boards={playlistQuery.data.boards}
+			{localMediaBaseUrl}
+		/>
+	{:else}
+		<SlideshowStandby displayName={sessionQuery.data.name} />
+	{/if}
+{:else}
+	<main
+		class="relative flex h-screen w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#050716] via-[#0c1230] to-[#050716] px-8 text-center text-white"
+		data-testid="slideshow.pairing-screen"
+	>
+		<div
+			class="mb-6 flex size-20 items-center justify-center rounded-3xl border border-indigo-300/20 bg-indigo-500/10 text-indigo-200"
+		>
+			<MonitorSmartphone class="size-10" aria-hidden="true" />
+		</div>
+
+		<p class="text-sm font-semibold tracking-[0.25em] text-indigo-300/80 uppercase">
+			Hong Wen International School
+		</p>
+		<h1 class="mt-3 text-[clamp(2rem,3.5vw,3.75rem)] font-bold tracking-tight">
+			Pair This Display
+		</h1>
+		<p class="mt-3 max-w-2xl text-[clamp(1rem,1.4vw,1.35rem)] text-indigo-100/75">
+			Open <span class="font-semibold text-white">/admin/slideshow</span> on an Admin device and enter
+			this 6-digit code to connect this screen.
+		</p>
+
+		{#if pairingRequest}
+			<div
+				class="mt-10 rounded-3xl border border-indigo-300/25 bg-white/5 px-12 py-8 shadow-[0_0_64px_rgba(99,102,241,0.2)] backdrop-blur"
+			>
+				<p
+					class="font-mono text-[clamp(3.5rem,7vw,6.5rem)] leading-none font-black tracking-[0.18em] text-white"
+					data-testid="slideshow.pairing-code"
+				>
+					{formatPairingCode(pairingRequest.code)}
+				</p>
+				<p class="mt-4 text-sm text-indigo-200/70" data-testid="slideshow.pairing-countdown">
+					{#if isClaiming}
+						Approved! Connecting display...
+					{:else}
+						Code refreshes automatically in {formattedCountdown}
+					{/if}
+				</p>
+			</div>
+		{:else if isRequestingCode}
+			<div class="mt-10 flex items-center gap-3 text-indigo-200">
+				<RefreshCw class="size-5 animate-spin" aria-hidden="true" />
+				<span>Generating pairing code...</span>
+			</div>
+		{/if}
+
+		{#if pairingError}
+			<div
+				class="mt-6 rounded-xl border border-red-400/30 bg-red-500/10 px-5 py-3 text-sm text-red-200"
+				role="alert"
+			>
+				{pairingError}
+			</div>
+			<button
+				type="button"
+				onclick={() => void startPairingRequest()}
+				class="mt-4 rounded-lg bg-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/20"
+			>
+				Generate New Code
+			</button>
+		{/if}
+	</main>
+{/if}

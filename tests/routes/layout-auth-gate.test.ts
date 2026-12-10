@@ -112,6 +112,18 @@ describe('root layout auth gate', () => {
 		});
 	});
 
+	it('does not redirect on /display/slideshow when unauthenticated (uses display pairing)', async () => {
+		mockPageUrl.pathname = '/display/slideshow';
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(viewerFor({ auth: { isAuthenticated: false } }));
+
+		render(Layout);
+
+		await vi.waitFor(() => {
+			expect(gotoMock).not.toHaveBeenCalled();
+		});
+	});
+
 	it('includes search params in the callbackUrl', async () => {
 		mockPageUrl.pathname = '/evaluations';
 		mockPageUrl.search = '?status=pending';

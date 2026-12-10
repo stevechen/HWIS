@@ -9,7 +9,8 @@ import {
 	isStudentEmail,
 	isTestRuntime,
 	isProdDeployment,
-	getEnvValue
+	getEnvValue,
+	requireActiveStaffForSensitiveOperation
 } from './auth';
 import { hasApplicationAccess } from './shared/authorization';
 import { resolveStudentFromEmail } from './shared/student';
@@ -21,6 +22,7 @@ import {
 } from './shared/class_roster';
 import { assertUniqueStudentId } from './shared/student';
 import { displayStaffName } from './shared/staff_name';
+import { verifyActiveDisplayToken } from './displays';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 
 // Validate studentId is a 6- or 7-digit number
@@ -65,7 +67,15 @@ export const list = query({
 		_trigger: v.optional(v.number())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
+		try {
+			await requireActiveStaffForSensitiveOperation(ctx);
+		} catch (e) {
+			const msg = e instanceof Error ? e.message : String(e);
+			if (msg === 'Unauthorized') {
+				return [];
+			}
+			throw e;
+		}
 
 		let students;
 		let statusIndexUsed = false;
@@ -213,11 +223,11 @@ async function listPaginatedIndexed(
 		sortDirection: 'asc' | 'desc';
 	}
 ) {
-	// Determine which index to use for initial scan
-	// oxlint-disable-next-line @typescript-eslint/no-explicit-any
-	let queryBuilder: any = ctx.db.query('students');
+	// Determine which index to use for the initial scan. Each branch collects
+	// directly, because a Convex `QueryInitializer` cannot be reassigned to the
+	// `Query` returned by `.withIndex()`.
+	let students: Doc<'students'>[] = [];
 	let indexUsed = false;
-	let isFullScan = false;
 
 	// Priority: status + classId > status + house > status > house > full scan
 	if (args.status !== undefined && args.class !== undefined) {
@@ -227,9 +237,12 @@ async function listPaginatedIndexed(
 			.withIndex('by_grade_class', (q) => q.eq('grade', args.grade || 0).eq('class', args.class!))
 			.first();
 		if (classRecord) {
-			// oxlint-disable-next-line @typescript-eslint/no-explicit-any
-			queryBuilder = queryBuilder.withIndex('by_status_classId', ((q: any) =>
-				q.eq('status', args.status!).eq('classId', classRecord._id)) as any); // oxlint-disable-line @typescript-eslint/no-explicit-any
+			students = await ctx.db
+				.query('students')
+				.withIndex('by_status_classId', (q) =>
+					q.eq('status', args.status!).eq('classId', classRecord._id)
+				)
+				.collect();
 			indexUsed = true;
 		}
 	} else if (
@@ -238,36 +251,31 @@ async function listPaginatedIndexed(
 		args.house !== '__unassigned'
 	) {
 		const houseValue = args.house as 'Heracles' | 'Wukong' | 'Ixbalam' | 'Setna';
-		// oxlint-disable-next-line @typescript-eslint/no-explicit-any
-		queryBuilder = queryBuilder.withIndex('by_status_house', ((q: any) =>
-			q.eq('status', args.status!).eq('house', houseValue)) as any); // oxlint-disable-line @typescript-eslint/no-explicit-any
+		students = await ctx.db
+			.query('students')
+			.withIndex('by_status_house', (q) => q.eq('status', args.status!).eq('house', houseValue))
+			.collect();
 		indexUsed = true;
 	} else if (args.status !== undefined) {
-		// oxlint-disable-next-line @typescript-eslint/no-explicit-any
-		queryBuilder = queryBuilder.withIndex('by_status', ((q: any) =>
-			q.eq('status', args.status!)) as any); // oxlint-disable-line @typescript-eslint/no-explicit-any
+		students = await ctx.db
+			.query('students')
+			.withIndex('by_status', (q) => q.eq('status', args.status!))
+			.collect();
 		indexUsed = true;
 	} else if (args.house !== undefined && args.house !== '__unassigned') {
 		const houseValue = args.house as 'Heracles' | 'Wukong' | 'Ixbalam' | 'Setna';
-		// oxlint-disable-next-line @typescript-eslint/no-explicit-any
-		queryBuilder = queryBuilder.withIndex('by_house', ((q: any) =>
-			q.eq('house', houseValue)) as any); // oxlint-disable-line @typescript-eslint/no-explicit-any
+		students = await ctx.db
+			.query('students')
+			.withIndex('by_house', (q) => q.eq('house', houseValue))
+			.collect();
 		indexUsed = true;
-	} else if (args.house === '__unassigned') {
-		// No index for unassigned - will need to filter in JS
-		isFullScan = true;
-	} else {
-		isFullScan = true;
 	}
 
 	// Collect the full candidate set. The index (when used) already narrows the
 	// candidate set; post-filters (search, grade, house unassigned) and pagination
 	// must run over the entire candidate set, so we must NOT truncate here.
-	let students: Doc<'students'>[] = [];
-	if (isFullScan || !indexUsed) {
+	if (!indexUsed) {
 		students = await ctx.db.query('students').collect();
-	} else {
-		students = await queryBuilder.collect();
 	}
 
 	// Hydrate with class info
@@ -1325,7 +1333,15 @@ export const getHouseStats = query({
 // Auth gate shared by the public leaderboard queries (admin leaderboard pages
 // use getClassStats/getHouseStats instead). Exported so board_snapshots'
 // public reader applies the identical rules the old getPublic*Stats enforced.
-export async function assertBoardViewer(ctx: QueryCtx) {
+// Accepts either an authenticated staff/enrolled-student session or a valid
+// active TV display token (read-only).
+export async function assertBoardViewer(ctx: QueryCtx, displayToken?: string) {
+	if (displayToken !== undefined) {
+		const display = await verifyActiveDisplayToken(ctx, displayToken);
+		if (display) return;
+		throw new Error('Unauthorized: Invalid or revoked display token');
+	}
+
 	const authUser = (await getAuthenticatedUser(ctx)) as
 		| (Doc<'users'> & { email?: string })
 		| ({ email?: string; role?: string; status?: string; authId?: string; id?: string } & Record<

@@ -1,0 +1,259 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { fade } from 'svelte/transition';
+	import {
+		filterEligibleSlides,
+		taiwanDateString,
+		type SlideshowSlide
+	} from '$convex/shared/slideshow';
+	import { DEFAULT_LOCAL_MEDIA_BASE_URL } from '$lib/display-storage';
+	import HouseLeaderboardBoard from '$lib/components/HouseLeaderboardBoard.svelte';
+	import ClassLeaderboardBoard from '$lib/components/ClassLeaderboardBoard.svelte';
+	import SlideshowStandby from '$lib/components/SlideshowStandby.svelte';
+
+	type Props = {
+		displayToken: string;
+		displayName?: string;
+		slides: readonly SlideshowSlide[];
+		boards: {
+			housesEnabled: boolean;
+			classesEnabled: boolean;
+		};
+		/** Configurable local Pi media server URL (defaults to http://127.0.0.1:8787). */
+		localMediaBaseUrl?: string;
+		/** Optional test/preview seam to customize media URL resolution. */
+		resolveMediaUrl?: (driveFileId: string, baseUrl: string) => string;
+	};
+
+	const ALL_FAILED_RETRY_MS = 10_000;
+
+	let {
+		displayToken,
+		displayName,
+		slides,
+		boards,
+		localMediaBaseUrl = DEFAULT_LOCAL_MEDIA_BASE_URL,
+		resolveMediaUrl
+	}: Props = $props();
+
+	let nowMs = $state(Date.now());
+	let activeIndex = $state(0);
+	let failedSlideIds = $state<string[]>([]);
+	let replayNonce = $state(0);
+
+	onMount(() => {
+		const clock = setInterval(() => {
+			nowMs = Date.now();
+		}, 60_000);
+		return () => clearInterval(clock);
+	});
+
+	const taiwanToday = $derived(taiwanDateString(nowMs));
+
+	const eligibleSlides = $derived(
+		filterEligibleSlides(slides, {
+			taiwanToday,
+			housesEnabled: boards.housesEnabled,
+			classesEnabled: boards.classesEnabled
+		})
+	);
+
+	// Reset failed markers whenever the playlist composition changes so newly
+	// added or edited slides get a fresh attempt.
+	const playlistSignature = $derived(
+		eligibleSlides.map((s) => `${s.id}:${s.driveFileId ?? ''}:${s.durationSec}`).join('|')
+	);
+	let lastSignature = '';
+	$effect(() => {
+		if (playlistSignature !== lastSignature) {
+			lastSignature = playlistSignature;
+			failedSlideIds = [];
+			activeIndex = 0;
+		}
+	});
+
+	const playableSlides = $derived(eligibleSlides.filter((s) => !failedSlideIds.includes(s.id)));
+
+	const safeIndex = $derived(playableSlides.length > 0 ? activeIndex % playableSlides.length : 0);
+	const currentSlide = $derived<SlideshowSlide | null>(playableSlides[safeIndex] ?? null);
+
+	function getMediaUrl(driveFileId: string | undefined): string {
+		if (!driveFileId) return '';
+		if (resolveMediaUrl) {
+			return resolveMediaUrl(driveFileId, localMediaBaseUrl);
+		}
+		const base = localMediaBaseUrl.replace(/\/+$/, '');
+		return `${base}/media/${encodeURIComponent(driveFileId)}`;
+	}
+
+	function advanceSlide() {
+		if (playableSlides.length === 0) return;
+		const nextIndex = safeIndex + 1;
+		if (nextIndex >= playableSlides.length) {
+			// Completed one full cycle: retry any slides that failed/were downloading earlier.
+			failedSlideIds = [];
+			activeIndex = 0;
+			if (playableSlides.length === 1) {
+				replayNonce += 1;
+			}
+		} else {
+			activeIndex = nextIndex;
+		}
+	}
+
+	function handleSlideError(slideId: string) {
+		if (!failedSlideIds.includes(slideId)) {
+			failedSlideIds = [...failedSlideIds, slideId];
+		}
+		// `playableSlides` has already shrunk reactively after marking `slideId` failed,
+		// so the next slide now sits at `activeIndex`; only wrap when past the end.
+		if (activeIndex >= playableSlides.length) {
+			activeIndex = 0;
+		}
+	}
+
+	function handleVideoEnded() {
+		advanceSlide();
+	}
+
+	const VIDEO_STALL_TIMEOUT_MS = 15_000;
+
+	/**
+	 * Starts unmuted playback and guards against rejected play() promises or
+	 * permanently stalled streams so a broken video never freezes the TV.
+	 */
+	function monitorVideoPlayback(node: HTMLVideoElement, slideId: string) {
+		let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+		const clearStallTimer = () => {
+			if (stallTimer !== null) {
+				clearTimeout(stallTimer);
+				stallTimer = null;
+			}
+		};
+
+		const onStalled = () => {
+			clearStallTimer();
+			stallTimer = setTimeout(() => {
+				handleSlideError(slideId);
+			}, VIDEO_STALL_TIMEOUT_MS);
+		};
+
+		node.addEventListener('stalled', onStalled);
+		node.addEventListener('playing', clearStallTimer);
+		node.addEventListener('timeupdate', clearStallTimer);
+
+		const playPromise = node.play?.();
+		if (playPromise && typeof playPromise.catch === 'function') {
+			playPromise.catch((err: unknown) => {
+				const name = err instanceof Error ? err.name : '';
+				// Ignore AbortError caused by normal slide transition / unmount
+				if (name === 'AbortError') return;
+				handleSlideError(slideId);
+			});
+		}
+
+		return {
+			destroy() {
+				clearStallTimer();
+				node.removeEventListener('stalled', onStalled);
+				node.removeEventListener('playing', clearStallTimer);
+				node.removeEventListener('timeupdate', clearStallTimer);
+			}
+		};
+	}
+
+	// Timed advancement for images and leaderboards (videos advance strictly on `ended`).
+	$effect(() => {
+		if (!currentSlide) return;
+		if (currentSlide.kind === 'video') return;
+		if (playableSlides.length <= 1 && failedSlideIds.length === 0) return;
+		const delayMs = Math.max(1, currentSlide.durationSec) * 1000;
+		const timer = setTimeout(() => {
+			advanceSlide();
+		}, delayMs);
+		return () => clearTimeout(timer);
+	});
+
+	// If every eligible slide errored (e.g. Pi daemon still downloading initial media),
+	// show standby and periodically clear failedSlideIds to retry.
+	$effect(() => {
+		if (eligibleSlides.length === 0 || playableSlides.length > 0) return;
+		const timer = setTimeout(() => {
+			failedSlideIds = [];
+			activeIndex = 0;
+		}, ALL_FAILED_RETRY_MS);
+		return () => clearTimeout(timer);
+	});
+</script>
+
+<div class="relative h-screen w-full overflow-hidden bg-[#050716]" data-testid="slideshow.player">
+	{#if !currentSlide}
+		<SlideshowStandby
+			{displayName}
+			message={eligibleSlides.length > 0
+				? 'Syncing media files to this display...'
+				: 'Waiting for active slideshow items from HWIS Admin.'}
+		/>
+	{:else}
+		{#key `${safeIndex}:${currentSlide.id}:${replayNonce}`}
+			{@const slideId = currentSlide.id}
+			{@const slideKind = currentSlide.kind}
+			{@const slideTitle = currentSlide.title}
+			{@const slideDriveFileId = currentSlide.driveFileId}
+			<div
+				class="absolute inset-0 size-full"
+				in:fade={{ duration: 500 }}
+				out:fade={{ duration: 500 }}
+				data-testid="slideshow.active-slide"
+				data-slide-id={slideId}
+				data-slide-kind={slideKind}
+			>
+				{#if slideKind === 'leaderboard_houses'}
+					<HouseLeaderboardBoard {displayToken} embedded={true} />
+				{:else if slideKind === 'leaderboard_classes'}
+					<ClassLeaderboardBoard {displayToken} embedded={true} />
+				{:else if slideKind === 'image'}
+					{@const mediaUrl = getMediaUrl(slideDriveFileId)}
+					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
+						<img
+							src={mediaUrl}
+							alt=""
+							aria-hidden="true"
+							class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl"
+							data-testid="slideshow.backdrop"
+						/>
+						<img
+							src={mediaUrl}
+							alt={slideTitle}
+							class="relative z-10 size-full object-contain"
+							data-testid="slideshow.image-slide"
+							onerror={() => handleSlideError(slideId)}
+						/>
+					</div>
+				{:else if slideKind === 'video'}
+					{@const mediaUrl = getMediaUrl(slideDriveFileId)}
+					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
+						<div
+							aria-hidden="true"
+							class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(30,41,90,0.45)_0%,rgba(5,7,22,0.95)_75%)] blur-2xl"
+							data-testid="slideshow.backdrop"
+						></div>
+						<!-- svelte-ignore a11y_media_has_caption -->
+						<video
+							src={mediaUrl}
+							autoplay
+							playsinline
+							muted={false}
+							use:monitorVideoPlayback={slideId}
+							class="relative z-10 size-full object-contain"
+							data-testid="slideshow.video-slide"
+							onended={handleVideoEnded}
+							onerror={() => handleSlideError(slideId)}
+						></video>
+					</div>
+				{/if}
+			</div>
+		{/key}
+	{/if}
+</div>

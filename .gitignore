@@ -66,3 +66,4 @@ handoff/
 worktrees/
 
 .vitest/
+.vitest-attachments/

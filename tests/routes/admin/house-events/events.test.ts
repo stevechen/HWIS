@@ -45,7 +45,7 @@ describe('House Events Page', () => {
 		setEventsQuery(queryResult(mockEventsData));
 	});
 
-	it('renders page controls and event card details', async () => {
+	it('renders page controls, event card details, and 10× house points', async () => {
 		await render(EventsPage);
 		await expect.element(page.getByRole('heading', { name: 'House Events' })).toBeInTheDocument();
 		await expect.element(page.getByRole('button', { name: 'New Event' })).toBeInTheDocument();
@@ -55,6 +55,11 @@ describe('House Events Page', () => {
 		await expect.element(page.getByText('Sports Day')).toBeInTheDocument();
 		await expect.element(page.getByText(/jan 2024/i)).toBeInTheDocument();
 		await expect.element(page.getByText('Heracles')).toBeInTheDocument();
+		// Fixture stores Heracles: 10, Wukong: 5, Ixbalam: 8, Setna: 3 (1×); UI displays 10×.
+		await expect.element(page.getByText('100', { exact: true })).toBeInTheDocument();
+		await expect.element(page.getByText('50', { exact: true })).toBeInTheDocument();
+		await expect.element(page.getByText('80', { exact: true })).toBeInTheDocument();
+		await expect.element(page.getByText('30', { exact: true })).toBeInTheDocument();
 		await expect.element(page.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
 		await expect.element(page.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
 	});

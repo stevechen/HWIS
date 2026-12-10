@@ -1,11 +1,19 @@
 import { query, mutation } from './_generated/server';
 import { v } from 'convex/values';
-import { requireAdminForSensitiveOperation } from './auth';
+import { requireAdminForSensitiveOperation, requireActiveStaffForSensitiveOperation } from './auth';
 
 export const list = query({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
+		try {
+			await requireActiveStaffForSensitiveOperation(ctx);
+		} catch (e) {
+			const msg = e instanceof Error ? e.message : String(e);
+			if (msg === 'Unauthorized') {
+				return [];
+			}
+			throw e;
+		}
 		return await ctx.db.query('point_categories').take(20);
 	}
 });
@@ -15,7 +23,7 @@ export const getEvaluationCount = query({
 		categoryId: v.id('point_categories')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
+		await requireActiveStaffForSensitiveOperation(ctx);
 		const matches = await ctx.db
 			.query('evaluations')
 			.withIndex('by_categoryId', (q) => q.eq('categoryId', args.categoryId))

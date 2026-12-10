@@ -214,7 +214,7 @@ describe('Users Admin Page - card grid', () => {
 		renderPage();
 		await page.getByRole('tab', { name: /Active/ }).click();
 		await expect
-			.element(page.getByRole('button', { name: /select role for Active Teacher/i }))
+			.element(page.getByRole('combobox', { name: /select role for Active Teacher/i }))
 			.toBeInTheDocument();
 	});
 
@@ -289,7 +289,7 @@ describe('Users Admin Page - card grid', () => {
 		await page.getByRole('tab', { name: /Active/ }).click();
 
 		const removeBtn = page.getByTestId('admin-users.remove-access-user_a2');
-		const roleTrigger = page.getByRole('button', { name: /select role for Active Teacher/i });
+		const roleTrigger = page.getByRole('combobox', { name: /select role for Active Teacher/i });
 		await expect.element(removeBtn).toBeInTheDocument();
 		await expect.element(roleTrigger).toBeInTheDocument();
 

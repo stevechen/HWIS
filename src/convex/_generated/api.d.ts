@@ -21,6 +21,7 @@ import type * as crons from "../crons.js";
 import type * as dataFactory from "../dataFactory.js";
 import type * as dedupeLocalUsers from "../dedupeLocalUsers.js";
 import type * as dedupeUsers from "../dedupeUsers.js";
+import type * as displays from "../displays.js";
 import type * as driveBackup from "../driveBackup.js";
 import type * as esl__validators from "../esl/_validators.js";
 import type * as esl_admin from "../esl/admin.js";
@@ -57,6 +58,7 @@ import type * as shared_authorization from "../shared/authorization.js";
 import type * as shared_backup_snapshot from "../shared/backup_snapshot.js";
 import type * as shared_class_roster from "../shared/class_roster.js";
 import type * as shared_departments from "../shared/departments.js";
+import type * as shared_display_pairing from "../shared/display_pairing.js";
 import type * as shared_drive_backup_target from "../shared/drive_backup_target.js";
 import type * as shared_enrichment from "../shared/enrichment.js";
 import type * as shared_esl_advancement from "../shared/esl_advancement.js";
@@ -78,9 +80,13 @@ import type * as shared_houses from "../shared/houses.js";
 import type * as shared_migration_plan from "../shared/migration_plan.js";
 import type * as shared_recentActions from "../shared/recentActions.js";
 import type * as shared_restore_plan from "../shared/restore_plan.js";
+import type * as shared_slideshow from "../shared/slideshow.js";
+import type * as shared_slideshow_drive from "../shared/slideshow_drive.js";
 import type * as shared_staff_name from "../shared/staff_name.js";
 import type * as shared_student from "../shared/student.js";
 import type * as shared_weekly_report_read_model from "../shared/weekly_report_read_model.js";
+import type * as slideshow from "../slideshow.js";
+import type * as slideshowDrive from "../slideshowDrive.js";
 import type * as students from "../students.js";
 import type * as testAuth from "../testAuth.js";
 import type * as testData_weeklyReports from "../testData/weeklyReports.js";
@@ -88,6 +94,7 @@ import type * as testE2E from "../testE2E.js";
 import type * as testLifecycle from "../testLifecycle.js";
 import type * as testSetup from "../testSetup.js";
 import type * as users from "../users.js";
+import type * as weekly_report_snapshots from "../weekly_report_snapshots.js";
 
 import type {
   ApiFromModules,
@@ -109,6 +116,7 @@ declare const fullApi: ApiFromModules<{
   dataFactory: typeof dataFactory;
   dedupeLocalUsers: typeof dedupeLocalUsers;
   dedupeUsers: typeof dedupeUsers;
+  displays: typeof displays;
   driveBackup: typeof driveBackup;
   "esl/_validators": typeof esl__validators;
   "esl/admin": typeof esl_admin;
@@ -145,6 +153,7 @@ declare const fullApi: ApiFromModules<{
   "shared/backup_snapshot": typeof shared_backup_snapshot;
   "shared/class_roster": typeof shared_class_roster;
   "shared/departments": typeof shared_departments;
+  "shared/display_pairing": typeof shared_display_pairing;
   "shared/drive_backup_target": typeof shared_drive_backup_target;
   "shared/enrichment": typeof shared_enrichment;
   "shared/esl_advancement": typeof shared_esl_advancement;
@@ -166,9 +175,13 @@ declare const fullApi: ApiFromModules<{
   "shared/migration_plan": typeof shared_migration_plan;
   "shared/recentActions": typeof shared_recentActions;
   "shared/restore_plan": typeof shared_restore_plan;
+  "shared/slideshow": typeof shared_slideshow;
+  "shared/slideshow_drive": typeof shared_slideshow_drive;
   "shared/staff_name": typeof shared_staff_name;
   "shared/student": typeof shared_student;
   "shared/weekly_report_read_model": typeof shared_weekly_report_read_model;
+  slideshow: typeof slideshow;
+  slideshowDrive: typeof slideshowDrive;
   students: typeof students;
   testAuth: typeof testAuth;
   "testData/weeklyReports": typeof testData_weeklyReports;
@@ -176,6 +189,7 @@ declare const fullApi: ApiFromModules<{
   testLifecycle: typeof testLifecycle;
   testSetup: typeof testSetup;
   users: typeof users;
+  weekly_report_snapshots: typeof weekly_report_snapshots;
 }>;
 
 /**

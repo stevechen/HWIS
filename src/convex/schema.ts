@@ -250,6 +250,22 @@ export default defineSchema({
 		watermark: v.number() // max evaluations.timestamp seen at last refresh
 	}).index('by_board', ['board']),
 
+	/**
+	 * Materialized weekly report counts (ADR-0022). One row per evaluation week
+	 * so the admin list reads a handful of small documents instead of scanning
+	 * every evaluation in the window. `weekStart` is Monday 00:00 Asia/Taipei,
+	 * the same value the list has always exposed as `fridayDate`.
+	 *
+	 * A row exists for every week in the materialized span, including weeks with
+	 * zero evaluations, so "row missing" keeps meaning "not computed yet" and
+	 * the read path can fall back to a bounded live count.
+	 */
+	weekly_report_weeks: defineTable({
+		weekStart: v.number(),
+		studentCount: v.number(),
+		generatedAt: v.number()
+	}).index('by_weekStart', ['weekStart']),
+
 	house_events: defineTable({
 		title: v.string(),
 		startDate: v.number(),
@@ -819,5 +835,91 @@ export default defineSchema({
 		e2eTag: v.optional(v.string())
 	})
 		.index('by_classId', ['classId'])
-		.index('by_e2eTag', ['e2eTag'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	/**
+	 * Short-lived 6-digit TV pairing requests (10-minute TTL).
+	 * Only hashes of claim secrets are persisted; plaintext tokens are never stored.
+	 */
+	display_pairing_requests: defineTable({
+		code: v.string(),
+		claimSecretHash: v.string(),
+		status: v.union(v.literal('pending'), v.literal('approved'), v.literal('claimed')),
+		createdAt: v.number(),
+		expiresAt: v.number(),
+		displayId: v.optional(v.id('displays'))
+	})
+		.index('by_code', ['code'])
+		.index('by_claimSecretHash', ['claimSecretHash']),
+
+	/**
+	 * Paired HDTV displays authenticated with a revocable read-only display token.
+	 * Heartbeats live in `display_heartbeats` so live TV subscriptions do not
+	 * re-run on heartbeat writes (ADR-0021).
+	 */
+	displays: defineTable({
+		name: v.string(),
+		tokenHash: v.optional(v.string()),
+		status: v.union(v.literal('active'), v.literal('revoked')),
+		createdAt: v.number(),
+		createdBy: v.id('users'),
+		revokedAt: v.optional(v.number()),
+		revokedBy: v.optional(v.id('users'))
+	})
+		.index('by_tokenHash', ['tokenHash'])
+		.index('by_status', ['status']),
+
+	/** Throttled display last-seen heartbeats, isolated from `displays`. */
+	display_heartbeats: defineTable({
+		displayId: v.id('displays'),
+		lastSeenAt: v.number()
+	}).index('by_displayId', ['displayId']),
+
+	/**
+	 * Compact shared HDTV slideshow playlist (ADR-0019 / ADR-0021).
+	 * Deliberately carries zero thumbnails or blobs so live TV subscriptions read
+	 * a single tiny document.
+	 */
+	slideshow_playlists: defineTable({
+		key: v.literal('default'),
+		slides: v.array(
+			v.object({
+				id: v.string(),
+				kind: v.union(
+					v.literal('image'),
+					v.literal('video'),
+					v.literal('leaderboard_houses'),
+					v.literal('leaderboard_classes')
+				),
+				title: v.string(),
+				driveFileId: v.optional(v.string()),
+				mimeType: v.optional(v.string()),
+				durationSec: v.number(),
+				enabled: v.boolean(),
+				startDate: v.optional(v.string()),
+				endDate: v.optional(v.string())
+			})
+		),
+		updatedAt: v.number(),
+		updatedBy: v.optional(v.id('users'))
+	}).index('by_key', ['key']),
+
+	/**
+	 * Admin Media Library metadata synced on demand from the school Admin's shared
+	 * Google Drive folder (ADR-0019 / ADR-0021). Live TVs never subscribe to this
+	 * table; thumbnails and Drive file metadata stay strictly in the Admin surface.
+	 */
+	slideshow_media: defineTable({
+		driveFileId: v.string(),
+		name: v.string(),
+		mimeType: v.string(),
+		mediaKind: v.union(v.literal('image'), v.literal('video')),
+		sizeBytes: v.number(),
+		modifiedTime: v.string(),
+		md5Checksum: v.optional(v.string()),
+		thumbnailUrl: v.optional(v.string()),
+		syncedAt: v.number()
+	})
+		.index('by_driveFileId', ['driveFileId'])
+		.index('by_syncedAt', ['syncedAt'])
 });
