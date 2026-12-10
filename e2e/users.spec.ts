@@ -38,14 +38,11 @@ test.describe('Users Page @users @hwis', () => {
 		// Seeded staff users (e2e/setup.spec.ts) carry BetterAuth emails; the Admin
 		// Users page should enrich and render them rather than falling back to "No email".
 		// Regression guard for #57 (email BA-join keyed only on id).
-		for (const email of [
-			'super@hwis.test',
-			'admin@hwis.test',
-			'teacher@hwis.test',
-			'esladmin@hwis.test'
-		]) {
+		for (const email of ['super@hwis.test', 'admin@hwis.test', 'teacher@hwis.test']) {
 			await expect(usersPage.page.getByText(email, { exact: true })).toBeVisible();
 		}
+		// ESL-only staff stay hidden from HWIS /admin/users (two-way department isolation).
+		await expect(usersPage.page.getByText('esladmin@hwis.test', { exact: true })).toBeHidden();
 	});
 });
 
