@@ -235,7 +235,7 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 			const candidates: { grade: number; level: string; classNumber: string }[] = [];
 			for (const grade of [7, 8]) {
 				for (const level of ['Advanced', 'Intermediate', 'Elementary', 'Pre-Elementary', 'Basic']) {
-					for (const classNumber of ['7', '6', '5', '4', '3', '2', '1']) {
+					for (const classNumber of ['1', '2', '3', '4', '5', '6', '7']) {
 						candidates.push({ grade, level, classNumber });
 					}
 				}
@@ -310,6 +310,14 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 				const calendarSemesterPicker = teacherPage.getByTestId('teacher-calendar.semester-picker');
 				if ((await calendarSemesterPicker.count()) > 0) {
 					await calendarSemesterPicker.selectOption({ label: `${schoolYear} ${term}` });
+				}
+				// Calendar shows one class at a time; Quiz 1 targets CLIL, so ensure a CLIL class is selected.
+				const classMenuTrigger = teacherPage.locator('button[aria-haspopup="menu"]');
+				await expect(classMenuTrigger).toBeVisible({ timeout: 15000 });
+				const currentClassLabel = (await classMenuTrigger.textContent()) ?? '';
+				if (!currentClassLabel.includes('CLIL')) {
+					await classMenuTrigger.click();
+					await teacherPage.getByRole('menuitemradio', { name: /CLIL/ }).first().click();
 				}
 				await expect(teacherPage.getByText('Exam 1').first()).toBeVisible();
 				await expect(teacherPage.getByText(/Quiz 1/).first()).toBeVisible();
