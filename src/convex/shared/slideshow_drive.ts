@@ -62,6 +62,19 @@ export type MediaDriveCredential = {
 	privateKey: string;
 };
 
+function cleanEnvValue(value?: string): string | undefined {
+	const trimmed = value?.trim();
+	if (!trimmed) return undefined;
+	if (
+		(trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+		(trimmed.startsWith("'") && trimmed.endsWith("'"))
+	) {
+		const unwrapped = trimmed.slice(1, -1).trim();
+		return unwrapped || undefined;
+	}
+	return trimmed;
+}
+
 function normalizePrivateKey(key: string): string {
 	return key.includes('\\n') ? key.replace(/\\n/g, '\n') : key;
 }
@@ -75,8 +88,8 @@ export function resolveMediaDriveCredential(env: {
 	GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL?: string;
 	GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
 }): MediaDriveCredential | null {
-	const email = env.GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL?.trim();
-	const privateKey = env.GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY?.trim();
+	const email = cleanEnvValue(env.GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL);
+	const privateKey = cleanEnvValue(env.GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY);
 	if (!email || !privateKey) return null;
 	return { email, privateKey: normalizePrivateKey(privateKey) };
 }
@@ -85,7 +98,7 @@ export function describeMissingMediaDriveCredential(env: {
 	GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL?: string;
 	GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
 }): string {
-	if (env.GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL?.trim()) {
+	if (cleanEnvValue(env.GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL)) {
 		return 'Missing TV media Google Drive credentials: GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL is set but GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY is empty.';
 	}
 	return 'Missing TV media Google Drive credentials: configure GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL and GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY (separate from backup credentials).';

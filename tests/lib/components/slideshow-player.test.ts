@@ -2,6 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import { getFunctionName, type FunctionReference } from 'convex/server';
+import { parseTaipeiDateTimeLocal } from '$convex/shared/slideshow';
 
 const mockUseQuery = vi.fn();
 
@@ -170,14 +171,14 @@ describe('SlideshowPlayer leaderboard rotation (#304)', () => {
 			.toHaveAttribute('data-slide-id', 'slide-classes');
 	});
 
-	it('renders the HWIS standby screen when all slides are paused, expired, or disabled', async () => {
+	it('renders the HWIS standby screen when all slides are paused or disabled', async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
 
 		render(SlideshowPlayer, {
 			displayToken: 'tv-token-1',
 			displayName: 'Main Lobby TV',
-			boards: { housesEnabled: true, classesEnabled: true },
+			boards: { housesEnabled: true, classesEnabled: false },
 			slides: [
 				{
 					id: 'paused',
@@ -187,12 +188,11 @@ describe('SlideshowPlayer leaderboard rotation (#304)', () => {
 					enabled: false
 				},
 				{
-					id: 'expired',
+					id: 'disabled-board',
 					kind: 'leaderboard_classes',
-					title: 'Expired Classes',
+					title: 'Disabled Classes',
 					durationSec: 10,
-					enabled: true,
-					endDate: '2026-12-01'
+					enabled: true
 				}
 			]
 		});
@@ -371,5 +371,103 @@ describe('SlideshowPlayer leaderboard rotation (#304)', () => {
 		await expect
 			.element(page.getByTestId('slideshow.active-slide').last())
 			.toHaveAttribute('data-slide-id', 'only-broken');
+	});
+
+	it('switches immediately from Default Active into a scheduled playlist at startAt, honors display-specific override, and falls back at endAt (#314)', async () => {
+		vi.useFakeTimers();
+		const scheduleStart = parseTaipeiDateTimeLocal('2026-12-18T08:00');
+		const overrideStart = parseTaipeiDateTimeLocal('2026-12-18T08:01');
+		const overrideEnd = parseTaipeiDateTimeLocal('2026-12-18T08:02');
+		const scheduleEnd = parseTaipeiDateTimeLocal('2026-12-18T08:03');
+
+		// 30 seconds before schedule starts
+		vi.setSystemTime(new Date(scheduleStart - 30_000));
+
+		render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayId: 'disp-gym',
+			displayName: 'Gym TV',
+			playlistId: 'pl-default',
+			playlistName: 'Default Gym',
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'slide-default-vid',
+					kind: 'video',
+					title: 'Long Video',
+					driveFileId: 'drv-long-vid',
+					mimeType: 'video/mp4',
+					durationSec: 0,
+					enabled: true
+				}
+			],
+			schedules: [
+				{
+					id: 'sch-all',
+					playlistId: 'pl-all',
+					playlistName: 'School Week',
+					targetScope: 'all',
+					displayIds: [],
+					startAt: scheduleStart,
+					endAt: scheduleEnd,
+					slides: [
+						{
+							id: 'slide-all-houses',
+							kind: 'leaderboard_houses',
+							title: 'House Points',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				},
+				{
+					id: 'sch-gym',
+					playlistId: 'pl-gym-special',
+					playlistName: 'Gym Special',
+					targetScope: 'displays',
+					displayIds: ['disp-gym'],
+					startAt: overrideStart,
+					endAt: overrideEnd,
+					slides: [
+						{
+							id: 'slide-gym-classes',
+							kind: 'leaderboard_classes',
+							title: 'Class Leaderboard',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				}
+			]
+		});
+
+		// Starts on Default Active video
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-default-vid');
+
+		// At 08:00 -> immediately interrupts video and switches to All Displays schedule
+		vi.advanceTimersByTime(30_000);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-all-houses');
+
+		// At 08:01 -> display-specific schedule overrides All Displays on Gym TV
+		vi.advanceTimersByTime(60_000);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-gym-classes');
+
+		// At 08:02 -> display-specific ends, returns to All Displays schedule
+		vi.advanceTimersByTime(60_000);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-all-houses');
+
+		// At 08:03 -> All Displays ends, falls back to Default Active playlist
+		vi.advanceTimersByTime(60_000);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-default-vid');
 	});
 });

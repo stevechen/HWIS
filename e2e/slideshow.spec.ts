@@ -1,15 +1,16 @@
 import { test, expect } from './fixtures';
 import { getTestSuffix } from './helpers';
 
-test.describe('HDTV Slideshow Pairing, Rotation, and Revocation @sequential', () => {
+test.describe('HDTV Slideshow Pairing, Multi-Playlist Rotation, and Revocation @sequential', () => {
 	test.use({ role: 'admin' });
 
-	test('pairs an unauthenticated TV via 6-digit code, rotates slides live, and disconnects immediately on revoke', async ({
+	test('pairs an unauthenticated TV, builds & assigns a playlist via checklist + Save, rotates live, and disconnects on revoke', async ({
 		page: adminPage,
 		browser
 	}) => {
 		const suffix = getTestSuffix('slideshow');
 		const tvName = `E2E Lobby TV ${suffix}`;
+		const playlistName = `E2E Playlist ${suffix}`;
 
 		// Unauthenticated browser context representing the Raspberry Pi behind the HDTV
 		const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
@@ -25,45 +26,36 @@ test.describe('HDTV Slideshow Pairing, Rotation, and Revocation @sequential', ()
 			const pairingCode = ((await codeLocator.textContent()) ?? '').trim();
 			expect(pairingCode).toMatch(/^\d{3}-\d{3}$/);
 
-			// 2. Admin approves the pairing code from /admin/slideshow
+			// 2. Admin builds a dedicated playlist in the Playlists tab (unified checklist + explicit Save)
 			await adminPage.goto('/admin/slideshow');
 			await adminPage.waitForSelector('body.hydrated');
 
-			// Clear any pre-existing slides so this test controls the exact rotation
-			while ((await adminPage.getByTestId('admin-slideshow.slide-row').count()) > 0) {
-				await adminPage
-					.getByTestId('admin-slideshow.slide-row')
-					.first()
-					.getByRole('button', { name: /^Remove / })
-					.click();
-				await expect(adminPage.getByRole('status')).toBeVisible({ timeout: 10_000 });
-			}
+			await adminPage.getByRole('button', { name: 'New Playlist' }).click();
+			await adminPage.getByLabel('Playlist name').fill(playlistName);
+			await adminPage.getByLabel('Include House Points').click();
+			await adminPage.getByLabel('Include Class Leaderboard').click();
+			await adminPage.getByLabel('Duration in seconds for House Points').fill('3');
+			await adminPage.getByLabel('Duration in seconds for Class Leaderboard').fill('3');
+			await adminPage.getByRole('button', { name: 'Save Playlist' }).click();
+			await expect(adminPage.getByText(`Saved playlist "${playlistName}"`)).toBeVisible({
+				timeout: 10_000
+			});
 
+			// 3. Admin approves pairing code and assigns the new playlist to this display
+			await adminPage.getByRole('tab', { name: /Displays & Pairing/ }).click();
 			await adminPage.getByLabel('6-Digit Pairing Code').fill(pairingCode);
 			await adminPage.getByLabel('Display Name').fill(tvName);
 			await adminPage.getByRole('button', { name: 'Approve Display' }).click();
 			await expect(adminPage.getByText(`Paired "${tvName}"`)).toBeVisible({ timeout: 10_000 });
 
-			// 3. TV automatically transitions to connected standby with zero Google login
-			await expect(tvPage.getByTestId('slideshow.standby')).toBeVisible({ timeout: 15_000 });
-			await expect(tvPage.getByText(`Connected as ${tvName}`)).toBeVisible({ timeout: 15_000 });
-
-			// 4. Admin adds House Points + Class Leaderboard slides with 3s duration each
-			await adminPage.getByRole('button', { name: 'Add House Points' }).click();
-			await expect(adminPage.getByTestId('admin-slideshow.slide-row')).toHaveCount(1, {
+			const defaultPicker = adminPage.getByLabel(`Default playlist for ${tvName}`);
+			await expect(defaultPicker).toBeVisible({ timeout: 10_000 });
+			await defaultPicker.selectOption({ label: playlistName });
+			await expect(adminPage.getByRole('status')).toContainText(playlistName, {
 				timeout: 10_000
 			});
-			await adminPage.getByLabel('Duration in seconds for House Points').fill('3');
-			await adminPage.getByLabel('Duration in seconds for House Points').blur();
 
-			await adminPage.getByRole('button', { name: 'Add Class Leaderboard' }).click();
-			await expect(adminPage.getByTestId('admin-slideshow.slide-row')).toHaveCount(2, {
-				timeout: 10_000
-			});
-			await adminPage.getByLabel('Duration in seconds for Class Leaderboard').fill('3');
-			await adminPage.getByLabel('Duration in seconds for Class Leaderboard').blur();
-
-			// 5. TV receives playlist reactively and rotates from House Points -> Class Leaderboard
+			// 4. TV receives its assigned playlist reactively and rotates House Points -> Class Leaderboard
 			const activeSlide = tvPage.getByTestId('slideshow.active-slide').last();
 			await expect(activeSlide).toHaveAttribute('data-slide-kind', 'leaderboard_houses', {
 				timeout: 15_000
@@ -72,7 +64,7 @@ test.describe('HDTV Slideshow Pairing, Rotation, and Revocation @sequential', ()
 				timeout: 15_000
 			});
 
-			// 6. Admin revokes the paired display -> TV immediately returns to pairing screen
+			// 5. Admin revokes the paired display -> TV immediately returns to pairing screen
 			const displayRow = adminPage
 				.getByTestId('admin-slideshow.display-row')
 				.filter({ hasText: tvName })
@@ -85,16 +77,24 @@ test.describe('HDTV Slideshow Pairing, Rotation, and Revocation @sequential', ()
 			});
 			await expect(tvPage.getByTestId('slideshow.pairing-code')).toBeVisible({ timeout: 15_000 });
 		} finally {
-			// Clean up test playlist slides
+			// Clean up temporary E2E playlist (only possible if it is not Global Default)
 			if (!adminPage.isClosed()) {
-				const rows = adminPage.getByTestId('admin-slideshow.slide-row');
-				const count = await rows.count().catch(() => 0);
-				for (let i = 0; i < count; i++) {
-					await rows
-						.first()
-						.getByRole('button', { name: /^Remove / })
-						.click()
-						.catch(() => {});
+				try {
+					await adminPage.getByRole('tab', { name: /Playlists/ }).click();
+					const selector = adminPage.getByLabel('Select playlist');
+					const option = selector.locator('option', { hasText: playlistName }).first();
+					const optValue = await option.getAttribute('value').catch(() => null);
+					if (optValue) {
+						await selector.selectOption(optValue);
+						const deleteBtn = adminPage.getByRole('button', {
+							name: `Delete playlist ${playlistName}`
+						});
+						if (await deleteBtn.isVisible().catch(() => false)) {
+							await deleteBtn.click();
+						}
+					}
+				} catch {
+					// Ignore cleanup errors if test exited before playlist creation
 				}
 			}
 			await tvContext.close();

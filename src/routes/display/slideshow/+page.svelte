@@ -222,8 +222,12 @@
 	{#if playlistQuery.data}
 		<SlideshowPlayer
 			{displayToken}
+			displayId={playlistQuery.data.displayId}
 			displayName={sessionQuery.data.name}
+			playlistId={playlistQuery.data.playlistId}
+			playlistName={playlistQuery.data.playlistName}
 			slides={playlistQuery.data.slides}
+			schedules={playlistQuery.data.schedules}
 			boards={playlistQuery.data.boards}
 			{localMediaBaseUrl}
 		/>

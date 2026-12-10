@@ -2,6 +2,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/s
 import { v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { requireAdminRole } from './auth';
+import { migrateLegacySlides } from './shared/slideshow';
 import {
 	generateRandomHex,
 	generateSixDigitCode,
@@ -217,6 +218,7 @@ export type AdminDisplaySummary = {
 	_id: Id<'displays'>;
 	name: string;
 	status: 'active' | 'revoked';
+	defaultPlaylistId: Id<'slideshow_playlists'> | null;
 	createdAt: number;
 	revokedAt: number | null;
 	lastSeenAt: number | null;
@@ -240,6 +242,7 @@ export const list = query({
 			_id: d._id,
 			name: d.name,
 			status: d.status,
+			defaultPlaylistId: d.defaultPlaylistId ?? null,
 			createdAt: d.createdAt,
 			revokedAt: d.revokedAt ?? null,
 			lastSeenAt: heartbeats[idx]?.lastSeenAt ?? null
@@ -344,5 +347,66 @@ export const revoke = mutation({
 			timestamp: now
 		});
 		return { revoked: true };
+	}
+});
+
+/**
+ * Assigns a paired active display's Default Active playlist (`null` inherits Global Default).
+ * Rejects revoked displays and empty playlists.
+ * Cost: 2 point-gets (`displays`, `slideshow_playlists`) + 2 writes (`displays` patch, `audit_logs` insert).
+ */
+export const setDefaultPlaylist = mutation({
+	args: {
+		displayId: v.id('displays'),
+		playlistId: v.union(v.id('slideshow_playlists'), v.null())
+	},
+	handler: async (ctx, args) => {
+		const admin = await requireAdminRole(ctx);
+		const display = await ctx.db.get(args.displayId);
+		if (!display) {
+			throw new Error('Display not found');
+		}
+		if (display.status !== 'active') {
+			throw new Error('Cannot assign a playlist to a revoked display');
+		}
+
+		let targetPlaylistName: string | null = null;
+		if (args.playlistId !== null) {
+			const playlist = await ctx.db.get(args.playlistId);
+			if (!playlist) {
+				throw new Error('Playlist not found');
+			}
+			const slides = migrateLegacySlides(playlist.slides);
+			if (slides.length === 0) {
+				throw new Error(
+					'Cannot assign an empty playlist as a display default. Check at least one item first.'
+				);
+			}
+			targetPlaylistName = playlist.name?.trim() || 'Default Playlist';
+		}
+
+		const now = Date.now();
+		await ctx.db.patch(display._id, {
+			defaultPlaylistId: args.playlistId ?? undefined
+		});
+
+		await ctx.db.insert('audit_logs', {
+			action: 'set_display_default_playlist',
+			performerId: admin._id,
+			targetTable: 'displays',
+			targetId: display._id,
+			oldValue: { defaultPlaylistId: display.defaultPlaylistId ?? null },
+			newValue: {
+				displayName: display.name,
+				defaultPlaylistId: args.playlistId,
+				playlistName: targetPlaylistName
+			},
+			timestamp: now
+		});
+
+		return {
+			displayId: display._id,
+			defaultPlaylistId: args.playlistId
+		};
 	}
 });

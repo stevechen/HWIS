@@ -3,7 +3,8 @@
 	import { fade } from 'svelte/transition';
 	import {
 		filterEligibleSlides,
-		taiwanDateString,
+		resolveActivePlaylistForDisplay,
+		type ResolvedDisplaySchedule,
 		type SlideshowSlide
 	} from '$convex/shared/slideshow';
 	import { DEFAULT_LOCAL_MEDIA_BASE_URL } from '$lib/display-storage';
@@ -13,8 +14,12 @@
 
 	type Props = {
 		displayToken: string;
+		displayId?: string;
 		displayName?: string;
+		playlistId?: string | null;
+		playlistName?: string | null;
 		slides: readonly SlideshowSlide[];
+		schedules?: readonly ResolvedDisplaySchedule[];
 		boards: {
 			housesEnabled: boolean;
 			classesEnabled: boolean;
@@ -26,11 +31,16 @@
 	};
 
 	const ALL_FAILED_RETRY_MS = 10_000;
+	const SCHEDULE_TICK_MS = 1_000;
 
 	let {
 		displayToken,
+		displayId = '',
 		displayName,
+		playlistId = null,
+		playlistName = null,
 		slides,
+		schedules = [],
 		boards,
 		localMediaBaseUrl = DEFAULT_LOCAL_MEDIA_BASE_URL,
 		resolveMediaUrl
@@ -44,24 +54,35 @@
 	onMount(() => {
 		const clock = setInterval(() => {
 			nowMs = Date.now();
-		}, 60_000);
+		}, SCHEDULE_TICK_MS);
 		return () => clearInterval(clock);
 	});
 
-	const taiwanToday = $derived(taiwanDateString(nowMs));
+	const resolvedPlaylist = $derived(
+		resolveActivePlaylistForDisplay({
+			displayId,
+			defaultPlaylist: {
+				playlistId,
+				playlistName,
+				slides
+			},
+			schedules,
+			nowMs
+		})
+	);
 
 	const eligibleSlides = $derived(
-		filterEligibleSlides(slides, {
-			taiwanToday,
+		filterEligibleSlides(resolvedPlaylist.slides, {
 			housesEnabled: boards.housesEnabled,
 			classesEnabled: boards.classesEnabled
 		})
 	);
 
-	// Reset failed markers whenever the playlist composition changes so newly
-	// added or edited slides get a fresh attempt.
+	// Reset failed markers whenever the active playlist or slide composition changes so
+	// scheduled switches and newly saved playlists take effect immediately.
 	const playlistSignature = $derived(
-		eligibleSlides.map((s) => `${s.id}:${s.driveFileId ?? ''}:${s.durationSec}`).join('|')
+		`${resolvedPlaylist.source}:${resolvedPlaylist.playlistId ?? ''}:${resolvedPlaylist.activeSchedule?.id ?? ''}::` +
+			eligibleSlides.map((s) => `${s.id}:${s.driveFileId ?? ''}:${s.durationSec}`).join('|')
 	);
 	let lastSignature = '';
 	$effect(() => {

@@ -861,13 +861,15 @@ export default defineSchema({
 		name: v.string(),
 		tokenHash: v.optional(v.string()),
 		status: v.union(v.literal('active'), v.literal('revoked')),
+		defaultPlaylistId: v.optional(v.id('slideshow_playlists')),
 		createdAt: v.number(),
 		createdBy: v.id('users'),
 		revokedAt: v.optional(v.number()),
 		revokedBy: v.optional(v.id('users'))
 	})
 		.index('by_tokenHash', ['tokenHash'])
-		.index('by_status', ['status']),
+		.index('by_status', ['status'])
+		.index('by_defaultPlaylistId', ['defaultPlaylistId']),
 
 	/** Throttled display last-seen heartbeats, isolated from `displays`. */
 	display_heartbeats: defineTable({
@@ -876,12 +878,14 @@ export default defineSchema({
 	}).index('by_displayId', ['displayId']),
 
 	/**
-	 * Compact shared HDTV slideshow playlist (ADR-0019 / ADR-0021).
-	 * Deliberately carries zero thumbnails or blobs so live TV subscriptions read
-	 * a single tiny document.
+	 * Compact shared HDTV slideshow playlist library (ADR-0019 / ADR-0021).
+	 * Deliberately carries zero thumbnails or blobs so live TV subscriptions stay tiny.
+	 * Legacy single-row records (`key: 'default'`) migrate transparently into named rows.
 	 */
 	slideshow_playlists: defineTable({
-		key: v.literal('default'),
+		key: v.optional(v.string()),
+		name: v.optional(v.string()),
+		isDefault: v.optional(v.boolean()),
 		slides: v.array(
 			v.object({
 				id: v.string(),
@@ -902,7 +906,9 @@ export default defineSchema({
 		),
 		updatedAt: v.number(),
 		updatedBy: v.optional(v.id('users'))
-	}).index('by_key', ['key']),
+	})
+		.index('by_key', ['key'])
+		.index('by_isDefault', ['isDefault']),
 
 	/**
 	 * Admin Media Library metadata synced on demand from the school Admin's shared
@@ -918,8 +924,28 @@ export default defineSchema({
 		modifiedTime: v.string(),
 		md5Checksum: v.optional(v.string()),
 		thumbnailUrl: v.optional(v.string()),
+		thumbnailStorageId: v.optional(v.id('_storage')),
 		syncedAt: v.number()
 	})
 		.index('by_driveFileId', ['driveFileId'])
-		.index('by_syncedAt', ['syncedAt'])
+		.index('by_syncedAt', ['syncedAt']),
+
+	/**
+	 * Playlist-level schedules in UTC epoch ms (entered in Asia/Taipei wall-clock time).
+	 * Display-specific schedules override "All Displays" schedules on that display;
+	 * same-scope overlaps are blocked on write.
+	 */
+	slideshow_schedules: defineTable({
+		playlistId: v.id('slideshow_playlists'),
+		targetScope: v.union(v.literal('all'), v.literal('displays')),
+		displayIds: v.array(v.id('displays')),
+		startAt: v.number(),
+		endAt: v.number(),
+		createdAt: v.number(),
+		createdBy: v.optional(v.id('users')),
+		updatedAt: v.number(),
+		updatedBy: v.optional(v.id('users'))
+	})
+		.index('by_playlistId', ['playlistId'])
+		.index('by_endAt', ['endAt'])
 });

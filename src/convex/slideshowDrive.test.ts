@@ -88,9 +88,35 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 
 		const config = await t.query(api.slideshow.getDriveConfig, {});
 		expect(config.folderId).toBe('1SchoolLobbyFolderId12345');
+		expect(config.credentialsConfigured).toBe(false);
 
 		const logs = await t.run((ctx) => ctx.db.query('audit_logs').collect());
 		expect(logs.some((l) => l.action === 'update_slideshow_drive_folder')).toBe(true);
+	});
+
+	it('reports credentialsConfigured accurately without falling back to backup credentials', async () => {
+		const t = await convexTest(schema, modules);
+		await seedAdmin(t);
+
+		// Only backup credentials are stubbed in beforeEach -> must stay false
+		let config = await t.query(api.slideshow.getDriveConfig, {});
+		expect(config.credentialsConfigured).toBe(false);
+		expect(config.serviceAccountEmail).toBeNull();
+
+		// Email alone is not sufficient
+		vi.stubEnv(
+			'GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL',
+			'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com'
+		);
+		config = await t.query(api.slideshow.getDriveConfig, {});
+		expect(config.credentialsConfigured).toBe(false);
+		expect(config.serviceAccountEmail).toBe('hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com');
+
+		// Both email and private key -> true
+		vi.stubEnv('GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY', 'fake-pem-key');
+		config = await t.query(api.slideshow.getDriveConfig, {});
+		expect(config.credentialsConfigured).toBe(true);
+		expect(config.serviceAccountEmail).toBe('hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com');
 	});
 
 	it('rejects non-admin users from configuring or syncing the Drive folder', async () => {
@@ -209,22 +235,27 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 
 		// Playlist was NOT auto-modified by syncing Drive
 		let adminState = await t.query(api.slideshow.getAdminState, {});
-		expect(adminState.slides).toHaveLength(0);
+		expect(adminState.playlists).toHaveLength(0);
 
-		// Admin explicitly adds the image and video to the Playlist
-		await t.mutation(api.slideshow.addSlide, {
-			kind: 'image',
-			title: 'sports-day.png',
-			driveFileId: 'drive-img-1',
-			mimeType: 'image/png',
-			durationSec: 12
-		});
-		await t.mutation(api.slideshow.addSlide, {
-			kind: 'video',
-			title: 'assembly-recap.mp4',
-			driveFileId: 'drive-vid-1',
-			mimeType: 'video/mp4',
-			durationSec: 0
+		// Admin explicitly saves the image and video into a Playlist
+		await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Default Playlist',
+			slides: [
+				{
+					kind: 'image',
+					title: 'sports-day.png',
+					driveFileId: 'drive-img-1',
+					mimeType: 'image/png',
+					durationSec: 12
+				},
+				{
+					kind: 'video',
+					title: 'assembly-recap.mp4',
+					driveFileId: 'drive-vid-1',
+					mimeType: 'video/mp4',
+					durationSec: 0
+				}
+			]
 		});
 
 		// Second sync: sports-day.png was deleted from Drive
@@ -261,8 +292,9 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 		await t.action(api.slideshowDrive.syncFolder, {});
 
 		adminState = await t.query(api.slideshow.getAdminState, {});
-		const imgSlide = adminState.slides.find((s) => s.driveFileId === 'drive-img-1');
-		const vidSlide = adminState.slides.find((s) => s.driveFileId === 'drive-vid-1');
+		const defaultSlides = adminState.playlists[0]?.slides ?? [];
+		const imgSlide = defaultSlides.find((s) => s.driveFileId === 'drive-img-1');
+		const vidSlide = defaultSlides.find((s) => s.driveFileId === 'drive-vid-1');
 		expect(imgSlide?.sourceMissing).toBe(true);
 		expect(vidSlide?.sourceMissing).toBe(false);
 	});
@@ -298,5 +330,114 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 		await expect(t.action(api.slideshowDrive.syncFolder, {})).rejects.toThrow(
 			/hwis-tv-media@hwis-31a3d\.iam\.gserviceaccount\.com/i
 		);
+	});
+
+	it('caches Drive thumbnails in Convex storage, reuses unchanged blobs, cleans up deleted files, and exposes leaderboard thumbnails (#312)', async () => {
+		const t = await convexTest(schema, modules);
+		await seedAdmin(t);
+
+		vi.stubEnv(
+			'GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL',
+			'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com'
+		);
+		vi.stubEnv('GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY', 'fake-pem-key');
+
+		vi.spyOn(JWT.prototype, 'authorize').mockResolvedValue({
+			access_token: 'mock-access-token'
+		} as never);
+		vi.spyOn(JWT.prototype, 'getAccessToken').mockResolvedValue({
+			token: 'mock-access-token',
+			res: null
+		} as never);
+
+		// Seed a leaderboard theme preview thumbnail
+		await t.run(async (ctx) => {
+			await ctx.db.insert('settings', {
+				key: 'leaderboard.houses',
+				value: JSON.stringify({ enabled: true, theme: 'christmas', updatedAt: 1 }),
+				updatedAt: 1
+			});
+			await ctx.db.insert('leaderboard_thumbnails', {
+				board: 'houses',
+				theme: 'christmas',
+				url: 'data:image/png;base64,HOUSES_CHRISTMAS_PREVIEW',
+				updatedAt: 1
+			});
+		});
+
+		let thumbFetchCount = 0;
+		const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+		const fetchMock = vi.spyOn(globalThis, 'fetch');
+		const mockDriveList = (files: unknown[]) => {
+			fetchMock.mockImplementation(async (input) => {
+				const url = String(input);
+				if (url.includes('/files/1ThumbFolderId12345?')) {
+					return new Response(
+						JSON.stringify({
+							id: '1ThumbFolderId12345',
+							name: 'Lobby TV Media',
+							mimeType: 'application/vnd.google-apps.folder',
+							trashed: false
+						}),
+						{ status: 200, headers: { 'Content-Type': 'application/json' } }
+					);
+				}
+				if (url.startsWith('https://lh3.googleusercontent.com/')) {
+					thumbFetchCount += 1;
+					return new Response(pngBytes, {
+						status: 200,
+						headers: { 'Content-Type': 'image/png' }
+					});
+				}
+				return new Response(JSON.stringify({ files }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			});
+		};
+
+		await t.mutation(api.slideshow.setDriveFolder, { folderInput: '1ThumbFolderId12345' });
+
+		// First sync downloads thumbnail into Convex file storage
+		mockDriveList([
+			{
+				id: 'drive-img-thumb',
+				name: 'poster.png',
+				mimeType: 'image/png',
+				size: '12345',
+				modifiedTime: '2026-12-01T08:00:00Z',
+				md5Checksum: 'hash-v1',
+				thumbnailLink: 'https://lh3.googleusercontent.com/poster-v1'
+			}
+		]);
+		await t.action(api.slideshowDrive.syncFolder, {});
+		expect(thumbFetchCount).toBe(1);
+
+		const lib1 = await t.query(api.slideshow.listMediaLibrary, {});
+		expect(lib1.items).toHaveLength(1);
+		const firstStorageId = lib1.items[0].thumbnailStorageId;
+		expect(firstStorageId).toBeTruthy();
+		expect(lib1.items[0].thumbnailUrl).toBeTruthy();
+		expect(lib1.items[0].thumbnailUrl).not.toBe('https://lh3.googleusercontent.com/poster-v1');
+
+		// Second sync with unchanged checksum reuses existing storage blob without re-fetching
+		await t.action(api.slideshowDrive.syncFolder, {});
+		expect(thumbFetchCount).toBe(1);
+		const lib2 = await t.query(api.slideshow.listMediaLibrary, {});
+		expect(lib2.items[0].thumbnailStorageId).toBe(firstStorageId);
+
+		// Third sync removes file -> orphaned storage blob is deleted
+		mockDriveList([]);
+		await t.action(api.slideshowDrive.syncFolder, {});
+		const orphanedUrl = await t.run((ctx) => ctx.storage.getUrl(firstStorageId!));
+		expect(orphanedUrl).toBeNull();
+
+		// Admin state exposes active theme preview thumbnails for leaderboards
+		const adminState = await t.query(api.slideshow.getAdminState, {});
+		expect(adminState.boardThumbnails).toEqual({
+			houses: 'data:image/png;base64,HOUSES_CHRISTMAS_PREVIEW',
+			classes: null
+		});
 	});
 });

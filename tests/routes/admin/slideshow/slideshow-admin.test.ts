@@ -2,6 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import { getFunctionName, type FunctionReference } from 'convex/server';
+import { parseTaipeiDateTimeLocal } from '$convex/shared/slideshow';
 
 const mockUseQuery = vi.fn();
 const mockMutation = vi.fn();
@@ -22,19 +23,22 @@ function fnName(fn: unknown): string {
 	return getFunctionName(fn as FunctionReference<'mutation'>);
 }
 
-describe('/admin/slideshow paired displays and playlist management (#303, #304)', () => {
+describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-#314)', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
 	function mockQueries(options: {
 		displays?: unknown[];
-		slides?: unknown[];
+		playlists?: unknown[];
+		schedules?: unknown[];
 		boards?: { housesEnabled: boolean; classesEnabled: boolean };
+		boardThumbnails?: { houses: string | null; classes: string | null };
 		driveConfig?: {
 			folderId: string | null;
 			lastSyncedAt: number | null;
 			serviceAccountEmail: string | null;
+			credentialsConfigured: boolean;
 		};
 		mediaItems?: unknown[];
 	}) {
@@ -46,9 +50,10 @@ describe('/admin/slideshow paired displays and playlist management (#303, #304)'
 			if (name === 'slideshow:getAdminState') {
 				return {
 					data: {
-						slides: options.slides ?? [],
-						updatedAt: 1,
-						boards: options.boards ?? { housesEnabled: true, classesEnabled: true }
+						playlists: options.playlists ?? [],
+						schedules: options.schedules ?? [],
+						boards: options.boards ?? { housesEnabled: true, classesEnabled: true },
+						boardThumbnails: options.boardThumbnails ?? { houses: null, classes: null }
 					},
 					isLoading: false,
 					error: undefined
@@ -59,7 +64,8 @@ describe('/admin/slideshow paired displays and playlist management (#303, #304)'
 					data: options.driveConfig ?? {
 						folderId: null,
 						lastSyncedAt: null,
-						serviceAccountEmail: 'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com'
+						serviceAccountEmail: 'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com',
+						credentialsConfigured: true
 					},
 					isLoading: false,
 					error: undefined
@@ -80,121 +86,36 @@ describe('/admin/slideshow paired displays and playlist management (#303, #304)'
 		});
 	}
 
-	it('approves a 6-digit pairing code with a display name', async () => {
-		mockQueries({});
-		mockMutation.mockResolvedValue({ displayId: 'disp-1', name: 'Main Lobby TV' });
+	it('lets admins check Drive media & leaderboards with 6s/10s/play-through defaults, reorder, customize duration, and save explicitly (#311, #312)', async () => {
+		const tinyPng =
+			'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-		render(AdminSlideshowPage);
-
-		await page.getByLabelText('6-Digit Pairing Code').fill('482-917');
-		await page.getByLabelText('Display Name').fill('Main Lobby TV');
-		await page.getByRole('button', { name: 'Approve Display' }).click();
-
-		await expect.element(page.getByText(/Paired "Main Lobby TV"/)).toBeVisible();
-		expect(mockMutation).toHaveBeenCalledTimes(1);
-		expect(fnName(mockMutation.mock.calls[0][0])).toBe('displays:approvePairing');
-		expect(mockMutation.mock.calls[0][1]).toEqual({
-			code: '482-917',
-			name: 'Main Lobby TV'
-		});
-	});
-
-	it('lists paired displays and revokes an active display in one click', async () => {
-		mockQueries({
-			displays: [
-				{
-					_id: 'disp-active',
-					name: 'Main Lobby TV',
-					status: 'active',
-					createdAt: 1700000000000,
-					revokedAt: null,
-					lastSeenAt: 1700000100000
-				},
-				{
-					_id: 'disp-old',
-					name: 'Old Hallway TV',
-					status: 'revoked',
-					createdAt: 1690000000000,
-					revokedAt: 1695000000000,
-					lastSeenAt: null
-				}
-			]
-		});
-		mockMutation.mockResolvedValue({ revoked: true });
-
-		render(AdminSlideshowPage);
-
-		await expect.element(page.getByText('Main Lobby TV')).toBeVisible();
-		await expect.element(page.getByText('Old Hallway TV')).toBeVisible();
-
-		await page.getByRole('button', { name: 'Revoke' }).click();
-
-		await expect.element(page.getByText(/Revoked "Main Lobby TV"/)).toBeVisible();
-		expect(mockMutation).toHaveBeenCalledTimes(1);
-		expect(fnName(mockMutation.mock.calls[0][0])).toBe('displays:revoke');
-		expect(mockMutation.mock.calls[0][1]).toEqual({ displayId: 'disp-active' });
-	});
-
-	it('adds, reorders, pauses, and removes leaderboard slides in the playlist', async () => {
-		mockQueries({
-			slides: [
-				{
-					id: 's1',
-					kind: 'leaderboard_houses',
-					title: 'House Points',
-					durationSec: 20,
-					enabled: true
-				},
-				{
-					id: 's2',
-					kind: 'leaderboard_classes',
-					title: 'Class Leaderboard',
-					durationSec: 15,
-					enabled: true
-				}
-			]
-		});
-		mockMutation.mockResolvedValue({});
-
-		render(AdminSlideshowPage);
-
-		await page.getByRole('button', { name: 'Add House Points' }).click();
-		expect(fnName(mockMutation.mock.calls[0][0])).toBe('slideshow:addSlide');
-		expect(mockMutation.mock.calls[0][1]).toEqual({
-			kind: 'leaderboard_houses',
-			title: 'House Points',
-			durationSec: 20
-		});
-
-		await page.getByRole('button', { name: 'Move Class Leaderboard up' }).click();
-		expect(fnName(mockMutation.mock.calls[1][0])).toBe('slideshow:reorderSlides');
-		expect(mockMutation.mock.calls[1][1]).toEqual({ slideIds: ['s2', 's1'] });
-
-		await page.getByRole('button', { name: 'Pause House Points' }).click();
-		expect(fnName(mockMutation.mock.calls[2][0])).toBe('slideshow:updateSlide');
-		expect(mockMutation.mock.calls[2][1]).toEqual({ slideId: 's1', enabled: false });
-
-		await page.getByRole('button', { name: 'Remove Class Leaderboard' }).click();
-		expect(fnName(mockMutation.mock.calls[3][0])).toBe('slideshow:removeSlide');
-		expect(mockMutation.mock.calls[3][1]).toEqual({ slideId: 's2' });
-	});
-
-	it('configures Drive folder, syncs media, adds image/video to Playlist, and flags missing files (#305)', async () => {
 		mockQueries({
 			driveConfig: {
 				folderId: '1SchoolFolderId12345',
 				lastSyncedAt: 1700000000000,
-				serviceAccountEmail: 'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com'
+				serviceAccountEmail: 'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com',
+				credentialsConfigured: true
 			},
-			slides: [
+			boards: { housesEnabled: true, classesEnabled: false },
+			boardThumbnails: { houses: tinyPng, classes: null },
+			playlists: [
 				{
-					id: 's-missing',
-					kind: 'image',
-					title: 'deleted-poster.png',
-					driveFileId: 'gone-1',
-					durationSec: 10,
-					enabled: true,
-					sourceMissing: true
+					_id: 'pl-1',
+					name: 'Default Playlist',
+					isDefault: true,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's-missing',
+							kind: 'image',
+							title: 'deleted-poster.png',
+							driveFileId: 'gone-1',
+							durationSec: 6,
+							enabled: true,
+							sourceMissing: true
+						}
+					]
 				}
 			],
 			mediaItems: [
@@ -205,7 +126,8 @@ describe('/admin/slideshow paired displays and playlist management (#303, #304)'
 					mimeType: 'image/png',
 					mediaKind: 'image',
 					sizeBytes: 245000,
-					modifiedTime: '2026-12-01T08:00:00Z'
+					modifiedTime: '2026-12-01T08:00:00Z',
+					thumbnailUrl: tinyPng
 				},
 				{
 					_id: 'm2',
@@ -214,37 +136,445 @@ describe('/admin/slideshow paired displays and playlist management (#303, #304)'
 					mimeType: 'video/mp4',
 					mediaKind: 'video',
 					sizeBytes: 15000000,
-					modifiedTime: '2026-12-01T09:00:00Z'
+					modifiedTime: '2026-12-01T09:00:00Z',
+					thumbnailUrl: tinyPng
 				}
 			]
 		});
-		mockMutation.mockResolvedValue({ folderId: '1NewFolderId12345' });
-		mockAction.mockResolvedValue({ syncedCount: 2, skippedCount: 1, syncedAt: Date.now() });
+		mockMutation.mockResolvedValue({
+			_id: 'pl-1',
+			name: 'Default Playlist',
+			isDefault: true,
+			slides: [],
+			updatedAt: 2
+		});
 
 		render(AdminSlideshowPage);
 
-		await expect.element(page.getByText('Source Missing in Drive')).toBeVisible();
+		// Missing in Drive badge shown on selected slide; Board Disabled badge shown on Class Leaderboard
+		await expect.element(page.getByText('Missing in Drive')).toBeVisible();
+		await expect.element(page.getByText('Board Disabled')).toBeVisible();
 
-		await page
-			.getByLabelText('Google Drive Folder URL or ID')
-			.fill('https://drive.google.com/drive/folders/1NewFolderId12345');
-		await page.getByRole('button', { name: 'Save Folder' }).click();
-		expect(fnName(mockMutation.mock.calls[0][0])).toBe('slideshow:setDriveFolder');
+		// Uncheck missing slide, check image (defaults to 6s), video (play-through), and House Points (defaults to 10s)
+		await page.getByLabelText('Include deleted-poster.png').click();
+		await page.getByLabelText('Include sports-day.png').click();
+		await page.getByLabelText('Include recap.mp4').click();
+		await page.getByLabelText('Include House Points').click();
+
+		// Unsaved changes indicator appears and NO mutation has been sent yet
+		await expect.element(page.getByText('Unsaved changes')).toBeVisible();
+		expect(mockMutation).not.toHaveBeenCalled();
+
+		// Verify defaults: 6s for image, 10s for leaderboard, no duration input for video
+		const imgDuration = page.getByLabelText('Duration in seconds for sports-day.png');
+		await expect.element(imgDuration).toHaveValue(6);
+		await expect
+			.element(page.getByLabelText('Duration in seconds for House Points'))
+			.toHaveValue(10);
+		await expect.element(page.getByText('Plays full video (unmuted)')).toBeVisible();
+
+		// Customize image duration to 9s and move House Points up above recap.mp4
+		await imgDuration.fill('9');
+		await page.getByRole('button', { name: 'Move House Points up' }).click();
+
+		// Explicit Save pushes the drafted order and durations in one mutation
+		await page.getByRole('button', { name: 'Save Playlist' }).click();
+
+		expect(mockMutation).toHaveBeenCalledTimes(1);
+		expect(fnName(mockMutation.mock.calls[0][0])).toBe('slideshow:savePlaylist');
+		expect(mockMutation.mock.calls[0][1]).toMatchObject({
+			playlistId: 'pl-1',
+			name: 'Default Playlist',
+			slides: [
+				{
+					kind: 'image',
+					title: 'sports-day.png',
+					driveFileId: 'drive-img-1',
+					durationSec: 9
+				},
+				{
+					kind: 'leaderboard_houses',
+					title: 'House Points',
+					durationSec: 10
+				},
+				{
+					kind: 'video',
+					title: 'recap.mp4',
+					driveFileId: 'drive-vid-1',
+					durationSec: 0
+				}
+			]
+		});
+	});
+
+	it('prompts before discarding unsaved draft edits when switching playlists (#311)', async () => {
+		mockQueries({
+			playlists: [
+				{
+					_id: 'pl-1',
+					name: 'Main Lobby',
+					isDefault: true,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's1',
+							kind: 'leaderboard_houses',
+							title: 'House Points',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				},
+				{
+					_id: 'pl-2',
+					name: 'Gym Loop',
+					isDefault: false,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's2',
+							kind: 'leaderboard_classes',
+							title: 'Class Leaderboard',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				}
+			]
+		});
+
+		render(AdminSlideshowPage);
+
+		// Make an unsaved edit
+		await page.getByLabelText('Include Class Leaderboard').click();
+		await expect.element(page.getByText('Unsaved changes')).toBeVisible();
+
+		// Switching playlists triggers confirmation dialog
+		await page.getByLabelText('Select playlist').selectOptions('pl-2');
+		await expect.element(page.getByText(/Discard unsaved changes/i)).toBeVisible();
+
+		// Canceling keeps current playlist selected
+		await page.getByRole('button', { name: 'Keep Editing' }).click();
+		await expect.element(page.getByLabelText('Playlist name')).toHaveValue('Main Lobby');
+
+		// Switching again and confirming discard switches to Gym Loop
+		await page.getByLabelText('Select playlist').selectOptions('pl-2');
+		await page.getByRole('button', { name: 'Discard Changes' }).click();
+		await expect.element(page.getByLabelText('Playlist name')).toHaveValue('Gym Loop');
+	});
+
+	it('reorders selected slides via HTML5 drag and drop before saving (#311)', async () => {
+		mockQueries({
+			playlists: [
+				{
+					_id: 'pl-1',
+					name: 'Default Playlist',
+					isDefault: true,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's1',
+							kind: 'leaderboard_houses',
+							title: 'House Points',
+							durationSec: 10,
+							enabled: true
+						},
+						{
+							id: 's2',
+							kind: 'leaderboard_classes',
+							title: 'Class Leaderboard',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				}
+			]
+		});
+		mockMutation.mockResolvedValue({
+			_id: 'pl-1',
+			name: 'Default Playlist',
+			isDefault: true,
+			slides: [],
+			updatedAt: 2
+		});
+
+		render(AdminSlideshowPage);
+
+		const slideRows = page.getByTestId('admin-slideshow.slide-row');
+		await expect.element(slideRows.nth(0)).toBeVisible();
+		await expect.element(slideRows.nth(1)).toBeVisible();
+		const firstRow = slideRows.nth(0).element();
+		const secondRow = slideRows.nth(1).element();
+		const dataTransfer = new DataTransfer();
+		secondRow.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+		firstRow.dispatchEvent(
+			new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer })
+		);
+		firstRow.dispatchEvent(
+			new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer })
+		);
+		secondRow.dispatchEvent(new DragEvent('dragend', { bubbles: true }));
+
+		await page.getByRole('button', { name: 'Save Playlist' }).click();
+		expect(mockMutation).toHaveBeenCalledTimes(1);
+		expect(mockMutation.mock.calls[0][1].slides.map((s: { id: string }) => s.id)).toEqual([
+			's2',
+			's1'
+		]);
+	});
+
+	it('manages schedules in the Schedules tab including creation, deletion, and collapsible Past Schedules (#314)', async () => {
+		const futureStart = Date.now() + 60 * 60 * 1000;
+		const futureEnd = Date.now() + 3 * 60 * 60 * 1000;
+		const pastStart = parseTaipeiDateTimeLocal('2025-10-01T08:00');
+		const pastEnd = parseTaipeiDateTimeLocal('2025-10-01T10:00');
+
+		mockQueries({
+			displays: [
+				{
+					_id: 'disp-1',
+					name: 'Main Lobby TV',
+					status: 'active',
+					defaultPlaylistId: null,
+					createdAt: 1,
+					revokedAt: null,
+					lastSeenAt: 1
+				}
+			],
+			playlists: [
+				{
+					_id: 'pl-1',
+					name: 'Default Loop',
+					isDefault: true,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's1',
+							kind: 'leaderboard_houses',
+							title: 'House Points',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				},
+				{
+					_id: 'pl-2',
+					name: 'Sports Day',
+					isDefault: false,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's2',
+							kind: 'leaderboard_classes',
+							title: 'Class Leaderboard',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				}
+			],
+			schedules: [
+				{
+					_id: 'sch-upcoming',
+					playlistId: 'pl-2',
+					targetScope: 'all',
+					displayIds: [],
+					startAt: futureStart,
+					endAt: futureEnd,
+					createdAt: 1,
+					updatedAt: 1
+				},
+				{
+					_id: 'sch-past',
+					playlistId: 'pl-2',
+					targetScope: 'displays',
+					displayIds: ['disp-1'],
+					startAt: pastStart,
+					endAt: pastEnd,
+					createdAt: 1,
+					updatedAt: 1
+				}
+			]
+		});
+		mockMutation.mockResolvedValue({ _id: 'sch-new' });
+
+		render(AdminSlideshowPage);
+
+		await page.getByRole('tab', { name: /Schedules/ }).click();
+
+		// Upcoming schedule is visible; Past schedule is collapsed until expanded
+		await expect
+			.element(page.getByTestId('admin-slideshow.schedule-row').getByText('Upcoming'))
+			.toBeVisible();
+		await expect.element(page.getByText(/Past Schedules \(1\)/)).toBeVisible();
+
+		// Create a new display-specific schedule
+		await page.getByLabelText('Schedule playlist').selectOptions('pl-2');
+		await page.getByLabelText('Target displays').selectOptions('displays');
+		await page.getByRole('checkbox', { name: 'Main Lobby TV' }).click();
+		await page.getByLabelText('Start date and time (Asia/Taipei)').fill('2026-12-18T08:00');
+		await page.getByLabelText('End date and time (Asia/Taipei)').fill('2026-12-18T15:00');
+		await page.getByRole('button', { name: 'Add Schedule' }).click();
+
+		expect(mockMutation).toHaveBeenCalledTimes(1);
+		expect(fnName(mockMutation.mock.calls[0][0])).toBe('slideshow:createSchedule');
+		expect(mockMutation.mock.calls[0][1]).toEqual({
+			playlistId: 'pl-2',
+			targetScope: 'displays',
+			displayIds: ['disp-1'],
+			startAt: parseTaipeiDateTimeLocal('2026-12-18T08:00'),
+			endAt: parseTaipeiDateTimeLocal('2026-12-18T15:00')
+		});
+	});
+
+	it('pairs displays, assigns per-display Default Active playlists, shows live Currently Playing status, and revokes in Displays & Pairing tab (#303, #313, #314)', async () => {
+		const liveStart = Date.now() - 10 * 60 * 1000;
+		const liveEnd = Date.now() + 50 * 60 * 1000;
+
+		mockQueries({
+			playlists: [
+				{
+					_id: 'pl-default',
+					name: 'Default Lobby',
+					isDefault: true,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's1',
+							kind: 'leaderboard_houses',
+							title: 'House Points',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				},
+				{
+					_id: 'pl-gym',
+					name: 'Gym Loop',
+					isDefault: false,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's2',
+							kind: 'leaderboard_classes',
+							title: 'Class Leaderboard',
+							durationSec: 10,
+							enabled: true
+						}
+					]
+				}
+			],
+			schedules: [
+				{
+					_id: 'sch-live',
+					playlistId: 'pl-gym',
+					targetScope: 'displays',
+					displayIds: ['disp-active'],
+					startAt: liveStart,
+					endAt: liveEnd,
+					createdAt: 1,
+					updatedAt: 1
+				}
+			],
+			displays: [
+				{
+					_id: 'disp-active',
+					name: 'Main Lobby TV',
+					status: 'active',
+					defaultPlaylistId: null,
+					createdAt: 1700000000000,
+					revokedAt: null,
+					lastSeenAt: 1700000100000
+				},
+				{
+					_id: 'disp-old',
+					name: 'Old Hallway TV',
+					status: 'revoked',
+					defaultPlaylistId: null,
+					createdAt: 1690000000000,
+					revokedAt: 1695000000000,
+					lastSeenAt: null
+				}
+			]
+		});
+		mockMutation.mockResolvedValue({ displayId: 'disp-new', name: 'Cafeteria TV' });
+
+		render(AdminSlideshowPage);
+
+		await page.getByRole('tab', { name: /Displays & Pairing/ }).click();
+
+		// Live Currently Playing status reflects the active schedule override
+		await expect.element(page.getByText(/Playing: Gym Loop \(Scheduled/)).toBeVisible();
+		await expect.element(page.getByText('Old Hallway TV')).toBeVisible();
+
+		// Assign Default Active playlist for Main Lobby TV
+		await page.getByLabelText('Default playlist for Main Lobby TV').selectOptions('pl-gym');
+		expect(fnName(mockMutation.mock.calls[0][0])).toBe('displays:setDefaultPlaylist');
+		expect(mockMutation.mock.calls[0][1]).toEqual({
+			displayId: 'disp-active',
+			playlistId: 'pl-gym'
+		});
+
+		// Approve a new pairing code
+		await page.getByLabelText('6-Digit Pairing Code').fill('482-917');
+		await page.getByLabelText('Display Name').fill('Cafeteria TV');
+		await page.getByRole('button', { name: 'Approve Display' }).click();
+		expect(fnName(mockMutation.mock.calls[1][0])).toBe('displays:approvePairing');
+		expect(mockMutation.mock.calls[1][1]).toEqual({
+			code: '482-917',
+			name: 'Cafeteria TV'
+		});
+
+		// Revoke active display
+		await page.getByRole('button', { name: 'Revoke' }).click();
+		expect(fnName(mockMutation.mock.calls[2][0])).toBe('displays:revoke');
+		expect(mockMutation.mock.calls[2][1]).toEqual({ displayId: 'disp-active' });
+	});
+
+	it('warns and disables Sync Drive Folder when TV media credentials are missing, and strips raw Convex error framing', async () => {
+		mockQueries({
+			driveConfig: {
+				folderId: '1SchoolFolderId12345',
+				lastSyncedAt: null,
+				serviceAccountEmail: null,
+				credentialsConfigured: false
+			}
+		});
+
+		const { unmount } = render(AdminSlideshowPage);
+
+		await expect.element(page.getByTestId('admin-slideshow.credentials-warning')).toBeVisible();
+		await expect
+			.element(page.getByText(/TV media Google Drive credentials are not configured/i))
+			.toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Sync Drive Folder' })).toBeDisabled();
+
+		unmount();
+
+		mockQueries({
+			driveConfig: {
+				folderId: '1SchoolFolderId12345',
+				lastSyncedAt: null,
+				serviceAccountEmail: 'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com',
+				credentialsConfigured: true
+			}
+		});
+		mockAction.mockRejectedValue(
+			new Error(
+				'[CONVEX A(slideshowDrive:syncFolder)] [Request ID: 96b35c6684146657] Server Error Uncaught Error: Cannot access the Google Drive folder. Verify the folder ID is correct and share the folder as Viewer with hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com. at handler (../src/convex/slideshowDrive.ts:90:18) Called by client'
+			)
+		);
+
+		render(AdminSlideshowPage);
 
 		await page.getByRole('button', { name: 'Sync Drive Folder' }).click();
-		await expect.element(page.getByText(/Synced 2 media item\(s\)/)).toBeVisible();
-		expect(fnName(mockAction.mock.calls[0][0])).toBe('slideshowDrive:syncFolder');
-
-		// Add synced video to Playlist
-		const addButtons = page.getByRole('button', { name: 'Add to Playlist' });
-		await addButtons.nth(1).click();
-		expect(fnName(mockMutation.mock.calls[1][0])).toBe('slideshow:addSlide');
-		expect(mockMutation.mock.calls[1][1]).toEqual({
-			kind: 'video',
-			title: 'recap.mp4',
-			driveFileId: 'drive-vid-1',
-			mimeType: 'video/mp4',
-			durationSec: 0
-		});
+		const alert = page.getByRole('alert');
+		await expect.element(alert).toBeVisible();
+		await expect
+			.element(alert)
+			.toHaveTextContent(
+				'Cannot access the Google Drive folder. Verify the folder ID is correct and share the folder as Viewer with hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com.'
+			);
+		await expect.element(alert).not.toHaveTextContent('[CONVEX A(');
 	});
 });

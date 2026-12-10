@@ -2,6 +2,7 @@
 
 import { action } from './_generated/server';
 import { api, internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
 import { JWT } from 'google-auth-library';
 import { canAccessAdminArea, type AccessSubject } from './shared/authorization';
 import {
@@ -135,6 +136,40 @@ export const syncFolder = action({
 			pageToken = payload.nextPageToken;
 		}
 
+		const existingThumbs: Array<{
+			driveFileId: string;
+			modifiedTime: string;
+			md5Checksum?: string;
+			thumbnailStorageId?: Id<'_storage'>;
+		}> = await ctx.runQuery(internal.slideshow.listMediaThumbnailStateInternal, {});
+		const existingByDriveId = new Map(existingThumbs.map((row) => [row.driveFileId, row]));
+
+		const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
+		async function fetchAndStoreThumbnail(
+			thumbnailLink: string | undefined
+		): Promise<Id<'_storage'> | undefined> {
+			if (!thumbnailLink) return undefined;
+			try {
+				let res = await fetch(thumbnailLink, { headers });
+				if (!res.ok && (res.status === 401 || res.status === 403)) {
+					res = await fetch(thumbnailLink);
+				}
+				if (!res.ok) return undefined;
+				const contentType = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+				if (contentType && !contentType.startsWith('image/')) {
+					return undefined;
+				}
+				const bytes = await res.arrayBuffer();
+				if (bytes.byteLength === 0 || bytes.byteLength > MAX_THUMBNAIL_BYTES) {
+					return undefined;
+				}
+				const blob = new Blob([bytes], { type: contentType || 'image/jpeg' });
+				return await ctx.storage.store(blob);
+			} catch {
+				return undefined;
+			}
+		}
+
 		const supported: Array<{
 			driveFileId: string;
 			name: string;
@@ -144,6 +179,7 @@ export const syncFolder = action({
 			modifiedTime: string;
 			md5Checksum?: string;
 			thumbnailUrl?: string;
+			thumbnailStorageId?: Id<'_storage'>;
 		}> = [];
 		let skippedCount = 0;
 
@@ -158,15 +194,28 @@ export const syncFolder = action({
 				continue;
 			}
 			const parsedSize = Number(file.size ?? 0);
+			const modifiedTime = file.modifiedTime ?? '';
+			const existing = existingByDriveId.get(file.id);
+			const isUnchanged =
+				Boolean(existing?.thumbnailStorageId) &&
+				(file.md5Checksum && existing?.md5Checksum
+					? file.md5Checksum === existing.md5Checksum
+					: Boolean(modifiedTime) && existing?.modifiedTime === modifiedTime);
+
+			const thumbnailStorageId = isUnchanged
+				? existing?.thumbnailStorageId
+				: await fetchAndStoreThumbnail(file.thumbnailLink);
+
 			supported.push({
 				driveFileId: file.id,
 				name: file.name,
 				mimeType: file.mimeType,
 				mediaKind,
 				sizeBytes: Number.isFinite(parsedSize) && parsedSize >= 0 ? parsedSize : 0,
-				modifiedTime: file.modifiedTime ?? '',
+				modifiedTime,
 				...(file.md5Checksum ? { md5Checksum: file.md5Checksum } : {}),
-				...(file.thumbnailLink ? { thumbnailUrl: file.thumbnailLink } : {})
+				...(file.thumbnailLink ? { thumbnailUrl: file.thumbnailLink } : {}),
+				...(thumbnailStorageId ? { thumbnailStorageId } : {})
 			});
 		}
 

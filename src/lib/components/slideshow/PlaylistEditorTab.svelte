@@ -1,0 +1,996 @@
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import { useConvexClient } from 'convex-svelte';
+	import { api } from '$convex/_generated/api';
+	import type { Id } from '$convex/_generated/dataModel';
+	import {
+		DEFAULT_IMAGE_DURATION_SEC,
+		DEFAULT_LEADERBOARD_DURATION_SEC,
+		DEFAULT_PLAYLIST_NAME,
+		MAX_SLIDE_DURATION_SEC,
+		MIN_SLIDE_DURATION_SEC,
+		defaultDurationForKind,
+		slideUniqueKey,
+		type SlideKind
+	} from '$convex/shared/slideshow';
+	import { formatBytes } from '$convex/shared/slideshow_drive';
+	import { humanConvexErrorMessage } from '$lib/convex-error';
+	import { Button } from '$lib/components/ui/button';
+	import * as Card from '$lib/components/ui/card';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
+	import {
+		AlertTriangle,
+		ArrowDown,
+		ArrowUp,
+		Copy,
+		Film,
+		GripVertical,
+		Image as ImageIcon,
+		Plus,
+		RotateCcw,
+		Save,
+		Star,
+		Trash2,
+		Trophy
+	} from '@lucide/svelte';
+	import type {
+		AdminMediaItem,
+		AdminPlaylist,
+		AdminSlide,
+		BoardFlags,
+		BoardThumbnails
+	} from './types';
+
+	type Props = {
+		playlists: readonly AdminPlaylist[];
+		mediaItems: readonly AdminMediaItem[];
+		boards: BoardFlags;
+		boardThumbnails: BoardThumbnails;
+		isLoading: boolean;
+		mediaLoading: boolean;
+		onFeedback: (result: { error?: string; success?: string }) => void;
+	};
+
+	const NEW_PLAYLIST_VALUE = '__new__';
+
+	let {
+		playlists,
+		mediaItems,
+		boards,
+		boardThumbnails,
+		isLoading,
+		mediaLoading,
+		onFeedback
+	}: Props = $props();
+
+	const client = useConvexClient();
+
+	let selectedPlaylistId = $state<Id<'slideshow_playlists'> | typeof NEW_PLAYLIST_VALUE | null>(
+		null
+	);
+	let draftName = $state(DEFAULT_PLAYLIST_NAME);
+	let draftSlides = $state<AdminSlide[]>([]);
+	let baselineSignature = $state('');
+	let syncedPlaylistKey = $state('');
+
+	let failedThumbnails = $state<Record<string, boolean>>({});
+	let draggedIndex = $state<number | null>(null);
+	let dragOverIndex = $state<number | null>(null);
+
+	let isSaving = $state(false);
+	let isBusyAction = $state(false);
+
+	// Confirmation dialog when switching playlists with unsaved edits
+	let pendingSwitchAction = $state<(() => void) | null>(null);
+	let discardDialogOpen = $state(false);
+
+	// Save-as-new dialog
+	let saveAsDialogOpen = $state(false);
+	let saveAsName = $state('');
+
+	function computeSignature(name: string, slides: readonly AdminSlide[]): string {
+		const slideSig = slides
+			.map((s) => `${slideUniqueKey(s)}:${s.durationSec}:${s.title}`)
+			.join('|');
+		return `${name.trim()}::${slideSig}`;
+	}
+
+	const currentSignature = $derived(computeSignature(draftName, draftSlides));
+	const isDirty = $derived(syncedPlaylistKey !== '' && currentSignature !== baselineSignature);
+
+	const selectedPlaylist = $derived<AdminPlaylist | null>(
+		selectedPlaylistId && selectedPlaylistId !== NEW_PLAYLIST_VALUE
+			? (playlists.find((p) => p._id === selectedPlaylistId) ?? null)
+			: null
+	);
+
+	const mediaByDriveId = $derived(new Map(mediaItems.map((m) => [m.driveFileId, m])));
+
+	function loadPlaylistIntoDraft(playlist: AdminPlaylist) {
+		const slidesCopy = playlist.slides.map((s) => ({ ...s }));
+		selectedPlaylistId = playlist._id;
+		draftName = playlist.name;
+		draftSlides = slidesCopy;
+		baselineSignature = computeSignature(playlist.name, slidesCopy);
+		syncedPlaylistKey = `${playlist._id}:${playlist.updatedAt}`;
+	}
+
+	function startNewPlaylistDraft(initialName = '') {
+		const fallbackName =
+			initialName.trim() || (playlists.length === 0 ? DEFAULT_PLAYLIST_NAME : 'New Playlist');
+		selectedPlaylistId = NEW_PLAYLIST_VALUE;
+		draftName = fallbackName;
+		draftSlides = [];
+		baselineSignature = computeSignature(fallbackName, []);
+		syncedPlaylistKey = NEW_PLAYLIST_VALUE;
+	}
+
+	// Keep selection and clean drafts synchronized with reactive Convex playlist updates.
+	$effect(() => {
+		if (isLoading) return;
+		const dirty = untrack(() => isDirty);
+		const currentSel = untrack(() => selectedPlaylistId);
+		const lastSync = untrack(() => syncedPlaylistKey);
+
+		if (playlists.length === 0) {
+			if (currentSel === null) {
+				startNewPlaylistDraft(DEFAULT_PLAYLIST_NAME);
+			}
+			return;
+		}
+
+		if (currentSel === NEW_PLAYLIST_VALUE) {
+			return;
+		}
+
+		const match = currentSel ? playlists.find((p) => p._id === currentSel) : null;
+		const target = match ?? playlists.find((p) => p.isDefault) ?? playlists[0];
+		const targetSyncKey = `${target._id}:${target.updatedAt}`;
+
+		if (!match || (!dirty && targetSyncKey !== lastSync)) {
+			loadPlaylistIntoDraft(target);
+		}
+	});
+
+	const selectedKeySet = $derived(new Set(draftSlides.map((s) => slideUniqueKey(s))));
+
+	type AvailableLeaderboard = {
+		kind: 'leaderboard_houses' | 'leaderboard_classes';
+		title: string;
+		enabled: boolean;
+		thumbnailUrl: string | null;
+	};
+
+	const availableLeaderboards = $derived.by<AvailableLeaderboard[]>(() => {
+		const all: AvailableLeaderboard[] = [
+			{
+				kind: 'leaderboard_houses',
+				title: 'House Points',
+				enabled: boards.housesEnabled,
+				thumbnailUrl: boardThumbnails.houses
+			},
+			{
+				kind: 'leaderboard_classes',
+				title: 'Class Leaderboard',
+				enabled: boards.classesEnabled,
+				thumbnailUrl: boardThumbnails.classes
+			}
+		];
+		return all.filter((b) => !selectedKeySet.has(slideUniqueKey({ kind: b.kind })));
+	});
+
+	const availableMedia = $derived(
+		mediaItems.filter(
+			(item) =>
+				!selectedKeySet.has(slideUniqueKey({ kind: item.mediaKind, driveFileId: item.driveFileId }))
+		)
+	);
+
+	function requestWithUnsavedGuard(action: () => void) {
+		if (!isDirty) {
+			action();
+			return;
+		}
+		pendingSwitchAction = action;
+		discardDialogOpen = true;
+	}
+
+	function confirmDiscardAndContinue() {
+		const action = pendingSwitchAction;
+		pendingSwitchAction = null;
+		discardDialogOpen = false;
+		action?.();
+	}
+
+	function cancelDiscard() {
+		pendingSwitchAction = null;
+		discardDialogOpen = false;
+	}
+
+	function handleSelectPlaylistChange(event: Event & { currentTarget: HTMLSelectElement }) {
+		const rawValue = event.currentTarget.value;
+		if (rawValue === NEW_PLAYLIST_VALUE) {
+			if (isDirty) {
+				event.currentTarget.value = selectedPlaylistId ?? NEW_PLAYLIST_VALUE;
+			}
+			requestWithUnsavedGuard(() => startNewPlaylistDraft());
+			return;
+		}
+		const target = playlists.find((p) => p._id === rawValue);
+		if (!target || target._id === selectedPlaylistId) return;
+		if (isDirty) {
+			event.currentTarget.value = selectedPlaylistId ?? NEW_PLAYLIST_VALUE;
+		}
+		requestWithUnsavedGuard(() => loadPlaylistIntoDraft(target));
+	}
+
+	function handleStartNewPlaylist() {
+		requestWithUnsavedGuard(() => startNewPlaylistDraft());
+	}
+
+	function handleDiscardDraft() {
+		if (selectedPlaylist) {
+			loadPlaylistIntoDraft(selectedPlaylist);
+		} else {
+			startNewPlaylistDraft(playlists.length === 0 ? DEFAULT_PLAYLIST_NAME : 'New Playlist');
+		}
+		onFeedback({});
+	}
+
+	function slideKindLabel(kind: SlideKind): string {
+		switch (kind) {
+			case 'leaderboard_houses':
+				return 'House Points';
+			case 'leaderboard_classes':
+				return 'Class Leaderboard';
+			case 'image':
+				return 'Image';
+			case 'video':
+				return 'Video';
+		}
+	}
+
+	function resolveSlideThumbnail(slide: AdminSlide): string | null {
+		if (slide.kind === 'leaderboard_houses') return boardThumbnails.houses;
+		if (slide.kind === 'leaderboard_classes') return boardThumbnails.classes;
+		if (slide.driveFileId) {
+			return mediaByDriveId.get(slide.driveFileId)?.thumbnailUrl ?? null;
+		}
+		return null;
+	}
+
+	function isBoardDisabledForSlide(slide: AdminSlide): boolean {
+		if (slide.kind === 'leaderboard_houses') return !boards.housesEnabled;
+		if (slide.kind === 'leaderboard_classes') return !boards.classesEnabled;
+		return false;
+	}
+
+	function checkMediaItem(item: AdminMediaItem) {
+		const key = slideUniqueKey({ kind: item.mediaKind, driveFileId: item.driveFileId });
+		if (selectedKeySet.has(key)) return;
+		draftSlides = [
+			...draftSlides,
+			{
+				id: `draft_${item.driveFileId}_${Date.now()}`,
+				kind: item.mediaKind,
+				title: item.name,
+				driveFileId: item.driveFileId,
+				mimeType: item.mimeType,
+				durationSec: defaultDurationForKind(item.mediaKind),
+				enabled: true,
+				sourceMissing: false
+			}
+		];
+	}
+
+	function checkLeaderboard(board: AvailableLeaderboard) {
+		const key = slideUniqueKey({ kind: board.kind });
+		if (selectedKeySet.has(key)) return;
+		draftSlides = [
+			...draftSlides,
+			{
+				id: `draft_${board.kind}_${Date.now()}`,
+				kind: board.kind,
+				title: board.title,
+				durationSec: DEFAULT_LEADERBOARD_DURATION_SEC,
+				enabled: true
+			}
+		];
+	}
+
+	function uncheckSlide(index: number) {
+		draftSlides = draftSlides.filter((_, idx) => idx !== index);
+	}
+
+	function updateSlideDuration(index: number, rawValue: string) {
+		const parsed = Number.parseInt(rawValue, 10);
+		if (!Number.isFinite(parsed)) return;
+		const next = [...draftSlides];
+		next[index] = { ...next[index], durationSec: parsed };
+		draftSlides = next;
+	}
+
+	function moveSlide(fromIndex: number, toIndex: number) {
+		if (
+			fromIndex === toIndex ||
+			fromIndex < 0 ||
+			toIndex < 0 ||
+			fromIndex >= draftSlides.length ||
+			toIndex >= draftSlides.length
+		) {
+			return;
+		}
+		const next = [...draftSlides];
+		const [moved] = next.splice(fromIndex, 1);
+		next.splice(toIndex, 0, moved);
+		draftSlides = next;
+	}
+
+	function handleDragStart(event: DragEvent, index: number) {
+		draggedIndex = index;
+		if (event.dataTransfer) {
+			event.dataTransfer.effectAllowed = 'move';
+			event.dataTransfer.setData('text/plain', String(index));
+		}
+	}
+
+	function handleDragOver(event: DragEvent, index: number) {
+		event.preventDefault();
+		if (event.dataTransfer) {
+			event.dataTransfer.dropEffect = 'move';
+		}
+		dragOverIndex = index;
+	}
+
+	function handleDrop(event: DragEvent, targetIndex: number) {
+		event.preventDefault();
+		const sourceIndex =
+			draggedIndex !== null
+				? draggedIndex
+				: Number.parseInt(event.dataTransfer?.getData('text/plain') ?? '', 10);
+		if (Number.isInteger(sourceIndex) && sourceIndex >= 0) {
+			moveSlide(sourceIndex, targetIndex);
+		}
+		draggedIndex = null;
+		dragOverIndex = null;
+	}
+
+	function handleDragEnd() {
+		draggedIndex = null;
+		dragOverIndex = null;
+	}
+
+	function toSlidePayload(slides: readonly AdminSlide[]) {
+		return slides.map((slide) => ({
+			id: slide.id,
+			kind: slide.kind,
+			title: slide.title,
+			...(slide.driveFileId ? { driveFileId: slide.driveFileId } : {}),
+			...(slide.mimeType ? { mimeType: slide.mimeType } : {}),
+			durationSec: slide.kind === 'video' ? 0 : slide.durationSec
+		}));
+	}
+
+	function preserveSourceMissing(
+		savedSlides: readonly AdminSlide[],
+		referenceSlides: readonly AdminSlide[]
+	): AdminSlide[] {
+		const missingKeys = new Set(
+			referenceSlides.filter((s) => s.sourceMissing).map((s) => slideUniqueKey(s))
+		);
+		return savedSlides.map((s) => ({
+			...s,
+			sourceMissing: missingKeys.has(slideUniqueKey(s))
+		}));
+	}
+
+	async function handleSavePlaylist() {
+		onFeedback({});
+		const trimmedName = draftName.trim();
+		if (!trimmedName) {
+			onFeedback({ error: 'Enter a playlist name before saving.' });
+			return;
+		}
+		isSaving = true;
+		try {
+			const saved = await client.mutation(api.slideshow.savePlaylist, {
+				...(selectedPlaylist ? { playlistId: selectedPlaylist._id } : {}),
+				name: trimmedName,
+				slides: toSlidePayload(draftSlides)
+			});
+			loadPlaylistIntoDraft({
+				...saved,
+				slides: preserveSourceMissing(saved.slides, draftSlides)
+			});
+			onFeedback({ success: `Saved playlist "${saved.name}".` });
+		} catch (err) {
+			onFeedback({
+				error: err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to save playlist.'
+			});
+		} finally {
+			isSaving = false;
+		}
+	}
+
+	function openSaveAsDialog() {
+		saveAsName = `${draftName.trim() || 'Playlist'} (Copy)`;
+		saveAsDialogOpen = true;
+	}
+
+	async function handleConfirmSaveAs(event: SubmitEvent) {
+		event.preventDefault();
+		onFeedback({});
+		const trimmed = saveAsName.trim();
+		if (!trimmed) {
+			onFeedback({ error: 'Enter a name for the new playlist.' });
+			return;
+		}
+		isSaving = true;
+		try {
+			const saved = await client.mutation(api.slideshow.savePlaylist, {
+				name: trimmed,
+				slides: toSlidePayload(draftSlides)
+			});
+			loadPlaylistIntoDraft({
+				...saved,
+				slides: preserveSourceMissing(saved.slides, draftSlides)
+			});
+			saveAsDialogOpen = false;
+			onFeedback({ success: `Created new playlist "${saved.name}".` });
+		} catch (err) {
+			onFeedback({
+				error: err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to save new playlist.'
+			});
+		} finally {
+			isSaving = false;
+		}
+	}
+
+	async function handleDuplicatePlaylist() {
+		if (!selectedPlaylist) return;
+		onFeedback({});
+		isBusyAction = true;
+		try {
+			const copy = await client.mutation(api.slideshow.duplicatePlaylist, {
+				playlistId: selectedPlaylist._id
+			});
+			loadPlaylistIntoDraft({
+				...copy,
+				slides: preserveSourceMissing(copy.slides, selectedPlaylist.slides)
+			});
+			onFeedback({ success: `Duplicated playlist as "${copy.name}".` });
+		} catch (err) {
+			onFeedback({
+				error: err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to duplicate playlist.'
+			});
+		} finally {
+			isBusyAction = false;
+		}
+	}
+
+	async function handleSetGlobalDefault() {
+		if (!selectedPlaylist) return;
+		onFeedback({});
+		isBusyAction = true;
+		try {
+			await client.mutation(api.slideshow.setGlobalDefaultPlaylist, {
+				playlistId: selectedPlaylist._id
+			});
+			onFeedback({ success: `"${selectedPlaylist.name}" is now the Global Default playlist.` });
+		} catch (err) {
+			onFeedback({
+				error:
+					err instanceof Error
+						? humanConvexErrorMessage(err)
+						: 'Failed to set Global Default playlist.'
+			});
+		} finally {
+			isBusyAction = false;
+		}
+	}
+
+	async function handleDeletePlaylist() {
+		if (!selectedPlaylist) return;
+		onFeedback({});
+		isBusyAction = true;
+		try {
+			const deletedName = selectedPlaylist.name;
+			await client.mutation(api.slideshow.deletePlaylist, {
+				playlistId: selectedPlaylist._id
+			});
+			selectedPlaylistId = null;
+			syncedPlaylistKey = '';
+			onFeedback({ success: `Deleted playlist "${deletedName}".` });
+		} catch (err) {
+			onFeedback({
+				error: err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to delete playlist.'
+			});
+		} finally {
+			isBusyAction = false;
+		}
+	}
+</script>
+
+<div class="space-y-6" data-testid="admin-slideshow.playlists-tab">
+	<!-- Playlist Selector & Save Bar -->
+	<Card.Root>
+		<Card.Header class="pb-4">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<div>
+					<div class="flex items-center gap-2">
+						<Trophy class="text-primary size-5" />
+						<Card.Title>Playlist Editor</Card.Title>
+						{#if selectedPlaylist?.isDefault}
+							<Badge class="border-transparent bg-emerald-600 text-white">Global Default</Badge>
+						{:else if selectedPlaylistId === NEW_PLAYLIST_VALUE && playlists.length === 0}
+							<Badge class="border-transparent bg-emerald-600 text-white"
+								>Will be Global Default</Badge
+							>
+						{/if}
+						{#if isDirty}
+							<Badge variant="secondary" class="border-amber-300 bg-amber-100 text-amber-900">
+								Unsaved changes
+							</Badge>
+						{/if}
+					</div>
+					<Card.Description>
+						Check media and leaderboards below, drag selected cards into playback order, then click
+						Save Playlist to push changes to TVs.
+					</Card.Description>
+				</div>
+
+				<div class="flex flex-wrap items-center gap-2">
+					{#if isDirty}
+						<Button variant="ghost" size="sm" onclick={handleDiscardDraft} disabled={isSaving}>
+							<RotateCcw class="mr-1.5 size-4" />
+							Discard
+						</Button>
+					{/if}
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={openSaveAsDialog}
+						disabled={isSaving || isBusyAction}
+					>
+						<Copy class="mr-1.5 size-4" />
+						Save as New
+					</Button>
+					<Button
+						size="sm"
+						onclick={() => void handleSavePlaylist()}
+						disabled={isSaving || isBusyAction}
+					>
+						<Save class="mr-1.5 size-4" />
+						{isSaving ? 'Saving...' : 'Save Playlist'}
+					</Button>
+				</div>
+			</div>
+		</Card.Header>
+		<Card.Content class="space-y-4">
+			<div class="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+				<div class="space-y-1.5 md:col-span-4">
+					<Label for="playlist-selector">Saved Playlists</Label>
+					<select
+						id="playlist-selector"
+						aria-label="Select playlist"
+						value={selectedPlaylistId ?? NEW_PLAYLIST_VALUE}
+						onchange={handleSelectPlaylistChange}
+						class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs"
+					>
+						{#each playlists as pl (pl._id)}
+							<option value={pl._id}>
+								{pl.name}{pl.isDefault ? ' (Global Default)' : ''} ({pl.slides.length})
+							</option>
+						{/each}
+						{#if selectedPlaylistId === NEW_PLAYLIST_VALUE || playlists.length === 0}
+							<option value={NEW_PLAYLIST_VALUE}>+ New Playlist (Unsaved)</option>
+						{/if}
+					</select>
+				</div>
+
+				<div class="space-y-1.5 md:col-span-4">
+					<Label for="playlist-name-input">Playlist Name</Label>
+					<Input
+						id="playlist-name-input"
+						aria-label="Playlist name"
+						bind:value={draftName}
+						placeholder="e.g. Main Lobby, Sports Day"
+					/>
+				</div>
+
+				<div class="flex flex-wrap gap-2 md:col-span-4 md:justify-end">
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={handleStartNewPlaylist}
+						disabled={isSaving || isBusyAction}
+					>
+						<Plus class="mr-1.5 size-4" />
+						New Playlist
+					</Button>
+					{#if selectedPlaylist}
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={() => void handleDuplicatePlaylist()}
+							disabled={isSaving || isBusyAction || isDirty}
+							title={isDirty ? 'Save or discard changes before duplicating' : undefined}
+						>
+							<Copy class="mr-1.5 size-4" />
+							Duplicate
+						</Button>
+						{#if !selectedPlaylist.isDefault}
+							<Button
+								variant="outline"
+								size="sm"
+								onclick={() => void handleSetGlobalDefault()}
+								disabled={isSaving ||
+									isBusyAction ||
+									isDirty ||
+									selectedPlaylist.slides.length === 0}
+							>
+								<Star class="mr-1.5 size-4" />
+								Set Default
+							</Button>
+							<Button
+								variant="destructive"
+								size="sm"
+								onclick={() => void handleDeletePlaylist()}
+								disabled={isSaving || isBusyAction}
+								aria-label={`Delete playlist ${selectedPlaylist.name}`}
+							>
+								<Trash2 class="size-4" />
+							</Button>
+						{/if}
+					{/if}
+				</div>
+			</div>
+		</Card.Content>
+	</Card.Root>
+
+	<!-- Zone 1: Selected / Playback Order -->
+	<Card.Root data-testid="admin-slideshow.selected-zone">
+		<Card.Header class="pb-3">
+			<div class="flex items-center justify-between gap-2">
+				<div>
+					<Card.Title class="text-base">
+						Selected / Playback Order ({draftSlides.length})
+					</Card.Title>
+					<Card.Description>
+						Drag cards to arrange playback order, or use the up/down arrows. Uncheck an item to
+						return it to the available list below.
+					</Card.Description>
+				</div>
+			</div>
+		</Card.Header>
+		<Card.Content>
+			{#if isLoading}
+				<p class="text-muted-foreground py-6 text-center text-sm">Loading playlists...</p>
+			{:else if draftSlides.length === 0}
+				<p class="text-muted-foreground rounded-lg border border-dashed py-8 text-center text-sm">
+					No items selected yet. Check any leaderboard or Google Drive media item below to add it to
+					this playlist.
+				</p>
+			{:else}
+				<div class="space-y-2.5">
+					{#each draftSlides as slide, index (slide.id)}
+						{@const thumbUrl = resolveSlideThumbnail(slide)}
+						{@const boardDisabled = isBoardDisabledForSlide(slide)}
+						{@const thumbKey = slideUniqueKey(slide)}
+						<div
+							role="listitem"
+							draggable="true"
+							ondragstart={(e) => handleDragStart(e, index)}
+							ondragover={(e) => handleDragOver(e, index)}
+							ondrop={(e) => handleDrop(e, index)}
+							ondragend={handleDragEnd}
+							class="bg-card flex flex-col gap-3 rounded-lg border p-3 transition md:flex-row md:items-center md:justify-between {dragOverIndex ===
+							index
+								? 'ring-primary ring-2 ring-offset-1'
+								: ''} {draggedIndex === index ? 'opacity-60' : ''}"
+							data-testid="admin-slideshow.slide-row"
+							data-slide-id={slide.id}
+						>
+							<div class="flex min-w-0 items-center gap-3">
+								<span
+									class="text-muted-foreground cursor-grab active:cursor-grabbing"
+									title="Drag to reorder"
+									aria-hidden="true"
+								>
+									<GripVertical class="size-4" />
+								</span>
+								<input
+									type="checkbox"
+									checked={true}
+									aria-label={`Include ${slide.title}`}
+									onchange={() => uncheckSlide(index)}
+									class="border-input text-primary size-4 rounded"
+								/>
+								<span class="text-muted-foreground w-6 shrink-0 font-mono text-xs font-semibold">
+									#{index + 1}
+								</span>
+
+								<div
+									class="bg-muted flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded border"
+								>
+									{#if thumbUrl && !failedThumbnails[thumbKey]}
+										<img
+											src={thumbUrl}
+											alt={slide.title}
+											referrerpolicy="no-referrer"
+											class="size-full object-cover"
+											onerror={() => {
+												failedThumbnails[thumbKey] = true;
+											}}
+										/>
+									{:else if slide.kind === 'video'}
+										<Film class="text-muted-foreground size-5" aria-hidden="true" />
+									{:else if slide.kind === 'image'}
+										<ImageIcon class="text-muted-foreground size-5" aria-hidden="true" />
+									{:else}
+										<Trophy class="text-muted-foreground size-5" aria-hidden="true" />
+									{/if}
+								</div>
+
+								<div class="min-w-0 space-y-1">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span class="truncate text-sm font-medium" title={slide.title}>
+											{slide.title}
+										</span>
+										<Badge variant="outline">{slideKindLabel(slide.kind)}</Badge>
+										{#if slide.sourceMissing}
+											<Badge class="border-transparent bg-amber-500 text-white">
+												<AlertTriangle class="mr-1 size-3" />
+												Missing in Drive
+											</Badge>
+										{/if}
+										{#if boardDisabled}
+											<Badge class="border-transparent bg-amber-500 text-white">
+												Board Disabled
+											</Badge>
+										{/if}
+									</div>
+
+									<div class="text-xs">
+										{#if slide.kind === 'video'}
+											<span class="text-muted-foreground">Plays full video (unmuted)</span>
+										{:else}
+											<label class="inline-flex items-center gap-1.5">
+												<span class="text-muted-foreground">Duration (sec):</span>
+												<input
+													type="number"
+													min={MIN_SLIDE_DURATION_SEC}
+													max={MAX_SLIDE_DURATION_SEC}
+													value={slide.durationSec}
+													aria-label={`Duration in seconds for ${slide.title}`}
+													oninput={(e) => updateSlideDuration(index, e.currentTarget.value)}
+													class="border-input bg-background w-20 rounded-md border px-2 py-0.5 text-xs"
+												/>
+											</label>
+										{/if}
+									</div>
+								</div>
+							</div>
+
+							<div class="flex shrink-0 items-center gap-1.5 self-end md:self-center">
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={index === 0}
+									aria-label={`Move ${slide.title} up`}
+									onclick={() => moveSlide(index, index - 1)}
+								>
+									<ArrowUp class="size-4" />
+								</Button>
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={index === draftSlides.length - 1}
+									aria-label={`Move ${slide.title} down`}
+									onclick={() => moveSlide(index, index + 1)}
+								>
+									<ArrowDown class="size-4" />
+								</Button>
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</Card.Content>
+	</Card.Root>
+
+	<!-- Zone 2: Available Leaderboards & Google Drive Media -->
+	<Card.Root data-testid="admin-slideshow.available-zone">
+		<Card.Header class="pb-3">
+			<Card.Title class="text-base">Available Media & Leaderboards</Card.Title>
+			<Card.Description>
+				Check any card to append it to Playback Order. Defaults: images {DEFAULT_IMAGE_DURATION_SEC}s,
+				leaderboards {DEFAULT_LEADERBOARD_DURATION_SEC}s, videos play through.
+			</Card.Description>
+		</Card.Header>
+		<Card.Content class="space-y-5">
+			{#if availableLeaderboards.length > 0}
+				<div class="space-y-2">
+					<h3 class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
+						Live Leaderboards
+					</h3>
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+						{#each availableLeaderboards as board (board.kind)}
+							{@const key = slideUniqueKey({ kind: board.kind })}
+							<label
+								class="hover:bg-accent/40 flex cursor-pointer flex-col gap-2.5 rounded-lg border p-3 transition"
+								data-testid={`admin-slideshow.available-${board.kind}`}
+							>
+								<div
+									class="bg-muted flex aspect-video items-center justify-center overflow-hidden rounded-md"
+								>
+									{#if board.thumbnailUrl && !failedThumbnails[key]}
+										<img
+											src={board.thumbnailUrl}
+											alt={board.title}
+											class="size-full object-cover"
+											onerror={() => {
+												failedThumbnails[key] = true;
+											}}
+										/>
+									{:else}
+										<Trophy class="text-muted-foreground size-8" aria-hidden="true" />
+									{/if}
+								</div>
+								<div class="flex items-center justify-between gap-2">
+									<div class="flex items-center gap-2">
+										<input
+											type="checkbox"
+											checked={false}
+											aria-label={`Include ${board.title}`}
+											onchange={() => checkLeaderboard(board)}
+											class="border-input text-primary size-4 rounded"
+										/>
+										<span class="text-sm font-medium">{board.title}</span>
+									</div>
+									<div class="flex items-center gap-1.5">
+										{#if !board.enabled}
+											<Badge class="border-transparent bg-amber-500 text-white">
+												Board Disabled
+											</Badge>
+										{/if}
+										<Badge variant="outline">{DEFAULT_LEADERBOARD_DURATION_SEC}s default</Badge>
+									</div>
+								</div>
+							</label>
+						{/each}
+					</div>
+				</div>
+			{/if}
+
+			<div class="space-y-2">
+				<h3 class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
+					Google Drive Folder Media ({availableMedia.length} unselected)
+				</h3>
+				{#if mediaLoading}
+					<p class="text-muted-foreground py-4 text-center text-sm">Loading media library...</p>
+				{:else if mediaItems.length === 0}
+					<p class="text-muted-foreground py-4 text-center text-sm">
+						No synced photos or videos yet. Save your shared Google Drive folder above and click
+						"Sync Drive Folder".
+					</p>
+				{:else if availableMedia.length === 0}
+					<p class="text-muted-foreground py-4 text-center text-sm">
+						All synced Drive media files are currently included in this playlist.
+					</p>
+				{:else}
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+						{#each availableMedia as item (item.driveFileId)}
+							{@const thumbKey = slideUniqueKey({
+								kind: item.mediaKind,
+								driveFileId: item.driveFileId
+							})}
+							<label
+								class="hover:bg-accent/40 flex cursor-pointer flex-col justify-between gap-2.5 rounded-lg border p-3 transition"
+								data-testid="admin-slideshow.media-item"
+								data-drive-file-id={item.driveFileId}
+							>
+								<div class="space-y-2">
+									<div
+										class="bg-muted flex aspect-video items-center justify-center overflow-hidden rounded-md"
+									>
+										{#if item.thumbnailUrl && !failedThumbnails[thumbKey]}
+											<img
+												src={item.thumbnailUrl}
+												alt={item.name}
+												referrerpolicy="no-referrer"
+												class="size-full object-cover"
+												loading="lazy"
+												onerror={() => {
+													failedThumbnails[thumbKey] = true;
+												}}
+											/>
+										{:else if item.mediaKind === 'video'}
+											<Film class="text-muted-foreground size-8" aria-hidden="true" />
+										{:else}
+											<ImageIcon class="text-muted-foreground size-8" aria-hidden="true" />
+										{/if}
+									</div>
+									<div class="flex items-start gap-2">
+										<input
+											type="checkbox"
+											checked={false}
+											aria-label={`Include ${item.name}`}
+											onchange={() => checkMediaItem(item)}
+											class="border-input text-primary mt-0.5 size-4 shrink-0 rounded"
+										/>
+										<div class="min-w-0 flex-1">
+											<p class="truncate text-sm font-medium" title={item.name}>{item.name}</p>
+											<div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+												<Badge variant="outline">
+													{item.mediaKind === 'video' ? 'Video' : 'Image'}
+												</Badge>
+												<span class="text-muted-foreground">
+													{item.mediaKind === 'video'
+														? 'Full video'
+														: `${DEFAULT_IMAGE_DURATION_SEC}s default`}
+												</span>
+												<span class="text-muted-foreground">· {formatBytes(item.sizeBytes)}</span>
+											</div>
+										</div>
+									</div>
+								</div>
+							</label>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		</Card.Content>
+	</Card.Root>
+</div>
+
+<!-- Discard unsaved changes confirmation dialog -->
+<Dialog.Root bind:open={discardDialogOpen}>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>Discard unsaved changes?</Dialog.Title>
+			<Dialog.Description>
+				You have unsaved edits in "{draftName || 'this playlist'}". Switching now will discard those
+				draft changes.
+			</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer class="gap-2">
+			<Button variant="outline" onclick={cancelDiscard}>Keep Editing</Button>
+			<Button variant="destructive" onclick={confirmDiscardAndContinue}>Discard Changes</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Save as New Playlist dialog -->
+<Dialog.Root bind:open={saveAsDialogOpen}>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>Save as New Playlist</Dialog.Title>
+			<Dialog.Description>
+				Save your current selection and playback order as a separate playlist in the library.
+			</Dialog.Description>
+		</Dialog.Header>
+		<form onsubmit={handleConfirmSaveAs} class="space-y-4">
+			<div class="space-y-1.5">
+				<Label for="save-as-name">New Playlist Name</Label>
+				<Input
+					id="save-as-name"
+					bind:value={saveAsName}
+					placeholder="e.g. Sports Day Loop"
+					required
+				/>
+			</div>
+			<Dialog.Footer class="gap-2">
+				<Button variant="outline" type="button" onclick={() => (saveAsDialogOpen = false)}>
+					Cancel
+				</Button>
+				<Button type="submit" disabled={isSaving}>
+					{isSaving ? 'Saving...' : 'Create Playlist'}
+				</Button>
+			</Dialog.Footer>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>
