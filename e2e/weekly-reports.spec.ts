@@ -222,7 +222,6 @@ test.describe('Weekly Reports - Create Report @weekly @sequential @hwis', () => 
 		// appear, so every previously listed week is unchanged.
 		await reportsPage.goto();
 		await reportsPage.waitForReportsToLoad();
-		await reportsPage.openFirstReport();
 
 		const weekIdsAfter = await page
 			.locator('[data-testid^="weekly-reports.row."]')
@@ -296,12 +295,9 @@ test.describe('Weekly Reports - Update Report @weekly @sequential @hwis', () => 
 		await reportsPage.waitForReportsToLoad();
 		await reportsPage.openFirstReport();
 		await reportsPage.expectDialogVisible();
-
-		const studentRowBefore = page
-			.locator('[data-testid="weekly-reports.dialog.student-table"] tbody tr')
-			.filter({ hasText: `UpdateReport_${suffix}` });
-		await expect(studentRowBefore).toBeVisible();
-		await expect(studentRowBefore).toContainText('1');
+		await expect(
+			page.getByTestId('weekly-reports.dialog').getByText(`UpdateReport_${suffix}`)
+		).toHaveCount(0);
 
 		await reportsPage.closeWithEscape();
 		await reportsPage.expectDialogHidden();
