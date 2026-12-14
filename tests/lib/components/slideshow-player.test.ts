@@ -472,6 +472,112 @@ describe('SlideshowPlayer leaderboard rotation (#304)', () => {
 	});
 });
 
+describe('SlideshowPlayer schedule clock reactivity', () => {
+	const tinyPng =
+		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+	const secondPng =
+		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAQAAABKvcsnAAAAEklEQVR42mNk+M/wn4EIwDiqEAAA6BcH+2nCQ3sAAAAASUVORK5CYII=';
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('advances from slide 1 to slide 2 when the 1-second schedule clock ticks', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+
+		const urls: Record<string, string> = {
+			'drive-img-1': tinyPng,
+			'drive-img-2': secondPng
+		};
+
+		render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			resolveMediaUrl: (driveFileId: string) => urls[driveFileId] ?? tinyPng,
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'slide-img-1',
+					kind: 'image',
+					title: 'Sports Day Poster',
+					driveFileId: 'drive-img-1',
+					mimeType: 'image/png',
+					durationSec: 6,
+					enabled: true
+				},
+				{
+					id: 'slide-img-2',
+					kind: 'image',
+					title: 'Science Fair Poster',
+					driveFileId: 'drive-img-2',
+					mimeType: 'image/png',
+					durationSec: 6,
+					enabled: true
+				}
+			]
+		});
+
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-img-1');
+
+		// Flush the reactive effects between every schedule tick, like a real browser does.
+		for (let tick = 0; tick < 6; tick++) {
+			await vi.advanceTimersByTimeAsync(1000);
+		}
+
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-img-2');
+	});
+
+	it('fires the 10-second all-failed retry when the 1-second schedule clock ticks', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+
+		render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			resolveMediaUrl: () => tinyPng,
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'only-broken',
+					kind: 'image',
+					title: 'Only Broken Poster',
+					driveFileId: 'broken-1',
+					mimeType: 'image/png',
+					durationSec: 10,
+					enabled: true
+				}
+			]
+		});
+
+		const imgEl = document.querySelector('[data-testid="slideshow.image-slide"]');
+		expect(imgEl).not.toBeNull();
+		imgEl?.dispatchEvent(new Event('error'));
+
+		await expect.element(page.getByTestId('slideshow.standby')).toBeVisible();
+
+		// Flush the reactive effects between every schedule tick, like a real browser does.
+		for (let tick = 0; tick < 10; tick++) {
+			await vi.advanceTimersByTimeAsync(1000);
+		}
+
+		await expect.element(page.getByTestId('slideshow.standby')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'only-broken');
+	});
+});
+
 describe('SlideshowPlayer unmuted autoplay rejection fallback', () => {
 	let swallowMediaErrors: ((event: Event) => void) | undefined;
 

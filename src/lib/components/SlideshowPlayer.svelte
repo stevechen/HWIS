@@ -4,7 +4,7 @@
 	import { VolumeX } from '@lucide/svelte';
 	import {
 		filterEligibleSlides,
-		resolveActivePlaylistForDisplay,
+		type ActivePlaylistResolution,
 		type ResolvedDisplaySchedule,
 		type SlideshowSlide
 	} from '$convex/shared/slideshow';
@@ -63,18 +63,59 @@
 		return () => clearInterval(clock);
 	});
 
-	const resolvedPlaylist = $derived(
-		resolveActivePlaylistForDisplay({
-			displayId,
-			defaultPlaylist: {
+	// `nowMs` ticks every second. Reduce it to the primitive ID of the winning schedule
+	// so downstream derived state only invalidates when a schedule boundary is actually
+	// crossed, instead of producing fresh arrays/objects on every clock tick.
+	const activeScheduleId = $derived.by<string | null>(() => {
+		let allMatch: string | null = null;
+		for (const schedule of schedules) {
+			if (nowMs < schedule.startAt || nowMs >= schedule.endAt) continue;
+			if (schedule.targetScope === 'displays' && schedule.displayIds.includes(displayId)) {
+				return schedule.id;
+			}
+			if (schedule.targetScope === 'all' && !allMatch) {
+				allMatch = schedule.id;
+			}
+		}
+		return allMatch;
+	});
+
+	const activeSchedule = $derived(
+		activeScheduleId
+			? (schedules.find((schedule) => schedule.id === activeScheduleId) ?? null)
+			: null
+	);
+
+	// Mirrors `resolveActivePlaylistForDisplay` precedence (display-specific > all displays >
+	// non-empty default playlist > none) without reading `nowMs` directly, in sync
+	// with #314's immediate schedule switching behavior.
+	const resolvedPlaylist: ActivePlaylistResolution = $derived.by(() => {
+		if (activeSchedule) {
+			return {
+				source: 'schedule',
+				playlistId: activeSchedule.playlistId,
+				playlistName: activeSchedule.playlistName,
+				slides: activeSchedule.slides,
+				activeSchedule
+			};
+		}
+		if (slides.length > 0) {
+			return {
+				source: 'default',
 				playlistId,
 				playlistName,
-				slides
-			},
-			schedules,
-			nowMs
-		})
-	);
+				slides,
+				activeSchedule: null
+			};
+		}
+		return {
+			source: 'none',
+			playlistId,
+			playlistName,
+			slides: [],
+			activeSchedule: null
+		};
+	});
 
 	const eligibleSlides = $derived(
 		filterEligibleSlides(resolvedPlaylist.slides, {
@@ -102,6 +143,15 @@
 
 	const safeIndex = $derived(playableSlides.length > 0 ? activeIndex % playableSlides.length : 0);
 	const currentSlide = $derived<SlideshowSlide | null>(playableSlides[safeIndex] ?? null);
+
+	// Primitive projections of the current player state. Timer effects depend on these
+	// instead of arrays/objects so 1s schedule clock ticks cannot restart their timers.
+	const playableSlideCount = $derived(playableSlides.length);
+	const failedSlideCount = $derived(failedSlideIds.length);
+	const currentSlideId = $derived(currentSlide?.id ?? null);
+	const currentSlideKind = $derived(currentSlide?.kind ?? null);
+	const currentSlideDurationSec = $derived(currentSlide?.durationSec ?? 0);
+	const allEligibleFailed = $derived(eligibleSlides.length > 0 && playableSlideCount === 0);
 
 	function getMediaUrl(driveFileId: string | undefined): string {
 		if (!driveFileId) return '';
@@ -242,11 +292,22 @@
 
 	// Timed advancement for images and leaderboards (videos advance strictly on `ended`).
 	$effect(() => {
-		if (!currentSlide) return;
-		if (currentSlide.kind === 'video') return;
-		if (playableSlides.length <= 1 && failedSlideIds.length === 0) return;
-		const delayMs = Math.max(1, currentSlide.durationSec) * 1000;
+		// Read primitives only: restarting on array/object identity would let the 1s
+		// schedule clock cancel this timer before it ever fires.
+		const slideId = currentSlideId;
+		const slideKind = currentSlideKind;
+		const durationSec = currentSlideDurationSec;
+		const playableCount = playableSlideCount;
+		const failedCount = failedSlideCount;
+		const index = safeIndex;
+		const nonce = replayNonce;
+		if (slideId === null || slideKind === null) return;
+		if (slideKind === 'video') return;
+		if (playableCount <= 1 && failedCount === 0) return;
+		const delayMs = Math.max(1, durationSec) * 1000;
 		const timer = setTimeout(() => {
+			// Ignore a stale timer if the player already moved to another slide.
+			if (currentSlideId !== slideId || safeIndex !== index || replayNonce !== nonce) return;
 			advanceSlide();
 		}, delayMs);
 		return () => clearTimeout(timer);
@@ -255,7 +316,7 @@
 	// If every eligible slide errored (e.g. Pi daemon still downloading initial media),
 	// show standby and periodically clear failedSlideIds to retry.
 	$effect(() => {
-		if (eligibleSlides.length === 0 || playableSlides.length > 0) return;
+		if (!allEligibleFailed) return;
 		const timer = setTimeout(() => {
 			failedSlideIds = [];
 			activeIndex = 0;
