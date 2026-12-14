@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
+	import { VolumeX } from '@lucide/svelte';
 	import {
 		filterEligibleSlides,
 		resolveActivePlaylistForDisplay,
@@ -50,6 +51,10 @@
 	let activeIndex = $state(0);
 	let failedSlideIds = $state<string[]>([]);
 	let replayNonce = $state(0);
+	// Browsers block unmuted autoplay until the viewer interacts with the page.
+	// When that happens we fall back to muted playback and offer an unmute prompt.
+	let autoplayMutedFallback = $state(false);
+	let activeVideoEl: HTMLVideoElement | null = null;
 
 	onMount(() => {
 		const clock = setInterval(() => {
@@ -137,6 +142,32 @@
 		advanceSlide();
 	}
 
+	function getErrorName(err: unknown): string {
+		if (err instanceof Error) return err.name;
+		if (typeof err === 'object' && err !== null && 'name' in err) {
+			const name = err.name;
+			return typeof name === 'string' ? name : '';
+		}
+		return '';
+	}
+
+	function handleUnmute() {
+		autoplayMutedFallback = false;
+		const video = activeVideoEl;
+		if (!video) return;
+		video.muted = false;
+		if (!video.paused) return;
+		const playPromise = video.play?.();
+		if (playPromise && typeof playPromise.catch === 'function') {
+			playPromise.catch((err: unknown) => {
+				if (getErrorName(err) === 'AbortError') return;
+				// Still blocked (e.g. programmatic click without user activation): stay muted.
+				autoplayMutedFallback = true;
+				video.muted = true;
+			});
+		}
+	}
+
 	const VIDEO_STALL_TIMEOUT_MS = 15_000;
 
 	/**
@@ -145,6 +176,7 @@
 	 */
 	function monitorVideoPlayback(node: HTMLVideoElement, slideId: string) {
 		let stallTimer: ReturnType<typeof setTimeout> | null = null;
+		activeVideoEl = node;
 
 		const clearStallTimer = () => {
 			if (stallTimer !== null) {
@@ -164,12 +196,33 @@
 		node.addEventListener('playing', clearStallTimer);
 		node.addEventListener('timeupdate', clearStallTimer);
 
+		/**
+		 * Fall back to muted playback when the browser blocks unmuted autoplay.
+		 * A rejection of the muted retry (other than AbortError) fails the slide.
+		 */
+		const retryMuted = () => {
+			autoplayMutedFallback = true;
+			node.muted = true;
+			const mutedPlayPromise = node.play?.();
+			if (!mutedPlayPromise || typeof mutedPlayPromise.catch !== 'function') return;
+			mutedPlayPromise.catch((err: unknown) => {
+				if (getErrorName(err) === 'AbortError') return;
+				handleSlideError(slideId);
+			});
+		};
+
 		const playPromise = node.play?.();
 		if (playPromise && typeof playPromise.catch === 'function') {
 			playPromise.catch((err: unknown) => {
-				const name = err instanceof Error ? err.name : '';
+				const name = getErrorName(err);
 				// Ignore AbortError caused by normal slide transition / unmount
 				if (name === 'AbortError') return;
+				// Unmuted autoplay is commonly blocked before the viewer interacts with
+				// the page; play muted instead of dropping the slide to standby.
+				if (name === 'NotAllowedError' && !node.muted) {
+					retryMuted();
+					return;
+				}
 				handleSlideError(slideId);
 			});
 		}
@@ -180,6 +233,9 @@
 				node.removeEventListener('stalled', onStalled);
 				node.removeEventListener('playing', clearStallTimer);
 				node.removeEventListener('timeupdate', clearStallTimer);
+				if (activeVideoEl === node) {
+					activeVideoEl = null;
+				}
 			}
 		};
 	}
@@ -265,13 +321,24 @@
 							src={mediaUrl}
 							autoplay
 							playsinline
-							muted={false}
+							muted={autoplayMutedFallback}
 							use:monitorVideoPlayback={slideId}
 							class="relative z-10 size-full object-contain"
 							data-testid="slideshow.video-slide"
 							onended={handleVideoEnded}
 							onerror={() => handleSlideError(slideId)}
 						></video>
+						{#if autoplayMutedFallback}
+							<button
+								type="button"
+								class="absolute right-4 bottom-4 z-20 inline-flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/85 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+								data-testid="slideshow.unmute-prompt"
+								onclick={handleUnmute}
+							>
+								<VolumeX class="size-4" />
+								Sound muted by browser — click to unmute
+							</button>
+						{/if}
 					</div>
 				{/if}
 			</div>

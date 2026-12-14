@@ -471,3 +471,85 @@ describe('SlideshowPlayer leaderboard rotation (#304)', () => {
 			.toHaveAttribute('data-slide-id', 'slide-default-vid');
 	});
 });
+
+describe('SlideshowPlayer unmuted autoplay rejection fallback', () => {
+	let swallowMediaErrors: ((event: Event) => void) | undefined;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		// The local Pi media server is not running in component tests, so the media
+		// elements would fire `error` and drop the slide before we can interact with it.
+		swallowMediaErrors = (event: Event) => {
+			if (event.target instanceof HTMLMediaElement) event.stopPropagation();
+		};
+		document.addEventListener('error', swallowMediaErrors, true);
+	});
+
+	afterEach(() => {
+		if (swallowMediaErrors) {
+			document.removeEventListener('error', swallowMediaErrors, true);
+			swallowMediaErrors = undefined;
+		}
+		vi.restoreAllMocks();
+		vi.useRealTimers();
+	});
+
+	it('keeps the video slide active, mutes it, and offers an unmute prompt when autoplay is blocked', async () => {
+		let rejectedUnmutedPlay = false;
+		vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (
+			this: HTMLMediaElement
+		) {
+			if (!this.muted && !rejectedUnmutedPlay) {
+				rejectedUnmutedPlay = true;
+				return Promise.reject(
+					new DOMException(
+						'play() failed because the user did not interact with the document first.',
+						'NotAllowedError'
+					)
+				);
+			}
+			return Promise.resolve();
+		});
+
+		render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'slide-vid-1',
+					kind: 'video',
+					title: 'Assembly Highlight',
+					driveFileId: 'drive-vid-1',
+					mimeType: 'video/mp4',
+					durationSec: 0,
+					enabled: true
+				}
+			]
+		});
+
+		const videoEl = document.querySelector(
+			'[data-testid="slideshow.video-slide"]'
+		) as HTMLVideoElement;
+		expect(videoEl).not.toBeNull();
+
+		// The blocked unmuted play must not unmount the video or fall back to standby.
+		await expect.element(page.getByTestId('slideshow.unmute-prompt')).toBeVisible();
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-vid-1');
+		await expect.element(page.getByTestId('slideshow.standby')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('slideshow.video-slide')).toBeVisible();
+		expect(videoEl.muted).toBe(true);
+		expect(rejectedUnmutedPlay).toBe(true);
+
+		// Clicking the prompt is a user gesture: unmute and hide the prompt.
+		await page.getByTestId('slideshow.unmute-prompt').click();
+		await expect.element(page.getByTestId('slideshow.unmute-prompt')).not.toBeInTheDocument();
+		await vi.waitFor(() => expect(videoEl.muted).toBe(false));
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-vid-1');
+	});
+});
