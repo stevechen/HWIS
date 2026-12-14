@@ -3,7 +3,7 @@ import { convexTest, modules, mockAuthUser, seedUser } from './test.setup';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { api } from './_generated/api';
 import schema from './schema';
-import { parseTaipeiDateTimeLocal } from './shared/slideshow';
+import { normalizePlaylistSlides, parseTaipeiDateTimeLocal } from './shared/slideshow';
 
 describe('slideshow multi-playlist library, migration, and display read (#311)', () => {
 	beforeEach(() => {
@@ -802,5 +802,287 @@ describe('slideshow multi-playlist library, migration, and display read (#311)',
 			files: Array<{ driveFileId: string }>;
 		};
 		expect(afterDeleteBody.files.map((f) => f.driveFileId)).toEqual(['drv-default']);
+	});
+
+	it('getForDisplay returns the soonest-ending live schedule even with many further-future schedules across displays', async () => {
+		const t = await convexTest(schema, modules);
+		const tokenLobby = await pairDisplay(t, 'Lobby TV');
+		const tokenGym = await pairDisplay(t, 'Gym TV');
+
+		mockAuthUser({
+			authId: 'admin-playlist',
+			name: 'Playlist Admin',
+			role: 'admin',
+			status: 'active'
+		});
+		const displays = await t.query(api.displays.list, {});
+		const lobbyId = displays.find((d) => d.name === 'Lobby TV')!._id;
+		const gymId = displays.find((d) => d.name === 'Gym TV')!._id;
+
+		const defaultPl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Default Loop',
+			slides: [{ kind: 'leaderboard_houses', title: 'House Points', durationSec: 10 }]
+		});
+		const futurePlAll = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Future All',
+			slides: [{ kind: 'leaderboard_classes', title: 'Class Points', durationSec: 10 }]
+		});
+		const futurePlGym = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Future Gym',
+			slides: [{ kind: 'leaderboard_houses', title: 'Gym House Points', durationSec: 10 }]
+		});
+
+		// System time is 2026-12-02 20:00 Asia/Taipei
+		const now = parseTaipeiDateTimeLocal('2026-12-02T20:00');
+		const liveEnd = parseTaipeiDateTimeLocal('2026-12-02T21:00');
+		const farFutureStart = parseTaipeiDateTimeLocal('2026-12-10T08:00');
+
+		// Currently live schedule ending soon on Lobby TV
+		const liveSch = await t.mutation(api.slideshow.createSchedule, {
+			playlistId: defaultPl._id,
+			targetScope: 'displays',
+			displayIds: [lobbyId],
+			startAt: now - 3600_000,
+			endAt: liveEnd
+		});
+
+		// Create 25 non-overlapping further-future schedules across All Displays and Gym TV
+		for (let i = 0; i < 25; i++) {
+			const slotStart = farFutureStart + i * 3600_000;
+			const slotEnd = farFutureStart + (i + 1) * 3600_000;
+			await t.mutation(api.slideshow.createSchedule, {
+				playlistId: i % 2 === 0 ? futurePlAll._id : futurePlGym._id,
+				targetScope: i % 2 === 0 ? 'all' : 'displays',
+				displayIds: i % 2 === 0 ? [] : [gymId],
+				startAt: slotStart,
+				endAt: slotEnd
+			});
+		}
+
+		mockAuthUser(null);
+		const lobbyState = await t.query(api.slideshow.getForDisplay, { displayToken: tokenLobby });
+		expect(lobbyState.schedules.map((s) => s.id)).toContain(liveSch._id);
+		expect(lobbyState.schedules.find((s) => s.id === liveSch._id)).toBeDefined();
+	});
+
+	it('deletePlaylist refuses deleting a playlist with an active schedule even with 205 past schedules; createSchedule enforces MAX_SCHEDULES cap', async () => {
+		const t = await convexTest(schema, modules);
+		await pairDisplay(t, 'Lobby TV');
+
+		mockAuthUser({
+			authId: 'admin-playlist',
+			name: 'Playlist Admin',
+			role: 'admin',
+			status: 'active'
+		});
+		const displays = await t.query(api.displays.list, {});
+		const lobbyId = displays.find((d) => d.name === 'Lobby TV')!._id;
+
+		await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Default Loop',
+			slides: [{ kind: 'leaderboard_houses', title: 'House Points', durationSec: 10 }]
+		});
+		const activePl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Active Playlist',
+			slides: [{ kind: 'leaderboard_classes', title: 'Class Leaderboard', durationSec: 10 }]
+		});
+		const manyPl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Many Schedules Base',
+			slides: [{ kind: 'leaderboard_houses', title: 'Many', durationSec: 10 }]
+		});
+
+		// System time is 2026-12-02 20:00 Asia/Taipei
+		const now = parseTaipeiDateTimeLocal('2026-12-02T20:00');
+		const liveEnd = parseTaipeiDateTimeLocal('2026-12-02T21:00');
+		const pastStart = parseTaipeiDateTimeLocal('2026-10-01T08:00');
+		const expiredUpdateStart = parseTaipeiDateTimeLocal('2026-11-15T08:00');
+		const expiredUpdateEnd = parseTaipeiDateTimeLocal('2026-11-15T10:00');
+
+		// Create an active schedule on activePl
+		const activeSch = await t.mutation(api.slideshow.createSchedule, {
+			playlistId: activePl._id,
+			targetScope: 'displays',
+			displayIds: [lobbyId],
+			startAt: now - 3600_000,
+			endAt: liveEnd
+		});
+
+		// Seed 205 expired schedules directly on activePl (beyond MAX_SCHEDULES)
+		await t.run(async (ctx) => {
+			for (let i = 0; i < 205; i++) {
+				await ctx.db.insert('slideshow_schedules', {
+					playlistId: activePl._id,
+					targetScope: 'displays',
+					displayIds: [lobbyId],
+					startAt: pastStart + i * 60_000,
+					endAt: pastStart + (i + 1) * 60_000,
+					createdAt: pastStart,
+					updatedAt: pastStart
+				});
+			}
+		});
+
+		// deletePlaylist must still refuse because activeSch is active on activePl
+		await expect(
+			t.mutation(api.slideshow.deletePlaylist, { playlistId: activePl._id })
+		).rejects.toThrow(/schedule/i);
+
+		// Expire the active schedule (non-overlapping past slot) so deletion becomes allowed
+		await t.mutation(api.slideshow.updateSchedule, {
+			scheduleId: activeSch._id,
+			playlistId: activePl._id,
+			targetScope: 'displays',
+			displayIds: [lobbyId],
+			startAt: expiredUpdateStart,
+			endAt: expiredUpdateEnd
+		});
+
+		await t.mutation(api.slideshow.deletePlaylist, { playlistId: activePl._id });
+
+		// Seed remaining active/upcoming schedules up to MAX_SCHEDULES (200)
+		// (only active/upcoming rows count toward the 200 cap)
+		await t.run(async (ctx) => {
+			for (let i = 0; i < 200; i++) {
+				await ctx.db.insert('slideshow_schedules', {
+					playlistId: manyPl._id,
+					targetScope: 'all',
+					displayIds: [],
+					startAt: now + (i + 1) * 3600_000,
+					endAt: now + (i + 2) * 3600_000,
+					createdAt: now,
+					updatedAt: now
+				});
+			}
+		});
+
+		const overflowPl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Overflow',
+			slides: [{ kind: 'leaderboard_houses', title: 'Overflow', durationSec: 10 }]
+		});
+		await expect(
+			t.mutation(api.slideshow.createSchedule, {
+				playlistId: overflowPl._id,
+				targetScope: 'all',
+				displayIds: [],
+				startAt: now + 300 * 3600_000,
+				endAt: now + 301 * 3600_000
+			})
+		).rejects.toThrow(/Cannot have more than 200 active or upcoming schedules/);
+	});
+
+	it('rejects active ESL-only admin from slideshow admin operations', async () => {
+		const t = await convexTest(schema, modules);
+		await pairDisplay(t, 'Lobby TV');
+
+		await seedUser(t, {
+			authId: 'admin-playlist',
+			name: 'Playlist Admin',
+			role: 'admin',
+			status: 'active'
+		});
+		mockAuthUser({
+			authId: 'admin-playlist',
+			name: 'Playlist Admin',
+			role: 'admin',
+			status: 'active'
+		});
+		const displays = await t.query(api.displays.list, {});
+		const lobbyId = displays.find((d) => d.name === 'Lobby TV')!._id;
+		const pl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Admin Playlist',
+			slides: [{ kind: 'leaderboard_houses', title: 'House Points', durationSec: 10 }]
+		});
+
+		await seedUser(t, {
+			authId: 'esl-admin',
+			name: 'ESL Admin',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+		mockAuthUser({
+			authId: 'esl-admin',
+			name: 'ESL Admin',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+
+		await expect(t.query(api.slideshow.getAdminState, {})).rejects.toThrow(/Forbidden/i);
+		await expect(
+			t.mutation(api.slideshow.savePlaylist, {
+				name: 'ESL Playlist',
+				slides: [{ kind: 'leaderboard_houses', title: 'House Points', durationSec: 10 }]
+			})
+		).rejects.toThrow(/Forbidden/i);
+		await expect(
+			t.mutation(api.slideshow.createSchedule, {
+				playlistId: pl._id,
+				targetScope: 'displays',
+				displayIds: [lobbyId],
+				startAt: parseTaipeiDateTimeLocal('2026-12-15T08:00'),
+				endAt: parseTaipeiDateTimeLocal('2026-12-15T12:00')
+			})
+		).rejects.toThrow(/Forbidden/i);
+	});
+
+	it('normalizePlaylistSlides disambiguates duplicate IDs and getAdminState sourceMissing is false when >200 media rows exist', async () => {
+		const normalized = normalizePlaylistSlides([
+			{ id: 'slide_2', kind: 'leaderboard_houses', title: 'First', durationSec: 10 },
+			{ id: 'slide_2', kind: 'leaderboard_classes', title: 'Second', durationSec: 10 }
+		]);
+		expect(normalized[0].id).toBe('slide_2');
+		expect(normalized[1].id).toBe('slide_2_1');
+
+		const t = await convexTest(schema, modules);
+		await seedAdmin(t);
+
+		const pl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Duplicate ID Test',
+			slides: [
+				{ id: 'same-id', kind: 'leaderboard_houses', title: 'First', durationSec: 10 },
+				{ id: 'same-id', kind: 'leaderboard_classes', title: 'Second', durationSec: 10 }
+			]
+		});
+		expect(pl.slides[0].id).not.toBe(pl.slides[1].id);
+		expect(pl.slides[0].id).toBe('same-id');
+
+		// Insert 250 media rows (past the old 200 take limit)
+		await t.run(async (ctx) => {
+			for (let i = 0; i < 250; i++) {
+				await ctx.db.insert('slideshow_media', {
+					driveFileId: `drive-${i}`,
+					name: `media-${i}.png`,
+					mimeType: 'image/png',
+					mediaKind: 'image',
+					sizeBytes: 1000,
+					modifiedTime: '2026-12-01T00:00:00Z',
+					syncedAt: Date.now()
+				});
+			}
+			await ctx.db.insert('settings', {
+				key: 'slideshow.driveLastSyncedAt',
+				value: String(Date.now()),
+				updatedAt: Date.now()
+			});
+		});
+
+		const mediaPl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Media Ref Test',
+			slides: [
+				{
+					kind: 'image',
+					title: 'Referenced Media Past 200',
+					driveFileId: 'drive-240',
+					mimeType: 'image/png',
+					durationSec: 6
+				}
+			]
+		});
+
+		const adminState = await t.query(api.slideshow.getAdminState, {});
+		const mediaSlide = adminState.playlists.find((p) => p._id === mediaPl._id)?.slides[0];
+		expect(mediaSlide).toBeDefined();
+		expect(mediaSlide?.sourceMissing).toBe(false);
 	});
 });

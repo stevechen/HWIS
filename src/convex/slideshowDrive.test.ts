@@ -440,4 +440,177 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 			classes: null
 		});
 	});
+
+	it('rejects active ESL-only admin from slideshowDrive.syncFolder', async () => {
+		const t = await convexTest(schema, modules);
+		await seedAdmin(t);
+
+		await t.mutation(api.slideshow.setDriveFolder, {
+			folderInput: '1SchoolLobbyFolderId12345'
+		});
+
+		// Seed an ESL-only admin (teacher with departmentRoles.esl = 'admin')
+		await seedUser(t, {
+			authId: 'esl-admin-drive',
+			name: 'ESL Admin Drive',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+		mockAuthUser({
+			authId: 'esl-admin-drive',
+			name: 'ESL Admin Drive',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+
+		// syncFolder should reject ESL-only admin
+		await expect(t.action(api.slideshowDrive.syncFolder, {})).rejects.toThrow(/Forbidden/i);
+	});
+
+	it('verifies thumbnail fetch receives AbortSignal and MAX_MEDIA_LIBRARY_ITEMS cap / overflow skippedCount', async () => {
+		const t = await convexTest(schema, modules);
+		await seedAdmin(t);
+
+		vi.stubEnv(
+			'GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_EMAIL',
+			'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com'
+		);
+		vi.stubEnv('GOOGLE_TV_MEDIA_SERVICE_ACCOUNT_PRIVATE_KEY', 'fake-pem-key');
+
+		vi.spyOn(JWT.prototype, 'authorize').mockResolvedValue({
+			access_token: 'mock-access-token'
+		} as never);
+		vi.spyOn(JWT.prototype, 'getAccessToken').mockResolvedValue({
+			token: 'mock-access-token',
+			res: null
+		} as never);
+
+		const fetchMock = vi.spyOn(globalThis, 'fetch');
+		const thumbnailFetchSignals: Array<AbortSignal | null | undefined> = [];
+		let thumbnailFetchCount = 0;
+		const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+		fetchMock.mockImplementation(async (input, init?) => {
+			const url = String(input);
+			if (url.includes('/files/1CapTestFolderId12345?')) {
+				return new Response(
+					JSON.stringify({
+						id: '1CapTestFolderId12345',
+						name: 'Cap Test Media',
+						mimeType: 'application/vnd.google-apps.folder',
+						trashed: false
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			if (url.startsWith('https://lh3.googleusercontent.com/')) {
+				thumbnailFetchCount += 1;
+				thumbnailFetchSignals.push(init?.signal);
+				return new Response(pngBytes, {
+					status: 200,
+					headers: { 'Content-Type': 'image/png' }
+				});
+			}
+			return new Response(JSON.stringify({ files: [] }), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		});
+
+		await t.mutation(api.slideshow.setDriveFolder, { folderInput: '1CapTestFolderId12345' });
+
+		// Test 1: Verify thumbnail fetch receives AbortSignal with timeout
+		const singleFile = [
+			{
+				id: 'drive-img-signal',
+				name: 'signal-test.png',
+				mimeType: 'image/png',
+				size: '12345',
+				modifiedTime: '2026-12-01T08:00:00Z',
+				md5Checksum: 'hash-signal',
+				thumbnailLink: 'https://lh3.googleusercontent.com/signal-test'
+			}
+		];
+
+		fetchMock.mockImplementation(async (input, init?) => {
+			const url = String(input);
+			if (url.includes('/files/1CapTestFolderId12345?')) {
+				return new Response(
+					JSON.stringify({
+						id: '1CapTestFolderId12345',
+						name: 'Cap Test Media',
+						mimeType: 'application/vnd.google-apps.folder',
+						trashed: false
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			if (url.startsWith('https://lh3.googleusercontent.com/')) {
+				thumbnailFetchCount += 1;
+				thumbnailFetchSignals.push(init?.signal);
+				return new Response(pngBytes, {
+					status: 200,
+					headers: { 'Content-Type': 'image/png' }
+				});
+			}
+			return new Response(JSON.stringify({ files: singleFile }), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		});
+
+		await t.action(api.slideshowDrive.syncFolder, {});
+		expect(thumbnailFetchCount).toBe(1);
+		expect(thumbnailFetchSignals[0]).toBeInstanceOf(AbortSignal);
+		expect(thumbnailFetchSignals[0]?.aborted).toBe(false);
+
+		// Test 2: MAX_MEDIA_LIBRARY_ITEMS cap and overflow skippedCount
+		// Create more than MAX_MEDIA_LIBRARY_ITEMS (500) valid files
+		const manyFiles = Array.from({ length: 510 }, (_, i) => ({
+			id: `drive-cap-${i}`,
+			name: `cap-${i}.png`,
+			mimeType: 'image/png',
+			size: '12345',
+			modifiedTime: '2026-12-01T08:00:00Z',
+			md5Checksum: `hash-${i}`,
+			thumbnailLink: `https://lh3.googleusercontent.com/cap-${i}`
+		}));
+
+		fetchMock.mockImplementation(async (input) => {
+			const url = String(input);
+			if (url.includes('/files/1CapTestFolderId12345?')) {
+				return new Response(
+					JSON.stringify({
+						id: '1CapTestFolderId12345',
+						name: 'Cap Test Media',
+						mimeType: 'application/vnd.google-apps.folder',
+						trashed: false
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			if (url.startsWith('https://lh3.googleusercontent.com/')) {
+				thumbnailFetchCount += 1;
+				return new Response(pngBytes, {
+					status: 200,
+					headers: { 'Content-Type': 'image/png' }
+				});
+			}
+			return new Response(JSON.stringify({ files: manyFiles }), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		});
+
+		const result = await t.action(api.slideshowDrive.syncFolder, {});
+		// Should cap at MAX_MEDIA_LIBRARY_ITEMS (500) and count 10 overflow as skipped
+		expect(result.syncedCount).toBe(500);
+		expect(result.skippedCount).toBe(10); // 510 - 500 = 10 overflow
+
+		// Verify library only has 500 items
+		const library = await t.query(api.slideshow.listMediaLibrary, {});
+		expect(library.items.length).toBe(500);
+	});
 });

@@ -67,17 +67,18 @@
 		return `${data.playlistId ?? ''}:${data.updatedAt}:${data.driveLastSyncedAt ?? 0}:${schedules}`;
 	});
 
-	// Allow local loopback override via ?mediaBase= (for tests/dev); restrict to loopback/same-origin
+	// Allow local loopback override via ?mediaBase= (for tests/dev); restrict to http/https + loopback/same-origin
 	const localMediaBaseUrl = $derived.by(() => {
 		const raw = page.url.searchParams.get('mediaBase')?.trim();
 		if (!raw) return DEFAULT_LOCAL_MEDIA_BASE_URL;
 		try {
 			const parsed = new URL(raw);
+			const isAllowedProtocol = parsed.protocol === 'http:' || parsed.protocol === 'https:';
 			const isLoopback =
 				parsed.hostname === '127.0.0.1' ||
 				parsed.hostname === 'localhost' ||
 				parsed.origin === page.url.origin;
-			return isLoopback ? parsed.origin : DEFAULT_LOCAL_MEDIA_BASE_URL;
+			return isAllowedProtocol && isLoopback ? parsed.origin : DEFAULT_LOCAL_MEDIA_BASE_URL;
 		} catch {
 			return DEFAULT_LOCAL_MEDIA_BASE_URL;
 		}
@@ -211,22 +212,30 @@
 		if (!syncKey || syncKey === lastTriggeredSyncKey) return;
 		lastTriggeredSyncKey = syncKey;
 		const base = localMediaBaseUrl.replace(/\/+$/, '');
+		let cancelled = false;
 		void (async () => {
 			try {
 				await tokenSyncPromise;
+				if (cancelled) return;
 				const res = await fetch(`${base}/sync`, {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
 					body: '{}'
 				});
+				if (cancelled) return;
+				if (!res.ok) return;
 				const data = (await res.json()) as { downloaded?: number };
-				if (res.ok && typeof data.downloaded === 'number' && data.downloaded > 0) {
+				if (cancelled) return;
+				if (typeof data.downloaded === 'number' && data.downloaded > 0) {
 					mediaSyncNonce += 1;
 				}
 			} catch {
 				// Desktop browsers without a local daemon must keep working cleanly.
 			}
 		})();
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	// Disconnect immediately if an Admin revokes this display

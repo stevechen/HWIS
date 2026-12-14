@@ -12,6 +12,7 @@ import {
 	formatMediaShareGuidance,
 	resolveMediaDriveCredential
 } from './shared/slideshow_drive';
+import { MAX_MEDIA_LIBRARY_ITEMS } from './shared/slideshow';
 
 function readEnv(key: string): string | undefined {
 	const value = process.env[key]?.trim();
@@ -42,6 +43,9 @@ async function getMediaAccessToken(email: string, privateKey: string): Promise<s
 	}
 	return token;
 }
+
+const THUMBNAIL_FETCH_TIMEOUT_MS = 8_000;
+const THUMBNAIL_CONCURRENCY = 6;
 
 /**
  * Admin-triggered sync of the school Google Drive folder into `slideshow_media`.
@@ -145,14 +149,17 @@ export const syncFolder = action({
 		const existingByDriveId = new Map(existingThumbs.map((row) => [row.driveFileId, row]));
 
 		const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
+		const newlyStoredThumbnailIds: Id<'_storage'>[] = [];
+
 		async function fetchAndStoreThumbnail(
 			thumbnailLink: string | undefined
 		): Promise<Id<'_storage'> | undefined> {
 			if (!thumbnailLink) return undefined;
 			try {
-				let res = await fetch(thumbnailLink, { headers });
+				const signal = AbortSignal.timeout(THUMBNAIL_FETCH_TIMEOUT_MS);
+				let res = await fetch(thumbnailLink, { headers, signal });
 				if (!res.ok && (res.status === 401 || res.status === 403)) {
-					res = await fetch(thumbnailLink);
+					res = await fetch(thumbnailLink, { signal });
 				}
 				if (!res.ok) return undefined;
 				const contentType = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
@@ -164,13 +171,16 @@ export const syncFolder = action({
 					return undefined;
 				}
 				const blob = new Blob([bytes], { type: contentType || 'image/jpeg' });
-				return await ctx.storage.store(blob);
+				const storageId = await ctx.storage.store(blob);
+				newlyStoredThumbnailIds.push(storageId);
+				return storageId;
 			} catch {
 				return undefined;
 			}
 		}
 
-		const supported: Array<{
+		// Filter/classify files first into valid supported candidates
+		type Candidate = {
 			driveFileId: string;
 			name: string;
 			mimeType: string;
@@ -178,9 +188,11 @@ export const syncFolder = action({
 			sizeBytes: number;
 			modifiedTime: string;
 			md5Checksum?: string;
-			thumbnailUrl?: string;
-			thumbnailStorageId?: Id<'_storage'>;
-		}> = [];
+			thumbnailLink?: string;
+			existingThumbnailStorageId?: Id<'_storage'>;
+			isUnchanged: boolean;
+		};
+		const candidates: Candidate[] = [];
 		let skippedCount = 0;
 
 		for (const file of files) {
@@ -202,11 +214,7 @@ export const syncFolder = action({
 					? file.md5Checksum === existing.md5Checksum
 					: Boolean(modifiedTime) && existing?.modifiedTime === modifiedTime);
 
-			const thumbnailStorageId = isUnchanged
-				? existing?.thumbnailStorageId
-				: await fetchAndStoreThumbnail(file.thumbnailLink);
-
-			supported.push({
+			candidates.push({
 				driveFileId: file.id,
 				name: file.name,
 				mimeType: file.mimeType,
@@ -214,16 +222,73 @@ export const syncFolder = action({
 				sizeBytes: Number.isFinite(parsedSize) && parsedSize >= 0 ? parsedSize : 0,
 				modifiedTime,
 				...(file.md5Checksum ? { md5Checksum: file.md5Checksum } : {}),
-				...(file.thumbnailLink ? { thumbnailUrl: file.thumbnailLink } : {}),
+				...(file.thumbnailLink ? { thumbnailLink: file.thumbnailLink } : {}),
+				existingThumbnailStorageId: existing?.thumbnailStorageId,
+				isUnchanged
+			});
+		}
+
+		// Cap candidates at MAX_MEDIA_LIBRARY_ITEMS, count overflow as skipped
+		if (candidates.length > MAX_MEDIA_LIBRARY_ITEMS) {
+			const overflow = candidates.length - MAX_MEDIA_LIBRARY_ITEMS;
+			skippedCount += overflow;
+			candidates.splice(MAX_MEDIA_LIBRARY_ITEMS);
+		}
+
+		// Fetch/reuse thumbnails with bounded concurrency
+		const supported: Array<{
+			driveFileId: string;
+			name: string;
+			mimeType: string;
+			mediaKind: 'image' | 'video';
+			sizeBytes: number;
+			modifiedTime: string;
+			md5Checksum?: string;
+			thumbnailUrl?: string;
+			thumbnailStorageId?: Id<'_storage'>;
+		}> = [];
+
+		async function processCandidate(candidate: Candidate) {
+			const thumbnailStorageId = candidate.isUnchanged
+				? candidate.existingThumbnailStorageId
+				: await fetchAndStoreThumbnail(candidate.thumbnailLink);
+
+			supported.push({
+				driveFileId: candidate.driveFileId,
+				name: candidate.name,
+				mimeType: candidate.mimeType,
+				mediaKind: candidate.mediaKind,
+				sizeBytes: candidate.sizeBytes,
+				modifiedTime: candidate.modifiedTime,
+				...(candidate.md5Checksum ? { md5Checksum: candidate.md5Checksum } : {}),
+				...(candidate.thumbnailLink ? { thumbnailUrl: candidate.thumbnailLink } : {}),
 				...(thumbnailStorageId ? { thumbnailStorageId } : {})
 			});
 		}
 
+		// Simple bounded concurrency using a queue
+		const queue = [...candidates];
+		const workers = Array.from(
+			{ length: Math.min(THUMBNAIL_CONCURRENCY, candidates.length) },
+			async () => {
+				while (queue.length > 0) {
+					const candidate = queue.shift()!;
+					await processCandidate(candidate);
+				}
+			}
+		);
+
 		const syncedAt = Date.now();
-		await ctx.runMutation(internal.slideshow.replaceMediaLibrary, {
-			syncedAt,
-			items: supported
-		});
+		try {
+			await Promise.all(workers);
+			await ctx.runMutation(internal.slideshow.replaceMediaLibrary, {
+				syncedAt,
+				items: supported
+			});
+		} catch (err) {
+			await Promise.allSettled(newlyStoredThumbnailIds.map((id) => ctx.storage.delete(id)));
+			throw err;
+		}
 
 		return {
 			syncedCount: supported.length,

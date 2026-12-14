@@ -14,7 +14,9 @@ import { generateRandomHex } from './shared/display_pairing';
 import { parseDriveFolderId, resolveMediaDriveCredential } from './shared/slideshow_drive';
 import {
 	DEFAULT_PLAYLIST_NAME,
+	MAX_MEDIA_LIBRARY_ITEMS,
 	MAX_PLAYLISTS,
+	MAX_SCHEDULES,
 	findSameScopeScheduleConflict,
 	formatTaipeiDateTimeDisplay,
 	migrateLegacySlides,
@@ -162,14 +164,12 @@ async function resolveDisplayDefaultPlaylist(
 	return readGlobalDefaultPlaylist(ctx);
 }
 
-const MAX_SCHEDULES = 200;
-
 const scheduleTargetScopeValidator = v.union(v.literal('all'), v.literal('displays'));
 
 /**
  * Compact reactive slideshow payload for paired HDTVs.
  * Free-Quota Impact: 1 indexed lookup on `displays.by_tokenHash` + 1 point-get/indexed lookup
- * on `slideshow_playlists` + bounded `.take(20)` on `slideshow_schedules.by_endAt` + batch gets
+ * on `slideshow_playlists` + bounded `.take(MAX_SCHEDULES)` on `slideshow_schedules.by_endAt` filtering `endAt > now` + batch gets
  * for distinct referenced scheduled playlists + 3 indexed lookups on `settings.by_key`.
  * Never reads `slideshow_media` or `leaderboard_thumbnails` (ADR-0019 / ADR-0021).
  */
@@ -182,10 +182,14 @@ export const getForDisplay = query({
 		if (!display) {
 			throw new Error('Unauthorized: Invalid or revoked display token');
 		}
+		const now = Date.now();
 		const [defaultPlaylist, boards, recentSchedules, lastSyncRow] = await Promise.all([
 			resolveDisplayDefaultPlaylist(ctx, display),
 			readBoardFlags(ctx),
-			ctx.db.query('slideshow_schedules').withIndex('by_endAt').order('desc').take(20),
+			ctx.db
+				.query('slideshow_schedules')
+				.withIndex('by_endAt', (q) => q.gt('endAt', now))
+				.take(MAX_SCHEDULES),
 			ctx.db
 				.query('settings')
 				.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
@@ -250,10 +254,9 @@ export const getAdminState = query({
 	args: {},
 	handler: async (ctx) => {
 		await requireAdminRole(ctx);
-		const [playlists, boards, mediaRows, lastSyncRow, scheduleRows] = await Promise.all([
+		const [playlists, boards, lastSyncRow, scheduleRows] = await Promise.all([
 			readAllPlaylists(ctx),
 			readBoardFlags(ctx),
-			ctx.db.query('slideshow_media').take(200),
 			ctx.db
 				.query('settings')
 				.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
@@ -272,8 +275,31 @@ export const getAdminState = query({
 				)
 				.first()
 		]);
-		const syncedIds = new Set(mediaRows.map((m) => m.driveFileId));
 		const hasSynced = Boolean(lastSyncRow?.value);
+
+		// Only if Drive has been synced at least once, check for missing media references.
+		let syncedIds = new Set<string>();
+		if (hasSynced) {
+			const driveFileIds = new Set<string>();
+			for (const playlist of playlists) {
+				for (const slide of playlist.slides) {
+					if ((slide.kind === 'image' || slide.kind === 'video') && slide.driveFileId) {
+						driveFileIds.add(slide.driveFileId);
+					}
+				}
+			}
+			const mediaRows = await Promise.all(
+				Array.from(driveFileIds).map((id) =>
+					ctx.db
+						.query('slideshow_media')
+						.withIndex('by_driveFileId', (q) => q.eq('driveFileId', id))
+						.first()
+				)
+			);
+			syncedIds = new Set(
+				mediaRows.filter((m): m is Doc<'slideshow_media'> => m !== null).map((m) => m.driveFileId)
+			);
+		}
 
 		const annotatedPlaylists = playlists.map((playlist) => ({
 			...playlist,
@@ -402,7 +428,7 @@ export const listMediaLibrary = query({
 	handler: async (ctx) => {
 		await requireAdminRole(ctx);
 		const [items, folderRow, syncRow] = await Promise.all([
-			ctx.db.query('slideshow_media').take(200),
+			ctx.db.query('slideshow_media').take(MAX_MEDIA_LIBRARY_ITEMS),
 			ctx.db
 				.query('settings')
 				.withIndex('by_key', (q) => q.eq('key', DRIVE_FOLDER_SETTINGS_KEY))
@@ -437,7 +463,7 @@ export const listMediaLibrary = query({
 export const listMediaThumbnailStateInternal = internalQuery({
 	args: {},
 	handler: async (ctx) => {
-		const rows = await ctx.db.query('slideshow_media').take(500);
+		const rows = await ctx.db.query('slideshow_media').take(MAX_MEDIA_LIBRARY_ITEMS);
 		return rows.map((row) => ({
 			driveFileId: row.driveFileId,
 			modifiedTime: row.modifiedTime,
@@ -570,6 +596,7 @@ export const getManifestForDisplay = internalQuery({
 /**
  * Internal atomic replacement of synced Media Library rows.
  * Deliberately never touches `slideshow_playlists` so live TVs are not invalidated.
+ * Updating `slideshow.driveLastSyncedAt` notifies paired displays to sync.
  */
 export const replaceMediaLibrary = internalMutation({
 	args: {
@@ -589,8 +616,16 @@ export const replaceMediaLibrary = internalMutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		const existing = await ctx.db.query('slideshow_media').take(500);
-		const existingByDriveId = new Map(existing.map((row) => [row.driveFileId, row]));
+		const existing = await ctx.db.query('slideshow_media').take(MAX_MEDIA_LIBRARY_ITEMS + 200);
+		const existingByDriveId = new Map<string, Doc<'slideshow_media'>>();
+		const duplicateRowIds = new Set<Id<'slideshow_media'>>();
+		for (const row of existing) {
+			if (existingByDriveId.has(row.driveFileId)) {
+				duplicateRowIds.add(row._id);
+			} else {
+				existingByDriveId.set(row.driveFileId, row);
+			}
+		}
 		const incomingIds = new Set<string>();
 		const retainedStorageIds = new Set<Id<'_storage'>>();
 
@@ -621,7 +656,7 @@ export const replaceMediaLibrary = internalMutation({
 		}
 
 		for (const row of existing) {
-			if (!incomingIds.has(row.driveFileId)) {
+			if (duplicateRowIds.has(row._id) || !incomingIds.has(row.driveFileId)) {
 				await ctx.db.delete(row._id);
 			}
 			if (row.thumbnailStorageId && !retainedStorageIds.has(row.thumbnailStorageId)) {
@@ -684,20 +719,22 @@ async function readPlaylistDependencies(
 	playlistId: Id<'slideshow_playlists'>,
 	now: number
 ) {
-	const [assignedRows, scheduleRows] = await Promise.all([
+	const [assignedRows, activeOrUpcomingSchedules, pastSchedules] = await Promise.all([
 		ctx.db
 			.query('displays')
 			.withIndex('by_defaultPlaylistId', (q) => q.eq('defaultPlaylistId', playlistId))
 			.take(100),
 		ctx.db
 			.query('slideshow_schedules')
-			.withIndex('by_playlistId', (q) => q.eq('playlistId', playlistId))
+			.withIndex('by_playlistId_endAt', (q) => q.eq('playlistId', playlistId).gt('endAt', now))
+			.take(MAX_SCHEDULES),
+		ctx.db
+			.query('slideshow_schedules')
+			.withIndex('by_playlistId_endAt', (q) => q.eq('playlistId', playlistId).lte('endAt', now))
 			.take(MAX_SCHEDULES)
 	]);
 	const activeDisplays = assignedRows.filter((d) => d.status === 'active');
 	const revokedDisplays = assignedRows.filter((d) => d.status !== 'active');
-	const activeOrUpcomingSchedules = scheduleRows.filter((s) => s.endAt > now);
-	const pastSchedules = scheduleRows.filter((s) => s.endAt <= now);
 	return { activeDisplays, revokedDisplays, activeOrUpcomingSchedules, pastSchedules };
 }
 
@@ -1127,6 +1164,7 @@ async function validateAndCheckSchedule(
 /**
  * Creates a playlist schedule entry targeting All Displays or specific active displays.
  * Cost: bounded indexed overlap check + point-gets + 2 writes (`slideshow_schedules` insert, `audit_logs` insert).
+ * Enforces a cap of MAX_SCHEDULES active/upcoming schedules and prunes ancient expired schedules.
  */
 export const createSchedule = mutation({
 	args: {
@@ -1138,8 +1176,30 @@ export const createSchedule = mutation({
 	},
 	handler: async (ctx, args) => {
 		const admin = await requireAdminRole(ctx);
-		const { playlist, normalizedDisplayIds } = await validateAndCheckSchedule(ctx, args);
 		const now = Date.now();
+		const { playlist, normalizedDisplayIds } = await validateAndCheckSchedule(ctx, args);
+
+		// Enforce cap on active/upcoming schedules
+		if (args.endAt > now) {
+			const activeOrUpcoming = await ctx.db
+				.query('slideshow_schedules')
+				.withIndex('by_endAt', (q) => q.gt('endAt', now))
+				.take(MAX_SCHEDULES);
+			if (activeOrUpcoming.length >= MAX_SCHEDULES) {
+				throw new Error(`Cannot have more than ${MAX_SCHEDULES} active or upcoming schedules.`);
+			}
+		}
+
+		// Opportunistically prune ancient expired schedules (older than 90 days)
+		const pruneCutoff = now - 90 * 24 * 60 * 60 * 1000;
+		const ancientExpired = await ctx.db
+			.query('slideshow_schedules')
+			.withIndex('by_endAt', (q) => q.lte('endAt', pruneCutoff))
+			.take(50);
+		for (const row of ancientExpired) {
+			await ctx.db.delete(row._id);
+		}
+
 		const scheduleId = await ctx.db.insert('slideshow_schedules', {
 			playlistId: args.playlistId,
 			targetScope: args.targetScope,

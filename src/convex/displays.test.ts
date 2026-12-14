@@ -353,4 +353,43 @@ describe('displays pairing, scoped tokens, and revocation (#303)', () => {
 		expect(list[0].lastSeenAt).toBeTypeOf('number');
 		expect('tokenHash' in list[0]).toBe(false);
 	});
+
+	it('rejects active ESL-only admin from displays admin operations', async () => {
+		const t = await convexTest(schema, modules);
+
+		// First, create a real admin and pair a display
+		await seedAdmin(t);
+		const { claimed } = await completePairing(t, 'ESL Test TV');
+
+		// Seed an ESL-only admin (teacher with departmentRoles.esl = 'admin')
+		await seedUser(t, {
+			authId: 'esl-admin-displays',
+			name: 'ESL Admin Displays',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+		mockAuthUser({
+			authId: 'esl-admin-displays',
+			name: 'ESL Admin Displays',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+
+		// All displays admin queries/mutations should reject
+		await expect(t.query(api.displays.list, {})).rejects.toThrow(/Forbidden/i);
+		await expect(
+			t.mutation(api.displays.approvePairing, { code: '123456', name: 'TV' })
+		).rejects.toThrow(/Forbidden/i);
+		await expect(
+			t.mutation(api.displays.setDefaultPlaylist, {
+				displayId: claimed.displayId,
+				playlistId: null
+			})
+		).rejects.toThrow(/Forbidden/i);
+		await expect(t.mutation(api.displays.revoke, { displayId: claimed.displayId })).rejects.toThrow(
+			/Forbidden/i
+		);
+	});
 });

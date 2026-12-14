@@ -91,6 +91,9 @@ test.describe('HDTV Slideshow Pairing, Multi-Playlist Rotation, and Revocation @
 						});
 						if (await deleteBtn.isVisible().catch(() => false)) {
 							await deleteBtn.click();
+							await expect(adminPage.getByText(`Deleted playlist "${playlistName}"`))
+								.toBeVisible({ timeout: 5_000 })
+								.catch(() => {});
 						}
 					}
 				} catch {

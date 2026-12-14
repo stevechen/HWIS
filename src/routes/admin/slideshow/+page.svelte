@@ -131,12 +131,10 @@
 	<!-- Page Header -->
 	<div class="flex flex-wrap items-center justify-between gap-4">
 		<div class="flex items-center gap-3">
-			<a href="/admin">
-				<Button variant="outline" size="sm">
-					<ArrowLeft class="mr-1.5 size-4" />
-					Back to Admin
-				</Button>
-			</a>
+			<Button href="/admin" variant="outline" size="sm">
+				<ArrowLeft class="mr-1.5 size-4" />
+				Back to Admin
+			</Button>
 			<div>
 				<h1 class="text-2xl font-bold tracking-tight">Slideshow Display</h1>
 				<p class="text-muted-foreground text-sm">
@@ -144,12 +142,16 @@
 				</p>
 			</div>
 		</div>
-		<a href="/display/slideshow" target="_blank" rel="noopener noreferrer">
-			<Button variant="outline" size="sm">
-				<ExternalLink class="mr-1.5 size-4" />
-				Open Display Page
-			</Button>
-		</a>
+		<Button
+			href="/display/slideshow"
+			target="_blank"
+			rel="noopener noreferrer"
+			variant="outline"
+			size="sm"
+		>
+			<ExternalLink class="mr-1.5 size-4" />
+			Open Display Page
+		</Button>
 	</div>
 
 	{#if feedbackError}

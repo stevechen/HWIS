@@ -947,5 +947,6 @@ export default defineSchema({
 		updatedBy: v.optional(v.id('users'))
 	})
 		.index('by_playlistId', ['playlistId'])
+		.index('by_playlistId_endAt', ['playlistId', 'endAt'])
 		.index('by_endAt', ['endAt'])
 });

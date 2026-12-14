@@ -832,3 +832,245 @@ describe('SlideshowPlayer live media sync cache busting', () => {
 		expect(imageSrcs()).toContain('http://127.0.0.1:8787/media/drive-img-1?v=1');
 	});
 });
+
+describe('SlideshowPlayer healthy+broken slide rotation and late error guards', () => {
+	const tinyPng =
+		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+	let swallowMediaErrors: ((event: Event) => void) | undefined;
+
+	function lastImageElement(): Element | null {
+		const images = document.querySelectorAll('[data-testid="slideshow.image-slide"]');
+		return images[images.length - 1] ?? null;
+	}
+
+	function lastImageSrc(): string | null {
+		return lastImageElement()?.getAttribute('src') ?? null;
+	}
+
+	function failSlideElement(element: Element | null) {
+		if (!(element instanceof HTMLImageElement)) {
+			throw new Error('missing media element to fail');
+		}
+		const event = new Event('error');
+		(event as Event & { manualSlideError?: boolean }).manualSlideError = true;
+		element.dispatchEvent(event);
+		element.src = tinyPng;
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockUseQuery.mockImplementation(() => ({
+			data: undefined,
+			isLoading: false,
+			error: undefined
+		}));
+		swallowMediaErrors = (event: Event) => {
+			if ((event as Event & { manualSlideError?: boolean }).manualSlideError) return;
+			const target = event.target;
+			if (target instanceof HTMLImageElement || target instanceof HTMLMediaElement) {
+				event.stopPropagation();
+			}
+		};
+		document.addEventListener('error', swallowMediaErrors, true);
+	});
+
+	afterEach(() => {
+		if (swallowMediaErrors) {
+			document.removeEventListener('error', swallowMediaErrors, true);
+			swallowMediaErrors = undefined;
+		}
+		vi.useRealTimers();
+	});
+
+	it('[Healthy Slide A (5s), Broken Slide B] retries broken slide after healthy slide finishes, not frozen on healthy slide', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+
+		render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			resolveMediaUrl: () => tinyPng,
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'slide-a',
+					kind: 'image',
+					title: 'Healthy Poster',
+					driveFileId: 'drive-img-a',
+					mimeType: 'image/png',
+					durationSec: 5,
+					enabled: true
+				},
+				{
+					id: 'slide-b',
+					kind: 'image',
+					title: 'Broken Poster',
+					driveFileId: 'drive-img-b',
+					mimeType: 'image/png',
+					durationSec: 5,
+					enabled: true
+				}
+			]
+		});
+
+		// Starts on healthy Slide A
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-a');
+
+		// Advance to Slide B (which fails)
+		vi.advanceTimersByTime(5000);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-b');
+
+		// Slide B fails to load
+		failSlideElement(document.querySelector('[data-testid="slideshow.image-slide"]'));
+
+		// Player immediately retries Slide A (healthy) — not frozen on Slide B
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-a');
+
+		// Slide A plays its full 5s duration
+		vi.advanceTimersByTime(5000);
+
+		// After Slide A finishes, it advances to retry Slide B (not stuck on Slide A)
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-b');
+
+		// Slide B fails again — should not freeze, should cycle back to Slide A
+		failSlideElement(document.querySelector('[data-testid="slideshow.image-slide"]'));
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-a');
+
+		// Continue cycling cleanly
+		vi.advanceTimersByTime(5000);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-b');
+	});
+
+	it('single-image playlist in-place overwrite: keeps original src during duration, then transitions to ?v=1, then stops auto-advancing', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+
+		const screen = await render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			mediaSyncNonce: 0,
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'single-image',
+					kind: 'image',
+					title: 'Single Poster',
+					driveFileId: 'drive-img-1',
+					mimeType: 'image/png',
+					durationSec: 5,
+					enabled: true
+				}
+			]
+		});
+
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'single-image');
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/drive-img-1');
+
+		const imageEl = lastImageElement();
+		expect(imageEl).toBeInstanceOf(HTMLImageElement);
+
+		// Sit idle past the initial 5s duration — single-image loop stays static with no refresh needed
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(lastImageElement()).toBe(imageEl);
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/drive-img-1');
+
+		// Bump mediaSyncNonce to 1 (simulating Pi daemon downloaded an updated file)
+		await screen.rerender({ mediaSyncNonce: 1 });
+		await vi.advanceTimersByTimeAsync(4_000);
+
+		// During the active 5s window, the visible DOM element and src stay unchanged
+		expect(lastImageElement()).toBe(imageEl);
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/drive-img-1');
+
+		// Once the 5s window finishes (+fade), it reloads with ?v=1 and stops auto-advancing
+		await vi.advanceTimersByTimeAsync(1_600);
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/drive-img-1?v=1');
+
+		const refreshedEl = lastImageElement();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(lastImageElement()).toBe(refreshedEl);
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/drive-img-1?v=1');
+	});
+
+	it('late error event on outgoing/fading-out slide does NOT fail the newly active slide', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+
+		render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			resolveMediaUrl: () => tinyPng,
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'slide-outgoing',
+					kind: 'image',
+					title: 'Outgoing Poster',
+					driveFileId: 'drive-img-out',
+					mimeType: 'image/png',
+					durationSec: 5,
+					enabled: true
+				},
+				{
+					id: 'slide-incoming',
+					kind: 'image',
+					title: 'Incoming Poster',
+					driveFileId: 'drive-img-in',
+					mimeType: 'image/png',
+					durationSec: 5,
+					enabled: true
+				}
+			]
+		});
+
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-outgoing');
+
+		const outgoingImg = lastImageElement();
+		expect(outgoingImg).toBeInstanceOf(HTMLImageElement);
+
+		// Advance to slide-incoming (outgoing starts its 500ms out:fade transition)
+		await vi.advanceTimersByTimeAsync(5_000);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-incoming');
+
+		// Dispatch a late error directly on the outgoing element DURING its 500ms fade-out window
+		expect(outgoingImg?.isConnected).toBe(true);
+		const lateError = new Event('error');
+		(lateError as Event & { manualSlideError?: boolean }).manualSlideError = true;
+		outgoingImg!.dispatchEvent(lateError);
+
+		// Even after timers advance, slide-incoming must still be active and not standby
+		await vi.advanceTimersByTimeAsync(600);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-incoming');
+		await expect.element(page.getByTestId('slideshow.standby')).not.toBeInTheDocument();
+
+		// Advance through the rest of slide-incoming's 5s duration -> rotates cleanly to slide-outgoing
+		await vi.advanceTimersByTimeAsync(4_500);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-outgoing');
+	});
+});

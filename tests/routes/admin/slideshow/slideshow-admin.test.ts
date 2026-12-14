@@ -17,7 +17,10 @@ vi.mock('convex-svelte', () => ({
 	}))
 }));
 
+import type { Id } from '$convex/_generated/dataModel';
+import type { AdminPlaylist } from '$lib/components/slideshow/types';
 import AdminSlideshowPage from '$src/routes/admin/slideshow/+page.svelte';
+import PlaylistEditorTab from '$lib/components/slideshow/PlaylistEditorTab.svelte';
 
 function fnName(fn: unknown): string {
 	return getFunctionName(fn as FunctionReference<'mutation'>);
@@ -576,5 +579,90 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 				'Cannot access the Google Drive folder. Verify the folder ID is correct and share the folder as Viewer with hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com.'
 			);
 		await expect.element(alert).not.toHaveTextContent('[CONVEX A(');
+	});
+
+	it('post-delete race: deleting non-default playlist keeps fallback selected and Save sends playlistId', async () => {
+		const plDefault: AdminPlaylist = {
+			_id: 'pl-default' as Id<'slideshow_playlists'>,
+			name: 'Default Playlist',
+			isDefault: true,
+			updatedAt: 1,
+			slides: [
+				{
+					id: 's1',
+					kind: 'leaderboard_houses',
+					title: 'House Points',
+					durationSec: 10,
+					enabled: true,
+					sourceMissing: false
+				}
+			]
+		};
+		const plToDelete: AdminPlaylist = {
+			_id: 'pl-to-delete' as Id<'slideshow_playlists'>,
+			name: 'To Delete',
+			isDefault: false,
+			updatedAt: 1,
+			slides: [
+				{
+					id: 's2',
+					kind: 'leaderboard_classes',
+					title: 'Class Leaderboard',
+					durationSec: 10,
+					enabled: true,
+					sourceMissing: false
+				}
+			]
+		};
+
+		let resolveDelete!: () => void;
+		mockMutation.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveDelete = resolve;
+				})
+		);
+
+		const feedbackCalls: Array<{ error?: string; success?: string }> = [];
+		const screen = await render(PlaylistEditorTab, {
+			playlists: [plDefault, plToDelete],
+			mediaItems: [],
+			boards: { housesEnabled: true, classesEnabled: true },
+			boardThumbnails: { houses: null, classes: null },
+			isLoading: false,
+			mediaLoading: false,
+			onFeedback: (result: { error?: string; success?: string }) => {
+				feedbackCalls.push(result);
+			}
+		});
+
+		await page.getByLabelText('Select playlist').selectOptions('pl-to-delete');
+		await expect.element(page.getByLabelText('Playlist name')).toHaveValue('To Delete');
+
+		await page.getByRole('button', { name: 'Delete playlist To Delete' }).click();
+
+		// Simulate reactive Convex query dropping `pl-to-delete` BEFORE delete mutation resolves.
+		await screen.rerender({ playlists: [plDefault] });
+		await expect.element(page.getByLabelText('Playlist name')).toHaveValue('Default Playlist');
+
+		resolveDelete();
+		await vi.waitFor(() =>
+			expect(feedbackCalls).toContainEqual({ success: 'Deleted playlist "To Delete".' })
+		);
+
+		// Fallback playlist remains selected (not wedged to null) and Save sends its playlistId.
+		await expect.element(page.getByLabelText('Playlist name')).toHaveValue('Default Playlist');
+		await page.getByLabelText('Playlist name').fill('Default Playlist Updated');
+		mockMutation.mockResolvedValueOnce(undefined);
+		await page.getByRole('button', { name: 'Save Playlist' }).click();
+
+		const saveCall = mockMutation.mock.calls.find(
+			(call) => fnName(call[0]) === 'slideshow:savePlaylist'
+		);
+		expect(saveCall).toBeDefined();
+		expect(saveCall![1]).toMatchObject({
+			playlistId: 'pl-default',
+			name: 'Default Playlist Updated'
+		});
 	});
 });

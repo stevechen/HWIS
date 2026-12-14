@@ -497,12 +497,20 @@
 		onFeedback({});
 		isBusyAction = true;
 		try {
+			const deletedId = selectedPlaylist._id;
 			const deletedName = selectedPlaylist.name;
 			await client.mutation(api.slideshow.deletePlaylist, {
-				playlistId: selectedPlaylist._id
+				playlistId: deletedId
 			});
-			selectedPlaylistId = null;
-			syncedPlaylistKey = '';
+			if (selectedPlaylistId === deletedId) {
+				const remaining = playlists.filter((p) => p._id !== deletedId);
+				const nextTarget = remaining.find((p) => p.isDefault) ?? remaining[0] ?? null;
+				if (nextTarget) {
+					loadPlaylistIntoDraft(nextTarget);
+				} else {
+					startNewPlaylistDraft(DEFAULT_PLAYLIST_NAME);
+				}
+			}
 			onFeedback({ success: `Deleted playlist "${deletedName}".` });
 		} catch (err) {
 			onFeedback({
@@ -675,7 +683,7 @@
 					this playlist.
 				</p>
 			{:else}
-				<div class="space-y-2.5">
+				<div class="space-y-2.5" role="list">
 					{#each draftSlides as slide, index (slide.id)}
 						{@const thumbUrl = resolveSlideThumbnail(slide)}
 						{@const boardDisabled = isBoardDisabledForSlide(slide)}

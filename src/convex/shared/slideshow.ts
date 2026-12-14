@@ -29,6 +29,8 @@ export const MIN_SLIDE_DURATION_SEC = 3;
 export const MAX_SLIDE_DURATION_SEC = 3600;
 export const MAX_PLAYLIST_SLIDES = 100;
 export const MAX_PLAYLISTS = 50;
+export const MAX_SCHEDULES = 200;
+export const MAX_MEDIA_LIBRARY_ITEMS = 500;
 export const DEFAULT_IMAGE_DURATION_SEC = 6;
 export const DEFAULT_LEADERBOARD_DURATION_SEC = 10;
 export const DEFAULT_PLAYLIST_NAME = 'Default Playlist';
@@ -117,6 +119,13 @@ export function normalizePlaylistSlides(
 		let id = item.id?.trim() || generateId(i);
 		if (seenIds.has(id)) {
 			id = generateId(i);
+			// A default `generateId` can collide with an explicit id (or with itself);
+			// keep suffixing until the id is unique so duplicates are never emitted.
+			const baseId = id;
+			let suffix = 1;
+			while (seenIds.has(id)) {
+				id = `${baseId}_${suffix++}`;
+			}
 		}
 		seenIds.add(id);
 

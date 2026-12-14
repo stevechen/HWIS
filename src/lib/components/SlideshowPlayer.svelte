@@ -58,6 +58,10 @@
 	// on screen, so the slide currently playing keeps the exact `src` it mounted with:
 	// its element is never reloaded and its countdown is never restarted mid-play.
 	let mediaVersions = $state<Record<string, number>>({});
+	// Version every slide was mounted with when the playlist signature last changed.
+	// A sync that arrives mid-play bumps `mediaVersions` for off-screen slides only, so
+	// `baselineMediaVersion` keeps the visible slide's already-mounted `?v=` URL stable.
+	let baselineMediaVersion = $state(0);
 	// Browsers block unmuted autoplay until the viewer interacts with the page.
 	// When that happens we fall back to muted playback and offer an unmute prompt.
 	let autoplayMutedFallback = $state(false);
@@ -141,6 +145,8 @@
 	$effect(() => {
 		if (playlistSignature !== lastSignature) {
 			lastSignature = playlistSignature;
+			const currentNonce = untrack(() => mediaSyncNonce);
+			baselineMediaVersion = currentNonce;
 			failedSlideIds = [];
 			activeIndex = 0;
 			mediaVersions = {};
@@ -160,10 +166,23 @@
 	const currentSlideKind = $derived(currentSlide?.kind ?? null);
 	const currentSlideDurationSec = $derived(currentSlide?.durationSec ?? 0);
 	const allEligibleFailed = $derived(eligibleSlides.length > 0 && playableSlideCount === 0);
+	// The media version the visible slide actually mounted with. A `mediaSyncNonce` bump
+	// only raises this once the slide leaves the screen (see `advanceSlide`), so a
+	// single-image playlist can refresh its file in place without remounting mid-play.
+	const currentSlideMediaVersion = $derived(
+		currentSlideId !== null ? (mediaVersions[currentSlideId] ?? baselineMediaVersion) : 0
+	);
+	// A single image whose file was just re-downloaded still needs to rotate to pick up
+	// the new `?v=` URL, otherwise it would stay on the stale `src` forever.
+	const currentSlideNeedsMediaRefresh = $derived(
+		currentSlideKind === 'image' && currentSlideMediaVersion < mediaSyncNonce
+	);
 	// A single primitive for "does the current slide still have somewhere to advance to?".
 	// Kept primitive (and index-free) so recovering a failed earlier slide, which shifts
 	// `safeIndex` behind the playing slide, does not restart the active slide's timer.
-	const shouldAutoAdvance = $derived(playableSlideCount > 1 || failedSlideCount > 0);
+	const shouldAutoAdvance = $derived(
+		playableSlideCount > 1 || failedSlideCount > 0 || currentSlideNeedsMediaRefresh
+	);
 
 	function getMediaUrl(driveFileId: string | undefined, version = 0): string {
 		if (!driveFileId) return '';
@@ -182,7 +201,10 @@
 		// If its Drive file was overwritten in place while playing, it finishes smoothly
 		// on the `src` it mounted with and picks up the fresh `?v=` URL on the next loop.
 		const leavingId = currentSlideId;
-		if (leavingId !== null && (mediaVersions[leavingId] ?? 0) !== mediaSyncNonce) {
+		if (
+			leavingId !== null &&
+			(mediaVersions[leavingId] ?? baselineMediaVersion) !== mediaSyncNonce
+		) {
 			mediaVersions = { ...mediaVersions, [leavingId]: mediaSyncNonce };
 		}
 		const nextIndex = safeIndex + 1;
@@ -190,21 +212,27 @@
 			// Completed one full cycle: retry any slides that failed/were downloading earlier.
 			failedSlideIds = [];
 			activeIndex = 0;
-			if (playableSlides.length === 1) {
-				replayNonce += 1;
+			if (leavingId !== null && currentSlideId === leavingId) {
+				if (playableSlides.length > 1) {
+					activeIndex = 1;
+				} else {
+					replayNonce += 1;
+				}
 			}
 		} else {
 			activeIndex = nextIndex;
 		}
 	}
 
-	function handleSlideError(slideId: string) {
+	function handleSlideError(slideId: string, mountNonce?: number) {
+		if (slideId !== currentSlideId || (mountNonce !== undefined && mountNonce !== replayNonce))
+			return;
 		if (!failedSlideIds.includes(slideId)) {
 			failedSlideIds = [...failedSlideIds, slideId];
 		}
 		// The failing slide is no longer on screen, so let its retry pick up the newest media
 		// version instead of a URL it may have cached before the file was re-downloaded.
-		if ((mediaVersions[slideId] ?? 0) !== mediaSyncNonce) {
+		if ((mediaVersions[slideId] ?? baselineMediaVersion) !== mediaSyncNonce) {
 			mediaVersions = { ...mediaVersions, [slideId]: mediaSyncNonce };
 		}
 		// `playableSlides` has already shrunk reactively after marking `slideId` failed,
@@ -214,7 +242,13 @@
 		}
 	}
 
-	function handleVideoEnded() {
+	function handleVideoEnded(event: Event, slideId: string, mountNonce: number) {
+		if (
+			slideId !== currentSlideId ||
+			mountNonce !== replayNonce ||
+			(activeVideoEl !== null && event.currentTarget !== activeVideoEl)
+		)
+			return;
 		advanceSlide();
 	}
 
@@ -250,8 +284,12 @@
 	 * Starts unmuted playback and guards against rejected play() promises or
 	 * permanently stalled streams so a broken video never freezes the TV.
 	 */
-	function monitorVideoPlayback(node: HTMLVideoElement, slideId: string) {
+	function monitorVideoPlayback(
+		node: HTMLVideoElement,
+		params: { slideId: string; mountNonce: number }
+	) {
 		let stallTimer: ReturnType<typeof setTimeout> | null = null;
+		let destroyed = false;
 		activeVideoEl = node;
 
 		const clearStallTimer = () => {
@@ -262,9 +300,11 @@
 		};
 
 		const onStalled = () => {
+			if (destroyed || activeVideoEl !== node) return;
 			clearStallTimer();
 			stallTimer = setTimeout(() => {
-				handleSlideError(slideId);
+				if (destroyed || activeVideoEl !== node) return;
+				handleSlideError(params.slideId, params.mountNonce);
 			}, VIDEO_STALL_TIMEOUT_MS);
 		};
 
@@ -277,19 +317,22 @@
 		 * A rejection of the muted retry (other than AbortError) fails the slide.
 		 */
 		const retryMuted = () => {
+			if (destroyed || activeVideoEl !== node) return;
 			autoplayMutedFallback = true;
 			node.muted = true;
 			const mutedPlayPromise = node.play?.();
 			if (!mutedPlayPromise || typeof mutedPlayPromise.catch !== 'function') return;
 			mutedPlayPromise.catch((err: unknown) => {
+				if (destroyed || activeVideoEl !== node) return;
 				if (getErrorName(err) === 'AbortError') return;
-				handleSlideError(slideId);
+				handleSlideError(params.slideId, params.mountNonce);
 			});
 		};
 
 		const playPromise = node.play?.();
 		if (playPromise && typeof playPromise.catch === 'function') {
 			playPromise.catch((err: unknown) => {
+				if (destroyed || activeVideoEl !== node) return;
 				const name = getErrorName(err);
 				// Ignore AbortError caused by normal slide transition / unmount
 				if (name === 'AbortError') return;
@@ -299,12 +342,13 @@
 					retryMuted();
 					return;
 				}
-				handleSlideError(slideId);
+				handleSlideError(params.slideId, params.mountNonce);
 			});
 		}
 
 		return {
 			destroy() {
+				destroyed = true;
 				clearStallTimer();
 				node.removeEventListener('stalled', onStalled);
 				node.removeEventListener('playing', clearStallTimer);
@@ -362,10 +406,11 @@
 		// freshly downloaded file next time it mounts; the visible slide keeps its version
 		// so its element is not reloaded (and its timer is not restarted) mid-play.
 		const previousVersions = untrack(() => mediaVersions);
+		const baseline = untrack(() => baselineMediaVersion);
 		mediaVersions = Object.fromEntries(
 			eligible.map((slide) => [
 				slide.id,
-				slide.id === activeId ? (previousVersions[slide.id] ?? 0) : nonce
+				slide.id === activeId ? (previousVersions[slide.id] ?? baseline) : nonce
 			])
 		);
 		if (untrack(() => failedSlideIds).length === 0) return;
@@ -391,6 +436,7 @@
 			{@const slideKind = currentSlide.kind}
 			{@const slideTitle = currentSlide.title}
 			{@const slideDriveFileId = currentSlide.driveFileId}
+			{@const mountNonce = replayNonce}
 			<div
 				class="absolute inset-0 size-full"
 				in:fade={{ duration: 500 }}
@@ -404,7 +450,10 @@
 				{:else if slideKind === 'leaderboard_classes'}
 					<ClassLeaderboardBoard {displayToken} embedded={true} />
 				{:else if slideKind === 'image'}
-					{@const mediaUrl = getMediaUrl(slideDriveFileId, mediaVersions[slideId] ?? 0)}
+					{@const mediaUrl = getMediaUrl(
+						slideDriveFileId,
+						mediaVersions[slideId] ?? baselineMediaVersion
+					)}
 					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
 						<img
 							src={mediaUrl}
@@ -418,11 +467,14 @@
 							alt={slideTitle}
 							class="relative z-10 size-full object-contain"
 							data-testid="slideshow.image-slide"
-							onerror={() => handleSlideError(slideId)}
+							onerror={() => handleSlideError(slideId, mountNonce)}
 						/>
 					</div>
 				{:else if slideKind === 'video'}
-					{@const mediaUrl = getMediaUrl(slideDriveFileId, mediaVersions[slideId] ?? 0)}
+					{@const mediaUrl = getMediaUrl(
+						slideDriveFileId,
+						mediaVersions[slideId] ?? baselineMediaVersion
+					)}
 					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
 						<div
 							aria-hidden="true"
@@ -435,11 +487,11 @@
 							autoplay
 							playsinline
 							muted={autoplayMutedFallback}
-							use:monitorVideoPlayback={slideId}
+							use:monitorVideoPlayback={{ slideId, mountNonce }}
 							class="relative z-10 size-full object-contain"
 							data-testid="slideshow.video-slide"
-							onended={handleVideoEnded}
-							onerror={() => handleSlideError(slideId)}
+							onended={(event) => handleVideoEnded(event, slideId, mountNonce)}
+							onerror={() => handleSlideError(slideId, mountNonce)}
 						></video>
 						{#if autoplayMutedFallback}
 							<button
