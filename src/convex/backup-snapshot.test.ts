@@ -393,6 +393,43 @@ describe('department-scoped snapshots', () => {
 		expect(snapshot.leaderboardSnapshots).toHaveLength(0);
 	});
 
+	test('ESL snapshot excludes orphaned esl_events whose semester was deleted', async () => {
+		const t = await convexTest(schema, modules);
+		await t.run(async (ctx) => {
+			const liveSemesterId = await ctx.db.insert('esl_semesters', {
+				year: '2026-2027',
+				term: 'S1',
+				startDate: '2026-08-31'
+			});
+			const deletedSemesterId = await ctx.db.insert('esl_semesters', {
+				year: '2026-2027',
+				term: 'S2',
+				startDate: '2027-02-11'
+			});
+			await ctx.db.insert('esl_events', {
+				semesterId: liveSemesterId,
+				type: 'no_school',
+				title: 'Live Holiday',
+				target: 'all',
+				date: '2026-09-25'
+			});
+			await ctx.db.insert('esl_events', {
+				semesterId: deletedSemesterId,
+				type: 'no_school',
+				title: 'Orphaned Holiday',
+				target: 'all',
+				date: '2027-04-05'
+			});
+			await ctx.db.delete(deletedSemesterId);
+		});
+
+		const snapshot = await t.run((ctx) => buildSnapshot(ctx, 'esl'));
+
+		expect(snapshot.eslSemesters).toHaveLength(1);
+		expect(snapshot.eslEvents).toHaveLength(1);
+		expect(snapshot.eslEvents[0].title).toBe('Live Holiday');
+	});
+
 	test('ESL snapshot keeps ESL staff and supers, never students', async () => {
 		const t = await convexTest(schema, modules);
 		await seedBothDepartments(t);

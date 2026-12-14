@@ -210,7 +210,7 @@ export type EslRestorePayload = {
 };
 
 export type EslRestoreResult = {
-	/** Rows dropped because a user they referenced could not be remapped. */
+	/** Rows dropped because a referenced parent or user could not be remapped. */
 	skippedReferences: string[];
 };
 
@@ -364,11 +364,6 @@ export function assertEslRestorePayload(payload: unknown): asserts payload is Es
 	const cohortIds = new Set(
 		(requireArray(payload, 'eslCohorts') as unknown[]).map(readId).filter((id) => id !== undefined)
 	);
-	const semesterIds = new Set(
-		(requireArray(payload, 'eslSemesters') as unknown[])
-			.map(readId)
-			.filter((id) => id !== undefined)
-	);
 	const classIds = new Set(
 		(requireArray(payload, 'eslClasses') as unknown[]).map(readId).filter((id) => id !== undefined)
 	);
@@ -406,16 +401,9 @@ export function assertEslRestorePayload(payload: unknown): asserts payload is Es
 			);
 		}
 	}
-	for (const event of requireArray(payload, 'eslEvents') as Array<{
-		_id?: string;
-		semesterId?: string;
-	}>) {
-		if (!event.semesterId || !semesterIds.has(event.semesterId)) {
-			throw new Error(
-				`Semester not found for event ${event._id ?? '(unknown)'}: ${event.semesterId ?? '(missing)'}`
-			);
-		}
-	}
+	// Orphaned `eslEvents` (pointing at a semester deleted before cascade-delete
+	// existed) are skipped and reported in `applyEslRestore` rather than
+	// aborting the restore, just like orphaned `teacherNotes`/`eslSeatingCharts`.
 	const transfers =
 		((payload as Record<string, unknown>).eslStudentTransfers as
 			| Array<{
@@ -796,13 +784,17 @@ export async function applyEslRestore(
 		cohortIdMapping.set(cohort._id, newCohortId);
 	}
 
-	// Semesters, then their events.
+	// Semesters, then their events. Events whose semester is absent from the
+	// snapshot (orphans left behind before semester deletion cascaded events)
+	// are skipped rather than blocking restore of older backups.
 	const semesterIdMapping = new Map<string, Id<'esl_semesters'>>();
 	for (const semester of payload.eslSemesters) {
 		const newSemesterId = await ctx.db.insert('esl_semesters', {
 			year: semester.year,
 			term: semester.term,
 			startDate: semester.startDate,
+			eslRoomLimit: semester.eslRoomLimit,
+			eslCustomRooms: semester.eslCustomRooms,
 			e2eTag: semester.e2eTag
 		});
 		semesterIdMapping.set(semester._id, newSemesterId);
@@ -811,7 +803,8 @@ export async function applyEslRestore(
 	for (const event of payload.eslEvents) {
 		const newSemesterId = semesterIdMapping.get(event.semesterId);
 		if (!newSemesterId) {
-			throw new Error(`Semester not found for event ${event._id}: ${event.semesterId}`);
+			skippedReferences.push(`ESL event ${event._id}: semester not found (${event.semesterId})`);
+			continue;
 		}
 		await ctx.db.insert('esl_events', {
 			semesterId: newSemesterId,

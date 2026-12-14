@@ -740,6 +740,37 @@ describe('test data lifecycle', () => {
 		expect(snapshot.auditLogs).toHaveLength(1);
 	});
 
+	it('scope esl cascades untagged esl_events under a tagged semester', async () => {
+		const t = rawConvexTest(schema, modules);
+		await t.run(async (ctx) => {
+			const semesterId = await ctx.db.insert('esl_semesters', {
+				year: '2026-2027',
+				term: 'S2',
+				startDate: '2027-02-11',
+				e2eTag: 'e2e-test_sem'
+			});
+			await ctx.db.insert('esl_events', {
+				semesterId,
+				type: 'no_school',
+				title: 'Untagged Holiday Under Tagged Semester',
+				target: 'all',
+				date: '2027-04-05'
+			});
+		});
+
+		const result = await t.mutation(api.testLifecycle.teardownByTag, {
+			scope: 'esl',
+			e2eTag: 'e2e-test_sem'
+		});
+
+		expect(result.deleted).toEqual({
+			esl_events: 1,
+			esl_semesters: 1
+		});
+		expect(await t.run((ctx) => ctx.db.query('esl_semesters').collect())).toHaveLength(0);
+		expect(await t.run((ctx) => ctx.db.query('esl_events').collect())).toHaveLength(0);
+	});
+
 	it('scope esl deletes an ESL-only test user but keeps a user holding both departments', async () => {
 		const t = rawConvexTest(schema, modules);
 		await t.run(async (ctx) => {

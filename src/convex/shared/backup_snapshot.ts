@@ -162,6 +162,9 @@ export async function buildSnapshot(
 			ctx.db.query('esl_seating_rules').collect()
 		]);
 
+		const liveSemesterIds = new Set(eslSemesters.map((semester) => semester._id));
+		const liveEslEvents = eslEvents.filter((event) => liveSemesterIds.has(event.semesterId));
+
 		return {
 			exportedAt,
 			version: SNAPSHOT_VERSION,
@@ -179,7 +182,7 @@ export async function buildSnapshot(
 			eslClassMeetings,
 			eslTeacherAvailability,
 			eslSemesters,
-			eslEvents,
+			eslEvents: liveEslEvents,
 			eslStudents,
 			teacherNotes,
 			eslYearSignoffs,

@@ -426,14 +426,25 @@ async function deleteEslByTag(teardown: TeardownContext) {
 		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
 		.collect();
 
-	const events = await ctx.db
+	const eventIds = new Set<Id<'esl_events'>>();
+	for (const event of await ctx.db
 		.query('esl_events')
 		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
-		.collect();
-	for (const event of events) {
-		await ctx.db.delete(event._id);
+		.collect()) {
+		eventIds.add(event._id);
 	}
-	if (events.length > 0) bump(teardown, 'esl_events', events.length);
+	for (const semester of semesters) {
+		for (const event of await ctx.db
+			.query('esl_events')
+			.withIndex('by_semester', (q) => q.eq('semesterId', semester._id))
+			.collect()) {
+			eventIds.add(event._id);
+		}
+	}
+	for (const id of eventIds) {
+		await ctx.db.delete(id);
+	}
+	if (eventIds.size > 0) bump(teardown, 'esl_events', eventIds.size);
 
 	const cohorts = await ctx.db
 		.query('esl_cohorts')
@@ -581,14 +592,25 @@ async function deleteEslSweep(teardown: TeardownContext) {
 		.filter((q) => q.neq(q.field('e2eTag'), undefined))
 		.collect();
 
-	const events = await ctx.db
+	const eventIds = new Set<Id<'esl_events'>>();
+	for (const event of await ctx.db
 		.query('esl_events')
 		.filter((q) => q.neq(q.field('e2eTag'), undefined))
-		.collect();
-	for (const event of events) {
-		await ctx.db.delete(event._id);
+		.collect()) {
+		eventIds.add(event._id);
 	}
-	if (events.length > 0) bump(teardown, 'esl_events', events.length);
+	for (const semester of semesters) {
+		for (const event of await ctx.db
+			.query('esl_events')
+			.withIndex('by_semester', (q) => q.eq('semesterId', semester._id))
+			.collect()) {
+			eventIds.add(event._id);
+		}
+	}
+	for (const id of eventIds) {
+		await ctx.db.delete(id);
+	}
+	if (eventIds.size > 0) bump(teardown, 'esl_events', eventIds.size);
 
 	const cohorts = await ctx.db
 		.query('esl_cohorts')

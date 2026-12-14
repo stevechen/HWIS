@@ -70,7 +70,9 @@ async function seedEslGraph(t: Awaited<ReturnType<typeof convexTest>>) {
 		const semesterId = await ctx.db.insert('esl_semesters', {
 			year: '2025-2026',
 			term: 'S1',
-			startDate: '2025-09-01'
+			startDate: '2025-09-01',
+			eslRoomLimit: 'E',
+			eslCustomRooms: ['Creative Room']
 		});
 		const eventId = await ctx.db.insert('esl_events', {
 			semesterId,
@@ -219,6 +221,8 @@ describe('applyEslRestore', () => {
 
 		const eventSemester = await t.run(async (ctx) => ctx.db.get(events[0].semesterId));
 		expect(eventSemester?.term).toBe('S1');
+		expect(eventSemester?.eslRoomLimit).toBe('E');
+		expect(eventSemester?.eslCustomRooms).toEqual(['Creative Room']);
 
 		const meetingClass = await t.run(async (ctx) => ctx.db.get(meetings[0].classId));
 		expect(meetingClass?.name).toBe('G7 Beginner CLIL');
@@ -494,6 +498,37 @@ describe('applyEslRestore', () => {
 		expect(await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect())).toHaveLength(1);
 		expect(await t.run(async (ctx) => ctx.db.query('esl_classes').collect())).toHaveLength(1);
 	});
+
+	test('skips orphaned eslEvents whose semester is missing and restores valid events', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslGraph(t);
+		const snapshot = serialize(await t.run(async (ctx) => buildSnapshot(ctx, 'esl')));
+
+		const payloadWithOrphan: EslRestorePayload = {
+			...(snapshot as EslRestorePayload),
+			eslEvents: [
+				...(snapshot as EslRestorePayload).eslEvents,
+				{
+					_id: 'orphan-event-1',
+					semesterId: 'deleted-semester-id',
+					type: 'partial',
+					title: 'Start at P3',
+					target: 'all',
+					date: '2027-02-11',
+					classPeriods: [3, 4, 5, 6, 7, 8]
+				}
+			]
+		};
+
+		const result = await t.run(async (ctx) => applyEslRestore(ctx, payloadWithOrphan));
+
+		expect(result.skippedReferences).toEqual([
+			'ESL event orphan-event-1: semester not found (deleted-semester-id)'
+		]);
+		const restoredEvents = await t.run(async (ctx) => ctx.db.query('esl_events').collect());
+		expect(restoredEvents).toHaveLength(1);
+		expect(restoredEvents[0].title).toBe('Exam 1');
+	});
 });
 
 describe('HWIS restore isolation', () => {
@@ -551,6 +586,49 @@ describe('restoreFromBackup department routing', () => {
 		expect(result.message).not.toContain('ESL');
 
 		expect(await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect())).toHaveLength(1);
+	});
+
+	test('an ESL admin may restore an ESL backup containing orphaned events', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin-auth', eslRole: 'admin' });
+		await seedEslGraph(t);
+
+		const { backupId, orphanEventId, deletedSemesterId } = await t.run(async (ctx) => {
+			const deletedSemesterId = await ctx.db.insert('esl_semesters', {
+				year: '2025-2026',
+				term: 'S2',
+				startDate: '2026-02-11'
+			});
+			const orphanEventId = await ctx.db.insert('esl_events', {
+				semesterId: deletedSemesterId,
+				type: 'partial',
+				title: 'Start at P3',
+				target: 'all',
+				date: '2026-02-11',
+				classPeriods: [3, 4, 5, 6, 7, 8]
+			});
+			const orphanEvent = await ctx.db.get(orphanEventId);
+			await ctx.db.delete(deletedSemesterId);
+
+			const snapshot = await buildSnapshot(ctx, 'esl');
+			const withOrphan = {
+				...snapshot,
+				eslEvents: [...snapshot.eslEvents, orphanEvent!]
+			};
+			const backupId = await insertBackupRecord(ctx, withOrphan, {
+				name: '12/9',
+				source: 'manual',
+				department: 'esl'
+			});
+			return { backupId, orphanEventId, deletedSemesterId };
+		});
+
+		const result = await t.mutation(api.backup.restoreFromBackup, { backupId });
+		expect(result.message).toContain('Restored ESL data');
+		expect(result.skippedReferences).toEqual([
+			`ESL event ${orphanEventId}: semester not found (${deletedSemesterId})`
+		]);
+		expect(await t.run(async (ctx) => ctx.db.query('esl_events').collect())).toHaveLength(1);
 	});
 
 	test('an ESL admin may restore an ESL backup', async () => {
