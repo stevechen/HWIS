@@ -94,6 +94,7 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 
 	const inFlight = new Set<string>();
 	let activeSyncPromise: Promise<SyncStats> | null = null;
+	let pendingSyncRequested = false;
 	const tokenFilePath = options.tokenFilePath ?? join(options.cacheDir, '.display-token');
 	let currentDisplayToken = options.displayToken?.trim() ?? '';
 	if (!currentDisplayToken) {
@@ -222,12 +223,31 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 
 	async function syncOnce(): Promise<SyncStats> {
 		if (activeSyncPromise) {
+			// A sync (playlist save, Drive sync, or pairing handoff) arrived while a pass was
+			// running. Its files may not have been in the manifest that pass fetched, so ask
+			// the active sync to run exactly one trailing pass before resolving everyone.
+			pendingSyncRequested = true;
 			return activeSyncPromise;
 		}
-		activeSyncPromise = runSyncOnceInternal().finally(() => {
+		activeSyncPromise = runSyncWithTrailingPass().finally(() => {
 			activeSyncPromise = null;
 		});
 		return activeSyncPromise;
+	}
+
+	async function runSyncWithTrailingPass(): Promise<SyncStats> {
+		const totals: SyncStats = { downloaded: 0, skipped: 0, pruned: 0, failed: 0 };
+		let runAgain = true;
+		while (runAgain) {
+			pendingSyncRequested = false;
+			const stats = await runSyncOnceInternal();
+			totals.downloaded += stats.downloaded;
+			totals.skipped += stats.skipped;
+			totals.pruned += stats.pruned;
+			totals.failed += stats.failed;
+			runAgain = pendingSyncRequested;
+		}
+		return totals;
 	}
 
 	function applyCors(req: IncomingMessage, res: ServerResponse) {
@@ -321,6 +341,33 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 			}
 			res.writeHead(405);
 			res.end('Method Not Allowed');
+			return;
+		}
+
+		// On-demand sync from the paired kiosk after a playlist save or Drive media sync.
+		// Same loopback Origin + JSON guards as POST /token so cross-site simple requests
+		// cannot spam Drive downloads.
+		if (reqUrl.pathname === '/sync') {
+			const originHeader = req.headers.origin;
+			if (originHeader && originHeader !== allowedOrigin) {
+				res.writeHead(403);
+				res.end('Forbidden origin');
+				return;
+			}
+			if (req.method !== 'POST') {
+				res.writeHead(405);
+				res.end('Method Not Allowed');
+				return;
+			}
+			const contentType = (req.headers['content-type'] ?? '').toLowerCase();
+			if (!contentType.startsWith('application/json')) {
+				res.writeHead(415);
+				res.end('Content-Type must be application/json');
+				return;
+			}
+			const stats = await syncOnce();
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify({ ok: true, ...stats }));
 			return;
 		}
 

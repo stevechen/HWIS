@@ -170,7 +170,7 @@ const scheduleTargetScopeValidator = v.union(v.literal('all'), v.literal('displa
  * Compact reactive slideshow payload for paired HDTVs.
  * Free-Quota Impact: 1 indexed lookup on `displays.by_tokenHash` + 1 point-get/indexed lookup
  * on `slideshow_playlists` + bounded `.take(20)` on `slideshow_schedules.by_endAt` + batch gets
- * for distinct referenced scheduled playlists + 2 indexed lookups on `settings.by_key`.
+ * for distinct referenced scheduled playlists + 3 indexed lookups on `settings.by_key`.
  * Never reads `slideshow_media` or `leaderboard_thumbnails` (ADR-0019 / ADR-0021).
  */
 export const getForDisplay = query({
@@ -182,11 +182,16 @@ export const getForDisplay = query({
 		if (!display) {
 			throw new Error('Unauthorized: Invalid or revoked display token');
 		}
-		const [defaultPlaylist, boards, recentSchedules] = await Promise.all([
+		const [defaultPlaylist, boards, recentSchedules, lastSyncRow] = await Promise.all([
 			resolveDisplayDefaultPlaylist(ctx, display),
 			readBoardFlags(ctx),
-			ctx.db.query('slideshow_schedules').withIndex('by_endAt').order('desc').take(20)
+			ctx.db.query('slideshow_schedules').withIndex('by_endAt').order('desc').take(20),
+			ctx.db
+				.query('settings')
+				.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
+				.first()
 		]);
+		const parsedDriveLastSyncedAt = lastSyncRow?.value ? Number(lastSyncRow.value) : Number.NaN;
 
 		const relevantSchedules = recentSchedules.filter(
 			(s) => s.targetScope === 'all' || s.displayIds.includes(display._id)
@@ -231,6 +236,7 @@ export const getForDisplay = query({
 			slides: defaultPlaylist?.slides ?? [],
 			schedules,
 			updatedAt: latestUpdatedAt,
+			driveLastSyncedAt: Number.isFinite(parsedDriveLastSyncedAt) ? parsedDriveLastSyncedAt : null,
 			boards: {
 				housesEnabled: boards.housesEnabled,
 				classesEnabled: boards.classesEnabled

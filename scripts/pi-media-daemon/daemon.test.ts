@@ -329,6 +329,165 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 		expect(staleRes.status).toBe(404);
 	});
 
+	it('immediately downloads newly added manifest files on loopback POST /sync with Origin and JSON guards', async () => {
+		const cacheDir = await makeTempDir();
+		let manifestFiles: ManifestFile[] = [];
+
+		const fetchStub: typeof fetch = async (input) => {
+			const url = toUrlString(input);
+			if (url.endsWith('/manifest')) {
+				return new Response(JSON.stringify({ updatedAt: 1, files: manifestFiles }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			}
+			if (url.includes('sync_added_1234')) {
+				return new Response(Buffer.from('SYNCED_BYTES'), { status: 200 });
+			}
+			return new Response('Not found', { status: 404 });
+		};
+
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: fetchStub
+		});
+		handles.push(daemon);
+
+		// Same Origin guard as POST /token
+		const evilOriginRes = await fetch(`${daemon.baseUrl}/sync`, {
+			method: 'POST',
+			headers: {
+				Origin: 'https://evil.example',
+				'Content-Type': 'application/json'
+			},
+			body: '{}'
+		});
+		expect(evilOriginRes.status).toBe(403);
+
+		// Same JSON Content-Type guard as POST /token
+		const plainTextRes = await fetch(`${daemon.baseUrl}/sync`, {
+			method: 'POST',
+			headers: {
+				Origin: 'https://hwis.vercel.app',
+				'Content-Type': 'text/plain'
+			},
+			body: '{}'
+		});
+		expect(plainTextRes.status).toBe(415);
+
+		// Only POST is allowed
+		const getRes = await fetch(`${daemon.baseUrl}/sync`);
+		expect(getRes.status).toBe(405);
+
+		// A new manifest file is downloaded immediately instead of waiting for the poll interval
+		manifestFiles = [
+			{ driveFileId: 'sync_added_1234', mimeType: 'image/png', md5Checksum: 'sync-1' }
+		];
+		const syncRes = await fetch(`${daemon.baseUrl}/sync`, {
+			method: 'POST',
+			headers: {
+				Origin: 'https://hwis.vercel.app',
+				'Content-Type': 'application/json'
+			},
+			body: '{}'
+		});
+		expect(syncRes.status).toBe(200);
+		expect(await syncRes.json()).toEqual({
+			ok: true,
+			downloaded: 1,
+			skipped: 0,
+			pruned: 0,
+			failed: 0
+		});
+
+		const mediaRes = await fetch(`${daemon.baseUrl}/media/sync_added_1234`);
+		expect(mediaRes.status).toBe(200);
+		expect(await mediaRes.text()).toBe('SYNCED_BYTES');
+	});
+
+	it('runs one trailing follow-up pass when a POST /sync arrives while a download is in flight', async () => {
+		const cacheDir = await makeTempDir();
+		let manifestFiles: ManifestFile[] = [
+			{ driveFileId: 'sync_file_a_1111', mimeType: 'image/png', md5Checksum: 'a1' }
+		];
+
+		let releaseFirstDownload!: () => void;
+		const downloadGate = new Promise<void>((resolve) => {
+			releaseFirstDownload = resolve;
+		});
+		let firstDownloadStarted!: () => void;
+		const firstDownloadStartedPromise = new Promise<void>((resolve) => {
+			firstDownloadStarted = resolve;
+		});
+
+		const fetchStub: typeof fetch = async (input) => {
+			const url = toUrlString(input);
+			if (url.endsWith('/manifest')) {
+				return new Response(JSON.stringify({ updatedAt: 1, files: manifestFiles }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			}
+			if (url.includes('sync_file_a_1111')) {
+				firstDownloadStarted();
+				await downloadGate;
+				return new Response(Buffer.from('FILE_A_BYTES'), { status: 200 });
+			}
+			if (url.includes('sync_file_b_2222')) {
+				return new Response(Buffer.from('FILE_B_BYTES'), { status: 200 });
+			}
+			return new Response('Not found', { status: 404 });
+		};
+
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: fetchStub
+		});
+		handles.push(daemon);
+
+		const initialSync = daemon.syncOnce();
+		await firstDownloadStartedPromise;
+
+		// The daemon is mid-download when the display saves a playlist and asks for an immediate sync.
+		const postPromise = fetch(`${daemon.baseUrl}/sync`, {
+			method: 'POST',
+			headers: {
+				Origin: 'https://hwis.vercel.app',
+				'Content-Type': 'application/json'
+			},
+			body: '{}'
+		});
+
+		// Let the loopback POST reach the daemon before the in-flight download completes.
+		await new Promise((resolve) => setTimeout(resolve, 100));
+
+		manifestFiles = [
+			...manifestFiles,
+			{ driveFileId: 'sync_file_b_2222', mimeType: 'image/png', md5Checksum: 'b1' }
+		];
+		releaseFirstDownload();
+
+		const [initialStats, postRes] = await Promise.all([initialSync, postPromise]);
+		const expectedStats = { downloaded: 2, skipped: 1, pruned: 0, failed: 0 };
+		expect(initialStats).toEqual(expectedStats);
+		expect(postRes.status).toBe(200);
+		expect(await postRes.json()).toEqual({ ok: true, ...expectedStats });
+
+		const fileBRes = await fetch(`${daemon.baseUrl}/media/sync_file_b_2222`);
+		expect(fileBRes.status).toBe(200);
+		expect(await fileBRes.text()).toBe('FILE_B_BYTES');
+	});
+
 	it('grants Private Network Access preflight only for the normalized allowedOrigin', async () => {
 		const cacheDir = await makeTempDir();
 		const daemon = await createMediaDaemon({

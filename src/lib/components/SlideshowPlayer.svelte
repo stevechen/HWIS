@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { VolumeX } from '@lucide/svelte';
 	import {
@@ -29,6 +29,8 @@
 		localMediaBaseUrl?: string;
 		/** Optional test/preview seam to customize media URL resolution. */
 		resolveMediaUrl?: (driveFileId: string, baseUrl: string) => string;
+		/** Bumped by the display route when the Pi daemon downloaded new media files. */
+		mediaSyncNonce?: number;
 	};
 
 	const ALL_FAILED_RETRY_MS = 10_000;
@@ -44,13 +46,18 @@
 		schedules = [],
 		boards,
 		localMediaBaseUrl = DEFAULT_LOCAL_MEDIA_BASE_URL,
-		resolveMediaUrl
+		resolveMediaUrl,
+		mediaSyncNonce = 0
 	}: Props = $props();
 
 	let nowMs = $state(Date.now());
 	let activeIndex = $state(0);
 	let failedSlideIds = $state<string[]>([]);
 	let replayNonce = $state(0);
+	// Media URL version per slide. A sync only bumps the version for slides that are not
+	// on screen, so the slide currently playing keeps the exact `src` it mounted with:
+	// its element is never reloaded and its countdown is never restarted mid-play.
+	let mediaVersions = $state<Record<string, number>>({});
 	// Browsers block unmuted autoplay until the viewer interacts with the page.
 	// When that happens we fall back to muted playback and offer an unmute prompt.
 	let autoplayMutedFallback = $state(false);
@@ -136,6 +143,7 @@
 			lastSignature = playlistSignature;
 			failedSlideIds = [];
 			activeIndex = 0;
+			mediaVersions = {};
 		}
 	});
 
@@ -152,18 +160,31 @@
 	const currentSlideKind = $derived(currentSlide?.kind ?? null);
 	const currentSlideDurationSec = $derived(currentSlide?.durationSec ?? 0);
 	const allEligibleFailed = $derived(eligibleSlides.length > 0 && playableSlideCount === 0);
+	// A single primitive for "does the current slide still have somewhere to advance to?".
+	// Kept primitive (and index-free) so recovering a failed earlier slide, which shifts
+	// `safeIndex` behind the playing slide, does not restart the active slide's timer.
+	const shouldAutoAdvance = $derived(playableSlideCount > 1 || failedSlideCount > 0);
 
-	function getMediaUrl(driveFileId: string | undefined): string {
+	function getMediaUrl(driveFileId: string | undefined, version = 0): string {
 		if (!driveFileId) return '';
 		if (resolveMediaUrl) {
 			return resolveMediaUrl(driveFileId, localMediaBaseUrl);
 		}
 		const base = localMediaBaseUrl.replace(/\/+$/, '');
-		return `${base}/media/${encodeURIComponent(driveFileId)}`;
+		const url = `${base}/media/${encodeURIComponent(driveFileId)}`;
+		// Cache-bust only after a media sync so existing version-0 URLs stay identical.
+		return version > 0 ? `${url}?v=${version}` : url;
 	}
 
 	function advanceSlide() {
 		if (playableSlides.length === 0) return;
+		// The slide is leaving the screen, so it may now adopt the newest media version.
+		// If its Drive file was overwritten in place while playing, it finishes smoothly
+		// on the `src` it mounted with and picks up the fresh `?v=` URL on the next loop.
+		const leavingId = currentSlideId;
+		if (leavingId !== null && (mediaVersions[leavingId] ?? 0) !== mediaSyncNonce) {
+			mediaVersions = { ...mediaVersions, [leavingId]: mediaSyncNonce };
+		}
 		const nextIndex = safeIndex + 1;
 		if (nextIndex >= playableSlides.length) {
 			// Completed one full cycle: retry any slides that failed/were downloading earlier.
@@ -180,6 +201,11 @@
 	function handleSlideError(slideId: string) {
 		if (!failedSlideIds.includes(slideId)) {
 			failedSlideIds = [...failedSlideIds, slideId];
+		}
+		// The failing slide is no longer on screen, so let its retry pick up the newest media
+		// version instead of a URL it may have cached before the file was re-downloaded.
+		if ((mediaVersions[slideId] ?? 0) !== mediaSyncNonce) {
+			mediaVersions = { ...mediaVersions, [slideId]: mediaSyncNonce };
 		}
 		// `playableSlides` has already shrunk reactively after marking `slideId` failed,
 		// so the next slide now sits at `activeIndex`; only wrap when past the end.
@@ -297,17 +323,15 @@
 		const slideId = currentSlideId;
 		const slideKind = currentSlideKind;
 		const durationSec = currentSlideDurationSec;
-		const playableCount = playableSlideCount;
-		const failedCount = failedSlideCount;
-		const index = safeIndex;
+		const autoAdvance = shouldAutoAdvance;
 		const nonce = replayNonce;
 		if (slideId === null || slideKind === null) return;
 		if (slideKind === 'video') return;
-		if (playableCount <= 1 && failedCount === 0) return;
+		if (!autoAdvance) return;
 		const delayMs = Math.max(1, durationSec) * 1000;
 		const timer = setTimeout(() => {
 			// Ignore a stale timer if the player already moved to another slide.
-			if (currentSlideId !== slideId || safeIndex !== index || replayNonce !== nonce) return;
+			if (currentSlideId !== slideId || replayNonce !== nonce) return;
 			advanceSlide();
 		}, delayMs);
 		return () => clearTimeout(timer);
@@ -323,6 +347,34 @@
 		}, ALL_FAILED_RETRY_MS);
 		return () => clearTimeout(timer);
 	});
+
+	// New media finished downloading on the Pi. Clear failed markers so slides that 404'd
+	// (including the all-failed standby) become playable immediately. Everything except the
+	// nonce is read untracked so this only runs when `mediaSyncNonce` actually changes, and
+	// the currently playing slide stays pinned so clearing failures before it cannot yank
+	// the TV back to an earlier slide mid-play.
+	$effect(() => {
+		const nonce = mediaSyncNonce;
+		if (nonce <= 0) return;
+		const eligible = untrack(() => eligibleSlides);
+		const activeId = untrack(() => currentSlideId);
+		// Bump the URL version of every slide that is not on screen so it reloads the
+		// freshly downloaded file next time it mounts; the visible slide keeps its version
+		// so its element is not reloaded (and its timer is not restarted) mid-play.
+		const previousVersions = untrack(() => mediaVersions);
+		mediaVersions = Object.fromEntries(
+			eligible.map((slide) => [
+				slide.id,
+				slide.id === activeId ? (previousVersions[slide.id] ?? 0) : nonce
+			])
+		);
+		if (untrack(() => failedSlideIds).length === 0) return;
+		const activeIdx = activeId === null ? -1 : eligible.findIndex((slide) => slide.id === activeId);
+		failedSlideIds = [];
+		if (activeIdx >= 0) {
+			activeIndex = activeIdx;
+		}
+	});
 </script>
 
 <div class="relative h-screen w-full overflow-hidden bg-[#050716]" data-testid="slideshow.player">
@@ -334,7 +386,7 @@
 				: 'Waiting for active slideshow items from HWIS Admin.'}
 		/>
 	{:else}
-		{#key `${safeIndex}:${currentSlide.id}:${replayNonce}`}
+		{#key `${currentSlide.id}:${replayNonce}`}
 			{@const slideId = currentSlide.id}
 			{@const slideKind = currentSlide.kind}
 			{@const slideTitle = currentSlide.title}
@@ -352,7 +404,7 @@
 				{:else if slideKind === 'leaderboard_classes'}
 					<ClassLeaderboardBoard {displayToken} embedded={true} />
 				{:else if slideKind === 'image'}
-					{@const mediaUrl = getMediaUrl(slideDriveFileId)}
+					{@const mediaUrl = getMediaUrl(slideDriveFileId, mediaVersions[slideId] ?? 0)}
 					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
 						<img
 							src={mediaUrl}
@@ -370,7 +422,7 @@
 						/>
 					</div>
 				{:else if slideKind === 'video'}
-					{@const mediaUrl = getMediaUrl(slideDriveFileId)}
+					{@const mediaUrl = getMediaUrl(slideDriveFileId, mediaVersions[slideId] ?? 0)}
 					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
 						<div
 							aria-hidden="true"

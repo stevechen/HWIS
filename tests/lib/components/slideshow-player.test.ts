@@ -659,3 +659,176 @@ describe('SlideshowPlayer unmuted autoplay rejection fallback', () => {
 			.toHaveAttribute('data-slide-id', 'slide-vid-1');
 	});
 });
+
+describe('SlideshowPlayer live media sync cache busting', () => {
+	// Valid 1x1 PNG. Assigning it aborts any real request to the (absent) local daemon so an
+	// outgoing slide cannot fire a late `error` after it leaves the document, which would
+	// re-fail the same slide id while the replacement element is mounting.
+	const tinyPng =
+		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+	let swallowMediaErrors: ((event: Event) => void) | undefined;
+
+	function lastImageElement(): Element | null {
+		const images = document.querySelectorAll('[data-testid="slideshow.image-slide"]');
+		return images[images.length - 1] ?? null;
+	}
+
+	function imageSrcs(): (string | null)[] {
+		return [...document.querySelectorAll('[data-testid="slideshow.image-slide"]')].map((image) =>
+			image.getAttribute('src')
+		);
+	}
+
+	function lastImageSrc(): string | null {
+		return lastImageElement()?.getAttribute('src') ?? null;
+	}
+
+	function failSlideElement(element: Element | null) {
+		if (!(element instanceof HTMLImageElement)) {
+			throw new Error('missing media element to fail');
+		}
+		const event = new Event('error');
+		(event as Event & { manualSlideError?: boolean }).manualSlideError = true;
+		element.dispatchEvent(event);
+		element.src = tinyPng;
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockUseQuery.mockImplementation(() => ({
+			data: undefined,
+			isLoading: false,
+			error: undefined
+		}));
+		// The local Pi media server is not running in component tests, so natural media
+		// load errors would fail slides before the assertions run. Only manually
+		// dispatched errors (flagged above) reach the player's onerror handlers.
+		swallowMediaErrors = (event: Event) => {
+			if ((event as Event & { manualSlideError?: boolean }).manualSlideError) return;
+			const target = event.target;
+			if (target instanceof HTMLImageElement || target instanceof HTMLMediaElement) {
+				event.stopPropagation();
+			}
+		};
+		document.addEventListener('error', swallowMediaErrors, true);
+	});
+
+	afterEach(() => {
+		if (swallowMediaErrors) {
+			document.removeEventListener('error', swallowMediaErrors, true);
+			swallowMediaErrors = undefined;
+		}
+		vi.useRealTimers();
+	});
+
+	it('exits standby immediately and loads the freshly downloaded media when mediaSyncNonce bumps', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+
+		const screen = await render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			mediaSyncNonce: 0,
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'only-broken',
+					kind: 'image',
+					title: 'Downloading Poster',
+					driveFileId: 'still-downloading',
+					mimeType: 'image/png',
+					durationSec: 10,
+					enabled: true
+				}
+			]
+		});
+
+		failSlideElement(document.querySelector('[data-testid="slideshow.image-slide"]'));
+		await expect.element(page.getByTestId('slideshow.standby')).toBeVisible();
+
+		// The Pi daemon reports new downloads: no 10-second retry wait, mount immediately.
+		await screen.rerender({ mediaSyncNonce: 1 });
+		// Let the 500ms fade-in finish so the mounted slide is visibly rendered.
+		await vi.advanceTimersByTimeAsync(600);
+
+		await expect.element(page.getByTestId('slideshow.standby')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('slideshow.image-slide')).toBeVisible();
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/still-downloading?v=1');
+	});
+
+	it('keeps the active slide playing and rotates cleanly after mediaSyncNonce clears failed slides', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+
+		const screen = await render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			mediaSyncNonce: 0,
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'slide-img-1',
+					kind: 'image',
+					title: 'Sports Day Poster',
+					driveFileId: 'drive-img-1',
+					mimeType: 'image/png',
+					durationSec: 5,
+					enabled: true
+				},
+				{
+					id: 'slide-img-2',
+					kind: 'image',
+					title: 'Science Fair Poster',
+					driveFileId: 'drive-img-2',
+					mimeType: 'image/png',
+					durationSec: 5,
+					enabled: true
+				}
+			]
+		});
+
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-img-1');
+
+		// Slide #1 404s while its file is still downloading; Slide #2 takes over.
+		failSlideElement(document.querySelector('[data-testid="slideshow.image-slide"]'));
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-img-2');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/drive-img-2');
+
+		// Pin the exact DOM node playing Slide #2 so we can prove it is never remounted.
+		const slideTwoImage = lastImageElement();
+		expect(slideTwoImage).toBeInstanceOf(HTMLImageElement);
+
+		// The download finished: clearing failures must not snap the active slide back to #1,
+		// nor remount/reload Slide #2 (which would restart its countdown).
+		await screen.rerender({ mediaSyncNonce: 1 });
+		await vi.advanceTimersByTimeAsync(600);
+
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-img-2');
+		expect(lastImageElement()).toBe(slideTwoImage);
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/drive-img-2');
+
+		// Slide #2 keeps its original 5s timer: at ~4.2s it is still the very same element
+		// and Slide #1 has not rotated back in yet.
+		await vi.advanceTimersByTimeAsync(3_000);
+		expect(lastImageElement()).toBe(slideTwoImage);
+		expect(lastImageSrc()).toBe('http://127.0.0.1:8787/media/drive-img-2');
+		expect(imageSrcs()).not.toContain('http://127.0.0.1:8787/media/drive-img-1?v=1');
+
+		// At ~5.2s — Slide #2's *original* 5s mark, well before a restarted countdown could
+		// elapse — Slide #1 rotates back in with the cache-busting version. These assertions
+		// are synchronous on purpose: a retrying assertion would also pass if the countdown
+		// had been restarted by the `mediaSyncNonce` bump.
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(imageSrcs()).toContain('http://127.0.0.1:8787/media/drive-img-1?v=1');
+	});
+});

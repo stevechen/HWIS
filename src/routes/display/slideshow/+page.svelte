@@ -32,6 +32,11 @@
 	let isRequestingCode = $state(false);
 	let isClaiming = $state(false);
 	let nowMs = $state(Date.now());
+	// Bumped whenever the local Pi daemon downloads new media, so the player can reload
+	// slides whose files were still downloading the first time it tried them.
+	let mediaSyncNonce = $state(0);
+	let tokenSyncPromise: Promise<void> = Promise.resolve();
+	let lastTriggeredSyncKey = '';
 
 	const pairingStatusQuery = useQuery(api.displays.watchPairingStatus, () =>
 		!displayToken && pairingRequest
@@ -49,6 +54,18 @@
 	const playlistQuery = useQuery(api.slideshow.getForDisplay, () =>
 		displayToken && sessionQuery.data?.valid ? { displayToken } : 'skip'
 	);
+
+	// Stable identity for "the playlist data a display should be showing". Any playlist
+	// save, schedule change, or completed Drive media sync changes this key so the local
+	// daemon is asked to sync new files without needing a browser refresh.
+	const displaySyncKey = $derived.by(() => {
+		const data = playlistQuery.data;
+		if (!data) return '';
+		const schedules = data.schedules
+			.map((s) => `${s.id}:${s.playlistId}:${s.startAt}:${s.endAt}`)
+			.join(',');
+		return `${data.playlistId ?? ''}:${data.updatedAt}:${data.driveLastSyncedAt ?? 0}:${schedules}`;
+	});
 
 	// Allow local loopback override via ?mediaBase= (for tests/dev); restrict to loopback/same-origin
 	const localMediaBaseUrl = $derived.by(() => {
@@ -174,13 +191,42 @@
 		if (!browser || !displayToken || !sessionQuery.data?.valid) return;
 		const token = displayToken;
 		const base = localMediaBaseUrl.replace(/\/+$/, '');
-		void fetch(`${base}/token`, {
+		tokenSyncPromise = fetch(`${base}/token`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ displayToken: token })
-		}).catch(() => {
-			// Local daemon not running on this machine
-		});
+		})
+			.then(() => undefined)
+			.catch(() => {
+				// Local daemon not running on this machine
+			});
+	});
+
+	// Ask the local daemon to sync immediately whenever the display's playlist payload
+	// changes (playlist save, schedule/default change, or a completed Drive folder sync).
+	// `/sync` must never race ahead of the initial token handoff above.
+	$effect(() => {
+		if (!browser || !displayToken || !sessionQuery.data?.valid) return;
+		const syncKey = displaySyncKey;
+		if (!syncKey || syncKey === lastTriggeredSyncKey) return;
+		lastTriggeredSyncKey = syncKey;
+		const base = localMediaBaseUrl.replace(/\/+$/, '');
+		void (async () => {
+			try {
+				await tokenSyncPromise;
+				const res = await fetch(`${base}/sync`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: '{}'
+				});
+				const data = (await res.json()) as { downloaded?: number };
+				if (res.ok && typeof data.downloaded === 'number' && data.downloaded > 0) {
+					mediaSyncNonce += 1;
+				}
+			} catch {
+				// Desktop browsers without a local daemon must keep working cleanly.
+			}
+		})();
 	});
 
 	// Disconnect immediately if an Admin revokes this display
@@ -191,6 +237,10 @@
 			clearStoredDisplayToken();
 			displayToken = null;
 			pairingRequest = null;
+			// Forget what we already synced so re-pairing this same browser session
+			// always re-runs the initial `POST /sync` handshake.
+			lastTriggeredSyncKey = '';
+			mediaSyncNonce = 0;
 			void startPairingRequest();
 		}
 	});
@@ -230,6 +280,7 @@
 			schedules={playlistQuery.data.schedules}
 			boards={playlistQuery.data.boards}
 			{localMediaBaseUrl}
+			{mediaSyncNonce}
 		/>
 	{:else}
 		<SlideshowStandby displayName={sessionQuery.data.name} />

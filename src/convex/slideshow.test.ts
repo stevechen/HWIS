@@ -287,6 +287,26 @@ describe('slideshow multi-playlist library, migration, and display read (#311)',
 		).rejects.toThrow(/Unauthorized/i);
 	});
 
+	it('exposes driveLastSyncedAt so paired displays can react to media sync completion', async () => {
+		const t = await convexTest(schema, modules);
+		const displayToken = await pairDisplay(t, 'Live Sync TV');
+
+		const before = await t.query(api.slideshow.getForDisplay, { displayToken });
+		expect(before.driveLastSyncedAt).toBeNull();
+
+		const syncedAt = Date.now();
+		await t.run(async (ctx) => {
+			await ctx.db.insert('settings', {
+				key: 'slideshow.driveLastSyncedAt',
+				value: String(syncedAt),
+				updatedAt: syncedAt
+			});
+		});
+
+		const after = await t.query(api.slideshow.getForDisplay, { displayToken });
+		expect(after.driveLastSyncedAt).toBe(syncedAt);
+	});
+
 	it('rejects non-admin callers from playlist management', async () => {
 		const t = await convexTest(schema, modules);
 		await seedUser(t, {
