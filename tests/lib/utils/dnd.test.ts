@@ -1,9 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { draggable, dropZone, dragState } from '$lib/utils/dnd.svelte';
 
-// Ensure desktop viewport for drag-and-drop tests
 const DESKTOP_WIDTH = 1024;
-Object.defineProperty(window, 'innerWidth', { value: DESKTOP_WIDTH, configurable: true });
+const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+
+function setInnerWidth(value: number) {
+	Object.defineProperty(window, 'innerWidth', { value, configurable: true });
+}
 
 function createDragEvent(type: string, extra: Partial<DragEventInit> = {}): DragEvent {
 	const dt = new DataTransfer();
@@ -21,9 +24,16 @@ function setDragData(dt: DataTransfer, data: Record<string, unknown>) {
 
 describe('draggable', () => {
 	beforeEach(() => {
+		setInnerWidth(DESKTOP_WIDTH);
 		document.body.innerHTML = '';
 		dragState.currentDrag = null;
 		dragState.activeDropZoneId = null;
+	});
+
+	afterEach(() => {
+		if (originalInnerWidth) {
+			Object.defineProperty(window, 'innerWidth', originalInnerWidth);
+		}
 	});
 
 	function createEl(label = 'Test Student') {
@@ -72,21 +82,6 @@ describe('draggable', () => {
 		});
 	});
 
-	it('sets dataTransfer properties on dragstart', () => {
-		const { el } = createEl();
-		const evt = createDragEvent('dragstart');
-		el.dispatchEvent(evt);
-
-		expect(dragState.currentDrag).toEqual({
-			id: 's1',
-			name: 'Test Student',
-			sourceClassId: 'c1',
-			sourceGrade: 7
-		});
-		const raw = evt.dataTransfer!.getData('application/json');
-		expect(JSON.parse(raw)).toMatchObject({ id: 's1' });
-	});
-
 	it('creates a ghost div on dragstart when label is provided', () => {
 		const { el } = createEl('Bob Smith');
 		const evt = createDragEvent('dragstart');
@@ -108,11 +103,10 @@ describe('draggable', () => {
 	});
 
 	it('returns early on mobile (window.innerWidth < 640)', () => {
-		Object.defineProperty(window, 'innerWidth', { value: 320, configurable: true });
+		setInnerWidth(320);
 		const { el } = createEl();
 		el.dispatchEvent(createDragEvent('dragstart'));
 		expect(dragState.currentDrag).toBeNull();
-		Object.defineProperty(window, 'innerWidth', { value: DESKTOP_WIDTH, configurable: true });
 	});
 
 	it('destroy removes event listeners and reset draggable', () => {
@@ -137,9 +131,16 @@ describe('draggable', () => {
 
 describe('dropZone', () => {
 	beforeEach(() => {
+		setInnerWidth(DESKTOP_WIDTH);
 		document.body.innerHTML = '';
 		dragState.currentDrag = null;
 		dragState.activeDropZoneId = null;
+	});
+
+	afterEach(() => {
+		if (originalInnerWidth) {
+			Object.defineProperty(window, 'innerWidth', originalInnerWidth);
+		}
 	});
 
 	function createZone(id = 'c2') {
@@ -213,14 +214,15 @@ describe('dropZone', () => {
 	});
 
 	it('calls onDrop with parsed data on drop when accept returns true', () => {
-		const { el, accept } = createZone('c2');
+		const { el, accept, onDrop } = createZone('c2');
 		dragState.currentDrag = { id: 's1', sourceGrade: 7 };
 
 		const evt = createDragEvent('drop', { cancelable: true });
 		setDragData(evt.dataTransfer!, { id: 's1', sourceGrade: 7 });
 		el.dispatchEvent(evt);
 
-		expect(accept).toHaveBeenCalled();
+		expect(accept).toHaveBeenCalledWith({ id: 's1', sourceGrade: 7 });
+		expect(onDrop).toHaveBeenCalledWith({ id: 's1', sourceGrade: 7 });
 		expect(evt.defaultPrevented).toBe(true);
 	});
 

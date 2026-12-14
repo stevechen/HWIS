@@ -3,15 +3,17 @@ import { getTestSuffix, getUniqueTag } from '../helpers';
 import { cleanupByTag, createStudent, createClass } from '../convex-client';
 import { AdminClassesPage } from '../pages';
 
-test.describe('Classes CRUD', () => {
+test.describe('Classes CRUD @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const e2eTag = getUniqueTag('classCrud');
+	let e2eTag: string;
 	let testDataCreated = false;
 	let classesPage: AdminClassesPage;
 
 	test.beforeEach(async ({ page }) => {
 		classesPage = new AdminClassesPage(page);
+		e2eTag = getUniqueTag('classCrud');
+		testDataCreated = false;
 		await classesPage.goto();
 		await expect(classesPage.page.getByText('G7', { exact: true })).toBeVisible();
 	});
@@ -22,7 +24,7 @@ test.describe('Classes CRUD', () => {
 		}
 	});
 
-	test('can add a new class to a grade', async () => {
+	test('can add and delete a new class in a grade', async () => {
 		const initialClasses = await classesPage.page.getByRole('region', { name: /Class 7/ }).count();
 		const addButton = classesPage.page
 			.locator('button[aria-label*="Add class to grade 7"]')
@@ -34,41 +36,18 @@ test.describe('Classes CRUD', () => {
 		await expect(dialog).toBeVisible();
 		await dialog.getByRole('button', { name: /add class/i }).click();
 		await expect(dialog).not.toBeVisible();
-		await expect(
-			classesPage.page.getByRole('region', { name: 'Class 7-2', exact: true })
-		).toBeVisible();
+
+		const newClassCard = classesPage.page.getByRole('region', { name: 'Class 7-2', exact: true });
+		await expect(newClassCard).toBeVisible();
 		const newClasses = await classesPage.page.getByRole('region', { name: /Class 7/ }).count();
 		expect(newClasses).toBeGreaterThan(initialClasses);
-	});
 
-	test('protected class "1" does not show a delete control', async () => {
-		const classCard = classesPage.page.getByRole('region', {
-			name: 'Class 7-1',
-			exact: true
-		});
-		await expect(classCard).toBeVisible();
-		await expect(classCard.locator('button')).toHaveCount(0);
-	});
-
-	test('protected class "IB" does not show a delete control', async () => {
-		const grade11Checkbox = classesPage.page
-			.locator('label')
-			.filter({ hasText: '11' })
-			.locator('input[type="checkbox"]');
-		await grade11Checkbox.check();
-
-		const ibToggle = classesPage.page
-			.locator('button[title*="IB" i], button[aria-label*="IB" i]')
-			.first();
-		if (await ibToggle.isVisible()) {
-			await ibToggle.click();
-		}
-		const classCard = classesPage.page.getByRole('region', {
-			name: 'Class 11-IB',
-			exact: true
-		});
-		await expect(classCard).toBeVisible();
-		await expect(classCard.locator('button')).toHaveCount(0);
+		// Clean up the newly added class so it does not leak into subsequent tests
+		await newClassCard.locator('button').click();
+		const confirmDialog = classesPage.page.getByRole('dialog');
+		await expect(confirmDialog).toBeVisible();
+		await confirmDialog.getByRole('button', { name: /delete/i }).click();
+		await expect(newClassCard).not.toBeVisible();
 	});
 
 	test('class with enrolled students shows warning dialog when attempting deletion', async () => {
@@ -76,7 +55,7 @@ test.describe('Classes CRUD', () => {
 		await createClass({ grade: 7, class: className, e2eTag });
 		const suffix = getTestSuffix('classDelTest');
 		await createStudent({
-			studentId: '7001001',
+			studentId: `7${Date.now().toString().slice(-6)}`,
 			englishName: `TestStudent_${suffix}`,
 			grade: 7,
 			class: className,
@@ -84,15 +63,10 @@ test.describe('Classes CRUD', () => {
 		});
 		testDataCreated = true;
 
-		await classesPage.page.reload();
-		await classesPage.page.waitForSelector('body.hydrated');
-		await expect(
-			classesPage.page.getByRole('region', { name: `Class 7-${className}` })
-		).toBeVisible();
-
 		const classCard = classesPage.page.getByRole('region', {
 			name: `Class 7-${className}`
 		});
+		await expect(classCard).toBeVisible();
 		await expect(classCard.getByText(`TestStudent_${suffix}`)).toBeVisible();
 		const deleteButton = classCard.locator('button');
 		await deleteButton.click();

@@ -1,5 +1,5 @@
 import { page } from 'vite-plus/test/browser';
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 // The card grid, the `fixed` spider overlay and every clamp() live in Tailwind
 // utilities from the root stylesheet, so pull it in before measuring geometry.
@@ -106,7 +106,7 @@ async function setup() {
 	// theme standalone lets `h-full` collapse to content height: the cards come
 	// out short, the chart letterboxes differently, and geometry measured that
 	// way does not describe the wall display this board is built for.
-	render(HalloweenShell, { houses: HOUSES, categories: CATEGORIES });
+	await render(HalloweenShell, { houses: HOUSES, categories: CATEGORIES });
 	await expect.element(page.getByText(ANY_CARD_POINTS).first()).toBeVisible();
 
 	const layer = document.querySelector<HTMLElement>('.spider-layer');
@@ -128,11 +128,20 @@ async function setup() {
 }
 
 describe('LeaderboardHalloweenHouseWeb', () => {
-	it('anchors the silk to the page ceiling and pays it out to the 1st-place card', async () => {
-		// Measure at the wall-display size the board is designed for.
-		const defaultViewport = { width: window.innerWidth, height: window.innerHeight };
-		await page.viewport(1920, 1080);
+	let defaultViewport = { width: 0, height: 0 };
 
+	beforeEach(async () => {
+		defaultViewport = { width: window.innerWidth, height: window.innerHeight };
+		await page.viewport(1920, 1080);
+	});
+
+	afterEach(async () => {
+		if (defaultViewport.width > 0 && defaultViewport.height > 0) {
+			await page.viewport(defaultViewport.width, defaultViewport.height);
+		}
+	});
+
+	it('anchors the silk to the page ceiling and pays it out to the 1st-place card', async () => {
 		const { layer, thread, svg, cards, leader } = await setup();
 
 		// The thread hangs from the top of the PAGE, not from the card: the overlay
@@ -153,14 +162,9 @@ describe('LeaderboardHalloweenHouseWeb', () => {
 		expect(Math.abs(threadX - (leaderCentre + box(svg).width))).toBeLessThanOrEqual(2);
 		const firstCardX = box(cards[0]).left + box(cards[0]).width / 2;
 		expect(Math.abs(threadX - firstCardX)).toBeGreaterThan(20);
-
-		await page.viewport(defaultViewport.width, defaultViewport.height);
 	});
 
 	it('drops the spider from the page top onto the leader and leaves it hanging on the silk', async () => {
-		const defaultViewport = { width: window.innerWidth, height: window.innerHeight };
-		await page.viewport(1920, 1080);
-
 		const { thread, drop, svg, leader } = await setup();
 		// The SVG is drawn abdomen-up, so its top edge sits `--body` above the
 		// spinnerets the silk runs into: y=108 of a 180-tall viewBox, i.e. the top
@@ -186,14 +190,9 @@ describe('LeaderboardHalloweenHouseWeb', () => {
 		const dropX = box(drop).left + box(drop).width / 2;
 		expect(dropX).toBeGreaterThan(leaderBox.left);
 		expect(dropX).toBeLessThan(leaderBox.right);
-
-		await page.viewport(defaultViewport.width, defaultViewport.height);
 	});
 
 	it('runs every web axis out to the edge of its house card, on its true axis', async () => {
-		const defaultViewport = { width: window.innerWidth, height: window.innerHeight };
-		await page.viewport(1920, 1080);
-
 		const { cards } = await setup();
 
 		for (const card of cards) {
@@ -318,7 +317,5 @@ describe('LeaderboardHalloweenHouseWeb', () => {
 				).toBeLessThan(0.5);
 			}
 		}
-
-		await page.viewport(defaultViewport.width, defaultViewport.height);
 	});
 });

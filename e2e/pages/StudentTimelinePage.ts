@@ -23,16 +23,18 @@ export class StudentTimelinePage {
 
 	async longPressFirstCard() {
 		const card = this.getFirstEvaluationCard();
-		await card.dispatchEvent('mousedown');
-		await this.page.waitForTimeout(600);
-		await card.dispatchEvent('mouseup');
+		await expect(card).toBeVisible();
+		await card.dispatchEvent('mousedown', { button: 0 });
+		// Web-first wait for the edit dialog instead of a fixed sleep.
+		await expect(this.page.getByTestId('evaluations-student.edit-dialog')).toBeVisible();
+		await card.dispatchEvent('mouseup').catch(() => undefined);
 	}
 
 	async shortPressFirstCard() {
 		const card = this.getFirstEvaluationCard();
-		await card.dispatchEvent('mousedown');
-		await this.page.waitForTimeout(200);
-		await card.dispatchEvent('mouseup');
+		await expect(card).toBeVisible();
+		await card.dispatchEvent('mousedown', { button: 0 });
+		await card.dispatchEvent('mouseup', { button: 0 });
 	}
 
 	async expectEditDialogVisible() {

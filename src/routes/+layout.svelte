@@ -10,6 +10,16 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { computeAuthRedirect, toAuthState } from '$lib/auth-guard';
+	import {
+		canAccessEsl,
+		ESL_HOME,
+		INTERNATIONAL_HOME,
+		resolveDepartmentFromPath,
+		showDepartmentSwitcher,
+		storeLastDepartment,
+		type Department
+	} from '$lib/department';
+	import DepartmentSwitcher from '$lib/components/DepartmentSwitcher.svelte';
 	import { getExternalSession } from '$lib/e2e/external-session';
 	import { ArrowLeft, PowerOff } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -51,6 +61,22 @@
 		if (target) void goto(target);
 	});
 
+	// Keep the stored last-visited department in sync with the URL so hybrid
+	// staff land back where they last worked. Non-department paths (/admin,
+	// /leaderboard, ...) resolve to null and never clobber storage.
+	$effect(() => {
+		const department = resolveDepartmentFromPath($page.url.pathname);
+		if (department) storeLastDepartment(department);
+	});
+
+	const activeDepartment = $derived(
+		resolveDepartmentFromPath($page.url.pathname) ?? 'international'
+	);
+
+	function switchDepartment(department: Department) {
+		void goto(department === 'esl' ? ESL_HOME : INTERNATIONAL_HOME);
+	}
+
 	onMount(() => {
 		document.body.classList.add('hydrated');
 		theme.init();
@@ -85,16 +111,27 @@
 		}
 		if (isEvaluationsPage) {
 			const isStudentEvaluationPage = $page.url.pathname.startsWith('/evaluations/student/');
+			const isActiveInternational =
+				(session.isAdmin || session.isTeacher) && session.isInternationalStaff;
 			return (
-				!(session.isAdmin || session.isTeacher) &&
+				!isActiveInternational &&
 				!(isStudentEvaluationPage && session.isStudent && session.isEnrolled)
 			);
+		}
+		const isSlideshowPath = ($page.url.pathname as string).startsWith('/display/slideshow');
+		if (isSlideshowPath) {
+			return false;
 		}
 		const isDisplayPath =
 			($page.url.pathname as string).startsWith('/leaderboard') ||
 			($page.url.pathname as string).startsWith('/display');
 		if (isDisplayPath) {
 			return !session.isApproved;
+		}
+		// /esl pages: only active ESL staff (Super included).
+		const isEslPage = $page.url.pathname === '/esl' || $page.url.pathname.startsWith('/esl/');
+		if (isEslPage) {
+			return !canAccessEsl(session);
 		}
 		return false;
 	});
@@ -141,6 +178,7 @@
 		if (path === '/admin/backup') return 'Backup Management';
 		if (path === '/admin/academic') return 'Year-End Reset';
 		if (path === '/admin/weekly-reports') return 'Weekly Reports';
+		if (path === '/admin/slideshow') return 'Slideshow Display';
 		if (path === '/admin/evaluations') return 'All Evaluations';
 		if (path === '/evaluations') return 'My Evaluations';
 		if (path === '/evaluations/new') return 'New Evaluation';
@@ -172,9 +210,11 @@
 	<title>{headerTitle ? `${headerTitle} — HWIS CAS` : 'HWIS CAS'}</title>
 </svelte:head>
 
-<div class="relative min-h-screen">
+<div class="relative min-h-screen print:min-h-0">
 	<!-- Background Logo -->
-	<div class="pointer-events-none fixed inset-0 -z-10 flex items-center justify-center">
+	<div
+		class="pointer-events-none fixed inset-0 -z-10 flex items-center justify-center print:hidden"
+	>
 		<img
 			src={logo}
 			alt=""
@@ -185,7 +225,7 @@
 		/>
 	</div>
 
-	<div class="flex min-h-screen flex-col">
+	<div class="flex min-h-screen flex-col print:block print:min-h-0">
 		{#if shouldShowModal}
 			<div class="fixed inset-0 z-9999 flex items-center justify-center bg-black/80">
 				<div class="bg-background text-foreground m-4 max-w-md rounded-lg border p-6 shadow-lg">
@@ -204,7 +244,7 @@
 				? houseColors[$headerHouseBadge.house]?.text || ''
 				: ''}
 			<div
-				class="sticky top-0 z-1000 {$headerHouseBadge
+				class="sticky top-0 z-1000 print:hidden {$headerHouseBadge
 					? houseColor
 					: 'bg-primary'} text-primary-foreground border-b"
 			>
@@ -273,6 +313,9 @@
 						{/if}
 					</div>
 					<div class="flex shrink-0 items-center gap-3">
+						{#if showDepartmentSwitcher(session)}
+							<DepartmentSwitcher active={activeDepartment} onSwitch={switchDepartment} />
+						{/if}
 						<ThemeToggle />
 						<Button
 							variant="default"

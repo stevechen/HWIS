@@ -3,74 +3,24 @@ import { getTestSuffix, getUniqueTag, getTestStudentId } from '../helpers';
 import { cleanupByTag, createStudent, createClass } from '../convex-client';
 import { AdminClassesPage } from '../pages';
 
-test.describe('Drag and Drop Student Movement', () => {
+test.describe('Drag and Drop Student Movement @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const e2eTag = getUniqueTag('dragDrop');
+	let e2eTag: string;
 	let testDataCreated = false;
 	let classesPage: AdminClassesPage;
 
 	test.beforeEach(async ({ page }) => {
 		classesPage = new AdminClassesPage(page);
+		e2eTag = getUniqueTag('dragDrop');
+		testDataCreated = false;
 		await classesPage.goto();
 	});
 
 	test.afterEach(async () => {
 		if (testDataCreated) {
-			await cleanupByTag('students', e2eTag);
+			await cleanupByTag('all', e2eTag);
 		}
-	});
-
-	test('drag handles are visible when student lists shown', async () => {
-		const studentId = getTestStudentId('DD1');
-		const suffix = getTestSuffix('drag');
-
-		await createStudent({
-			studentId,
-			englishName: `DragTest_${suffix}`,
-			grade: 7,
-			class: '1',
-			status: 'Enrolled',
-			e2eTag
-		});
-		testDataCreated = true;
-
-		await classesPage.page.reload();
-		await classesPage.page.waitForSelector('body.hydrated');
-
-		await expect(classesPage.page.getByText(`DragTest_${suffix}`)).toBeVisible();
-
-		const studentRow = classesPage.getDraggableStudent(`DragTest_${suffix}`);
-		await expect(studentRow).toBeVisible();
-	});
-
-	test('students are draggable elements', async () => {
-		const studentId = getTestStudentId('DD2');
-		const suffix = getTestSuffix('draggable');
-
-		await createStudent({
-			studentId,
-			englishName: `Draggable_${suffix}`,
-			grade: 7,
-			class: '1',
-			status: 'Enrolled',
-			e2eTag
-		});
-		testDataCreated = true;
-
-		await classesPage.page.reload();
-		await classesPage.page.waitForSelector('body.hydrated');
-
-		const studentElement = classesPage.getDraggableStudent(`Draggable_${suffix}`);
-		await expect(studentElement).toBeVisible();
-		await expect(studentElement).toHaveAttribute('role', 'button');
-	});
-
-	test('class containers are drop zones', async () => {
-		await classesPage.page.waitForSelector('text=G7');
-
-		const classContainer = classesPage.page.locator('[role="region"][aria-label*="Class"]').first();
-		await expect(classContainer).toBeVisible();
 	});
 
 	test('shows alert when dropping student on different grade class', async () => {
@@ -86,13 +36,9 @@ test.describe('Drag and Drop Student Movement', () => {
 			status: 'Enrolled',
 			e2eTag
 		});
-		testDataCreated = true;
-
 		const targetClassName = `dd_target_${suffix}`;
 		await createClass({ grade: 10, class: targetClassName, e2eTag });
-
-		await classesPage.page.reload();
-		await classesPage.page.waitForSelector('body.hydrated');
+		testDataCreated = true;
 
 		await classesPage.page.getByRole('checkbox', { name: '10' }).check();
 

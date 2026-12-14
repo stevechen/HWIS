@@ -1,12 +1,15 @@
 import { query, mutation } from './_generated/server';
 import { v } from 'convex/values';
-import { requireAdminForSensitiveOperation, requireActiveStaffForSensitiveOperation } from './auth';
+import {
+	requireAdminForSensitiveOperation,
+	requireInternationalStaffForSensitiveOperation
+} from './auth';
 
 export const list = query({
 	args: {},
 	handler: async (ctx) => {
 		try {
-			await requireActiveStaffForSensitiveOperation(ctx);
+			await requireInternationalStaffForSensitiveOperation(ctx);
 		} catch (e) {
 			const msg = e instanceof Error ? e.message : String(e);
 			if (msg === 'Unauthorized') {
@@ -23,7 +26,7 @@ export const getEvaluationCount = query({
 		categoryId: v.id('point_categories')
 	},
 	handler: async (ctx, args) => {
-		await requireActiveStaffForSensitiveOperation(ctx);
+		await requireInternationalStaffForSensitiveOperation(ctx);
 		const matches = await ctx.db
 			.query('evaluations')
 			.withIndex('by_categoryId', (q) => q.eq('categoryId', args.categoryId))

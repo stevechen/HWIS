@@ -84,7 +84,7 @@ describe('Classes Page - Bulk Select and Move', () => {
 				error: undefined
 			});
 
-		render(ClassesPage);
+		await render(ClassesPage);
 
 		await page.getByRole('button', { name: 'Select grade 7' }).click();
 
@@ -115,7 +115,7 @@ describe('Classes Page - Bulk Select and Move', () => {
 				error: undefined
 			});
 
-		render(ClassesPage);
+		await render(ClassesPage);
 
 		await page.getByRole('button', { name: 'Select grade 7' }).click();
 
@@ -147,7 +147,7 @@ describe('Classes Page - Bulk Select and Move', () => {
 				error: undefined
 			});
 
-		render(ClassesPage);
+		await render(ClassesPage);
 
 		await page.getByRole('button', { name: 'Select grade 7' }).click();
 		await page.getByRole('button', { name: /Select Alice/ }).click();
@@ -199,7 +199,7 @@ describe('Classes Page - Bulk Select and Move', () => {
 				error: undefined
 			});
 
-		render(ClassesPage);
+		await render(ClassesPage);
 
 		await page.getByRole('button', { name: 'Select grade 7' }).click();
 		await page.getByRole('button', { name: /Select Alice/ }).click();
@@ -249,7 +249,7 @@ describe('Classes Page - Bulk Select and Move', () => {
 				error: undefined
 			});
 
-		render(ClassesPage);
+		await render(ClassesPage);
 
 		// Need to show grade 11 first
 		await page.getByRole('checkbox', { name: '11' }).click();
@@ -278,7 +278,7 @@ describe('Classes Page - Bulk Select and Move', () => {
 				error: undefined
 			});
 
-		render(ClassesPage);
+		await render(ClassesPage);
 
 		await page.getByRole('button', { name: 'Select grade 7' }).click();
 		await page.getByRole('button', { name: 'Done selecting in grade 7' }).click();

@@ -130,6 +130,77 @@ describe('users.update self-demotion guard', () => {
 	});
 });
 
+describe('users.update audit', () => {
+	afterEach(() => mockAuthUser(null));
+
+	it('logs departmentRoles alongside role changes', async () => {
+		const t = await convexTest(schema, modules);
+		await t.run(async (ctx) => {
+			return await ctx.db.insert('users', {
+				authId: 'boss',
+				name: 'Boss Admin',
+				role: 'admin',
+				status: 'active'
+			});
+		});
+		const otherId = (await t.run(async (ctx) => {
+			return await ctx.db.insert('users', {
+				authId: 'hybrid-teacher',
+				name: 'Hybrid Teacher',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { international: 'admin' }
+			});
+		})) as Id<'users'>;
+		mockAuthUser({ authId: 'boss' });
+
+		await t.mutation(api.users.update, { id: otherId, role: 'admin' });
+
+		const entries = await t.run(async (ctx) => {
+			return await ctx.db.query('audit_logs').collect();
+		});
+		const roleEntry = entries.find((entry) => entry.action === 'update_user_role');
+		expect(roleEntry?.oldValue).toEqual({
+			role: 'teacher',
+			departmentRoles: { international: 'admin' }
+		});
+		expect(roleEntry?.newValue).toEqual({
+			role: 'admin',
+			departmentRoles: { international: 'admin' }
+		});
+	});
+
+	it('omits departmentRoles for slot-less rows', async () => {
+		const t = await convexTest(schema, modules);
+		await t.run(async (ctx) => {
+			return await ctx.db.insert('users', {
+				authId: 'boss',
+				name: 'Boss Admin',
+				role: 'admin',
+				status: 'active'
+			});
+		});
+		const otherId = (await t.run(async (ctx) => {
+			return await ctx.db.insert('users', {
+				authId: 'plain-teacher',
+				name: 'Plain Teacher',
+				role: 'teacher',
+				status: 'active'
+			});
+		})) as Id<'users'>;
+		mockAuthUser({ authId: 'boss' });
+
+		await t.mutation(api.users.update, { id: otherId, role: 'admin' });
+
+		const entries = await t.run(async (ctx) => {
+			return await ctx.db.query('audit_logs').collect();
+		});
+		const roleEntry = entries.find((entry) => entry.action === 'update_user_role');
+		expect(roleEntry?.oldValue).toEqual({ role: 'teacher' });
+		expect(roleEntry?.newValue).toEqual({ role: 'admin' });
+	});
+});
+
 describe('users.normalizeStaffNames', () => {
 	it('normalizes existing staff names without changing student names or IDs', async () => {
 		const t = await convexTest(schema, modules);
@@ -227,6 +298,62 @@ describe('users.update access-removal / restore timestamps', () => {
 		});
 
 		expect(user?.deactivatedAt).toBeUndefined();
+	});
+
+	it('syncs departmentRoles.international on promote and demote without dropping esl', async () => {
+		const t = await convexTest(schema, modules);
+
+		const hybridId = await t.run(async (ctx) => {
+			return await ctx.db.insert('users', {
+				name: 'Hybrid Staff',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { international: 'teacher', esl: 'teacher' }
+			});
+		});
+
+		await t.mutation(api.users.update, {
+			id: hybridId as Id<'users'>,
+			role: 'admin'
+		});
+		let user = await t.run((ctx) => ctx.db.get(hybridId));
+		expect(user?.role).toBe('admin');
+		expect(user?.departmentRoles).toEqual({ international: 'admin', esl: 'teacher' });
+
+		await t.mutation(api.users.update, {
+			id: hybridId as Id<'users'>,
+			role: 'teacher'
+		});
+		user = await t.run((ctx) => ctx.db.get(hybridId));
+		expect(user?.role).toBe('teacher');
+		expect(user?.departmentRoles).toEqual({ international: 'teacher', esl: 'teacher' });
+	});
+
+	it('hides active ESL-only staff from users.list and users.getTeachers', async () => {
+		const t = await convexTest(schema, modules);
+
+		await t.run(async (ctx) => {
+			await ctx.db.insert('users', {
+				name: 'International Teacher',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { international: 'teacher' }
+			});
+			await ctx.db.insert('users', {
+				name: 'ESL Only Teacher',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'teacher' }
+			});
+		});
+
+		const listed = await t.query(api.users.list, {});
+		expect(listed.map((u) => u.name)).toContain('International Teacher');
+		expect(listed.map((u) => u.name)).not.toContain('ESL Only Teacher');
+
+		const teachers = await t.query(api.users.getTeachers, {});
+		expect(teachers.map((u) => u.name)).toContain('International Teacher');
+		expect(teachers.map((u) => u.name)).not.toContain('ESL Only Teacher');
 	});
 });
 
@@ -684,6 +811,11 @@ describe('users.seedPendingUser', () => {
 });
 
 describe('users.deleteUserAfter5Years', () => {
+	afterEach(() => {
+		setTestAuthRole('admin');
+		vi.restoreAllMocks();
+	});
+
 	it('deletes a user disabled for more than 5 years', async () => {
 		setTestAuthRole('super');
 		const t = await convexTest(schema, modules);
@@ -756,8 +888,8 @@ describe('users.deleteUserAfter5Years', () => {
 			});
 		});
 
-		await expect(t.mutation(api.users.deleteUserAfter5Years, { userId })).rejects.toThrow();
-
-		setTestAuthRole('super');
+		await expect(t.mutation(api.users.deleteUserAfter5Years, { userId })).rejects.toThrow(
+			/Forbidden: Super role required/
+		);
 	});
 });

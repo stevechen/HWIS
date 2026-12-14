@@ -17,10 +17,6 @@ export class NewEvaluationPage {
 		await this.page.getByTestId(`evaluations-new.student-row-${name}`).click();
 	}
 
-	async selectAll() {
-		await this.page.getByTestId('evaluations-new.select-all').click();
-	}
-
 	async expectStudentSelected(name: string) {
 		await expect(this.page.getByRole('button', { name: `Deselect ${name}` })).toBeVisible();
 	}
@@ -36,16 +32,8 @@ export class NewEvaluationPage {
 		await this.page.getByTestId(`evaluations-new.point-${value}`).click();
 	}
 
-	async fillDetails(text: string) {
-		await this.page.getByTestId('evaluations-new.details').fill(text);
-	}
-
 	async submit() {
 		await this.page.getByTestId('evaluations-new.submit-button').click();
-	}
-
-	async getValidationErrors() {
-		return this.page.getByTestId('evaluations-new.errors').textContent();
 	}
 
 	async expectSubmitSuccess() {

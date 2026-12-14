@@ -8,7 +8,7 @@ import {
 } from '../convex-client';
 import { HouseEventsPage } from '../pages';
 
-test.describe('House Events Management - E2E @sequential', () => {
+test.describe('House Events Management - E2E @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
 	let suffix: string;
@@ -137,15 +137,8 @@ test.describe('House Events Management - E2E @sequential', () => {
 
 		await eventsPage.expectEventVisible(deleteTitle);
 
-		// Delete the event
+		// Delete the event and verify Convex reactivity removes it
 		await eventsPage.deleteEvent(deleteTitle);
-
-		// Reload to ensure data is refreshed
-		await eventsPage.page.reload();
-		await eventsPage.page.waitForSelector('body.hydrated');
-		await expect(eventsPage.page.getByTestId('house-events.new-event-button')).toBeVisible();
-
-		// Verify deleted
 		await eventsPage.expectEventNotVisible(deleteTitle);
 	});
 });

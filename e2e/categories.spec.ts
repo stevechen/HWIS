@@ -8,26 +8,32 @@ import {
 } from './convex-client';
 import { AdminCategoriesPage, AdminEvaluationsPage } from './pages';
 
-test.describe('Categories Management @categories', () => {
-	test('redirects non-admin users from /admin/categories', async ({ page }) => {
+test.describe('Categories Management @categories @hwis', () => {
+	test('redirects unauthenticated users from /admin/categories to login', async ({ page }) => {
 		await page.goto('/admin/categories');
 		await page.waitForSelector('body.hydrated');
-		await expect(page).toHaveURL(/\/|\/login/);
+		await expect(page).toHaveURL(/\/login/);
+		await expect(page).not.toHaveURL(/\/admin\/categories/);
 	});
 });
 
-test.describe('Categories - Update Name', () => {
+test.describe('Categories - Update Name @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const suffix = getTestSuffix('editCat');
-	const categoryName = `Category_${suffix}`;
-	const updatedName = `Updated_${suffix}`;
-	const e2eTag = `e2e-test_${suffix}`;
+	let suffix: string;
+	let categoryName: string;
+	let updatedName: string;
+	let e2eTag: string;
 	let testCategory = false;
 	let categoriesPage: AdminCategoriesPage;
 
 	test.beforeEach(async ({ page }) => {
 		categoriesPage = new AdminCategoriesPage(page);
+		suffix = getTestSuffix('editCat');
+		categoryName = `Category_${suffix}`;
+		updatedName = `Updated_${suffix}`;
+		e2eTag = `e2e-test_${suffix}`;
+		testCategory = false;
 		await createCategory({ name: categoryName, e2eTag, casAlignment: ['Creativity'] });
 		testCategory = true;
 
@@ -39,7 +45,7 @@ test.describe('Categories - Update Name', () => {
 		if (testCategory) await cleanupByTag('categories', e2eTag);
 	});
 
-	test('can update category name', async () => {
+	test('can update category name @smoke', async () => {
 		await categoriesPage.expectCategoryVisible(categoryName);
 		await categoriesPage.editCategory(categoryName, { name: updatedName });
 		await categoriesPage.expectCategoryVisible(updatedName);
@@ -47,7 +53,7 @@ test.describe('Categories - Update Name', () => {
 	});
 });
 
-test.describe('Categories - Name Change Reflects in Evaluations @sequential', () => {
+test.describe('Categories - Name Change Reflects in Evaluations @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
 	let suffix: string;
@@ -113,7 +119,7 @@ test.describe('Categories - Name Change Reflects in Evaluations @sequential', ()
 	});
 });
 
-test.describe('Categories - Delete Cascade Removes Evaluations @sequential', () => {
+test.describe('Categories - Delete Cascade Removes Evaluations @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
 	let suffix: string;

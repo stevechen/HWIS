@@ -3,12 +3,20 @@ import { internal } from './_generated/api';
 
 const crons = cronJobs();
 
+// Every department has its own nightly archive and its own heartbeat. They are
+// separate cron entries rather than one run that does both, so a failure in one
+// department cannot suppress or mislabel the other's snapshot.
 crons.daily(
-	'daily-drive-backup',
+	'daily-drive-backup-hwis',
 	{ hourUTC: 20, minuteUTC: 0 },
 	internal.driveBackup.scheduledBackup,
-	{}
+	{ department: 'international' }
 );
+
+// NOTE: `daily-drive-backup-esl` is intentionally paused while ESL is pre-launch
+// and holds no live production data. Manual backups remain available at
+// `/esl/admin/backup`. Re-enable this cron (and add `'esl'` back to
+// `WATCHED_DEPARTMENTS` in `backupWatchdog.ts`) once ESL goes live.
 
 crons.daily(
 	'daily-retention-prune',

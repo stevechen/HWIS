@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures';
 import { AdminUsersPage } from './pages';
 
-test.describe('Users Page @users', () => {
+test.describe('Users Page @users @hwis', () => {
 	test.use({ role: 'admin' });
 
 	let usersPage: AdminUsersPage;
@@ -38,12 +38,15 @@ test.describe('Users Page @users', () => {
 		// Seeded staff users (e2e/setup.spec.ts) carry BetterAuth emails; the Admin
 		// Users page should enrich and render them rather than falling back to "No email".
 		// Regression guard for #57 (email BA-join keyed only on id).
-		await expect(usersPage.page.getByText('super@hwis.test')).toBeVisible();
-		await expect(usersPage.page.getByText('No email')).toHaveCount(0);
+		for (const email of ['super@hwis.test', 'admin@hwis.test', 'teacher@hwis.test']) {
+			await expect(usersPage.page.getByText(email, { exact: true })).toBeVisible();
+		}
+		// ESL-only staff stay hidden from HWIS /admin/users (two-way department isolation).
+		await expect(usersPage.page.getByText('esladmin@hwis.test', { exact: true })).toBeHidden();
 	});
 });
 
-test.describe('Users Page - Super User @users', () => {
+test.describe('Users Page - Super User @users @hwis', () => {
 	test.use({ role: 'super' });
 
 	let usersPage: AdminUsersPage;
@@ -57,11 +60,7 @@ test.describe('Users Page - Super User @users', () => {
 	test('super option is visible for super users', async () => {
 		await usersPage.goToTab('Active');
 		const targetDropdown = usersPage.enabledRoleDropdowns().first();
-
-		if ((await targetDropdown.count()) === 0) {
-			test.skip();
-			return;
-		}
+		await expect(targetDropdown).toBeVisible();
 
 		await targetDropdown.click();
 

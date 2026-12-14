@@ -71,7 +71,7 @@ describe('root layout auth gate', () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(viewerFor({ auth: { isAuthenticated: false } }));
 
-		render(Layout);
+		await render(Layout);
 
 		await vi.waitFor(() => {
 			expect(gotoMock).toHaveBeenCalledWith('/login?callbackUrl=%2Fadmin');
@@ -82,7 +82,7 @@ describe('root layout auth gate', () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(viewerFor({ auth: { isLoading: true } }));
 
-		render(Layout);
+		await render(Layout);
 
 		await vi.waitFor(() => {
 			expect(gotoMock).not.toHaveBeenCalled();
@@ -93,7 +93,7 @@ describe('root layout auth gate', () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(viewerFor({ role: 'teacher', status: 'active' }));
 
-		render(Layout);
+		await render(Layout);
 
 		await vi.waitFor(() => {
 			expect(gotoMock).not.toHaveBeenCalled();
@@ -102,6 +102,18 @@ describe('root layout auth gate', () => {
 
 	it('does not redirect on the login page', async () => {
 		mockPageUrl.pathname = '/login';
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(viewerFor({ auth: { isAuthenticated: false } }));
+
+		await render(Layout);
+
+		await vi.waitFor(() => {
+			expect(gotoMock).not.toHaveBeenCalled();
+		});
+	});
+
+	it('does not redirect on /display/slideshow when unauthenticated (uses display pairing)', async () => {
+		mockPageUrl.pathname = '/display/slideshow';
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(viewerFor({ auth: { isAuthenticated: false } }));
 
@@ -118,7 +130,7 @@ describe('root layout auth gate', () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
 		vi.mocked(useViewer).mockReturnValue(viewerFor({ auth: { isAuthenticated: false } }));
 
-		render(Layout);
+		await render(Layout);
 
 		await vi.waitFor(() => {
 			expect(gotoMock).toHaveBeenCalledWith('/login?callbackUrl=%2Fevaluations%3Fstatus%3Dpending');

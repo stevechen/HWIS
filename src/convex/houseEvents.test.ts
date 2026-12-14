@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vite-plus/test';
 import { convexTest, modules } from './test.setup';
 import { api } from './_generated/api';
 import schema from './schema';
-import type { Id } from './_generated/dataModel';
 
 describe('House Events CRUD', () => {
 	it('list returns events with date ranges', async () => {
@@ -131,26 +130,37 @@ describe('House Events CRUD', () => {
 	it('event not found error on update', async () => {
 		const t = await convexTest(schema, modules);
 
-		// Use a valid ID format but non-existent
-		const fakeId = ('evt_' + Math.random().toString(36).substring(2, 15)) as Id<'house_events'>;
+		const deletedId = await t.mutation(api.houseEvents.create, {
+			title: 'Temp Event',
+			startDate: Date.UTC(2024, 0, 1),
+			endDate: Date.UTC(2024, 0, 2),
+			housePoints: { Heracles: 10 }
+		});
+		await t.mutation(api.houseEvents.remove, { id: deletedId });
 
-		await expect(async () => {
-			await t.mutation(api.houseEvents.update, {
-				id: fakeId,
+		await expect(
+			t.mutation(api.houseEvents.update, {
+				id: deletedId,
 				title: 'Updated'
-			});
-		}).rejects.toThrow();
+			})
+		).rejects.toThrow(/not found/i);
 	});
 
 	it('event not found error on delete', async () => {
 		const t = await convexTest(schema, modules);
 
-		const fakeId = ('evt_' + Math.random().toString(36).substring(2, 15)) as Id<'house_events'>;
+		const deletedId = await t.mutation(api.houseEvents.create, {
+			title: 'Temp Event Delete',
+			startDate: Date.UTC(2024, 0, 1),
+			endDate: Date.UTC(2024, 0, 2),
+			housePoints: { Heracles: 10 }
+		});
+		await t.mutation(api.houseEvents.remove, { id: deletedId });
 
-		await expect(async () => {
-			await t.mutation(api.houseEvents.remove, {
-				id: fakeId
-			});
-		}).rejects.toThrow();
+		await expect(
+			t.mutation(api.houseEvents.remove, {
+				id: deletedId
+			})
+		).rejects.toThrow(/not found/i);
 	});
 });

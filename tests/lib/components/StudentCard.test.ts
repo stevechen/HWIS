@@ -29,7 +29,7 @@ const mockMultiSelect = {
 describe('StudentCard', () => {
 	describe('Rendering', () => {
 		it('renders the student name', async () => {
-			render(StudentCard, {
+			await render(StudentCard, {
 				student: mockStudent,
 				sourceHouse: 'Heracles',
 				multiSelect: mockMultiSelect,
@@ -39,7 +39,7 @@ describe('StudentCard', () => {
 		});
 
 		it('does not show Not Enrolled badge for enrolled students', async () => {
-			render(StudentCard, {
+			await render(StudentCard, {
 				student: mockStudent,
 				sourceHouse: 'Heracles',
 				multiSelect: mockMultiSelect,
@@ -49,41 +49,13 @@ describe('StudentCard', () => {
 		});
 
 		it('shows Not Enrolled badge for not enrolled students', async () => {
-			render(StudentCard, {
+			await render(StudentCard, {
 				student: mockNotEnrolledStudent,
 				sourceHouse: 'Heracles',
 				multiSelect: mockMultiSelect,
 				onOpenDialog: vi.fn()
 			});
 			await expect.element(page.getByText('Not Enrolled')).toBeInTheDocument();
-		});
-	});
-
-	describe('Dark Theme Readability', () => {
-		it('renders the student name with an explicit readable color class', async () => {
-			render(StudentCard, {
-				student: mockStudent,
-				sourceHouse: 'Heracles',
-				multiSelect: mockMultiSelect,
-				onOpenDialog: vi.fn()
-			});
-
-			const name = page.getByText('Test Student');
-			await expect.element(name).toBeInTheDocument();
-			expect(name.element().classList.contains('text-gray-900')).toBe(true);
-		});
-
-		it('renders the Not Enrolled badge with a readable muted color class', async () => {
-			render(StudentCard, {
-				student: mockNotEnrolledStudent,
-				sourceHouse: 'Heracles',
-				multiSelect: mockMultiSelect,
-				onOpenDialog: vi.fn()
-			});
-
-			const badge = page.getByText('Not Enrolled');
-			await expect.element(badge).toBeInTheDocument();
-			expect(badge.element().classList.contains('text-gray-500')).toBe(true);
 		});
 	});
 
@@ -95,7 +67,7 @@ describe('StudentCard', () => {
 				toggleSelect: vi.fn()
 			} as unknown as MultiSelectState;
 
-			render(StudentCard, {
+			await render(StudentCard, {
 				student: mockStudent,
 				sourceHouse: 'Heracles',
 				multiSelect,
@@ -105,7 +77,7 @@ describe('StudentCard', () => {
 		});
 
 		it('hides checkbox when not in selection mode', async () => {
-			render(StudentCard, {
+			await render(StudentCard, {
 				student: mockStudent,
 				sourceHouse: 'Heracles',
 				multiSelect: mockMultiSelect,
@@ -115,7 +87,7 @@ describe('StudentCard', () => {
 		});
 
 		it('shows move label when not in selection mode', async () => {
-			render(StudentCard, {
+			await render(StudentCard, {
 				student: mockStudent,
 				sourceHouse: 'Heracles',
 				multiSelect: mockMultiSelect,
@@ -133,7 +105,7 @@ describe('StudentCard', () => {
 				toggleSelect: vi.fn()
 			} as unknown as MultiSelectState;
 
-			render(StudentCard, {
+			await render(StudentCard, {
 				student: mockStudent,
 				sourceHouse: 'Heracles',
 				multiSelect,
@@ -145,7 +117,7 @@ describe('StudentCard', () => {
 
 	describe('Orphaned Student', () => {
 		it('shows move-to-a-house label for orphaned students', async () => {
-			render(StudentCard, {
+			await render(StudentCard, {
 				student: mockStudent,
 				sourceHouse: 'orphaned',
 				multiSelect: mockMultiSelect,

@@ -102,6 +102,21 @@
 			</Card.Root>
 		</a>
 
+		<!-- Slideshow Display -->
+		<a href="/admin/slideshow" class="block" data-testid="admin-dashboard.slideshow-card">
+			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
+				<Card.Header>
+					<div class="text-primary mb-2 flex items-center gap-3">
+						<Tv class="size-5" />
+						<Card.Title class="text-lg">Slideshow Display</Card.Title>
+					</div>
+					<Card.Description
+						>Pair lobby HDTVs, sync Google Drive media, and manage the slideshow playlist.</Card.Description
+					>
+				</Card.Header>
+			</Card.Root>
+		</a>
+
 		<!-- House Events -->
 		<a href="/admin/house-events" class="block">
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">

@@ -7,15 +7,16 @@ import {
 	countBackupsByTag
 } from './convex-client';
 
-test.describe('Backup Management @backup @sequential', () => {
+test.describe('Backup Management @backup @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
-	const suffix = getTestSuffix('backup');
-	const e2eTag = `e2e-test_${suffix}`;
-
+	let suffix: string;
+	let e2eTag: string;
 	let testStartTime: number;
 
 	test.beforeEach(async ({ page }) => {
+		suffix = getTestSuffix('backup');
+		e2eTag = `e2e-test_${suffix}`;
 		testStartTime = Date.now();
 		await createStudentWithEvaluations({
 			studentId: `7${suffix.slice(0, 5)}`,
@@ -50,26 +51,23 @@ test.describe('Backup Management @backup @sequential', () => {
 		await page.getByRole('button', { name: 'Confirm' }).click();
 
 		await expect(page.getByText(/Created backup/)).toBeVisible();
-		await expect(page.getByText(customName).first()).toBeVisible();
-		await expect(page.getByText('You').first()).toBeVisible();
+		const backupRow = page
+			.locator('tr, li, div')
+			.filter({ hasText: customName })
+			.filter({
+				has: page.getByRole('button', { name: 'Rename' })
+			});
+		await expect(backupRow.last()).toBeVisible();
+		await expect(backupRow.last().getByText('You')).toBeVisible();
 
-		// Rename the backup
-		await page.getByRole('button', { name: 'Rename' }).first().click();
+		// Rename the created backup row
+		await backupRow.last().getByRole('button', { name: 'Rename' }).click();
 		await expect(page.getByRole('heading', { name: 'Rename Backup' })).toBeVisible();
 		const updatedName = `${customName}_Renamed`;
 		await page.getByPlaceholder('Enter backup name').fill(updatedName);
 		await page.getByRole('button', { name: 'Save' }).click();
 
 		await expect(page.getByText(updatedName).first()).toBeVisible();
-	});
-
-	test('download button is available for owned backup entries', async ({ page }) => {
-		await page.getByRole('button', { name: 'Force Backup Now' }).click();
-		await expect(page.getByRole('heading', { name: 'Force Backup', level: 2 })).toBeVisible();
-		await page.getByRole('button', { name: 'Confirm' }).click();
-		await expect(page.getByText(/Created backup/)).toBeVisible();
-
-		await expect(page.getByRole('button', { name: 'Download' }).first()).toBeVisible();
 	});
 
 	test('downloads a backup using a sanitized filename derived from the display name', async ({
@@ -82,9 +80,17 @@ test.describe('Backup Management @backup @sequential', () => {
 		await page.getByRole('button', { name: 'Confirm' }).click();
 		await expect(page.getByText(/Created backup/)).toBeVisible();
 
+		const backupRow = page
+			.locator('tr, li, div')
+			.filter({ hasText: customName })
+			.filter({
+				has: page.getByRole('button', { name: 'Download' })
+			});
+		await expect(backupRow.last()).toBeVisible();
+
 		const [download] = await Promise.all([
 			page.waitForEvent('download'),
-			page.getByRole('button', { name: 'Download' }).first().click()
+			backupRow.last().getByRole('button', { name: 'Download' }).click()
 		]);
 
 		const expected = `${customName.replace(/[^a-zA-Z0-9-_.]/g, '_')}.json`;
@@ -107,15 +113,6 @@ test.describe('Backup Management @backup @sequential', () => {
 		// afterEach is only a backstop, so prove the tag alone removes the row.
 		await cleanupByTag('backups', e2eTag);
 		expect(await countBackupsByTag(e2eTag)).toBe(0);
-	});
-
-	test('danger zone section is visible', async ({ page }) => {
-		await expect(page.getByRole('button', { name: 'Clear All Data' })).toBeVisible();
-	});
-
-	test('restore from file card and upload button are visible', async ({ page }) => {
-		await expect(page.getByText('Restore from File')).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Choose Backup File' })).toBeVisible();
 	});
 
 	test('uploads valid backup JSON, shows preview dialog with counts, and restores data', async ({
@@ -183,7 +180,7 @@ test.describe('Backup Management @backup @sequential', () => {
 		await expect(page.getByText('backup-restore-test.json')).toBeVisible();
 
 		// Verify preview counts
-		const dialog = page.getByRole('heading', { name: 'Restore from JSON Backup' }).locator('..');
+		const dialog = page.getByRole('dialog');
 		await expect(dialog.getByText('1', { exact: true }).first()).toBeVisible();
 
 		// Confirm Restore

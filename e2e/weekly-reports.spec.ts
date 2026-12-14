@@ -8,7 +8,7 @@ import {
 import { getTestSuffix, getUniqueTag } from './helpers';
 import { AdminWeeklyReportsPage } from './pages';
 
-test.describe('Weekly Reports - Data Display @weekly @sequential', () => {
+test.describe('Weekly Reports - Data Display @weekly @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
 	let e2eTag: string;
@@ -36,13 +36,12 @@ test.describe('Weekly Reports - Data Display @weekly @sequential', () => {
 	test('displays real Convex data with 5 weeks of reports', async () => {
 		await reportsPage.expectTableVisible();
 
-		// Check for rows in the table (at least header + some data)
 		const rowCount = await reportsPage.getRowCount();
-		expect(rowCount).toBeGreaterThanOrEqual(1);
+		expect(rowCount).toBeGreaterThanOrEqual(5);
 	});
 });
 
-test.describe('Weekly Reports - Dialog Interactions @weekly @sequential', () => {
+test.describe('Weekly Reports - Dialog Interactions @weekly @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
 	let e2eTag: string;
@@ -62,7 +61,6 @@ test.describe('Weekly Reports - Dialog Interactions @weekly @sequential', () => 
 		await reportsPage.goto();
 		await reportsPage.waitForReportsToLoad();
 
-		// Open dialog for subsequent tests
 		await reportsPage.openFirstReport();
 	});
 
@@ -70,98 +68,86 @@ test.describe('Weekly Reports - Dialog Interactions @weekly @sequential', () => 
 		if (testData) await cleanupWeeklyReportTestData(e2eTag);
 	});
 
-	test('opens report dialog and displays weekly details', async () => {
+	test('opens report dialog, filters students, sorts columns, and exports CSV', async ({
+		page
+	}) => {
 		await reportsPage.expectDialogVisible();
 		await expect(reportsPage.page.getByTestId('weekly-reports.dialog.title')).toContainText(
 			'Report'
 		);
-	});
 
-	test('can interact with filter inputs', async ({ page }) => {
-		// Verify filter inputs exist and can be interacted with
+		const studentRows = page.locator(
+			'[data-testid="weekly-reports.dialog.student-table"] tbody tr'
+		);
+		await expect(studentRows.first()).toBeVisible();
+		const initialCount = await studentRows.count();
+		expect(initialCount).toBeGreaterThan(0);
+
+		// Name filter narrows rows to matching student and shows empty state on non-match
+		const firstStudentName = (await studentRows.first().locator('td').nth(2).textContent())?.trim();
+		expect(firstStudentName).toBeTruthy();
+
 		const nameFilter = page.getByTestId('weekly-reports.dialog.filter-name');
-		await expect(nameFilter).toBeVisible();
-		await nameFilter.fill('Test');
-		await expect(nameFilter).toHaveValue('Test');
-		await nameFilter.fill('');
-		await expect(nameFilter).toHaveValue('');
+		await nameFilter.fill('ZZZ_NoSuchStudent_9999');
+		await expect(page.getByTestId('weekly-reports.dialog.empty')).toBeVisible();
 
-		// Also test grade filter
+		await nameFilter.fill(firstStudentName!);
+		await expect(studentRows.first()).toContainText(firstStudentName!);
+		await nameFilter.fill('');
+		await expect(studentRows).toHaveCount(initialCount);
+
+		// Grade filter narrows rows to the selected grade
 		const gradeFilter = page.getByTestId('weekly-reports.dialog.filter-grade');
-		await expect(gradeFilter).toBeVisible();
-		await gradeFilter.click();
-		// Select first available grade option (test data has random grades 7-12)
 		const optionValue = await gradeFilter.evaluate((select: HTMLSelectElement) => {
 			const option = Array.from(select.options).find((o) => o.value && o.value !== '');
 			return option?.value ?? '';
 		});
-		if (optionValue) {
-			await gradeFilter.selectOption(optionValue);
+		expect(optionValue).toBeTruthy();
+		await gradeFilter.selectOption(optionValue);
+		const filteredGrades = await studentRows.locator('td:nth-child(2)').allTextContents();
+		expect(filteredGrades.length).toBeGreaterThan(0);
+		for (const g of filteredGrades) {
+			expect(g.trim()).toBe(optionValue);
 		}
-		// Just verify filter is still interactive after selection
-		await expect(gradeFilter).toBeVisible();
-	});
+		await gradeFilter.selectOption('');
 
-	test('can interact with column header sort buttons', async () => {
-		// Click on Grade header to sort
-		await reportsPage.sortByGrade();
-
-		// Click on Name header to sort
+		// Sorting by Name toggles asc -> desc and reverses row order when >1 student
+		const namesAsc = (await studentRows.locator('td:nth-child(3)').allTextContents()).map((s) =>
+			s.trim()
+		);
 		await reportsPage.sortByName();
-	});
-
-	test('exports filtered data to CSV', async ({ page }) => {
-		const exportButton = reportsPage.page.getByTestId('weekly-reports.dialog.export-button');
-		await expect(exportButton).toBeVisible();
-
-		// Click export and verify download starts
-		const [download] = await Promise.all([
-			page.waitForEvent('download', { timeout: 5000 }).catch(() => null),
-			exportButton.click()
-		]);
-
-		if (download) {
-			expect(download.suggestedFilename()).toMatch(/\.csv$/);
+		const namesDesc = (await studentRows.locator('td:nth-child(3)').allTextContents()).map((s) =>
+			s.trim()
+		);
+		if (namesAsc.length > 1 && new Set(namesAsc).size > 1) {
+			expect(namesDesc).toEqual([...namesAsc].reverse());
 		}
+
+		// Sorting by Grade shows sort indicator on grade button
+		await reportsPage.sortByGrade();
+		await expect(page.getByTestId('weekly-reports.dialog.sort-grade').locator('svg')).toBeVisible();
+
+		// Export triggers a real CSV download
+		const exportButton = page.getByTestId('weekly-reports.dialog.export-button');
+		const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
+		expect(download.suggestedFilename()).toMatch(/^weekly-report-.*\.csv$/);
 	});
 
-	test('closes dialog with close button', async () => {
+	test('closes dialog via close button, X button, and Escape key', async () => {
 		await reportsPage.closeWithCloseButton();
 		await reportsPage.expectDialogHidden();
-	});
 
-	test('closes dialog with X button', async () => {
-		// Close any existing dialog first
-		if (await reportsPage.page.getByTestId('weekly-reports.dialog').isVisible()) {
-			await reportsPage.closeWithEscape();
-			await reportsPage.expectDialogHidden();
-		}
-
-		// Open new dialog
 		await reportsPage.openFirstReport();
-
-		// Close with X button
 		await reportsPage.closeWithXButton();
 		await reportsPage.expectDialogHidden();
-	});
 
-	test('closes dialog with backdrop click', async () => {
-		// Close any existing dialog first
-		if (await reportsPage.page.getByTestId('weekly-reports.dialog').isVisible()) {
-			await reportsPage.closeWithEscape();
-			await reportsPage.expectDialogHidden();
-		}
-
-		// Open new dialog
 		await reportsPage.openFirstReport();
-
-		// Close by pressing Escape key (more reliable than backdrop click)
 		await reportsPage.closeWithEscape();
 		await reportsPage.expectDialogHidden();
 	});
 });
 
-test.describe('Weekly Reports - Create Report @weekly @sequential', () => {
+test.describe('Weekly Reports - Create Report @weekly @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
 	let suffix: string;
@@ -244,7 +230,7 @@ test.describe('Weekly Reports - Create Report @weekly @sequential', () => {
 	});
 });
 
-test.describe('Weekly Reports - Update Report @weekly @sequential', () => {
+test.describe('Weekly Reports - Update Report @weekly @sequential @hwis', () => {
 	test.use({ role: 'admin' });
 
 	let suffix: string;
@@ -307,43 +293,38 @@ test.describe('Weekly Reports - Update Report @weekly @sequential', () => {
 		// Navigate to weekly reports and get initial report data
 		await reportsPage.goto();
 		await reportsPage.waitForReportsToLoad();
-
-		// Open the first report to see initial state
 		await reportsPage.openFirstReport();
 		await reportsPage.expectDialogVisible();
+		await expect(
+			page.getByTestId('weekly-reports.dialog').getByText(`UpdateReport_${suffix}`)
+		).toHaveCount(0);
 
-		// Close dialog
 		await reportsPage.closeWithEscape();
 		await reportsPage.expectDialogHidden();
 
 		// Create second evaluation for the same student (this updates the weekly report)
 		const evalPage = await reportsPage.gotoNewEvaluation();
-
-		// Search and select same student again
 		await evalPage.searchStudent(`UpdateReport_${suffix}`.toLowerCase());
 		const studentRow2 = page.getByTestId(`evaluations-new.student-row-UpdateReport_${suffix}`);
 		await expect(studentRow2).toBeVisible();
 		await studentRow2.click();
 		await evalPage.expectStudentSelected(`UpdateReport_${suffix}`);
-
-		// Select category again
 		await evalPage.selectCategory(categoryName);
-
-		// Submit second evaluation
 		await evalPage.submit();
 		await expect(page).toHaveURL('/evaluations');
 
-		// Navigate back to weekly reports and verify the report is updated
+		// Navigate back to weekly reports and verify the student's points incremented to 2
 		await reportsPage.goto();
 		await reportsPage.waitForReportsToLoad();
-
 		// Open the report again: it is unchanged, and the in-progress evaluations
 		// do not leak into a completed week.
 		await reportsPage.openFirstReport();
 		await reportsPage.expectDialogVisible();
 
 		// Verify dialog header contains "Name" column
-		await reportsPage.expectStudentNameColumnVisible();
+		await expect(
+			page.getByTestId('weekly-reports.dialog').getByRole('columnheader', { name: /Name/i })
+		).toBeVisible();
 		await expect(
 			page.getByTestId('weekly-reports.dialog').getByText(`UpdateReport_${suffix}`)
 		).toHaveCount(0);

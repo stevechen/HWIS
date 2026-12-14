@@ -13,9 +13,12 @@ import {
 	getEvaluationCapabilities,
 	noEvaluationCapabilities,
 	isStaff,
-	type AuthorizationActor
+	isInternationalStaff,
+	isEslStaff,
+	type AuthorizationActor,
+	type DepartmentRole
 } from './shared/authorization';
-import type { Id } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 import { displayStaffName, normalizeStaffName } from './shared/staff_name';
 
 type BetterAuthUser = {
@@ -25,6 +28,22 @@ type BetterAuthUser = {
 	name?: string;
 	image?: string | null;
 };
+
+function syncInternationalDepartmentRole(
+	existing: Doc<'users'>,
+	nextRole?: 'super' | 'admin' | 'teacher'
+): { departmentRoles?: { international?: DepartmentRole; esl?: DepartmentRole } } {
+	if (nextRole === undefined || existing.departmentRoles === undefined) {
+		return {};
+	}
+	const international: DepartmentRole = nextRole === 'teacher' ? 'teacher' : 'admin';
+	return {
+		departmentRoles: {
+			...existing.departmentRoles,
+			international
+		}
+	};
+}
 
 async function invalidateUserSessions(ctx: MutationCtx, userId: Id<'users'>): Promise<void> {
 	const sessions = await ctx.db
@@ -73,7 +92,8 @@ export const profile = query({
 				authId: 'super@hwis.test' as const,
 				role: 'super' as const,
 				status: 'active' as const,
-				profileExists: true
+				profileExists: true,
+				departmentRoles: { esl: 'admin', international: 'admin' } as const
 			};
 			const actor: AuthorizationActor = {
 				kind: 'staff',
@@ -127,7 +147,7 @@ export const profile = query({
 				actor.subject._id = authUser._id as Id<'users'>;
 			}
 			return {
-				user: { ...authUser, profileExists: true },
+				user: { ...authUser, profileExists: true, departmentRoles: authUser.departmentRoles },
 				actor,
 				capabilities: getEvaluationCapabilities(actor)
 			};
@@ -177,7 +197,10 @@ export const profile = query({
 			authId: dbUser.authId,
 			role: dbUser.role ?? 'teacher',
 			status: dbUser.status ?? 'pending',
-			profileExists: true
+			// Legacy rows have no departmentRoles; the view derives the
+			// `{ international: role }` fallback via `resolveDepartmentRoles`.
+			profileExists: true,
+			departmentRoles: dbUser.departmentRoles
 		};
 
 		const actor: AuthorizationActor = {
@@ -217,9 +240,14 @@ export const list = query({
 			console.error('users.list: BetterAuth user lookup failed', e);
 		}
 
-		// Filter out students - only show staff (teachers, admins, super)
+		// Filter out students and active ESL-only staff — HWIS /admin/users
+		// manages International/hybrid staff and brand-new pending signups only.
 		return allUsers
-			.filter((u) => u.role !== 'student')
+			.filter(
+				(u) =>
+					u.role !== 'student' &&
+					(isInternationalStaff(u) || (u.status === 'pending' && !u.deactivatedAt))
+			)
 			.map((u) => {
 				const ba = u.authId ? baUserLookup[u.authId] : undefined;
 				return {
@@ -242,9 +270,9 @@ export const getTeachers = query({
 		await requireAdminForSensitiveOperation(ctx);
 
 		const allUsers = await ctx.db.query('users').take(200);
-		// Filter to only teachers, admins, and super users
+		// Filter to International staff only (exclude ESL-only staff from homeroom pickers)
 		const teachers = allUsers
-			.filter((u) => isStaff(u))
+			.filter((u) => isStaff(u) && isInternationalStaff(u))
 			.map((u) => ({
 				...u,
 				name: displayStaffName(u.name),
@@ -262,8 +290,13 @@ export const getPendingCount = query({
 	handler: async (ctx) => {
 		await requireAdminForSensitiveOperation(ctx);
 		const users = await ctx.db.query('users').collect();
-		return users.filter((u) => u.role !== 'student' && u.status === 'pending' && !u.deactivatedAt)
-			.length;
+		return users.filter(
+			(u) =>
+				u.role !== 'student' &&
+				u.status === 'pending' &&
+				!u.deactivatedAt &&
+				(isInternationalStaff(u) || !isEslStaff(u))
+		).length;
 	}
 });
 
@@ -318,8 +351,9 @@ export const update = mutation({
 		}
 
 		const timestampUpdates = statusTimestampUpdates(args.status, targetUser.status);
+		const departmentUpdates = syncInternationalDepartmentRole(targetUser, args.role);
 
-		await ctx.db.patch(id, { ...updates, ...timestampUpdates });
+		await ctx.db.patch(id, { ...updates, ...timestampUpdates, ...departmentUpdates });
 
 		if (args.status === 'pending' || args.role !== undefined) {
 			await invalidateUserSessions(ctx, id);
@@ -330,13 +364,22 @@ export const update = mutation({
 		const isTestUser = performerId === 'test-user-id' || performerId === 'test-super-user-id';
 		if (performerId && !isTestUser) {
 			if (args.role !== undefined && args.role !== targetUser.role) {
+				// Record both prior and updated departmentRoles so the audit trail
+				// reflects how the International slot moved alongside the global role.
+				const oldDepartmentRolesTrail = targetUser.departmentRoles
+					? { departmentRoles: targetUser.departmentRoles }
+					: {};
+				const nextDepartmentRoles = departmentUpdates.departmentRoles ?? targetUser.departmentRoles;
+				const newDepartmentRolesTrail = nextDepartmentRoles
+					? { departmentRoles: nextDepartmentRoles }
+					: {};
 				await ctx.db.insert('audit_logs', {
 					action: 'update_user_role',
 					performerId,
 					targetTable: 'users',
 					targetId: id.toString(),
-					oldValue: { role: targetUser.role },
-					newValue: { role: args.role },
+					oldValue: { role: targetUser.role, ...oldDepartmentRolesTrail },
+					newValue: { role: args.role, ...newDepartmentRolesTrail },
 					timestamp: Date.now()
 				});
 			}
@@ -418,9 +461,11 @@ export const setRoleByEmail = mutation({
 			await requireAdminForSensitiveOperation(ctx);
 		}
 
+		const departmentUpdates = syncInternationalDepartmentRole(user, args.role);
 		await ctx.db.patch(user._id, {
 			role: args.role,
-			status: args.status
+			status: args.status,
+			...departmentUpdates
 		});
 
 		if (args.status === 'pending' || args.role !== undefined) {

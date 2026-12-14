@@ -2,6 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import type { Id } from '$convex/_generated/dataModel';
+import { createConvexQueryRouter, queryResult } from '../../../mocks/convex';
 
 const mockStudents = [
 	{
@@ -33,13 +34,10 @@ vi.mock('$app/navigation', () => ({
 	goto: mockGoto
 }));
 
+const mockUseQuery = vi.fn();
+
 vi.mock('convex-svelte', () => ({
-	useQuery: vi.fn(() => ({
-		data: [],
-		isLoading: false,
-		isStale: false,
-		error: undefined
-	})),
+	useQuery: (...args: unknown[]) => mockUseQuery(...args),
 	useConvexClient: vi.fn(() => ({
 		mutation: mockMutation,
 		query: vi.fn().mockResolvedValue({})
@@ -49,46 +47,17 @@ vi.mock('convex-svelte', () => ({
 import EvaluationFormPage from '$src/routes/evaluations/new/+page.svelte';
 
 describe('Evaluation Form', () => {
-	beforeEach(async () => {
+	beforeEach(() => {
 		vi.clearAllMocks();
-		const { useQuery } = await import('convex-svelte');
-		// First query: categories
-		vi.mocked(useQuery).mockReturnValueOnce({
-			data: mockCategories,
-			isLoading: false,
-			isStale: false,
-			error: undefined
+		const router = createConvexQueryRouter({
+			'categories:list': queryResult(mockCategories),
+			'students:list': queryResult(mockStudents)
 		});
-		// Second query: students
-		vi.mocked(useQuery).mockReturnValueOnce({
-			data: mockStudents,
-			isLoading: false,
-			isStale: false,
-			error: undefined
-		});
-	});
-
-	it('shows search input for filtering students', async () => {
-		render(EvaluationFormPage);
-		await expect
-			.element(page.getByPlaceholder('Filter by names (separated by commas) or ID...'))
-			.toBeInTheDocument();
-	});
-
-	it('renders submit button', async () => {
-		render(EvaluationFormPage);
-		await expect
-			.element(page.getByRole('button', { name: 'Submit Evaluation' }))
-			.toBeInTheDocument();
-	});
-
-	it('shows student count indicator', async () => {
-		render(EvaluationFormPage);
-		await expect.element(page.getByText('0 selected')).toBeInTheDocument();
+		mockUseQuery.mockImplementation(router);
 	});
 
 	it('shows lock notice at the top of the Evaluation Details card, before the Submit button', async () => {
-		render(EvaluationFormPage);
+		await render(EvaluationFormPage);
 		const lockNotice = page.getByText(/locks for edits on/i);
 		const submitButton = page.getByRole('button', { name: 'Submit evaluation' });
 		await expect.element(lockNotice).toBeInTheDocument();
@@ -101,16 +70,16 @@ describe('Evaluation Form', () => {
 		).toBeTruthy();
 	});
 
-	describe('Submit Behavior', () => {
+	describe('Submit Behavior & Validation', () => {
 		it('calls goto on successful submit', async () => {
-			render(EvaluationFormPage);
+			await render(EvaluationFormPage);
 
 			// Select a student
 			const student = page.getByRole('button', { name: 'Select John Doe' });
 			await student.click();
 
 			// Select a category
-			await page.getByRole('button', { name: 'Select category' }).click();
+			await page.getByRole('combobox', { name: 'Select category' }).click();
 			await page.getByRole('option', { name: 'Academic' }).click();
 
 			// Submit the evaluation
@@ -125,10 +94,10 @@ describe('Evaluation Form', () => {
 		});
 
 		it('stores canonical points for a 10× point button', async () => {
-			render(EvaluationFormPage);
+			await render(EvaluationFormPage);
 
 			await page.getByRole('button', { name: 'Select John Doe' }).click();
-			await page.getByRole('button', { name: 'Select category' }).click();
+			await page.getByRole('combobox', { name: 'Select category' }).click();
 			await page.getByRole('option', { name: 'Academic' }).click();
 
 			// The button test ID stays canonical (`point-2`) but displays +20.
@@ -141,11 +110,9 @@ describe('Evaluation Form', () => {
 				expect.objectContaining({ value: 2 })
 			);
 		});
-
 		it('shows validation error when no student is selected', async () => {
-			render(EvaluationFormPage);
+			await render(EvaluationFormPage);
 
-			// Submit without selecting any student
 			await page.getByRole('button', { name: 'Submit evaluation' }).click();
 
 			await expect
@@ -155,7 +122,7 @@ describe('Evaluation Form', () => {
 		});
 
 		it('shows the selected student count on the submit button', async () => {
-			render(EvaluationFormPage);
+			await render(EvaluationFormPage);
 
 			const submitButton = page.getByTestId('evaluations-new.submit-button');
 			await expect.element(submitButton).toHaveTextContent('Submit Evaluation');
@@ -177,29 +144,21 @@ describe('Evaluation Form', () => {
 				status: 'Enrolled' as const
 			}));
 
-			const { useQuery } = await import('convex-svelte');
-			vi.mocked(useQuery).mockReset();
-			vi.mocked(useQuery).mockReturnValueOnce({
-				data: mockCategories,
-				isLoading: false,
-				isStale: false,
-				error: undefined
-			});
-			vi.mocked(useQuery).mockReturnValueOnce({
-				data: manyStudents,
-				isLoading: false,
-				isStale: false,
-				error: undefined
-			});
+			mockUseQuery.mockImplementation(
+				createConvexQueryRouter({
+					'categories:list': queryResult(mockCategories),
+					'students:list': queryResult(manyStudents)
+				})
+			);
 
-			render(EvaluationFormPage);
+			await render(EvaluationFormPage);
 
 			const search = page.getByPlaceholder('Filter by names (separated by commas) or ID...');
 			await search.fill('Bulk Student');
 			await page.getByTestId('evaluations-new.select-all').click();
 			await expect.element(page.getByText('21 selected')).toBeInTheDocument();
 
-			await page.getByRole('button', { name: 'Select category' }).click();
+			await page.getByRole('combobox', { name: 'Select category' }).click();
 			await page.getByRole('option', { name: 'Academic' }).click();
 
 			await page.getByTestId('evaluations-new.submit-button').click();
@@ -229,12 +188,9 @@ describe('Evaluation Form', () => {
 		});
 
 		it('shows validation error when no category is selected', async () => {
-			render(EvaluationFormPage);
+			await render(EvaluationFormPage);
 
-			// Select a student but no category
 			await page.getByRole('button', { name: 'Select John Doe' }).click();
-
-			// Submit
 			await page.getByRole('button', { name: 'Submit evaluation' }).click();
 
 			await expect.element(page.getByText('Please select a category')).toBeInTheDocument();

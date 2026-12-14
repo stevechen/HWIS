@@ -91,8 +91,8 @@ describe('Users Admin Page - card grid', () => {
 		);
 	});
 
-	afterEach(() => {
-		for (const m of mounted) void m.unmount();
+	afterEach(async () => {
+		for (const m of mounted) await m.unmount();
 	});
 
 	function renderPage() {
@@ -123,7 +123,7 @@ describe('Users Admin Page - card grid', () => {
 	it('pre-checks new signups and labels the hero "Approve checked (N)"', async () => {
 		renderPage();
 		const hero = page.getByTestId('admin-users.approve-checked');
-		await expect.element(hero).toHaveTextContent('Approve checked (2)');
+		await expect.element(hero).toMatchTextContent('Approve checked (2)');
 		await expect
 			.element(page.getByRole('checkbox', { name: 'Select New Teacher One' }))
 			.toBeChecked();
@@ -135,10 +135,10 @@ describe('Users Admin Page - card grid', () => {
 	it('updates the hero count as new signups are unchecked', async () => {
 		renderPage();
 		const hero = page.getByTestId('admin-users.approve-checked');
-		await expect.element(hero).toHaveTextContent('Approve checked (2)');
+		await expect.element(hero).toMatchTextContent('Approve checked (2)');
 
 		await page.getByRole('checkbox', { name: 'Select New Teacher One' }).click();
-		await expect.element(hero).toHaveTextContent('Approve checked (1)');
+		await expect.element(hero).toMatchTextContent('Approve checked (1)');
 	});
 
 	it('hides the batch button entirely when nothing is checked', async () => {
@@ -202,7 +202,9 @@ describe('Users Admin Page - card grid', () => {
 	it('hides the Pending tab entirely when there are no new signups', async () => {
 		currentUsers = [deactivated, activeAdmin, activeTeacher];
 		renderPage();
-		await expect.element(page.getByText('Active Teacher')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('admin-users.card-user_a2'))
+			.toMatchTextContent('Active Teacher');
 		await expect.element(page.getByRole('tab', { name: /Pending/ })).not.toBeInTheDocument();
 		await expect.element(page.getByTestId('admin-users.hero')).not.toBeInTheDocument();
 		await expect.element(page.getByText('New teacher(s) pending')).not.toBeInTheDocument();
@@ -212,18 +214,15 @@ describe('Users Admin Page - card grid', () => {
 		renderPage();
 		await page.getByRole('tab', { name: /Active/ }).click();
 		await expect
-			.element(page.getByRole('button', { name: /select role for Active Teacher/i }))
+			.element(page.getByRole('combobox', { name: /select role for Active Teacher/i }))
 			.toBeInTheDocument();
 	});
 
-	it('color-codes the role badge on a card', async () => {
+	it('displays the role badge on a card', async () => {
 		renderPage();
 		await page.getByRole('tab', { name: /Active/ }).click();
-		await expect
-			.element(
-				page.getByTestId('admin-users.card-user_a1').getByRole('button', { name: /select role/i })
-			)
-			.toBeInTheDocument();
+		const card = page.getByTestId('admin-users.card-user_a1');
+		await expect.element(card).toMatchTextContent('Admin');
 	});
 
 	it('moves approved teachers to the Active tab after batch approval', async () => {
@@ -240,12 +239,11 @@ describe('Users Admin Page - card grid', () => {
 		await expect.element(page.getByRole('tab', { name: /Pending/ })).not.toBeInTheDocument();
 		await expect.element(page.getByText('Active (4)')).toBeVisible();
 		await expect
-			.element(page.getByTestId('admin-users.card-user_p1').getByText('Approved this session'))
-			.toBeInTheDocument();
-
+			.element(page.getByTestId('admin-users.card-user_p1'))
+			.toMatchTextContent('Approved this session');
 		await expect
-			.element(page.getByTestId('admin-users.card-user_p2').getByText('Approved this session'))
-			.toBeInTheDocument();
+			.element(page.getByTestId('admin-users.card-user_p2'))
+			.toMatchTextContent('Approved this session');
 	});
 
 	it('displays the email below the user name instead of authId', async () => {
@@ -266,7 +264,7 @@ describe('Users Admin Page - card grid', () => {
 	it('falls back to initials circle when no avatar image is available', async () => {
 		renderPage();
 		await page.getByRole('tab', { name: /Active/ }).click();
-		await expect.element(page.getByText('CA')).toBeInTheDocument();
+		await expect.element(page.getByTestId('admin-users.card-user_a1')).toMatchTextContent('CA');
 	});
 
 	it('strips CJK characters from names for display and sorting', async () => {
@@ -282,10 +280,8 @@ describe('Users Admin Page - card grid', () => {
 		currentUsers = [activeAdmin, cjkUser, activeTeacher];
 		renderPage();
 		await page.getByRole('tab', { name: /Active/ }).click();
-		await expect
-			.element(page.getByTestId('admin-users.card-user_a3').getByText('Amy', { exact: true }))
-			.toBeInTheDocument();
-		await expect.element(page.getByTestId('admin-users.card-user_a3')).not.toHaveTextContent('王');
+		await expect.element(page.getByTestId('admin-users.card-user_a3')).toMatchTextContent('Amy');
+		await expect.element(page.getByTestId('admin-users.card-user_a3')).not.toMatchTextContent('王');
 	});
 
 	it('keeps the remove-access action on Active cards but apart from the role dropdown', async () => {
@@ -293,7 +289,7 @@ describe('Users Admin Page - card grid', () => {
 		await page.getByRole('tab', { name: /Active/ }).click();
 
 		const removeBtn = page.getByTestId('admin-users.remove-access-user_a2');
-		const roleTrigger = page.getByRole('button', { name: /select role for Active Teacher/i });
+		const roleTrigger = page.getByRole('combobox', { name: /select role for Active Teacher/i });
 		await expect.element(removeBtn).toBeInTheDocument();
 		await expect.element(roleTrigger).toBeInTheDocument();
 

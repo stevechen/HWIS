@@ -16,6 +16,16 @@ type BetterAuthUser = {
 	email?: string;
 };
 
+/** Map a global role to an ESL department role. Super users map to admin. */
+function mapRoleToEsl(role: 'super' | 'admin' | 'teacher'): 'admin' | 'teacher' {
+	return role === 'teacher' ? 'teacher' : 'admin';
+}
+
+/** Map a global role to an International department role. Super users map to admin. */
+function mapRoleToInternational(role: 'super' | 'admin' | 'teacher'): 'admin' | 'teacher' {
+	return role === 'super' ? 'admin' : role;
+}
+
 export const ensureUserProfile = mutation({
 	args: {},
 	handler: async (ctx) => {
@@ -51,33 +61,56 @@ export const ensureUserProfile = mutation({
 			.withIndex('by_authId', (q) => q.eq('authId', authId))
 			.first();
 
+		const role = allowlistedRole ?? 'teacher';
+		const status = allowlistedRole ? 'active' : (existing?.status ?? 'pending');
+		const internationalRole = mapRoleToInternational(role);
+		// ESL access is strictly opt-in: only allowlisted owner accounts receive
+		// both departments automatically; every other new staff signup starts as
+		// International-only pending approval.
+		const eslRole = allowlistedRole !== null ? mapRoleToEsl(role) : undefined;
+
+		const departmentRoles =
+			eslRole !== undefined
+				? { international: internationalRole, esl: eslRole }
+				: { international: internationalRole };
+
 		if (existing) {
-			// Self-heal privileged owner users that may have been created as pending previously.
-			const role = allowlistedRole ?? existing.role ?? 'teacher';
-			const status = allowlistedRole ? 'active' : (existing.status ?? 'pending');
-			await ctx.db.patch(existing._id, {
-				name: normalizeStaffName(authUser.name),
-				role,
-				status
-			});
+			if (allowlistedRole !== null) {
+				// Self-heal privileged owner users that may have been created as pending previously.
+				await ctx.db.patch(existing._id, {
+					name: normalizeStaffName(authUser.name),
+					role,
+					status,
+					departmentRoles
+				});
+				return {
+					created: false,
+					role,
+					status,
+					eslRole
+				};
+			}
+
+			// Preserve admin-assigned role, status, and departmentRoles on existing non-allowlisted profiles.
+			const preservedRole = existing.role ?? 'teacher';
+			const preservedStatus = existing.status ?? 'pending';
 			return {
 				created: false,
-				role,
-				status
+				role: preservedRole,
+				status: preservedStatus,
+				eslRole: existing.departmentRoles?.esl
 			};
 		}
-
-		const role = allowlistedRole ?? 'teacher';
-		const status = allowlistedRole ? 'active' : 'pending';
 
 		await ctx.db.insert('users', {
 			authId: authId,
 			name: normalizeStaffName(authUser.name),
 			role,
 			status,
+			departmentRoles,
 			createdAt: Date.now()
 		});
-		return { created: true, role, status };
+		return { created: true, role, status, eslRole };
 	}
 });
 

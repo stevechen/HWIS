@@ -1,10 +1,16 @@
 import { expect, test, describe, vi, afterEach } from 'vite-plus/test';
-import { convexTest, modules, createStudentWithClass, seedUser, mockAuthUser } from './test.setup';
+import {
+	convexTest,
+	modules,
+	createStudentWithClass,
+	seedUser,
+	mockAuthUser,
+	seedEslStaff
+} from './test.setup';
 import schema from './schema';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { buildSnapshot, insertBackupRecord } from './shared/backup_snapshot';
-import { canDownloadBackup, canRenameBackup, canDeleteBackup } from './shared/authorization';
 import { setTestAuthRole } from './testAuth';
 
 describe('restoreFromBackup', () => {
@@ -151,7 +157,7 @@ describe('restoreFromBackup (chunked)', () => {
 		});
 
 		const backupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
+			const snapshot = await buildSnapshot(ctx, 'international');
 			return await insertBackupRecord(ctx, snapshot);
 		});
 
@@ -584,327 +590,9 @@ describe('advanceGradesAndClearEvaluations', () => {
 	});
 });
 
-describe('backup ownership, naming & permissions', () => {
-	test('createBackup creates a named backup with admin attribution', async () => {
-		const t = await convexTest(schema, modules);
-		const adminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'admin-auth-1',
-				name: 'Admin Alice',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-
-		const result = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				name: 'Custom Fall 2026 Backup',
-				creatorId: adminId,
-				creatorName: 'Admin Alice',
-				source: 'manual'
-			});
-		});
-
-		const backup = await t.run(async (ctx) => ctx.db.get(result));
-		expect(backup).toBeDefined();
-		expect(backup?.name).toBe('Custom Fall 2026 Backup');
-		expect(backup?.creatorId).toBe(adminId);
-		expect(backup?.creatorName).toBe('Admin Alice');
-		expect(backup?.source).toBe('manual');
-	});
-
-	test('createBackup generates a default timestamped name when none is provided', async () => {
-		const t = await convexTest(schema, modules);
-		const adminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'admin-auth-2',
-				name: 'Admin Bob',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-
-		const result = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				creatorId: adminId,
-				creatorName: 'Admin Bob',
-				source: 'manual'
-			});
-		});
-
-		const backup = await t.run(async (ctx) => ctx.db.get(result));
-		expect(backup?.name).toMatch(/^Manual Backup - \d{4}-\d{2}-\d{2}/);
-	});
-
-	test('insertBackupRecord stores creator role with manual source', async () => {
-		const t = await convexTest(schema, modules);
-		const adminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'admin-role',
-				name: 'Admin Role',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-		const superId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'super-role',
-				name: 'Super Role',
-				role: 'super',
-				status: 'active'
-			});
-		});
-
-		const adminBackupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				name: 'Admin Backup',
-				creatorId: adminId,
-				creatorName: 'Admin Role',
-				creatorRole: 'admin',
-				source: 'manual'
-			});
-		});
-
-		const superBackupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				name: 'Super Backup',
-				creatorId: superId,
-				creatorName: 'Super Role',
-				creatorRole: 'super',
-				source: 'manual'
-			});
-		});
-
-		const adminBackup = await t.run(async (ctx) => ctx.db.get(adminBackupId));
-		expect(adminBackup?.source).toBe('manual');
-		expect(adminBackup?.creatorRole).toBe('admin');
-		expect(adminBackup?.creatorName).toBe('Admin Role');
-
-		const superBackup = await t.run(async (ctx) => ctx.db.get(superBackupId));
-		expect(superBackup?.creatorRole).toBe('super');
-		expect(superBackup?.creatorName).toBe('Super Role');
-	});
-
-	test('renameBackup allows owner to rename and rejects non-owner admin and system backups', async () => {
-		const t = await convexTest(schema, modules);
-		const ownerId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'owner-id',
-				name: 'Owner Admin',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-		const otherAdminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'other-id',
-				name: 'Other Admin',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-		const superId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'super-id',
-				name: 'Super User',
-				role: 'super',
-				status: 'active'
-			});
-		});
-
-		const backupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				name: 'Initial Name',
-				creatorId: ownerId,
-				creatorName: 'Owner Admin',
-				source: 'manual'
-			});
-		});
-
-		const systemBackupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				name: 'System Snapshot',
-				source: 'system_migration'
-			});
-		});
-
-		// 1. Owner can rename
-		await t.run(async (ctx) => {
-			const owner = (await ctx.db.get(ownerId))!;
-			const backup = (await ctx.db.get(backupId))!;
-			expect(canRenameBackup(owner, backup)).toBe(true);
-			await ctx.db.patch(backupId, { name: 'Renamed by Owner' });
-		});
-		expect((await t.run(async (ctx) => ctx.db.get(backupId)))?.name).toBe('Renamed by Owner');
-
-		// 2. Other admin cannot rename
-		await t.run(async (ctx) => {
-			const other = (await ctx.db.get(otherAdminId))!;
-			const backup = (await ctx.db.get(backupId))!;
-			expect(canRenameBackup(other, backup)).toBe(false);
-		});
-
-		// 3. Admin cannot rename system backup
-		await t.run(async (ctx) => {
-			const owner = (await ctx.db.get(ownerId))!;
-			const sysBackup = (await ctx.db.get(systemBackupId))!;
-			expect(canRenameBackup(owner, sysBackup)).toBe(false);
-		});
-
-		// 4. Super can rename both user and system backups
-		await t.run(async (ctx) => {
-			const superUser = (await ctx.db.get(superId))!;
-			const backup = (await ctx.db.get(backupId))!;
-			const sysBackup = (await ctx.db.get(systemBackupId))!;
-			expect(canRenameBackup(superUser, backup)).toBe(true);
-			expect(canRenameBackup(superUser, sysBackup)).toBe(true);
-		});
-	});
-
-	test('deleteBackup allows owner and super, rejects non-owner and system for admin', async () => {
-		const t = await convexTest(schema, modules);
-		const ownerId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'owner-del',
-				name: 'Owner Admin',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-		const otherAdminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'other-del',
-				name: 'Other Admin',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-		const superId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'super-del',
-				name: 'Super User',
-				role: 'super',
-				status: 'active'
-			});
-		});
-
-		const backupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				name: 'To Delete',
-				creatorId: ownerId,
-				creatorName: 'Owner Admin',
-				source: 'manual'
-			});
-		});
-
-		const systemBackupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				name: 'System To Delete',
-				source: 'system_safety'
-			});
-		});
-
-		// Other admin cannot delete
-		await t.run(async (ctx) => {
-			const other = (await ctx.db.get(otherAdminId))!;
-			const backup = (await ctx.db.get(backupId))!;
-			expect(canDeleteBackup(other, backup)).toBe(false);
-		});
-
-		// Admin cannot delete system backup
-		await t.run(async (ctx) => {
-			const owner = (await ctx.db.get(ownerId))!;
-			const sysBackup = (await ctx.db.get(systemBackupId))!;
-			expect(canDeleteBackup(owner, sysBackup)).toBe(false);
-		});
-
-		// Owner can delete own backup
-		await t.run(async (ctx) => {
-			const owner = (await ctx.db.get(ownerId))!;
-			const backup = (await ctx.db.get(backupId))!;
-			expect(canDeleteBackup(owner, backup)).toBe(true);
-		});
-
-		// Super can delete any backup and system backup
-		await t.run(async (ctx) => {
-			const superUser = (await ctx.db.get(superId))!;
-			const backup = (await ctx.db.get(backupId))!;
-			const sysBackup = (await ctx.db.get(systemBackupId))!;
-			expect(canDeleteBackup(superUser, backup)).toBe(true);
-			expect(canDeleteBackup(superUser, sysBackup)).toBe(true);
-		});
-	});
-
-	test('download permissions allow owner, super, and system auto-backups for all admins', async () => {
-		const t = await convexTest(schema, modules);
-		const admin1Id = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'admin-1',
-				name: 'Admin 1',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-		const admin2Id = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'admin-2',
-				name: 'Admin 2',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-		const superId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'super-dl',
-				name: 'Super User',
-				role: 'super',
-				status: 'active'
-			});
-		});
-
-		const admin1BackupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				creatorId: admin1Id,
-				creatorName: 'Admin 1',
-				source: 'manual'
-			});
-		});
-
-		const systemBackupId = await t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
-			return await insertBackupRecord(ctx, snapshot, {
-				source: 'system_migration'
-			});
-		});
-
-		await t.run(async (ctx) => {
-			const admin1 = (await ctx.db.get(admin1Id))!;
-			const admin2 = (await ctx.db.get(admin2Id))!;
-			const superUser = (await ctx.db.get(superId))!;
-			const b1 = (await ctx.db.get(admin1BackupId))!;
-			const bSys = (await ctx.db.get(systemBackupId))!;
-
-			// Admin 1 can download own backup and system backup
-			expect(canDownloadBackup(admin1, b1)).toBe(true);
-			expect(canDownloadBackup(admin1, bSys)).toBe(true);
-
-			// Admin 2 CANNOT download Admin 1's manual backup, but CAN download system backup
-			expect(canDownloadBackup(admin2, b1)).toBe(false);
-			expect(canDownloadBackup(admin2, bSys)).toBe(true);
-
-			// Super can download everything
-			expect(canDownloadBackup(superUser, b1)).toBe(true);
-			expect(canDownloadBackup(superUser, bSys)).toBe(true);
-		});
+describe('backup migration', () => {
+	afterEach(() => {
+		setTestAuthRole('admin');
 	});
 
 	test('migrateLegacyBackups backfills unassigned backups to super admin', async () => {
@@ -961,7 +649,7 @@ describe('renameBackup & deleteBackup mutation authorization', () => {
 
 	function seedBackupOwnedBy(t: Awaited<ReturnType<typeof convexTest>>, ownerId: Id<'users'>) {
 		return t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
+			const snapshot = await buildSnapshot(ctx, 'international');
 			return await insertBackupRecord(ctx, snapshot, {
 				name: 'Owned Backup',
 				creatorId: ownerId,
@@ -973,7 +661,7 @@ describe('renameBackup & deleteBackup mutation authorization', () => {
 
 	function seedSystemBackup(t: Awaited<ReturnType<typeof convexTest>>) {
 		return t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
+			const snapshot = await buildSnapshot(ctx, 'international');
 			return await insertBackupRecord(ctx, snapshot, {
 				name: 'System Snapshot',
 				source: 'system_migration'
@@ -1246,7 +934,7 @@ describe('getBackupChunk download scoping & unrestricted restore', () => {
 
 	function seedOwnerBackup(t: Awaited<ReturnType<typeof convexTest>>, ownerId: Id<'users'>) {
 		return t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
+			const snapshot = await buildSnapshot(ctx, 'international');
 			return await insertBackupRecord(ctx, snapshot, {
 				name: 'Owned Backup',
 				creatorId: ownerId,
@@ -1258,7 +946,7 @@ describe('getBackupChunk download scoping & unrestricted restore', () => {
 
 	function seedSystemBackup(t: Awaited<ReturnType<typeof convexTest>>) {
 		return t.run(async (ctx) => {
-			const snapshot = await buildSnapshot(ctx);
+			const snapshot = await buildSnapshot(ctx, 'international');
 			return await insertBackupRecord(ctx, snapshot, {
 				name: 'System Snapshot',
 				source: 'system_migration'
@@ -1514,5 +1202,350 @@ describe('pruneExpiredBackups', () => {
 			(await ctx.db.query('backup_chunks').collect()).filter((c) => c.backupId === backupId)
 		);
 		expect(chunks).toHaveLength(0);
+	});
+});
+
+describe('department-scoped backup authorization', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	/** Signs in an ESL-only admin: base role `teacher`, admin rank in `esl`. */
+	async function signInEslAdmin(t: Awaited<ReturnType<typeof convexTest>>) {
+		return await seedEslStaff(t, { authId: 'esl-dept-admin', eslRole: 'admin' });
+	}
+
+	async function signInInternationalAdmin(t: Awaited<ReturnType<typeof convexTest>>) {
+		const id = await seedUser(t, {
+			authId: 'intl-dept-admin',
+			name: 'International Admin',
+			role: 'admin',
+			status: 'active'
+		});
+		mockAuthUser({
+			_id: id,
+			authId: 'intl-dept-admin',
+			name: 'International Admin',
+			role: 'admin',
+			status: 'active'
+		});
+		return id;
+	}
+
+	async function insertDepartmentBackup(
+		t: Awaited<ReturnType<typeof convexTest>>,
+		department: 'international' | 'esl' | undefined,
+		overrides: { name?: string; source?: 'manual' | 'system_cron' | 'system_migration' } = {}
+	) {
+		return await t.run(async (ctx) => {
+			const snapshot = await buildSnapshot(ctx, department ?? 'international');
+			return await insertBackupRecord(ctx, snapshot, {
+				name: overrides.name ?? `${department ?? 'legacy'} backup`,
+				source: overrides.source ?? 'manual',
+				...(department === undefined ? {} : { department })
+			});
+		});
+	}
+
+	test('an ESL admin stored with base role teacher can create and list ESL backups', async () => {
+		const t = await convexTest(schema, modules);
+		await signInEslAdmin(t);
+
+		const created = await t.mutation(api.backup.createBackup, {
+			department: 'esl',
+			name: 'ESL Department Backup'
+		});
+
+		const row = await t.run(async (ctx) => ctx.db.get(created.backupId));
+		expect(row?.department).toBe('esl');
+		// The legacy admin gate would have refused this account; the backup is
+		// attributed with the real base role.
+		expect(row?.creatorRole).toBe('teacher');
+
+		const list = await t.query(api.backup.listBackups, {});
+		expect(list.map((backup) => backup._id)).toEqual([created.backupId]);
+		expect(list[0].department).toBe('esl');
+
+		// The department admin who owns the row can manage it even though the
+		// legacy admin-area predicate would refuse their base `teacher` role.
+		await expect(
+			t.mutation(api.backup.renameBackup, {
+				backupId: created.backupId,
+				name: 'Renamed ESL Backup'
+			})
+		).resolves.toMatchObject({ name: 'Renamed ESL Backup' });
+		await expect(
+			t.query(api.backup.getBackupChunk, { backupId: created.backupId, chunkIndex: 0 })
+		).resolves.toBeNull();
+
+		// An explicit non-administered department is still refused.
+		await expect(t.query(api.backup.listBackups, { department: 'international' })).rejects.toThrow(
+			/Forbidden/
+		);
+
+		await expect(
+			t.mutation(api.backup.deleteBackup, { backupId: created.backupId })
+		).resolves.toMatchObject({ message: 'Backup deleted' });
+	});
+
+	test('an International admin cannot create or list ESL backups', async () => {
+		const t = await convexTest(schema, modules);
+		await signInInternationalAdmin(t);
+		const eslBackupId = await insertDepartmentBackup(t, 'esl', { name: 'ESL Only' });
+		await insertDepartmentBackup(t, 'international', { name: 'HWIS Only' });
+
+		await expect(
+			t.mutation(api.backup.createBackup, { department: 'esl', name: 'Nope' })
+		).rejects.toThrow(/Forbidden/);
+		await expect(t.query(api.backup.listBackups, { department: 'esl' })).rejects.toThrow(
+			/Forbidden/
+		);
+
+		const list = await t.query(api.backup.listBackups, {});
+		expect(list.map((backup) => backup.name)).toEqual(['HWIS Only']);
+
+		await expect(t.mutation(api.backup.deleteBackup, { backupId: eslBackupId })).rejects.toThrow(
+			/Forbidden/
+		);
+	});
+
+	test('ESL backup operations cannot touch an International backup', async () => {
+		const t = await convexTest(schema, modules);
+		await signInEslAdmin(t);
+		const internationalBackupId = await insertDepartmentBackup(t, 'international', {
+			name: 'HWIS Backup',
+			// A system backup would otherwise be downloadable by any admin.
+			source: 'system_migration'
+		});
+		const legacyBackupId = await insertDepartmentBackup(t, undefined, { name: 'Legacy Backup' });
+
+		for (const backupId of [internationalBackupId, legacyBackupId]) {
+			await expect(t.query(api.backup.getBackupChunk, { backupId, chunkIndex: 0 })).rejects.toThrow(
+				/Forbidden/
+			);
+			await expect(
+				t.mutation(api.backup.renameBackup, { backupId, name: 'Hijacked' })
+			).rejects.toThrow(/Forbidden/);
+			await expect(t.mutation(api.backup.deleteBackup, { backupId })).rejects.toThrow(/Forbidden/);
+		}
+
+		// The rows survive every attempt.
+		const backups = await t.run(async (ctx) => ctx.db.query('backups').collect());
+		expect(backups.map((backup) => backup.name).sort()).toEqual(['HWIS Backup', 'Legacy Backup']);
+	});
+
+	test('an International admin cannot touch an ESL backup', async () => {
+		const t = await convexTest(schema, modules);
+		await signInInternationalAdmin(t);
+		const eslBackupId = await insertDepartmentBackup(t, 'esl', {
+			name: 'ESL Backup',
+			source: 'system_migration'
+		});
+
+		await expect(
+			t.query(api.backup.getBackupChunk, { backupId: eslBackupId, chunkIndex: 0 })
+		).rejects.toThrow(/Forbidden/);
+		await expect(
+			t.mutation(api.backup.renameBackup, { backupId: eslBackupId, name: 'Hijacked' })
+		).rejects.toThrow(/Forbidden/);
+		await expect(t.mutation(api.backup.deleteBackup, { backupId: eslBackupId })).rejects.toThrow(
+			/Forbidden/
+		);
+	});
+
+	test('an ESL admin cannot clear all data or run the year-end migration', async () => {
+		const t = await convexTest(schema, modules);
+		await signInEslAdmin(t);
+
+		await expect(t.mutation(api.backup.clearAllData, {})).rejects.toThrow(/Forbidden/);
+		await expect(t.mutation(api.backup.advanceGradesAndClearEvaluations, {})).rejects.toThrow(
+			/Forbidden/
+		);
+	});
+
+	test('clearAllData deletes International backups and leaves ESL backups intact', async () => {
+		const t = await convexTest(schema, modules);
+		await signInInternationalAdmin(t);
+		const internationalBackupId = await insertDepartmentBackup(t, 'international', {
+			name: 'HWIS Backup'
+		});
+		const legacyBackupId = await insertDepartmentBackup(t, undefined, { name: 'Legacy Backup' });
+		const eslBackupId = await insertDepartmentBackup(t, 'esl', { name: 'ESL Backup' });
+		const eslChunkBackupId = await t.run(async (ctx) => {
+			const snapshot = await buildSnapshot(ctx, 'esl');
+			const backupId = await insertBackupRecord(ctx, snapshot, { department: 'esl' });
+			await ctx.db.insert('backup_chunks', { backupId, chunkIndex: 0, data: '{}' });
+			return backupId;
+		});
+
+		await t.mutation(api.backup.clearAllData, {});
+
+		const remaining = await t.run(async (ctx) => ctx.db.query('backups').collect());
+		expect(remaining.map((backup) => backup._id).sort()).toEqual(
+			[eslBackupId, eslChunkBackupId].sort()
+		);
+		expect(await t.run(async (ctx) => ctx.db.get(internationalBackupId))).toBeNull();
+		expect(await t.run(async (ctx) => ctx.db.get(legacyBackupId))).toBeNull();
+		// ESL chunks survive with their backup row.
+		const eslChunks = await t.run(async (ctx) =>
+			(await ctx.db.query('backup_chunks').collect()).filter(
+				(chunk) => chunk.backupId === eslChunkBackupId
+			)
+		);
+		expect(eslChunks).toHaveLength(1);
+	});
+
+	test('a super user can list and create backups for both departments', async () => {
+		const t = await convexTest(schema, modules);
+		const superId = await seedUser(t, {
+			authId: 'super-dept-admin',
+			name: 'Super User',
+			role: 'super',
+			status: 'active'
+		});
+		mockAuthUser({
+			_id: superId,
+			authId: 'super-dept-admin',
+			name: 'Super User',
+			role: 'super',
+			status: 'active'
+		});
+
+		const international = await t.mutation(api.backup.createBackup, {
+			department: 'international',
+			name: 'HWIS Backup'
+		});
+		const esl = await t.mutation(api.backup.createBackup, {
+			department: 'esl',
+			name: 'ESL Backup'
+		});
+
+		const list = await t.query(api.backup.listBackups, {});
+		expect(list.map((backup) => backup._id).sort()).toEqual(
+			[international.backupId, esl.backupId].sort()
+		);
+	});
+
+	test('ESL createBackup, clearEslData, and restoreFromBackup round-trip signoffs and transfers', async () => {
+		const t = await convexTest(schema, modules);
+		const superId = await seedUser(t, {
+			authId: 'super-esl-roundtrip',
+			name: 'Super User',
+			role: 'super',
+			status: 'active'
+		});
+		mockAuthUser({
+			_id: superId,
+			authId: 'super-esl-roundtrip',
+			name: 'Super User',
+			role: 'super',
+			status: 'active'
+		});
+
+		// Seed International + ESL records including signoffs and student transfers.
+		await createStudentWithClass(t, {
+			englishName: 'HWIS Survivor',
+			chineseName: '國際生',
+			studentId: 'H9001',
+			grade: 10,
+			classNum: '1',
+			status: 'Enrolled'
+		});
+		await t.run(async (ctx) => {
+			const cohortA = await ctx.db.insert('esl_cohorts', {
+				year: '2026-2027',
+				grade: 7,
+				level: 'Basic',
+				classNumber: '1',
+				status: 'active',
+				createdAt: 1
+			});
+			const cohortB = await ctx.db.insert('esl_cohorts', {
+				year: '2026-2027',
+				grade: 7,
+				level: 'Advanced',
+				classNumber: '2',
+				status: 'active',
+				createdAt: 2
+			});
+			await ctx.db.insert('esl_classes', {
+				cohortId: cohortA,
+				type: 'CLIL',
+				name: 'G7 Basic 1 CLIL',
+				status: 'active',
+				createdAt: 3
+			});
+			const studentId = await ctx.db.insert('esl_students', {
+				cohortId: cohortB,
+				englishName: 'Alice',
+				chineseName: '愛麗絲',
+				schoolStudentId: '1150001',
+				chineseClass: '01',
+				status: 'active',
+				enrolledAt: 4
+			});
+			await ctx.db.insert('esl_year_signoffs', {
+				year: '2026-2027',
+				confirmedAt: 5,
+				confirmedBy: superId
+			});
+			await ctx.db.insert('esl_student_transfers', {
+				studentId,
+				year: '2026-2027',
+				kind: 'level',
+				fromCohortId: cohortA,
+				toCohortId: cohortB,
+				reason: 'Re-levelled',
+				movedBy: superId,
+				movedAt: 6
+			});
+		});
+
+		// ESL backup reports ESL counts rather than hardcoded International zeros.
+		const created = await t.mutation(api.backup.createBackup, {
+			department: 'esl',
+			name: 'Full ESL Roundtrip'
+		});
+		expect(created.message).toBe('Created backup with 1 students, 2 cohorts, 1 classes');
+
+		// Production clearEslData wipes all 10 ESL tables and leaves International intact.
+		await t.mutation(api.backup.clearEslData, {});
+		expect(await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect())).toHaveLength(0);
+		expect(await t.run(async (ctx) => ctx.db.query('esl_students').collect())).toHaveLength(0);
+		expect(await t.run(async (ctx) => ctx.db.query('esl_year_signoffs').collect())).toHaveLength(0);
+		expect(
+			await t.run(async (ctx) => ctx.db.query('esl_student_transfers').collect())
+		).toHaveLength(0);
+		expect(await t.run(async (ctx) => ctx.db.query('students').collect())).toHaveLength(1);
+
+		// Restoring brings back cohorts, students, signoffs, and transfers with live remapped IDs.
+		await t.mutation(api.backup.restoreFromBackup, { backupId: created.backupId });
+		const restoredStudents = await t.run(async (ctx) => ctx.db.query('esl_students').collect());
+		const restoredCohorts = await t.run(async (ctx) => ctx.db.query('esl_cohorts').collect());
+		const restoredSignoffs = await t.run(async (ctx) =>
+			ctx.db.query('esl_year_signoffs').collect()
+		);
+		const restoredTransfers = await t.run(async (ctx) =>
+			ctx.db.query('esl_student_transfers').collect()
+		);
+		expect(restoredStudents).toHaveLength(1);
+		expect(restoredCohorts).toHaveLength(2);
+		expect(restoredSignoffs).toHaveLength(1);
+		expect(restoredSignoffs[0].confirmedBy).toBe(superId);
+		expect(restoredTransfers).toHaveLength(1);
+		expect(restoredTransfers[0].studentId).toBe(restoredStudents[0]._id);
+		expect(restoredTransfers[0].movedBy).toBe(superId);
+		expect(restoredTransfers[0].reason).toBe('Re-levelled');
+		expect(restoredCohorts.some((c) => c._id === restoredTransfers[0].fromCohortId)).toBe(true);
+		expect(restoredCohorts.some((c) => c._id === restoredTransfers[0].toCohortId)).toBe(true);
+	});
+
+	test('api.backup.clearEslData refuses non-super admins', async () => {
+		const t = await convexTest(schema, modules);
+		await signInEslAdmin(t);
+		await expect(t.mutation(api.backup.clearEslData, {})).rejects.toThrow(/Forbidden/);
+
+		await signInInternationalAdmin(t);
+		await expect(t.mutation(api.backup.clearEslData, {})).rejects.toThrow(/Forbidden/);
 	});
 });

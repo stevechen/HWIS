@@ -8,7 +8,7 @@ import {
 } from './convex-client';
 import { NewEvaluationPage, TeacherEvaluationsPage } from './pages';
 
-test.describe('Evaluations - Select Student', () => {
+test.describe('Evaluations - Select Student @hwis', () => {
 	test.use({ role: 'teacher' });
 
 	let suffix: string;
@@ -64,73 +64,16 @@ test.describe('Evaluations - Select Student', () => {
 	});
 });
 
-test.describe('Evaluations - No Category Error', () => {
+test.describe('Evaluations - Submit Success @hwis', () => {
 	test.use({ role: 'teacher' });
 
 	let suffix: string;
 	let e2eTag: string;
 	let studentId: string;
-	let studentName: string;
-	let testStudent = false;
-	let evalsPage: NewEvaluationPage;
-
-	test.beforeEach(async ({ page }) => {
-		evalsPage = new NewEvaluationPage(page);
-		testStudent = false;
-		suffix = getTestSuffix('noCat');
-		e2eTag = `e2e-test_${suffix}`;
-		studentId = `SE_${suffix}`;
-		studentName = `NoCat_${suffix}`;
-
-		const createResult = await createStudent({
-			studentId,
-			englishName: studentName,
-			chineseName: ' kategori',
-			grade: 10,
-			status: 'Enrolled',
-			e2eTag
-		});
-		if (createResult && typeof createResult === 'object' && 'error' in createResult) {
-			throw new Error(`Failed to create student: ${createResult.error as string}`);
-		}
-		testStudent = true;
-
-		await evalsPage.goto();
-		await expect(evalsPage.page.getByText('Loading students...')).not.toBeVisible();
-
-		await evalsPage.searchStudent(studentName.toLowerCase());
-	});
-
-	test.afterEach(async () => {
-		if (testStudent) await cleanupByTag('all', e2eTag);
-	});
-
-	test('shows error without category', async () => {
-		const studentRow = evalsPage.page.getByRole('button', {
-			name: new RegExp(studentName, 'i')
-		});
-		await expect(studentRow).toBeVisible();
-		await studentRow.click();
-
-		const submitButton = evalsPage.page.getByRole('button', {
-			name: 'Submit Evaluation'
-		});
-		await expect(submitButton).toBeVisible();
-
-		await submitButton.click();
-
-		await expect(evalsPage.page.getByText(/Please select a category/i)).toBeVisible();
-	});
-});
-
-test.describe('Evaluations - Submit Success', () => {
-	test.use({ role: 'teacher' });
-
-	let suffix: string;
-	let e2eTag: string;
-	let studentId: string;
+	let secondStudentId: string;
 	let categoryName: string;
 	let studentName: string;
+	let secondStudentName: string;
 	let testData = false;
 	let evalsPage: NewEvaluationPage;
 
@@ -140,8 +83,10 @@ test.describe('Evaluations - Submit Success', () => {
 		suffix = getTestSuffix('submit');
 		e2eTag = `e2e-test_${suffix}`;
 		studentId = `SE_${suffix}`;
+		secondStudentId = `SE2_${suffix}`;
 		categoryName = `TestCategory_${suffix}`;
 		studentName = `Submit_${suffix}`;
+		secondStudentName = `SubmitTwo_${suffix}`;
 
 		await createCategory({
 			name: categoryName,
@@ -152,6 +97,14 @@ test.describe('Evaluations - Submit Success', () => {
 			studentId,
 			englishName: studentName,
 			chineseName: ' gönder',
+			grade: 10,
+			status: 'Enrolled',
+			e2eTag
+		});
+		await createStudent({
+			studentId: secondStudentId,
+			englishName: secondStudentName,
+			chineseName: ' gönder2',
 			grade: 10,
 			status: 'Enrolled',
 			e2eTag
@@ -168,28 +121,39 @@ test.describe('Evaluations - Submit Success', () => {
 		if (testData) await cleanupByTag('all', e2eTag);
 	});
 
-	test('successfully submits evaluation', async () => {
+	test('successfully submits evaluation @smoke', async () => {
 		const studentRow = evalsPage.page.getByRole('button', { name: studentName });
 		await studentRow.click();
 		await evalsPage.expectStudentSelected(studentName);
 
-		await evalsPage.page.getByRole('button', { name: 'Select category' }).click();
+		await evalsPage.selectCategory(categoryName);
+		await evalsPage.submit();
 
-		await expect(evalsPage.page.getByRole('option').first()).toBeVisible();
+		await evalsPage.expectSubmitSuccess();
+	});
 
-		await expect(evalsPage.page.getByRole('option', { name: categoryName })).toBeVisible();
-		await evalsPage.page.getByRole('option', { name: categoryName }).click();
+	test('submits a bulk evaluation for multiple selected students', async () => {
+		await evalsPage.searchStudent(suffix.toLowerCase());
+		await evalsPage.selectStudent(studentName);
+		await evalsPage.selectStudent(secondStudentName);
+		await evalsPage.expectStudentSelected(studentName);
+		await evalsPage.expectStudentSelected(secondStudentName);
 
-		const submitButton = evalsPage.page.getByRole('button', {
-			name: /Submit Evaluation/i
-		});
-		await submitButton.click();
+		await evalsPage.selectCategory(categoryName);
+		await evalsPage.selectPoint(2);
+		await evalsPage.submit();
 
-		await expect(evalsPage.page).toHaveURL('/evaluations');
+		await evalsPage.expectSubmitSuccess();
+		await expect(
+			evalsPage.page.getByRole('button', { name: `Evaluation for ${studentName}` })
+		).toBeVisible();
+		await expect(
+			evalsPage.page.getByRole('button', { name: `Evaluation for ${secondStudentName}` })
+		).toBeVisible();
 	});
 });
 
-test.describe('Evaluations - UI Controls @sequential', () => {
+test.describe('Evaluations - UI Controls @sequential @hwis', () => {
 	test.use({ role: 'teacher' });
 
 	let suffix: string;

@@ -34,6 +34,8 @@ vite.config.ts.timestamp-*
 # E2E artifacts
 E2E_TEST_STATUS.md
 e2e/.auth
+e2e/debug/
+**/__screenshots__/
 
 # Tooling config
 .agents/
@@ -48,7 +50,10 @@ plans/
 
 # Convex local data
 /convex
+# The live state, and the per-branch copies the post-checkout hook swaps in
+# (see .husky/post-checkout). Both hold a full local database — never commit.
 .convex/
+.convex_branches/
 
 # Convex generated AI guidelines
 src/convex/_generated/ai/
@@ -61,6 +66,4 @@ handoff/
 worktrees/
 
 .vitest/
-
-# per-branch convex DB caches
-.convex_branches/
+.vitest-attachments/

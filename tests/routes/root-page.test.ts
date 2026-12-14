@@ -153,4 +153,32 @@ describe('Root Page', () => {
 
 		expect(mutationMock).not.toHaveBeenCalled();
 	});
+
+	it('redirects ESL-only staff to the ESL shell', async () => {
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(
+			viewerFor({
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'teacher' }
+			})
+		);
+
+		renderRootPage();
+
+		await vi.waitFor(() => {
+			expect(gotoMock).toHaveBeenCalledWith('/esl');
+		});
+	});
+
+	it('redirects International-only teachers to /evaluations', async () => {
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(settledAuthenticated());
+
+		renderRootPage();
+
+		await vi.waitFor(() => {
+			expect(gotoMock).toHaveBeenCalledWith('/evaluations');
+		});
+	});
 });

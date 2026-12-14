@@ -55,14 +55,6 @@ export class AdminEvaluationsPage {
 		await expect(this.getAllCards().nth(1)).toBeVisible();
 	}
 
-	async expectCardCount(count: number) {
-		await expect(this.getAllCards()).toHaveCount(count);
-	}
-
-	async expectCardNotVisible() {
-		await expect(this.getAllCards().first()).not.toBeVisible();
-	}
-
 	async clickSortButton() {
 		await this.page.getByTestId('admin-evaluations.sort').click();
 	}
@@ -76,9 +68,5 @@ export class AdminEvaluationsPage {
 
 	async scrollToBottom() {
 		await this.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-	}
-
-	async waitForNoMore() {
-		await expect(this.page.getByTestId('admin-evaluations.no-more')).toBeVisible();
 	}
 }

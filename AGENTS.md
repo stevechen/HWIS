@@ -10,6 +10,7 @@ Project guidelines:
 - use tailwindcss for styling whenever possible
 - run `bun run lint` to check for linting errors, `bun run format`, and `bun run heck` to check for errors after making changes.
 - use `bun run test:ai` instead of raw `bunx playwright test` to save tokens when analyzing e2e test results
+- viteplus (`vp`) commands are available: `vp lint .`, `vp fmt .`, `vp fmt --check .`, `vp test run`, `vp test run src/convex`, `vp test run --config vitest.component.config.ts`, `vp build`, `vp preview`, `vp dev`
 
 You are able to use the Svelte MCP server, where you have access to comprehensive Svelte 5 and SvelteKit documentation. Here's how to use the available tools effectively:
 
@@ -37,21 +38,28 @@ After completing the code, ask the user if they want a playground link. Only cal
 
 ## Testing
 
-### Browser Unit Tests (vitest-browser-svelte)
+### Pure Unit Tests (Node / Vitest)
 
-Tests run in real Chromium using semantic locators:
+Pure TypeScript and DOM-free unit tests live under `tests/unit/` (mirroring `lib/` and `routes/`), alongside `scripts/**/*.test.ts` and `src/convex/**/*.test.ts`. They run in Node / edge-runtime via `vitest.config.ts` without booting Chromium:
+
+```bash
+bun run test:unit
+```
+
+### Browser Component Tests (vitest-browser-svelte)
+
+Svelte component and route tests live under `tests/` (excluding `tests/unit/`) and run in real Chromium via `vitest.component.config.ts`:
 
 ```typescript
-import { page } from 'vitest/browser';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { page } from 'vite-plus/test/browser';
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
+import { createConvexQueryRouter, queryResult } from '$src/../tests/mocks/convex';
+
+const mockUseQuery = vi.fn();
 
 vi.mock('convex-svelte', () => ({
-	useQuery: vi.fn(() => ({
-		data: [],
-		loading: false,
-		error: null
-	})),
+	useQuery: (...args: unknown[]) => mockUseQuery(...args),
 	useConvexClient: vi.fn(() => ({
 		mutation: vi.fn().mockResolvedValue(undefined),
 		query: vi.fn().mockResolvedValue({})
@@ -63,46 +71,28 @@ import StudentsPage from '$src/routes/admin/students/+page.svelte';
 describe('Students Page', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockUseQuery.mockImplementation(createConvexQueryRouter({ 'students:list': queryResult([]) }));
 	});
 
-	it('renders page title as heading', async () => {
-		render(StudentsPage);
-		await expect
-			.element(page.getByRole('heading', { name: 'Student Management' }))
-			.toBeInTheDocument();
-	});
-
-	it('shows back to admin button', async () => {
-		render(StudentsPage);
-		await expect.element(page.getByRole('button', { name: 'Back to Admin' })).toBeInTheDocument();
-	});
-
-	it('renders search input', async () => {
-		render(StudentsPage);
-		const searchInput = page.getByPlaceholder('Search by name or student ID...');
-		await expect.element(searchInput).toBeInTheDocument();
-	});
-
-	it('renders filter dropdowns', async () => {
-		render(StudentsPage);
-		const gradeFilter = page.getByRole('combobox', { name: /filter by grade/i });
-		await expect.element(gradeFilter).toBeInTheDocument();
+	it('filters students and submits mutations', async () => {
+		await render(StudentsPage);
+		// Assert real behavior: auth gates, query wiring, filtering, dialogs, and mutations
 	});
 });
 ```
 
 **Key principles:**
 
-1. Use semantic locators: `getByRole()`, `getByPlaceholder()`, `getByText()`
-2. Always await assertions: `await expect.element(locator).toBeInTheDocument()`
-3. Test static structure only (headers, buttons, forms) - not Convex-dynamic content
-4. Mock Convex with `loading: false` to prevent hydration issues
-5. Use `isLoading: true` for pages with auth redirects
+1. Use semantic locators (`getByRole()`, `getByPlaceholder()`, `getByText()`, `getByTestId()`) and await browser assertions (`await expect.element(...).toBeInTheDocument()`)
+2. Test real behavior — auth gates, query routing, filtering, dialogs, and mutations — not pure "heading/button exists" static smoke checks
+3. Route mocked Convex queries by function name using `createConvexQueryRouter` from `tests/mocks/convex.ts` instead of positional `mockReturnValueOnce`
+4. Keep pure-TS / DOM-free tests in `tests/unit/` so they run in Node instead of Chromium
+5. Prefer semantic/ARIA/state assertions over raw Tailwind utility class checks
 
 **Running:**
 
 ```bash
-bunx vitest run --config vite.config.ts
+bun run test:component
 ```
 
 ### Server Unit Tests (convex-test)
@@ -215,6 +205,18 @@ When using Tailwind CSS for sizing, prefer the `size-*` utility classes over sep
 
 This applies to icons, buttons, avatars, and any other elements where width equals height.
 
+### Anchored popovers
+
+Elements positioned with CSS anchor positioning that can flip via
+`position-try-fallbacks` must not paint their border or shadow with
+`border`/`border-*`, `shadow-*` or `ring-*` utilities. WebKit drops the
+`@property`-registered `--tw-*` variables while a `@position-try` rule is
+active, so the border and shadow vanish exactly in the flipped state (and look
+clipped). Use arbitrary **properties** instead — `[border:1px_solid_var(--border)]`
+and `[box-shadow:…]` — as `src/lib/components/esl/AnchoredPanel.svelte`
+does. Arbitrary _values_ (`border-[1px]`, `shadow-[…]`) do not help. See
+`docs/adr/0031-anchored-popovers-must-not-use-tw-vars.md`.
+
 ### Running All Tests
 
 ```bash
@@ -231,19 +233,23 @@ bun run test:e2e
 bun run test:all
 ```
 
-<!-- convex-ai-start -->
+<!-- BEGIN:convex-agent-rules -->
 
-This project uses [Convex](https://convex.dev) as its backend.
+## This is NOT the Convex you know
 
-When working on Convex code, **always read
-`src/convex/_generated/ai/guidelines.md` first** for important guidelines on
-how to correctly use Convex APIs and patterns. The file contains rules that
-override what you may have learned about Convex from training data.
+<!-- prettier-ignore -->
+This version of Convex may differ from your training data: APIs, conventions and
+recommended components may all have changed. Before writing any Convex code,
+read `node_modules/convex/docs/what-to-use-when.md` first, then the relevant
+guide in `node_modules/convex/docs/`. They match the installed version.
 
-Convex agent skills for common tasks can be installed by running
-`npx convex ai-files install`.
+`node_modules/convex/docs/index.md` lists every page.
 
-<!-- convex-ai-end -->
+`npx convex dev` adds this block back if it's removed, so commit it with your
+work.
+
+<!-- To turn this off, run npx convex ai-files disable. -->
+<!-- END:convex-agent-rules -->
 
 ## AI Test Result Compressor
 

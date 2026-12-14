@@ -19,6 +19,19 @@ import {
 	requireEvaluationEdit,
 	requireEvaluationCreate,
 	requireEvaluationDelete,
+	isInternationalStaff,
+	isInternationalAdmin,
+	isEslStaff,
+	isEslAdmin,
+	isHybridStaff,
+	isActiveInternationalStaff,
+	isActiveEslStaff,
+	resolveDepartmentRoles,
+	canAdministerDepartment,
+	canRestoreDepartment,
+	canDownloadBackup,
+	canRenameBackup,
+	canDeleteBackup,
 	type AccessSubject,
 	type Role,
 	type UserStatus
@@ -420,5 +433,233 @@ describe('requireEvaluationDelete', () => {
 		expect(() => requireEvaluationDelete(authoringTeacher, evaluation)).toThrow(
 			'Not authorized to delete this evaluation'
 		);
+	});
+});
+
+describe('resolveDepartmentRoles', () => {
+	it('falls back to the International department for legacy staff rows', () => {
+		expect(resolveDepartmentRoles(makeUser({ role: 'teacher' }))).toEqual({
+			international: 'teacher'
+		});
+		expect(resolveDepartmentRoles(makeUser({ role: 'admin' }))).toEqual({ international: 'admin' });
+	});
+
+	it('returns no department for super, students, and role-less subjects', () => {
+		expect(resolveDepartmentRoles(makeUser({ role: 'super' }))).toEqual({});
+		expect(resolveDepartmentRoles(makeUser({ role: 'student' }))).toEqual({});
+		expect(resolveDepartmentRoles({})).toEqual({});
+	});
+
+	it('treats an explicit empty departmentRoles object as zero departments (no fallback)', () => {
+		const emptyStaff = makeUser({ role: 'teacher', departmentRoles: {} });
+		expect(resolveDepartmentRoles(emptyStaff)).toEqual({
+			international: undefined,
+			esl: undefined
+		});
+		expect(isInternationalStaff(emptyStaff)).toBe(false);
+		expect(isEslStaff(emptyStaff)).toBe(false);
+		expect(hasApplicationAccess(emptyStaff)).toBe(false);
+	});
+
+	it('blocks ESL-only staff from International evaluation capabilities and admin area', () => {
+		const eslTeacher = makeUser({ role: 'teacher', departmentRoles: { esl: 'teacher' } });
+		const eslAdmin = makeUser({ role: 'teacher', departmentRoles: { esl: 'admin' } });
+		expect(getEvaluationCapabilities({ kind: 'staff', subject: eslTeacher })).toEqual(
+			noEvaluationCapabilities
+		);
+		expect(getEvaluationCapabilities({ kind: 'staff', subject: eslAdmin })).toEqual(
+			noEvaluationCapabilities
+		);
+		expect(canReadTeacherHistory(eslTeacher)).toBe(false);
+		expect(canAccessAdminArea(eslAdmin)).toBe(false);
+		expect(hasApplicationAccess(eslTeacher)).toBe(true);
+		expect(hasApplicationAccess(eslAdmin)).toBe(true);
+	});
+
+	it('prefers an explicit assignment over the legacy role fallback', () => {
+		const roles = resolveDepartmentRoles(
+			makeUser({ role: 'admin', departmentRoles: { esl: 'admin' } })
+		);
+		expect(roles.international).toBeUndefined();
+		expect(roles.esl).toBe('admin');
+	});
+});
+
+describe('department predicates', () => {
+	it('treats legacy staff without an assignment as International-only', () => {
+		const teacher = makeUser({ role: 'teacher', departmentRoles: undefined });
+
+		expect(isInternationalStaff(teacher)).toBe(true);
+		expect(isInternationalAdmin(teacher)).toBe(false);
+		expect(isEslStaff(teacher)).toBe(false);
+		expect(isEslAdmin(teacher)).toBe(false);
+		expect(isHybridStaff(teacher)).toBe(false);
+	});
+
+	it('gives Super universal access to every department', () => {
+		const superUser = makeUser({ role: 'super', departmentRoles: undefined });
+
+		expect(isInternationalStaff(superUser)).toBe(true);
+		expect(isInternationalAdmin(superUser)).toBe(true);
+		expect(isEslStaff(superUser)).toBe(true);
+		expect(isEslAdmin(superUser)).toBe(true);
+		expect(isHybridStaff(superUser)).toBe(true);
+	});
+
+	it('honours an explicit ESL assignment without leaking International access', () => {
+		const eslAdmin = makeUser({ role: 'teacher', departmentRoles: { esl: 'admin' } });
+
+		expect(isEslAdmin(eslAdmin)).toBe(true);
+		expect(isEslStaff(eslAdmin)).toBe(true);
+		expect(isInternationalStaff(eslAdmin)).toBe(false);
+		expect(isInternationalAdmin(eslAdmin)).toBe(false);
+		expect(isHybridStaff(eslAdmin)).toBe(false);
+	});
+
+	it('honours an explicit International assignment', () => {
+		const internationalTeacher = makeUser({
+			role: 'teacher',
+			departmentRoles: { international: 'teacher' }
+		});
+
+		expect(isInternationalStaff(internationalTeacher)).toBe(true);
+		expect(isInternationalAdmin(internationalTeacher)).toBe(false);
+		expect(isEslStaff(internationalTeacher)).toBe(false);
+		expect(isEslAdmin(internationalTeacher)).toBe(false);
+	});
+
+	it('detects hybrid staff assigned to both departments', () => {
+		const hybrid = makeUser({
+			role: 'teacher',
+			departmentRoles: { international: 'teacher', esl: 'admin' }
+		});
+
+		expect(isHybridStaff(hybrid)).toBe(true);
+		expect(isInternationalStaff(hybrid)).toBe(true);
+		expect(isEslAdmin(hybrid)).toBe(true);
+	});
+
+	it('denies every department to students and role-less subjects', () => {
+		for (const denied of [makeUser({ role: 'student' }), makeUser({ role: undefined })]) {
+			expect(isInternationalStaff(denied)).toBe(false);
+			expect(isInternationalAdmin(denied)).toBe(false);
+			expect(isEslStaff(denied)).toBe(false);
+			expect(isEslAdmin(denied)).toBe(false);
+			expect(isHybridStaff(denied)).toBe(false);
+		}
+	});
+
+	it('requires an Active status for the active-staff variants', () => {
+		const pendingEslTeacher = makeUser({
+			role: 'teacher',
+			status: 'pending',
+			departmentRoles: { esl: 'teacher' }
+		});
+
+		expect(isEslStaff(pendingEslTeacher)).toBe(true);
+		expect(isActiveEslStaff(pendingEslTeacher)).toBe(false);
+
+		expect(isActiveInternationalStaff(makeUser({ role: 'teacher' }))).toBe(true);
+		expect(isActiveInternationalStaff(makeUser({ role: 'teacher', status: 'pending' }))).toBe(
+			false
+		);
+	});
+});
+
+describe('canAdministerDepartment', () => {
+	it('admits an active department admin and refuses the other department', () => {
+		const eslAdmin = makeUser({ role: 'teacher', departmentRoles: { esl: 'admin' } });
+
+		expect(canAdministerDepartment(eslAdmin, 'esl')).toBe(true);
+		expect(canAdministerDepartment(eslAdmin, 'international')).toBe(false);
+
+		const internationalAdmin = makeUser({ role: 'admin' });
+		expect(canAdministerDepartment(internationalAdmin, 'international')).toBe(true);
+		expect(canAdministerDepartment(internationalAdmin, 'esl')).toBe(false);
+	});
+
+	it('admits super users to both departments and refuses non-admins', () => {
+		const superUser = makeUser({ role: 'super' });
+		expect(canAdministerDepartment(superUser, 'international')).toBe(true);
+		expect(canAdministerDepartment(superUser, 'esl')).toBe(true);
+
+		expect(canAdministerDepartment(makeUser({ role: 'teacher' }), 'international')).toBe(false);
+		expect(
+			canAdministerDepartment(
+				makeUser({ role: 'teacher', departmentRoles: { esl: 'teacher' } }),
+				'esl'
+			)
+		).toBe(false);
+	});
+
+	it('requires an Active account', () => {
+		const pendingEslAdmin = makeUser({
+			role: 'teacher',
+			status: 'pending',
+			departmentRoles: { esl: 'admin' }
+		});
+
+		expect(canAdministerDepartment(pendingEslAdmin, 'esl')).toBe(false);
+	});
+
+	it('backs canRestoreDepartment so backup and restore share one policy', () => {
+		for (const subject of [
+			makeUser({ role: 'super' }),
+			makeUser({ role: 'admin' }),
+			makeUser({ role: 'teacher', departmentRoles: { esl: 'admin' } }),
+			makeUser({ role: 'teacher', departmentRoles: { international: 'teacher', esl: 'admin' } })
+		]) {
+			for (const department of ['international', 'esl'] as const) {
+				expect(canRestoreDepartment(subject, department)).toBe(
+					canAdministerDepartment(subject, department)
+				);
+			}
+		}
+	});
+});
+
+describe('department-scoped backup predicates', () => {
+	const ownerId = 'users-owner' as Id<'users'>;
+	const ownManual = { creatorId: ownerId, source: 'manual' as const };
+	const systemBackup = { source: 'system_cron' as const };
+
+	it('refuses an International-only admin on ESL backups even for system or owned rows', () => {
+		const intlAdmin = makeUser({ _id: ownerId, role: 'admin' });
+
+		expect(canDownloadBackup(intlAdmin, systemBackup, 'esl')).toBe(false);
+		expect(canDownloadBackup(intlAdmin, ownManual, 'esl')).toBe(false);
+		expect(canRenameBackup(intlAdmin, ownManual, 'esl')).toBe(false);
+		expect(canDeleteBackup(intlAdmin, ownManual, 'esl')).toBe(false);
+
+		expect(canDownloadBackup(intlAdmin, systemBackup, 'international')).toBe(true);
+		expect(canRenameBackup(intlAdmin, ownManual, 'international')).toBe(true);
+		expect(canDeleteBackup(intlAdmin, ownManual, 'international')).toBe(true);
+	});
+
+	it('admits an ESL-only admin on ESL backups and refuses International backups', () => {
+		const eslAdmin = makeUser({
+			_id: ownerId,
+			role: 'teacher',
+			departmentRoles: { esl: 'admin' }
+		});
+
+		expect(canDownloadBackup(eslAdmin, systemBackup, 'esl')).toBe(true);
+		expect(canDownloadBackup(eslAdmin, ownManual, 'esl')).toBe(true);
+		expect(canRenameBackup(eslAdmin, ownManual, 'esl')).toBe(true);
+		expect(canDeleteBackup(eslAdmin, ownManual, 'esl')).toBe(true);
+
+		expect(canDownloadBackup(eslAdmin, systemBackup, 'international')).toBe(false);
+		expect(canRenameBackup(eslAdmin, ownManual, 'international')).toBe(false);
+		expect(canDeleteBackup(eslAdmin, ownManual, 'international')).toBe(false);
+	});
+
+	it('admits a super user across both departments', () => {
+		const superUser = makeUser({ role: 'super' });
+
+		for (const department of ['international', 'esl'] as const) {
+			expect(canDownloadBackup(superUser, systemBackup, department)).toBe(true);
+			expect(canRenameBackup(superUser, systemBackup, department)).toBe(true);
+			expect(canDeleteBackup(superUser, systemBackup, department)).toBe(true);
+		}
 	});
 });

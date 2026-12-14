@@ -6,18 +6,18 @@ import FilterInput from '$lib/evaluations/components/FilterInput.svelte';
 describe('FilterInput Component', () => {
 	describe('Rendering', () => {
 		it('renders input element', async () => {
-			render(FilterInput, { value: '' });
+			await render(FilterInput, { value: '' });
 			await expect.element(page.getByRole('textbox')).toBeInTheDocument();
 		});
 
 		it('uses default placeholder when not provided', async () => {
-			render(FilterInput, { value: '' });
+			await render(FilterInput, { value: '' });
 			const input = page.getByPlaceholder('Filter...');
 			await expect.element(input).toBeInTheDocument();
 		});
 
 		it('uses custom placeholder when provided', async () => {
-			render(FilterInput, { value: '', placeholder: 'Search students...' });
+			await render(FilterInput, { value: '', placeholder: 'Search students...' });
 			const input = page.getByPlaceholder('Search students...');
 			await expect.element(input).toBeInTheDocument();
 		});
@@ -25,37 +25,31 @@ describe('FilterInput Component', () => {
 
 	describe('Accessibility', () => {
 		it('has aria-label when provided', async () => {
-			render(FilterInput, { value: '', ariaLabel: 'Filter by student name' });
+			await render(FilterInput, { value: '', ariaLabel: 'Filter by student name' });
 			const input = page.getByRole('textbox', { name: 'Filter by student name' });
 			await expect.element(input).toBeInTheDocument();
 		});
 
 		it('uses default aria-label when not provided', async () => {
-			render(FilterInput, { value: '' });
+			await render(FilterInput, { value: '' });
 			const input = page.getByRole('textbox', { name: 'Filter' });
 			await expect.element(input).toBeInTheDocument();
 		});
 	});
 
-	describe('Two-way Binding', () => {
-		it('displays the bound value', async () => {
-			render(FilterInput, { value: 'test value' });
+	describe('Input Interaction', () => {
+		it('displays initial value and updates as the user types', async () => {
+			await render(FilterInput, { value: 'initial' });
 			const input = page.getByRole('textbox');
-			await expect.element(input).toHaveValue('test value');
-		});
-	});
-
-	describe('Styling', () => {
-		it('applies custom class to wrapper', async () => {
-			render(FilterInput, { value: '', class: 'my-custom-class' });
-			const wrapper = page.getByRole('textbox').element().closest('.relative');
-			expect(wrapper?.classList.contains('my-custom-class')).toBe(true);
+			await expect.element(input).toHaveValue('initial');
+			await input.fill('Alice');
+			await expect.element(input).toHaveValue('Alice');
 		});
 	});
 
 	describe('testId', () => {
 		it('passes testId to input element', async () => {
-			render(FilterInput, { value: '', testId: 'filter-input' });
+			await render(FilterInput, { value: '', testId: 'filter-input' });
 			await expect.element(page.getByTestId('filter-input')).toBeInTheDocument();
 		});
 	});

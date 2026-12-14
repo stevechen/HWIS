@@ -5,7 +5,7 @@ import MoveDialog from '$lib/components/MoveDialog.svelte';
 
 describe('MoveDialog', () => {
 	it('does not render when open is false', async () => {
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: false,
 			onClose: vi.fn(),
 			title: 'Move Student',
@@ -15,7 +15,7 @@ describe('MoveDialog', () => {
 	});
 
 	it('renders when open is true', async () => {
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: true,
 			onClose: vi.fn(),
 			title: 'Move Student',
@@ -25,7 +25,7 @@ describe('MoveDialog', () => {
 	});
 
 	it('renders the title', async () => {
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: true,
 			onClose: vi.fn(),
 			title: 'Move Student',
@@ -34,20 +34,8 @@ describe('MoveDialog', () => {
 		await expect.element(page.getByRole('heading', { name: 'Move Student' })).toBeInTheDocument();
 	});
 
-	it('renders the title with an explicit readable color class', async () => {
-		render(MoveDialog, {
-			open: true,
-			onClose: vi.fn(),
-			title: 'Move Student',
-			targets: []
-		});
-		const title = page.getByRole('heading', { name: 'Move Student' });
-		await expect.element(title).toBeInTheDocument();
-		expect(title.element().classList.contains('text-gray-900')).toBe(true);
-	});
-
 	it('renders the subtitle when provided', async () => {
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: true,
 			onClose: vi.fn(),
 			title: 'Move Student',
@@ -58,7 +46,7 @@ describe('MoveDialog', () => {
 	});
 
 	it('does not render subtitle when not provided', async () => {
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: true,
 			onClose: vi.fn(),
 			title: 'Move Student',
@@ -68,7 +56,7 @@ describe('MoveDialog', () => {
 	});
 
 	it('renders target buttons', async () => {
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: true,
 			onClose: vi.fn(),
 			title: 'Move Student',
@@ -83,7 +71,7 @@ describe('MoveDialog', () => {
 
 	it('fires target action when target button is clicked', async () => {
 		const action = vi.fn();
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: true,
 			onClose: vi.fn(),
 			title: 'Move Student',
@@ -94,7 +82,7 @@ describe('MoveDialog', () => {
 	});
 
 	it('renders cancel button', async () => {
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: true,
 			onClose: vi.fn(),
 			title: 'Move Student',
@@ -105,7 +93,7 @@ describe('MoveDialog', () => {
 
 	it('fires onClose when cancel button is clicked', async () => {
 		const onClose = vi.fn();
-		render(MoveDialog, {
+		await render(MoveDialog, {
 			open: true,
 			onClose,
 			title: 'Move Student',

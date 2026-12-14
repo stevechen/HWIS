@@ -11,22 +11,15 @@ async function clickButton(name: string | RegExp) {
 
 describe('EvaluationsControls', () => {
 	describe('Sort Button', () => {
-		it('renders the sort button', async () => {
-			render(EvaluationsControls, {
-				onToggleSort: vi.fn()
-			});
-			await expect.element(page.getByRole('button', { name: 'Newest First' })).toBeInTheDocument();
-		});
-
 		it('shows Newest First aria-label by default', async () => {
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn()
 			});
 			await expect.element(page.getByRole('button', { name: 'Newest First' })).toBeInTheDocument();
 		});
 
 		it('shows Oldest First aria-label when sortAscending is true', async () => {
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				sortAscending: true,
 				onToggleSort: vi.fn()
 			});
@@ -35,7 +28,7 @@ describe('EvaluationsControls', () => {
 
 		it('fires onToggleSort when clicked', async () => {
 			const onToggleSort = vi.fn();
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort
 			});
 			await clickButton('Newest First');
@@ -45,7 +38,7 @@ describe('EvaluationsControls', () => {
 
 	describe('Unenrolled Toggle', () => {
 		it('does not render unenrolled toggle when onToggleShowUnenrolled is not provided', async () => {
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn()
 			});
 			await expect
@@ -53,18 +46,8 @@ describe('EvaluationsControls', () => {
 				.not.toBeInTheDocument();
 		});
 
-		it('renders unenrolled toggle when onToggleShowUnenrolled is provided', async () => {
-			render(EvaluationsControls, {
-				onToggleSort: vi.fn(),
-				onToggleShowUnenrolled: vi.fn()
-			});
-			await expect
-				.element(page.getByRole('button', { name: 'Show unenrolled students' }))
-				.toBeInTheDocument();
-		});
-
-		it('shows Show unenrolled students aria-label by default', async () => {
-			render(EvaluationsControls, {
+		it('shows Show unenrolled students aria-label by default when provided', async () => {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn(),
 				onToggleShowUnenrolled: vi.fn()
 			});
@@ -74,7 +57,7 @@ describe('EvaluationsControls', () => {
 		});
 
 		it('shows Hide unenrolled students aria-label when showUnenrolled is true', async () => {
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn(),
 				onToggleShowUnenrolled: vi.fn(),
 				showUnenrolled: true
@@ -86,7 +69,7 @@ describe('EvaluationsControls', () => {
 
 		it('fires onToggleShowUnenrolled when clicked', async () => {
 			const onToggleShowUnenrolled = vi.fn();
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn(),
 				onToggleShowUnenrolled
 			});
@@ -97,7 +80,7 @@ describe('EvaluationsControls', () => {
 
 	describe('Details Toggle', () => {
 		it('does not render details toggle when onToggleShowDetails is not provided', async () => {
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn()
 			});
 			await expect
@@ -105,16 +88,8 @@ describe('EvaluationsControls', () => {
 				.not.toBeInTheDocument();
 		});
 
-		it('renders details toggle when onToggleShowDetails is provided', async () => {
-			render(EvaluationsControls, {
-				onToggleSort: vi.fn(),
-				onToggleShowDetails: vi.fn()
-			});
-			await expect.element(page.getByRole('button', { name: 'Show Details' })).toBeInTheDocument();
-		});
-
-		it('shows Show Details aria-label by default', async () => {
-			render(EvaluationsControls, {
+		it('shows Show Details aria-label by default when provided', async () => {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn(),
 				onToggleShowDetails: vi.fn()
 			});
@@ -122,7 +97,7 @@ describe('EvaluationsControls', () => {
 		});
 
 		it('shows Hide Details aria-label when showDetails is true', async () => {
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn(),
 				onToggleShowDetails: vi.fn(),
 				showDetails: true
@@ -132,7 +107,7 @@ describe('EvaluationsControls', () => {
 
 		it('fires onToggleShowDetails when clicked', async () => {
 			const onToggleShowDetails = vi.fn();
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn(),
 				onToggleShowDetails
 			});
@@ -143,14 +118,14 @@ describe('EvaluationsControls', () => {
 
 	describe('Title', () => {
 		it('does not render title when not provided', async () => {
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				onToggleSort: vi.fn()
 			});
 			await expect.element(page.getByRole('heading')).not.toBeInTheDocument();
 		});
 
 		it('renders title when provided', async () => {
-			render(EvaluationsControls, {
+			await render(EvaluationsControls, {
 				title: 'My Evaluations',
 				onToggleSort: vi.fn()
 			});

@@ -1,99 +1,27 @@
-import { expect, test, describe } from 'vite-plus/test';
-import { convexTest, modules, createStudentWithClass } from './test.setup';
+import { expect, test, describe, afterEach, vi } from 'vite-plus/test';
+import { convexTest, modules, createStudentWithClass, mockAuthUser, seedUser } from './test.setup';
 import schema from './schema';
 import { api } from './_generated/api';
+import { getAuditActionLabel } from './audit';
 import type { Id } from './_generated/dataModel';
 
-describe('audit logs (database operations)', () => {
-	test('audit.list returns empty array when no logs exist', async () => {
+describe('audit.list query', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	test('returns empty array when no logs exist', async () => {
 		const t = await convexTest(schema, modules);
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
-
+		const logs = await t.query(api.audit.list, {});
 		expect(logs).toEqual([]);
 	});
 
-	test('audit.list returns audit logs for admin user', async () => {
+	test('returns empty array for non-admin callers', async () => {
 		const t = await convexTest(schema, modules);
-
-		const { studentId } = await createStudentWithClass(t, {
-			englishName: 'John Doe',
-			chineseName: '張三',
-			studentId: 'STU001',
-			grade: 10,
-			classNum: '1',
-			status: 'Enrolled'
+		const teacherId = await seedUser(t, {
+			authId: 'non-admin-audit',
+			name: 'Regular Teacher',
+			role: 'teacher',
+			status: 'active'
 		});
-
-		const teacherId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'test-auth-id',
-				name: 'Test Teacher',
-				role: 'teacher',
-				status: 'active'
-			});
-		});
-
-		const adminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'admin-subject',
-				name: 'Test Admin',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-
-		await t.run(async (ctx) => {
-			await ctx.db.insert('audit_logs', {
-				action: 'create_evaluation',
-				performerId: teacherId,
-				targetTable: 'evaluations',
-				targetId: 'eval1',
-				oldValue: null,
-				newValue: {
-					studentId,
-					value: 1,
-					category: 'Creativity'
-				},
-				timestamp: Date.now()
-			});
-		});
-
-		await t.run(async (ctx) => {
-			await ctx.db.insert('audit_logs', {
-				action: 'update_user_role',
-				performerId: adminId,
-				targetTable: 'users',
-				targetId: 'user1',
-				oldValue: { role: 'teacher' },
-				newValue: { role: 'admin' },
-				timestamp: Date.now()
-			});
-		});
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
-
-		expect(logs).toHaveLength(2);
-		expect(logs[0].action).toBe('create_evaluation');
-		expect(logs[1].action).toBe('update_user_role');
-	});
-
-	test('audit.list filters by action type', async () => {
-		const t = await convexTest(schema, modules);
-
-		const teacherId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'teacher-auth-id',
-				name: 'Teacher',
-				role: 'teacher',
-				status: 'active'
-			});
-		});
-
 		await t.run(async (ctx) => {
 			await ctx.db.insert('audit_logs', {
 				action: 'create_evaluation',
@@ -106,39 +34,83 @@ describe('audit logs (database operations)', () => {
 			});
 		});
 
+		mockAuthUser({ authId: 'non-admin-audit', name: 'Regular Teacher', role: 'teacher' });
+		const logs = await t.query(api.audit.list, {});
+		expect(logs).toEqual([]);
+	});
+
+	test('filters by action type and performerId, ordered by timestamp desc with performer name', async () => {
+		const t = await convexTest(schema, modules);
+		const teacherA = await seedUser(t, {
+			authId: 'audit-teacher-a',
+			name: 'Jane Smith',
+			role: 'teacher',
+			status: 'active'
+		});
+		const teacherB = await seedUser(t, {
+			authId: 'audit-teacher-b',
+			name: 'Bob Admin',
+			role: 'admin',
+			status: 'active'
+		});
+
 		await t.run(async (ctx) => {
 			await ctx.db.insert('audit_logs', {
+				action: 'create_evaluation',
+				performerId: teacherA,
+				targetTable: 'evaluations',
+				targetId: 'eval1',
+				oldValue: null,
+				newValue: { value: 1 },
+				timestamp: 1000
+			});
+			await ctx.db.insert('audit_logs', {
 				action: 'delete_evaluation',
-				performerId: teacherId,
+				performerId: teacherA,
 				targetTable: 'evaluations',
 				targetId: 'eval2',
 				oldValue: { value: 1 },
 				newValue: null,
-				timestamp: Date.now()
+				timestamp: 2000
+			});
+			await ctx.db.insert('audit_logs', {
+				action: 'update_user_role',
+				performerId: teacherB,
+				targetTable: 'users',
+				targetId: teacherA.toString(),
+				oldValue: { role: 'teacher' },
+				newValue: { role: 'admin' },
+				timestamp: 3000
 			});
 		});
 
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
+		const all = await t.query(api.audit.list, {});
+		expect(all).toHaveLength(3);
+		expect(all.map((l) => l.timestamp)).toEqual([3000, 2000, 1000]);
+		expect(all[0].performerName).toBe('Bob Admin');
+		expect(all[1].performerName).toBe('Jane Smith');
 
-		const createLogs = logs.filter((l) => l.action === 'create_evaluation');
-		const deleteLogs = logs.filter((l) => l.action === 'delete_evaluation');
+		const onlyCreates = await t.query(api.audit.list, { action: 'create_evaluation' });
+		expect(onlyCreates).toHaveLength(1);
+		expect(onlyCreates[0].action).toBe('create_evaluation');
+		expect(onlyCreates[0].performerName).toBe('Jane Smith');
 
-		expect(createLogs).toHaveLength(1);
-		expect(deleteLogs).toHaveLength(1);
+		const onlyTeacherB = await t.query(api.audit.list, { performerId: teacherB });
+		expect(onlyTeacherB).toHaveLength(1);
+		expect(onlyTeacherB[0].action).toBe('update_user_role');
+
+		const limited = await t.query(api.audit.list, { limit: 2 });
+		expect(limited).toHaveLength(2);
+		expect(limited.map((l) => l.timestamp)).toEqual([3000, 2000]);
 	});
 
-	test('audit.list handles null studentId in newValue/oldValue', async () => {
+	test('handles null newValue/oldValue without throwing', async () => {
 		const t = await convexTest(schema, modules);
-
-		const teacherId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'teacher2-auth-id',
-				name: 'Teacher 2',
-				role: 'teacher',
-				status: 'active'
-			});
+		const teacherId = await seedUser(t, {
+			authId: 'audit-null-val',
+			name: 'Null Val Teacher',
+			role: 'teacher',
+			status: 'active'
 		});
 
 		await t.run(async (ctx) => {
@@ -153,293 +125,24 @@ describe('audit logs (database operations)', () => {
 			});
 		});
 
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
-
+		const logs = await t.query(api.audit.list, {});
 		expect(logs).toHaveLength(1);
 		expect(logs[0].newValue).toBeNull();
 		expect(logs[0].oldValue).toBeNull();
 	});
-
-	test('audit.logs can be queried with index', async () => {
-		const t = await convexTest(schema, modules);
-
-		const teacherId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'teacher3-auth-id',
-				name: 'Teacher 3',
-				role: 'teacher',
-				status: 'active'
-			});
-		});
-
-		const now = Date.now();
-		await t.run(async (ctx) => {
-			await ctx.db.insert('audit_logs', {
-				action: 'create_evaluation',
-				performerId: teacherId,
-				targetTable: 'evaluations',
-				targetId: 'eval4',
-				oldValue: null,
-				newValue: { value: 1 },
-				timestamp: now
-			});
-		});
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').order('desc').take(10);
-		});
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].targetId).toBe('eval4');
-	});
-
-	test('audit.logs include performer name when queried', async () => {
-		const t = await convexTest(schema, modules);
-
-		const teacherId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'teacher4-auth-id',
-				name: 'Jane Smith',
-				role: 'teacher',
-				status: 'active'
-			});
-		});
-
-		await t.run(async (ctx) => {
-			await ctx.db.insert('audit_logs', {
-				action: 'create_evaluation',
-				performerId: teacherId,
-				targetTable: 'evaluations',
-				targetId: 'eval5',
-				oldValue: null,
-				newValue: { value: 2, category: 'Responsibility' },
-				timestamp: Date.now()
-			});
-		});
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].performerId).toEqual(teacherId);
-	});
-
-	test('audit.logs track role updates correctly', async () => {
-		const t = await convexTest(schema, modules);
-
-		const adminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'admin-updater',
-				name: 'Admin User',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-
-		const targetUserId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'target-user',
-				name: 'Target User',
-				role: 'teacher',
-				status: 'active'
-			});
-		});
-
-		await t.run(async (ctx) => {
-			await ctx.db.insert('audit_logs', {
-				action: 'update_user_role',
-				performerId: adminId,
-				targetTable: 'users',
-				targetId: targetUserId.toString(),
-				oldValue: { role: 'teacher' },
-				newValue: { role: 'admin' },
-				timestamp: Date.now()
-			});
-		});
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].action).toBe('update_user_role');
-		expect(logs[0].oldValue).toEqual({ role: 'teacher' });
-		expect(logs[0].newValue).toEqual({ role: 'admin' });
-	});
-
-	test('audit.logs track status updates correctly', async () => {
-		const t = await convexTest(schema, modules);
-
-		const adminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'admin-status',
-				name: 'Status Admin',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-
-		const targetUserId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'status-target',
-				name: 'Status Target',
-				role: 'teacher',
-				status: 'active'
-			});
-		});
-
-		await t.run(async (ctx) => {
-			await ctx.db.insert('audit_logs', {
-				action: 'update_user_status',
-				performerId: adminId,
-				targetTable: 'users',
-				targetId: targetUserId.toString(),
-				oldValue: { status: 'active' },
-				newValue: { status: 'deactivated' },
-				timestamp: Date.now()
-			});
-		});
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].action).toBe('update_user_status');
-		expect(logs[0].oldValue).toEqual({ status: 'active' });
-		expect(logs[0].newValue).toEqual({ status: 'deactivated' });
-	});
-
-	test('audit.logs track student creation', async () => {
-		const t = await convexTest(schema, modules);
-
-		const adminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'student-creator',
-				name: 'Creator User',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-
-		await t.run(async (ctx) => {
-			await ctx.db.insert('audit_logs', {
-				action: 'create_student',
-				performerId: adminId,
-				targetTable: 'students',
-				targetId: 'new-student-id',
-				oldValue: null,
-				newValue: {
-					englishName: 'New Student',
-					chineseName: '新學生',
-					studentId: 'NEW001',
-					grade: 9
-				},
-				timestamp: Date.now()
-			});
-		});
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].action).toBe('create_student');
-		expect(logs[0].newValue.englishName).toBe('New Student');
-	});
-
-	test('audit.logs track student deletion', async () => {
-		const t = await convexTest(schema, modules);
-
-		const adminId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'student-deleter',
-				name: 'Deleter User',
-				role: 'admin',
-				status: 'active'
-			});
-		});
-
-		await t.run(async (ctx) => {
-			await ctx.db.insert('audit_logs', {
-				action: 'delete_student',
-				performerId: adminId,
-				targetTable: 'students',
-				targetId: 'deleted-student-id',
-				oldValue: {
-					englishName: 'Deleted Student',
-					chineseName: '已刪除學生',
-					studentId: 'DEL001'
-				},
-				newValue: null,
-				timestamp: Date.now()
-			});
-		});
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').collect();
-		});
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].action).toBe('delete_student');
-		expect(logs[0].oldValue.englishName).toBe('Deleted Student');
-	});
-
-	test('audit.logs multiple entries ordered by timestamp', async () => {
-		const t = await convexTest(schema, modules);
-
-		const teacherId = await t.run(async (ctx) => {
-			return await ctx.db.insert('users', {
-				authId: 'multi-logger',
-				name: 'Multi Logger',
-				role: 'teacher',
-				status: 'active'
-			});
-		});
-
-		const timestamps = [1000, 2000, 3000];
-		for (let i = 0; i < 3; i++) {
-			await t.run(async (ctx) => {
-				await ctx.db.insert('audit_logs', {
-					action: i % 2 === 0 ? 'create_evaluation' : 'delete_evaluation',
-					performerId: teacherId,
-					targetTable: 'evaluations',
-					targetId: `eval-${i}`,
-					oldValue: null,
-					newValue: { value: i + 1 },
-					timestamp: timestamps[i]
-				});
-			});
-		}
-
-		const logs = await t.run(async (ctx) => {
-			return await ctx.db.query('audit_logs').order('desc').take(10);
-		});
-
-		expect(logs).toHaveLength(3);
-		expect(logs[0].timestamp).toBe(3000);
-		expect(logs[1].timestamp).toBe(2000);
-		expect(logs[2].timestamp).toBe(1000);
-	});
 });
 
-describe('audit action labels', () => {
-	test('ACTION_LABELS has all expected actions', () => {
-		const expectedLabels = [
-			'create_evaluation',
-			'delete_evaluation',
-			'update_user_role',
-			'update_user_status',
-			'create_student',
-			'update_student',
-			'delete_student',
-			'seed_data'
-		];
-
-		expect(expectedLabels).toHaveLength(8);
+describe('getAuditActionLabel', () => {
+	test('maps known audit actions and falls back to raw action for unknown ones', () => {
+		expect(getAuditActionLabel('create_evaluation')).toBe('Created');
+		expect(getAuditActionLabel('delete_evaluation')).toBe('Deleted');
+		expect(getAuditActionLabel('update_user_role')).toBe('Role Updated');
+		expect(getAuditActionLabel('update_user_status')).toBe('Status Updated');
+		expect(getAuditActionLabel('create_student')).toBe('Student Added');
+		expect(getAuditActionLabel('update_student')).toBe('Student Updated');
+		expect(getAuditActionLabel('delete_student')).toBe('Student Deleted');
+		expect(getAuditActionLabel('seed_data')).toBe('Seeded');
+		expect(getAuditActionLabel('custom_unknown_action')).toBe('custom_unknown_action');
 	});
 });
 

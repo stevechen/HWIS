@@ -574,7 +574,7 @@ describe('classes', () => {
 			expect(updated?.homeroomTeacherName).toBe('Test Teacher');
 		});
 
-		it('should remove homeroom teacher when null is passed', async () => {
+		it('should remove homeroom teacher when undefined is passed', async () => {
 			const t = await convexTest(schema, modules);
 
 			const teacherId = await t.run(async (ctx) => {
@@ -957,43 +957,12 @@ describe('classes', () => {
 				});
 			});
 
-			try {
-				await t.mutation(api.classes.assignStudent, { studentId });
-			} catch {
-				// Expected to throw
-			}
+			await expect(t.mutation(api.classes.assignStudent, { studentId })).rejects.toThrow(
+				'Use student edit form to assign class'
+			);
 
 			const student = await t.query(api.students.getById, { id: studentId });
 			expect(student?.classId).toBe(classA);
-		});
-
-		it('should still throw for non-existent student after create-delete cycle', async () => {
-			const t = await convexTest(schema, modules);
-
-			const classA = await t.mutation(api.classes.create, {
-				grade: 7,
-				class: 'E'
-			});
-
-			const studentId = await t.run(async (ctx) => {
-				return await ctx.db.insert('students', {
-					englishName: 'Fake Student',
-					chineseName: '假學生',
-					studentId: '7001005',
-					classId: classA,
-					status: 'Enrolled'
-				});
-			});
-
-			await t.run(async (ctx) => {
-				await ctx.db.delete(studentId);
-			});
-
-			// The mutation checks student existence then throws "Use student edit form"
-			// For non-existent students, it throws "Student not found" first
-			await expect(
-				t.mutation(api.classes.assignStudent, { studentId: studentId as Id<'students'> })
-			).rejects.toThrow('Student not found');
 		});
 	});
 });

@@ -4,7 +4,6 @@ import { render } from 'vitest-browser-svelte';
 import LeaderboardChristmasWorkshop from '$lib/components/LeaderboardChristmasWorkshop.svelte';
 import LeaderboardCnyLanternRow from '$lib/components/LeaderboardCnyLanternRow.svelte';
 
-// TEMPORARY validation for the promoted seasonal boards (deleted after use).
 const CATEGORIES = ['Academics', 'Service', 'Athletics', 'Citizenship'];
 
 const HOUSES = [
@@ -26,7 +25,7 @@ const HOUSES = [
 
 describe('seasonal boards promoted from prototype', () => {
 	it('Christmas workshop renders the ledger and drops the glyph row', async () => {
-		render(LeaderboardChristmasWorkshop, { houses: HOUSES, categories: CATEGORIES });
+		await render(LeaderboardChristmasWorkshop, { houses: HOUSES, categories: CATEGORIES });
 		await expect
 			.element(page.getByRole('heading', { name: 'Santa’s Workshop Ledger' }))
 			.toBeInTheDocument();
@@ -40,7 +39,7 @@ describe('seasonal boards promoted from prototype', () => {
 	});
 
 	it('CNY lantern row drops the glyph row and the visible house name', async () => {
-		render(LeaderboardCnyLanternRow, { houses: HOUSES });
+		await render(LeaderboardCnyLanternRow, { houses: HOUSES });
 		await expect.element(page.getByRole('heading', { name: 'Lantern Row' })).toBeInTheDocument();
 		await expect.element(page.getByText('24310')).toBeInTheDocument();
 		await expect.element(page.getByText('17300')).toBeInTheDocument();

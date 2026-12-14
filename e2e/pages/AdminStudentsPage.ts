@@ -49,32 +49,6 @@ export class AdminStudentsPage {
 		await expect(row).toContainText(name);
 	}
 
-	async editStudent(
-		studentId: string,
-		updates: Partial<{ englishName: string; chineseName: string }>
-	) {
-		const row = this.page.locator(`[data-student-id="${studentId}"]`);
-		await row.getByTestId(`admin-students.student-row-${studentId}.edit`).click();
-		await expect(this.page.getByTestId('admin-students.dialog.root')).toBeVisible();
-
-		if (updates.englishName) {
-			await this.page.getByTestId('admin-students.dialog.english-name').fill(updates.englishName);
-		}
-		if (updates.chineseName) {
-			await this.page.getByTestId('admin-students.dialog.chinese-name').fill(updates.chineseName);
-		}
-
-		await this.page.getByTestId('admin-students.dialog.create-button').click();
-
-		// Wait for updated student to appear in the list
-		await expect(this.page.locator(`[data-student-id="${studentId}"]`)).toContainText(
-			updates.englishName || ''
-		);
-
-		// Dialog should now be closed
-		await expect(this.page.getByTestId('admin-students.dialog.root')).toHaveCount(0);
-	}
-
 	async deleteStudent(studentId: string) {
 		const row = this.page.locator(`[data-student-id="${studentId}"]`);
 		await row.getByTestId(`admin-students.student-row-${studentId}.delete`).click();
@@ -113,9 +87,7 @@ export class AdminStudentsPage {
 	}
 
 	async toggleStudentStatus(studentId: string) {
-		await this.page
-			.getByTestId(`admin-students.student-row-${studentId}.status`)
-			.click({ force: true });
+		await this.page.getByTestId(`admin-students.student-row-${studentId}.status`).click();
 	}
 
 	async expectLoadingHidden() {
@@ -138,38 +110,6 @@ export class AdminStudentsPage {
 		await this.page.getByTestId('admin-students.search-input').fill('');
 	}
 
-	async expectStudentRowNotVisible(studentId: string) {
-		await expect(this.page.locator(`[data-student-id="${studentId}"]`)).not.toBeVisible();
-	}
-
-	async expectAddButtonVisible() {
-		await expect(this.page.getByTestId('admin-students.add-button')).toBeVisible();
-	}
-
-	async expectImportButtonVisible() {
-		await expect(this.page.getByTestId('admin-students.import-button')).toBeVisible();
-	}
-
-	async expectAddButtonHidden() {
-		await expect(this.page.getByTestId('admin-students.add-button')).not.toBeVisible();
-	}
-
-	async expectImportButtonHidden() {
-		await expect(this.page.getByTestId('admin-students.import-button')).not.toBeVisible();
-	}
-
-	async expectDeleteButtonHidden() {
-		await expect(
-			this.page.locator('[data-testid^="admin-students.student-row-"].delete')
-		).not.toBeVisible();
-	}
-
-	async expectNotEnrolledButtonHidden() {
-		await expect(
-			this.page.locator('[data-testid^="admin-students.student-row-"].delete')
-		).not.toBeVisible();
-	}
-
 	async fillSearch(query: string) {
 		await this.page.getByTestId('admin-students.search-input').fill(query);
 	}
@@ -182,21 +122,5 @@ export class AdminStudentsPage {
 		await expect(
 			this.page.getByTestId(`admin-students.student-row-${studentId}.status`)
 		).toHaveAttribute('aria-label', status);
-	}
-
-	async filterByStatus(status: string) {
-		await this.page.getByRole('combobox', { name: /filter by status/i }).selectOption(status);
-	}
-
-	async filterByGrade(grade: string) {
-		await this.page.getByRole('combobox', { name: /filter by grade/i }).selectOption(grade);
-	}
-
-	async expectStudentNameVisible(name: string) {
-		await expect(this.page.getByText(name)).toBeVisible();
-	}
-
-	async expectStudentNameNotVisible(name: string) {
-		await expect(this.page.getByText(name)).not.toBeVisible();
 	}
 }

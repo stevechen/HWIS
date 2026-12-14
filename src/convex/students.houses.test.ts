@@ -263,15 +263,23 @@ describe('House Management - assignHouse', () => {
 		expect(result.houses.Wukong).toHaveLength(1);
 	});
 
-	it('throws error when student id is invalid', async () => {
+	it('throws error when student does not exist', async () => {
 		const t = await convexTest(schema, modules);
+		const deletedStudentId = await t.mutation(api.students.create, {
+			englishName: 'Deleted House Student',
+			chineseName: '刪除學生',
+			studentId: 'S_DEL_HOUSE',
+			grade: 9,
+			status: 'Enrolled'
+		});
+		await t.mutation(api.students.remove, { id: deletedStudentId });
 
-		await expect(async () => {
-			await t.mutation(api.students.assignHouse, {
-				studentId: invalidId,
+		await expect(
+			t.mutation(api.students.assignHouse, {
+				studentId: deletedStudentId,
 				house: 'Heracles'
-			});
-		}).rejects.toThrow();
+			})
+		).rejects.toThrow(/not found/i);
 	});
 });
 

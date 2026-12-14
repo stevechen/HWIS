@@ -47,10 +47,15 @@ export function computeAuthRedirect(url: URL, auth: AuthState): string | null {
 }
 
 /**
- * Paths reachable without authentication. External clients (e.g. Google's
- * privacy-policy verifier) must be able to view these without being bounced
- * to /login.
+ * Paths reachable without Google OAuth authentication. External clients (e.g.
+ * Google's privacy-policy verifier) and TV kiosk displays (/display/slideshow,
+ * which authenticate with a scoped display token) must not be bounced to /login.
  */
 export function isPublicPath(pathname: string): boolean {
-	return pathname === '/privacy' || pathname === '/terms';
+	return (
+		pathname === '/privacy' ||
+		pathname === '/terms' ||
+		pathname === '/display/slideshow' ||
+		pathname.startsWith('/display/slideshow/')
+	);
 }
