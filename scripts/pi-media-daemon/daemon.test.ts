@@ -328,4 +328,41 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 		const staleRes = await fetch(`${daemon.baseUrl}/media/stale_file_1111`);
 		expect(staleRes.status).toBe(404);
 	});
+
+	it('grants Private Network Access preflight only for the normalized allowedOrigin', async () => {
+		const cacheDir = await makeTempDir();
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			allowedOrigin: 'https://hwis.vercel.app/',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: async () => new Response('Not found', { status: 404 })
+		});
+		handles.push(daemon);
+
+		for (const path of ['/token', '/media/file_alpha_1234']) {
+			const allowedRes = await fetch(`${daemon.baseUrl}${path}`, {
+				method: 'OPTIONS',
+				headers: {
+					Origin: 'https://hwis.vercel.app',
+					'Access-Control-Request-Private-Network': 'true'
+				}
+			});
+			expect(allowedRes.status).toBe(204);
+			expect(allowedRes.headers.get('access-control-allow-origin')).toBe('https://hwis.vercel.app');
+			expect(allowedRes.headers.get('access-control-allow-private-network')).toBe('true');
+			expect(allowedRes.headers.get('vary')).toContain('Access-Control-Request-Private-Network');
+		}
+
+		const untrustedRes = await fetch(`${daemon.baseUrl}/token`, {
+			method: 'OPTIONS',
+			headers: {
+				Origin: 'https://evil.example',
+				'Access-Control-Request-Private-Network': 'true'
+			}
+		});
+		expect(untrustedRes.status).toBe(204);
+		expect(untrustedRes.headers.get('access-control-allow-private-network')).toBeNull();
+	});
 });

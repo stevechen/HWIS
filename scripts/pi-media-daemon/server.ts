@@ -86,6 +86,7 @@ function parseRangeHeader(
 
 export async function createMediaDaemon(options: MediaDaemonOptions): Promise<MediaDaemonHandle> {
 	const fetchImpl = options.fetchImpl ?? fetch;
+	const allowedOrigin = options.allowedOrigin.replace(/\/+$/, '');
 	const metaDir = join(options.cacheDir, '.meta');
 	const tmpDir = join(options.cacheDir, '.tmp');
 	await mkdir(metaDir, { recursive: true });
@@ -229,11 +230,17 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		return activeSyncPromise;
 	}
 
-	function applyCors(res: ServerResponse) {
-		res.setHeader('Access-Control-Allow-Origin', options.allowedOrigin);
+	function applyCors(req: IncomingMessage, res: ServerResponse) {
+		res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
 		res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS');
 		res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
-		res.setHeader('Vary', 'Origin');
+		if (
+			req.headers['access-control-request-private-network'] === 'true' &&
+			req.headers.origin === allowedOrigin
+		) {
+			res.setHeader('Access-Control-Allow-Private-Network', 'true');
+		}
+		res.setHeader('Vary', 'Origin, Access-Control-Request-Private-Network');
 	}
 
 	async function readJsonBody(req: IncomingMessage, maxBytes = 4096): Promise<unknown> {
@@ -251,7 +258,7 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 	}
 
 	async function handleRequest(req: IncomingMessage, res: ServerResponse) {
-		applyCors(res);
+		applyCors(req, res);
 
 		if (req.method === 'OPTIONS') {
 			res.writeHead(204);
@@ -266,7 +273,7 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		// so cross-site CORS-simple POSTs cannot overwrite the display token.
 		if (reqUrl.pathname === '/token') {
 			const originHeader = req.headers.origin;
-			if (originHeader && originHeader !== options.allowedOrigin) {
+			if (originHeader && originHeader !== allowedOrigin) {
 				res.writeHead(403);
 				res.end('Forbidden origin');
 				return;
