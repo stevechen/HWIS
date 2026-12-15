@@ -1,6 +1,13 @@
-import { query, mutation, internalMutation } from './_generated/server';
+import {
+	query,
+	mutation,
+	internalMutation,
+	type MutationCtx,
+	type QueryCtx
+} from './_generated/server';
 import { v } from 'convex/values';
 import {
+	authComponent,
 	requireAdminForSensitiveOperation,
 	requireDepartmentAdminForSensitiveOperation,
 	requireSuperForSensitiveOperation,
@@ -10,11 +17,13 @@ import {
 	canAdministerDepartment,
 	canDownloadBackup,
 	canRenameBackup,
-	canDeleteBackup
+	canDeleteBackup,
+	type Department
 } from './shared/authorization';
 import {
 	buildSnapshot,
 	createStoredBackup,
+	filterUsersByDepartment,
 	parseBackupSnapshot,
 	pruneOldBackups,
 	resolveBackupDepartment
@@ -31,6 +40,64 @@ import {
 } from './shared/restore_plan';
 import { runYearEndMigration } from './shared/migration_plan';
 
+type BetterAuthUserLookup = {
+	_id?: string;
+	id?: string;
+	email?: string | null;
+};
+
+async function loadUserEmailsByAuthId(
+	ctx: QueryCtx | MutationCtx,
+	department: Department
+): Promise<Map<string, string>> {
+	const emailByAuthId = new Map<string, string>();
+	const users = filterUsersByDepartment(await ctx.db.query('users').collect(), department);
+	const authIds = Array.from(
+		new Set(
+			users.map((user) => user.authId?.trim()).filter((authId): authId is string => Boolean(authId))
+		)
+	);
+	await Promise.all(
+		authIds.map(async (authId) => {
+			try {
+				const baUser = await authComponent.getAnyUserById(ctx, authId);
+				const email = baUser?.email?.trim().toLowerCase();
+				if (email) {
+					emailByAuthId.set(authId, email);
+				}
+			} catch {
+				// Degrade gracefully when the Better Auth component is absent (e.g. unit tests).
+			}
+		})
+	);
+	return emailByAuthId;
+}
+
+function createEmailAuthIdResolver(ctx: MutationCtx): (email: string) => Promise<string | null> {
+	const cache = new Map<string, string | null>();
+	return async (email: string): Promise<string | null> => {
+		const normalized = email.trim().toLowerCase();
+		if (!normalized) return null;
+		if (cache.has(normalized)) return cache.get(normalized) ?? null;
+
+		let resolved: string | null = null;
+		try {
+			const adapter = await authComponent.adapter(ctx)({
+				user: { fields: undefined }
+			});
+			const match = (await adapter.findOne({
+				model: 'user',
+				where: [{ field: 'email', value: normalized }]
+			})) as BetterAuthUserLookup | null;
+			resolved = match?._id ?? match?.id ?? null;
+		} catch {
+			resolved = null;
+		}
+		cache.set(normalized, resolved);
+		return resolved;
+	};
+}
+
 export const exportData = query({
 	args: {
 		department: v.optional(departmentValidator)
@@ -38,7 +105,8 @@ export const exportData = query({
 	handler: async (ctx, args) => {
 		const department = normalizeDepartment(args.department);
 		await requireDepartmentAdminForSensitiveOperation(ctx, department);
-		return await buildSnapshot(ctx, department);
+		const emailByAuthId = await loadUserEmailsByAuthId(ctx, department);
+		return await buildSnapshot(ctx, department, { emailByAuthId });
 	}
 });
 
@@ -52,7 +120,9 @@ export const exportDataForCron = query({
 		if (!expectedSecret || args.cronSecret !== expectedSecret) {
 			throw new Error('Unauthorized');
 		}
-		return await buildSnapshot(ctx, args.department ?? 'international');
+		const department = args.department ?? 'international';
+		const emailByAuthId = await loadUserEmailsByAuthId(ctx, department);
+		return await buildSnapshot(ctx, department, { emailByAuthId });
 	}
 });
 
@@ -65,6 +135,7 @@ export const createBackup = mutation({
 	handler: async (ctx, args) => {
 		const department = normalizeDepartment(args.department);
 		const user = await requireDepartmentAdminForSensitiveOperation(ctx, department);
+		const emailByAuthId = await loadUserEmailsByAuthId(ctx, department);
 		const { backupId, snapshot } = await createStoredBackup(ctx, {
 			name: args.name,
 			creatorId: user._id,
@@ -72,7 +143,8 @@ export const createBackup = mutation({
 			creatorRole: user.role,
 			source: 'manual',
 			e2eTag: args.e2eTag,
-			department
+			department,
+			emailByAuthId
 		});
 
 		const message =
@@ -105,11 +177,12 @@ export const restoreFromBackup = mutation({
 			.collect();
 		const raw =
 			backup.data ?? parseBackupSnapshot(chunks.sort((a, b) => a.chunkIndex - b.chunkIndex));
+		const resolveAuthIdByEmail = createEmailAuthIdResolver(ctx);
 
 		if (department === 'esl') {
 			const data = raw as EslRestorePayload;
 			assertEslRestorePayload(data);
-			const { skippedReferences } = await applyEslRestore(ctx, data);
+			const { skippedReferences } = await applyEslRestore(ctx, data, { resolveAuthIdByEmail });
 			return {
 				message: `Restored ESL data: ${data.eslCohorts.length} cohorts, ${data.eslClasses.length} classes, ${data.eslStudents.length} students, ${data.teacherNotes.length} notes (${skippedReferences.length} skipped)`,
 				skippedReferences: skippedReferences.length > 0 ? skippedReferences : undefined
@@ -118,7 +191,7 @@ export const restoreFromBackup = mutation({
 
 		const data = raw as RestorePayload;
 		assertHwisRestorePayload(data);
-		const { skippedEvaluations } = await applyRestore(ctx, data);
+		const { skippedEvaluations } = await applyRestore(ctx, data, { resolveAuthIdByEmail });
 
 		return {
 			message: `Restored data: ${data.students.length} students, ${data.evaluations.length - skippedEvaluations.length} evaluations (${skippedEvaluations.length} skipped), ${data.users.length} users, ${data.categories.length} categories, ${data.classes.length} classes`,
@@ -131,11 +204,15 @@ export const createDailyBackup = internalMutation({
 	args: {
 		department: v.optional(departmentValidator)
 	},
-	handler: async (ctx, args) =>
-		createStoredBackup(ctx, {
+	handler: async (ctx, args) => {
+		const department = args.department ?? 'international';
+		const emailByAuthId = await loadUserEmailsByAuthId(ctx, department);
+		return await createStoredBackup(ctx, {
 			source: 'system_cron',
-			department: args.department ?? 'international'
-		})
+			department,
+			emailByAuthId
+		});
+	}
 });
 
 export const restoreFromBackupPayload = mutation({
@@ -168,15 +245,18 @@ export const restoreFromBackupPayload = mutation({
 		} else {
 			assertHwisRestorePayload(args.backupData);
 		}
+		const emailByAuthId = await loadUserEmailsByAuthId(ctx, department);
 		await createStoredBackup(ctx, {
 			source: 'system_safety',
 			e2eTag: args.e2eTag,
-			department
+			department,
+			emailByAuthId
 		});
+		const resolveAuthIdByEmail = createEmailAuthIdResolver(ctx);
 
 		if (department === 'esl') {
 			const data = args.backupData as EslRestorePayload;
-			const { skippedReferences } = await applyEslRestore(ctx, data);
+			const { skippedReferences } = await applyEslRestore(ctx, data, { resolveAuthIdByEmail });
 			return {
 				message: `Restored ESL data: ${data.eslCohorts.length} cohorts, ${data.eslClasses.length} classes, ${data.eslStudents.length} students, ${data.teacherNotes.length} notes (${skippedReferences.length} skipped)`,
 				skippedReferences: skippedReferences.length > 0 ? skippedReferences : undefined
@@ -184,7 +264,7 @@ export const restoreFromBackupPayload = mutation({
 		}
 
 		const data = args.backupData as RestorePayload;
-		const { skippedEvaluations } = await applyRestore(ctx, data);
+		const { skippedEvaluations } = await applyRestore(ctx, data, { resolveAuthIdByEmail });
 
 		return {
 			message: `Restored data: ${data.students.length} students, ${data.evaluations.length - skippedEvaluations.length} evaluations (${skippedEvaluations.length} skipped), ${data.users.length} users, ${data.categories.length} categories, ${data.classes.length} classes`,
@@ -425,7 +505,11 @@ export const advanceGradesAndClearEvaluations = mutation({
 		// International-only: ESL advancement is a separate flow and is never
 		// triggered from this mutation, and an ESL-only admin must not run it.
 		await requireDepartmentAdminForSensitiveOperation(ctx, 'international');
-		const result = await runYearEndMigration(ctx, { e2eTag: args.e2eTag });
+		const emailByAuthId = await loadUserEmailsByAuthId(ctx, 'international');
+		const result = await runYearEndMigration(ctx, {
+			e2eTag: args.e2eTag,
+			emailByAuthId
+		});
 
 		return {
 			message: `Advanced grades for ${result.gradesAdvanced} students, deleted ${result.grade12Deleted} grade 12 students, deleted ${result.notEnrolledDeleted} not enrolled students, cleared ${result.evaluationsCleared} evaluations and ${result.auditLogsCleared} audit logs, deleted ${result.eventsDeleted} events, deleted ${result.emptyClassesDeleted} empty classes`

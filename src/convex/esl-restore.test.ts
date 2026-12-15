@@ -529,6 +529,153 @@ describe('applyEslRestore', () => {
 		expect(restoredEvents).toHaveLength(1);
 		expect(restoredEvents[0].title).toBe('Exam 1');
 	});
+
+	test('remaps cross-deployment users by email fallback without mutating live roles', async () => {
+		const t = await convexTest(schema, modules);
+		const seeded = await seedEslGraph(t);
+		await t.run(async (ctx) => {
+			await ctx.db.insert('esl_seating_charts', {
+				classId: seeded.classId,
+				name: 'Term 1 Seating',
+				isActive: true,
+				layout: { kind: 'grid', cols: 2, rows: 2, blackboardSide: 'front' },
+				seats: [{ seatId: 's1', studentId: seeded.studentId, x: 0, y: 0 }],
+				createdBy: seeded.teacherId,
+				updatedBy: seeded.teacherId,
+				createdAt: 10,
+				updatedAt: 11
+			});
+			await ctx.db.insert('esl_seating_rules', {
+				classId: seeded.classId,
+				avoidGroups: [],
+				updatedBy: seeded.teacherId,
+				updatedAt: 12
+			});
+		});
+
+		const snapshot = await t.run(async (ctx) =>
+			buildSnapshot(ctx, 'esl', {
+				emailByAuthId: new Map([
+					['esl-admin-auth', 'Admin@hwhs.tc.edu.tw'],
+					['esl-teacher-auth', 'Steve@hwhs.tc.edu.tw']
+				])
+			})
+		);
+		expect(snapshot.users.find((u) => u._id === seeded.teacherId)?.email).toBe(
+			'steve@hwhs.tc.edu.tw'
+		);
+
+		const payload = serialize(snapshot) as EslRestorePayload;
+
+		// Replace local graph and users with target prod accounts having different authIds.
+		await clearEslTables(t);
+		const { prodAdminId, prodTeacherId } = await t.run(async (ctx) => {
+			for (const c of await ctx.db.query('esl_seating_charts').collect())
+				await ctx.db.delete(c._id);
+			for (const r of await ctx.db.query('esl_seating_rules').collect()) await ctx.db.delete(r._id);
+			await ctx.db.delete(seeded.eslAdminId);
+			await ctx.db.delete(seeded.teacherId);
+			const prodAdminId = await ctx.db.insert('users', {
+				authId: 'prod-admin-auth',
+				name: 'Prod ESL Admin',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'admin' }
+			});
+			const prodTeacherId = await ctx.db.insert('users', {
+				authId: 'prod-teacher-auth',
+				name: 'Steve Chen',
+				role: 'admin',
+				status: 'active',
+				departmentRoles: { international: 'admin', esl: 'teacher' }
+			});
+			return { prodAdminId, prodTeacherId };
+		});
+
+		const result = await t.run(async (ctx) =>
+			applyEslRestore(ctx, payload, {
+				resolveAuthIdByEmail: async (email) => {
+					if (email === 'steve@hwhs.tc.edu.tw') return 'prod-teacher-auth';
+					if (email === 'admin@hwhs.tc.edu.tw') return 'prod-admin-auth';
+					return null;
+				}
+			})
+		);
+
+		expect(result.skippedReferences).toEqual([]);
+		const classes = await t.run(async (ctx) => ctx.db.query('esl_classes').collect());
+		expect(classes).toHaveLength(1);
+		expect(classes[0].teacherId).toBe(prodTeacherId);
+
+		const notes = await t.run(async (ctx) => ctx.db.query('teacher_notes').collect());
+		expect(notes).toHaveLength(1);
+		expect(notes[0].teacherId).toBe(prodTeacherId);
+		expect(notes[0].updatedBy).toBe(prodTeacherId);
+
+		const avail = await t.run(async (ctx) => ctx.db.query('esl_teacher_availability').collect());
+		expect(avail).toHaveLength(1);
+		expect(avail[0].teacherId).toBe(prodTeacherId);
+
+		const charts = await t.run(async (ctx) => ctx.db.query('esl_seating_charts').collect());
+		expect(charts).toHaveLength(1);
+		expect(charts[0].createdBy).toBe(prodTeacherId);
+		expect(charts[0].updatedBy).toBe(prodTeacherId);
+
+		const rules = await t.run(async (ctx) => ctx.db.query('esl_seating_rules').collect());
+		expect(rules).toHaveLength(1);
+		expect(rules[0].updatedBy).toBe(prodTeacherId);
+
+		const signoffs = await t.run(async (ctx) => ctx.db.query('esl_year_signoffs').collect());
+		expect(signoffs[0].confirmedBy).toBe(prodAdminId);
+		const transfers = await t.run(async (ctx) => ctx.db.query('esl_student_transfers').collect());
+		expect(transfers[0].movedBy).toBe(prodAdminId);
+
+		const prodTeacher = await t.run(async (ctx) => ctx.db.get(prodTeacherId));
+		expect(prodTeacher?.role).toBe('admin');
+		expect(prodTeacher?.status).toBe('active');
+		expect(prodTeacher?.departmentRoles).toEqual({ international: 'admin', esl: 'teacher' });
+	});
+
+	test('reports dropped class teacher assignments in skippedReferences and skips deleted users', async () => {
+		const t = await convexTest(schema, modules);
+		const seeded = await seedEslGraph(t);
+		const payload = serialize(
+			await t.run(async (ctx) =>
+				buildSnapshot(ctx, 'esl', {
+					emailByAuthId: new Map([['esl-teacher-auth', 'deleted@hwhs.tc.edu.tw']])
+				})
+			)
+		) as EslRestorePayload;
+
+		await clearEslTables(t);
+		await t.run(async (ctx) => {
+			await ctx.db.delete(seeded.teacherId);
+		});
+
+		const result = await t.run(async (ctx) =>
+			applyEslRestore(ctx, payload, {
+				// Simulate either deleted user (null) or Better Auth id missing from users table.
+				resolveAuthIdByEmail: async () => null
+			})
+		);
+
+		// Deleted user is never recreated.
+		const users = await t.run(async (ctx) => ctx.db.query('users').collect());
+		expect(users.map((u) => u._id)).toEqual([seeded.eslAdminId]);
+
+		// Class still restores unassigned, and its missing teacher assignment is reported explicitly.
+		const classes = await t.run(async (ctx) => ctx.db.query('esl_classes').collect());
+		expect(classes).toHaveLength(1);
+		expect(classes[0].teacherId).toBeUndefined();
+		expect(
+			result.skippedReferences.some(
+				(msg) =>
+					msg.includes(`ESL class G7 Beginner CLIL (${seeded.classId})`) &&
+					msg.includes(seeded.teacherId)
+			)
+		).toBe(true);
+		expect(await t.run(async (ctx) => ctx.db.query('teacher_notes').collect())).toHaveLength(0);
+	});
 });
 
 describe('HWIS restore isolation', () => {

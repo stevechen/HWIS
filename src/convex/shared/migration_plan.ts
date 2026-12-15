@@ -31,7 +31,11 @@ export type MigrationResult = {
 
 export async function runYearEndMigration(
 	ctx: { db: GenericDatabaseWriter<DataModel> },
-	options: { e2eTag?: string; department?: Department }
+	options: {
+		e2eTag?: string;
+		department?: Department;
+		emailByAuthId?: ReadonlyMap<string, string>;
+	}
 ): Promise<MigrationResult> {
 	const department = normalizeDepartment(options.department);
 
@@ -49,6 +53,7 @@ export async function runYearEndMigration(
 	await createStoredBackup(ctx, {
 		source: 'system_migration',
 		e2eTag: options.e2eTag,
+		emailByAuthId: options.emailByAuthId,
 		// Year-end migration is an International-only operation.
 		department
 	});

@@ -8,7 +8,7 @@
 // authoritative enforcer of who may restore (ADR-0002); this module only
 // decides and executes the restore itself.
 
-import type { Id } from '../_generated/dataModel';
+import type { Doc, Id } from '../_generated/dataModel';
 import type { GenericDatabaseWriter } from 'convex/server';
 import type { DataModel } from '../_generated/dataModel';
 import type { BackupSnapshot } from './backup_snapshot';
@@ -98,6 +98,15 @@ export const ESL_RESTORE_VERSIONS = [SNAPSHOT_VERSION] as const;
 
 export type RestoreResult = {
 	skippedEvaluations: string[];
+};
+
+export type RestoreOptions = {
+	/**
+	 * Optional fallback resolver from normalized lowercase email to a live Better Auth
+	 * `authId` on the target deployment, used when restoring across deployments where
+	 * Better Auth assigned different `authId`s to the same email address.
+	 */
+	resolveAuthIdByEmail?: (email: string) => Promise<string | null>;
 };
 
 // --- ESL payload -----------------------------------------------------------
@@ -502,25 +511,45 @@ function mergeDepartmentRoles(
 	return merged;
 }
 
-// Recreates payload users. A user whose authId already exists is patched
-// (name/role/status/departmentRoles) rather than duplicated so authenticated
-// accounts keep their live identity. Department roles are unioned rather than
-// overwritten: the payload only fills in departments the live user lacks.
-// Users with an authId absent from the live database are skipped — a deleted
-// user stays deleted across restores. Users without an authId are always
-// inserted fresh and receive the payload's department roles.
+async function findLiveUserForRestore(
+	ctx: { db: GenericDatabaseWriter<DataModel> },
+	user: RestoreUser,
+	resolveAuthIdByEmail?: (email: string) => Promise<string | null>
+): Promise<Doc<'users'> | null> {
+	if (user.authId) {
+		const byAuthId = await ctx.db
+			.query('users')
+			.withIndex('by_authId', (q) => q.eq('authId', user.authId))
+			.first();
+		if (byAuthId) return byAuthId;
+	}
+	const normalizedEmail = user.email?.trim().toLowerCase();
+	if (normalizedEmail && resolveAuthIdByEmail) {
+		const liveAuthId = await resolveAuthIdByEmail(normalizedEmail);
+		if (liveAuthId) {
+			const byEmailAuthId = await ctx.db
+				.query('users')
+				.withIndex('by_authId', (q) => q.eq('authId', liveAuthId))
+				.first();
+			if (byEmailAuthId) return byEmailAuthId;
+		}
+	}
+	return null;
+}
+
+// Recreates payload users. A user whose authId (or fallback email -> live authId)
+// already exists is patched (name/role/status/departmentRoles) rather than duplicated
+// so authenticated accounts keep their live identity. Department roles are unioned
+// rather than overwritten: the payload only fills in departments the live user lacks.
+// Users absent from the live database are skipped — deleted users stay deleted.
 async function remapUsers(
 	ctx: { db: GenericDatabaseWriter<DataModel> },
-	users: RestorePayload['users']
+	users: RestorePayload['users'],
+	options: RestoreOptions = {}
 ) {
 	const mapping = new Map<string, Id<'users'>>();
 	for (const user of users) {
-		const existingUser = user.authId
-			? await ctx.db
-					.query('users')
-					.withIndex('by_authId', (q) => q.eq('authId', user.authId))
-					.first()
-			: null;
+		const existingUser = await findLiveUserForRestore(ctx, user, options.resolveAuthIdByEmail);
 
 		if (existingUser) {
 			const departmentRoles = mergeDepartmentRoles(
@@ -534,11 +563,7 @@ async function remapUsers(
 				...(departmentRoles ? { departmentRoles } : {})
 			});
 			mapping.set(user._id, existingUser._id);
-		} else if (user.authId) {
-			continue;
 		} else {
-			// No authId and no existing user by authId — skip to prevent duplicate inserts.
-			// Deleted users stay deleted; legacy records without authId are not recreated.
 			continue;
 		}
 	}
@@ -584,14 +609,15 @@ async function remapCategories(
 // skipped and why.
 export async function applyRestore(
 	ctx: { db: GenericDatabaseWriter<DataModel> },
-	payload: RestorePayload
+	payload: RestorePayload,
+	options: RestoreOptions = {}
 ): Promise<RestoreResult> {
 	// Validate version, shape and class references before anything is cleared.
 	assertHwisRestorePayload(payload);
 
 	await clearRestorableData(ctx);
 
-	const userIdMapping = await remapUsers(ctx, payload.users);
+	const userIdMapping = await remapUsers(ctx, payload.users, options);
 	const classIdMapping = await remapClasses(ctx, payload.classes, userIdMapping);
 	const categoryIdMapping = await remapCategories(ctx, payload.categories);
 
@@ -714,32 +740,21 @@ export async function clearEslEntityTables(
 }
 
 // Maps payload users onto live users without ever mutating one. Share with
-// HWIS: an existing user (matched by authId) keeps its base role/status/name and
-// its live `departmentRoles` verbatim, so a hybrid user survives an ESL restore
-// with their International grant intact. Users with an authId absent from the
-// live database are skipped — a deleted user stays deleted. Users without an
-// authId are inserted fresh with the payload's department roles.
+// HWIS: an existing user (matched by authId, or fallback email -> live authId
+// on cross-deployment restore) keeps its base role/status/name and its live
+// `departmentRoles` verbatim, so a hybrid user survives an ESL restore with
+// their International grant intact. Users absent from the live database are
+// skipped — a deleted user stays deleted.
 async function remapEslUsers(
 	ctx: { db: GenericDatabaseWriter<DataModel> },
-	users: EslRestorePayload['users']
+	users: EslRestorePayload['users'],
+	options: RestoreOptions = {}
 ) {
 	const mapping = new Map<string, Id<'users'>>();
 	for (const user of users) {
-		const existingUser = user.authId
-			? await ctx.db
-					.query('users')
-					.withIndex('by_authId', (q) => q.eq('authId', user.authId))
-					.first()
-			: null;
-
+		const existingUser = await findLiveUserForRestore(ctx, user, options.resolveAuthIdByEmail);
 		if (existingUser) {
 			mapping.set(user._id, existingUser._id);
-		} else if (user.authId) {
-			continue;
-		} else {
-			// No authId and no existing user by authId — skip to prevent duplicate inserts.
-			// Deleted users stay deleted; legacy records without authId are not recreated.
-			continue;
 		}
 	}
 	return mapping;
@@ -748,9 +763,9 @@ async function remapEslUsers(
 // Applies a department-scoped ESL snapshot. Clears only the ESL entity tables,
 // then reinserts in dependency order: cohorts → semesters → events, and
 // cohorts → classes → meetings, cohorts → students, classes/teachers → notes,
-// teachers → availability. Users are reused by authId and never modified. Returns
-// the references that were skipped because their user was gone. HWIS tables and
-// audit logs are untouched.
+// teachers → availability. Users are reused by authId (with email fallback) and
+// never modified. Returns the references that were skipped because their user
+// or parent was gone. HWIS tables and audit logs are untouched.
 //
 // Decision (#246): an ESL restore replaces the *whole* ESL graph in the payload,
 // including archived cohorts. There is no archived-only merge — the snapshot is
@@ -758,7 +773,8 @@ async function remapEslUsers(
 // gone once the snapshot is restored.
 export async function applyEslRestore(
 	ctx: { db: GenericDatabaseWriter<DataModel> },
-	payload: EslRestorePayload
+	payload: EslRestorePayload,
+	options: RestoreOptions = {}
 ): Promise<EslRestoreResult> {
 	// Version and reference validation happen before clearing, so an
 	// incompatible payload leaves the live graph untouched.
@@ -766,7 +782,7 @@ export async function applyEslRestore(
 
 	await clearEslEntityTables(ctx);
 
-	const userIdMapping = await remapEslUsers(ctx, payload.users);
+	const userIdMapping = await remapEslUsers(ctx, payload.users, options);
 	const skippedReferences: string[] = [];
 
 	// Cohorts first: classes and students both hang off them.
@@ -832,6 +848,11 @@ export async function applyEslRestore(
 			throw new Error(`Cohort not found for class ${cls._id}: ${cls.cohortId}`);
 		}
 		const newTeacherId = cls.teacherId ? userIdMapping.get(cls.teacherId) : undefined;
+		if (cls.teacherId && !newTeacherId) {
+			skippedReferences.push(
+				`ESL class ${cls.name} (${cls._id}): teacher not found (${cls.teacherId})`
+			);
+		}
 		const newClassId = await ctx.db.insert('esl_classes', {
 			cohortId: newCohortId,
 			type: cls.type,
