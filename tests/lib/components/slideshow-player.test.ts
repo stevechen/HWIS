@@ -1076,6 +1076,8 @@ describe('SlideshowPlayer healthy+broken slide rotation and late error guards', 
 });
 
 describe('SlideshowPlayer Web URL slides', () => {
+	let swallowMediaErrors: ((event: Event) => void) | undefined;
+
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockUseQuery.mockImplementation(() => ({
@@ -1083,13 +1085,24 @@ describe('SlideshowPlayer Web URL slides', () => {
 			isLoading: false,
 			error: undefined
 		}));
+		swallowMediaErrors = (event: Event) => {
+			const target = event.target;
+			if (target instanceof HTMLImageElement) {
+				event.stopPropagation();
+			}
+		};
+		document.addEventListener('error', swallowMediaErrors, true);
 	});
 
 	afterEach(() => {
+		if (swallowMediaErrors) {
+			document.removeEventListener('error', swallowMediaErrors, true);
+			swallowMediaErrors = undefined;
+		}
 		vi.useRealTimers();
 	});
 
-	it('renders url slide as sandboxed full-screen iframe, advances after configured duration, and reloads on URL update', async () => {
+	it('renders url slide from Pi-cached snapshot URL, skips/recovers on mediaSyncNonce, advances after configured duration, and refreshes in place', async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
 
@@ -1100,15 +1113,15 @@ describe('SlideshowPlayer Web URL slides', () => {
 			displayToken: 'tv-token-1',
 			displayName: 'Main Lobby TV',
 			localMediaBaseUrl: 'http://127.0.0.1:8787',
-			resolveMediaUrl: () => tinyPng,
+			mediaSyncNonce: 0,
 			boards: { housesEnabled: true, classesEnabled: true },
 			slides: [
 				{
 					id: 'slide-url-1',
 					kind: 'url',
 					title: 'Student Robotics Showcase',
-					url: 'about:blank',
-					urlId: 'url-1',
+					url: 'https://newtonespresso.co.nz/',
+					urlId: 'url_1',
 					durationSec: 15,
 					enabled: true
 				},
@@ -1124,14 +1137,11 @@ describe('SlideshowPlayer Web URL slides', () => {
 			]
 		});
 
-		const iframe = page.getByTestId('slideshow.url-slide');
-		await expect.element(iframe).toBeVisible();
-		await expect.element(iframe).toHaveAttribute('src', 'about:blank');
-		await expect.element(iframe).toHaveAttribute('title', 'Student Robotics Showcase');
-		await expect.element(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin');
-		await expect.element(iframe).toHaveAttribute('referrerpolicy', 'no-referrer');
-		await expect.element(iframe).toHaveAttribute('tabindex', '-1');
-		await expect.element(iframe).not.toHaveAttribute('allow');
+		const urlImg = page.getByTestId('slideshow.url-slide');
+		await expect.element(urlImg).toBeInTheDocument();
+		await expect.element(urlImg).toHaveAttribute('src', 'http://127.0.0.1:8787/media/url_url_1');
+		await expect.element(urlImg).toHaveAttribute('alt', 'Student Robotics Showcase');
+		await expect.element(page.getByTestId('slideshow.backdrop')).toBeInTheDocument();
 
 		// Advance 15s -> advances to next slide
 		await vi.advanceTimersByTimeAsync(15_000);
@@ -1139,27 +1149,35 @@ describe('SlideshowPlayer Web URL slides', () => {
 			.element(page.getByTestId('slideshow.active-slide').last())
 			.toHaveAttribute('data-slide-id', 'slide-img-2');
 
-		// Updating the url slide prop triggers playlistSignature reset and updates iframe src immediately
+		// Single-URL playlist uses resolveMediaUrl if overridden and bumps ?v=1 after mediaSyncNonce
 		await screen.rerender({
 			slides: [
 				{
 					id: 'slide-url-1',
 					kind: 'url',
 					title: 'Student Robotics Showcase v2',
-					url: 'about:blank#updated',
-					urlId: 'url-1',
-					durationSec: 15,
+					url: 'https://greensdictofslang.com/',
+					urlId: 'url_1',
+					durationSec: 5,
 					enabled: true
 				}
 			]
 		});
 
-		const updatedIframe = page.getByTestId('slideshow.url-slide').last();
-		await expect.element(updatedIframe).toHaveAttribute('src', 'about:blank#updated');
-		const firstEl = updatedIframe.element();
+		await expect
+			.element(page.getByTestId('slideshow.url-slide').last())
+			.toHaveAttribute('src', 'http://127.0.0.1:8787/media/url_url_1');
 
-		// Sole URL slide stays mounted without reloading when its duration elapses
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(page.getByTestId('slideshow.url-slide').last().element()).toBe(firstEl);
+		await screen.rerender({ mediaSyncNonce: 1 });
+		await vi.advanceTimersByTimeAsync(5_600);
+		await expect
+			.element(page.getByTestId('slideshow.url-slide').last())
+			.toHaveAttribute('src', 'http://127.0.0.1:8787/media/url_url_1?v=1');
+
+		// Verify custom resolveMediaUrl seam also handles URL cache keys
+		await screen.rerender({ resolveMediaUrl: () => tinyPng });
+		await expect
+			.element(page.getByTestId('slideshow.url-slide').last())
+			.toHaveAttribute('src', tinyPng);
 	});
 });

@@ -20,7 +20,8 @@ const ACTION_LABELS: Record<string, string> = {
 	update_slideshow_drive_folder: 'Slideshow Drive Folder Updated',
 	create_slideshow_url: 'Slideshow URL Added',
 	update_slideshow_url: 'Slideshow URL Updated',
-	delete_slideshow_url: 'Slideshow URL Deleted'
+	delete_slideshow_url: 'Slideshow URL Deleted',
+	refresh_slideshow_url: 'Slideshow URL Snapshot Refreshed'
 };
 
 export function getAuditActionLabel(action: string): string {

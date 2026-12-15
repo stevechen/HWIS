@@ -16,6 +16,7 @@ import {
 	parseTaipeiDateTimeLocal,
 	resolveActivePlaylistForDisplay,
 	slideUniqueKey,
+	urlSlideCacheKey,
 	validateSlideDuration
 } from '$convex/shared/slideshow';
 
@@ -301,6 +302,21 @@ describe('slideshow shared validation, defaults, and migration (#311)', () => {
 			{ housesEnabled: true, classesEnabled: true }
 		);
 		expect(eligible.map((s) => s.id)).toEqual(['u-slide', 'u-slide-bad-dur']);
+
+		const safeRe = /^[A-Za-z0-9_-]{4,128}$/;
+		expect(urlSlideCacheKey({ urlId: 'jx79abc_123-xyz', url: 'https://example.com' })).toBe(
+			'url_jx79abc_123-xyz'
+		);
+		expect(urlSlideCacheKey({ urlId: 'jx79abc_123-xyz', url: 'https://example.com' })).toMatch(
+			safeRe
+		);
+		const fallback1 = urlSlideCacheKey({ url: 'https://newtonespresso.co.nz/' });
+		const fallback2 = urlSlideCacheKey({ url: 'https://newtonespresso.co.nz/' });
+		const fallbackOther = urlSlideCacheKey({ url: 'https://greensdictofslang.com/' });
+		expect(fallback1).toBe(fallback2);
+		expect(fallback1).not.toBe(fallbackOther);
+		expect(fallback1).toMatch(safeRe);
+		expect(urlSlideCacheKey({ urlId: '../evil', url: 'https://example.com/' })).toMatch(safeRe);
 	});
 });
 

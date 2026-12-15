@@ -4,6 +4,7 @@
 	import { VolumeX } from '@lucide/svelte';
 	import {
 		filterEligibleSlides,
+		urlSlideCacheKey,
 		type ActivePlaylistResolution,
 		type ResolvedDisplaySchedule,
 		type SlideshowSlide
@@ -174,10 +175,11 @@
 	const currentSlideMediaVersion = $derived(
 		currentSlideId !== null ? (mediaVersions[currentSlideId] ?? baselineMediaVersion) : 0
 	);
-	// A single image whose file was just re-downloaded still needs to rotate to pick up
-	// the new `?v=` URL, otherwise it would stay on the stale `src` forever.
+	// A single image or cached URL snapshot whose file was just updated still needs to
+	// rotate to pick up the new `?v=` URL, otherwise it would stay on the stale `src` forever.
 	const currentSlideNeedsMediaRefresh = $derived(
-		currentSlideKind === 'image' && currentSlideMediaVersion < mediaSyncNonce
+		(currentSlideKind === 'image' || currentSlideKind === 'url') &&
+			currentSlideMediaVersion < mediaSyncNonce
 	);
 	// A single primitive for "does the current slide still have somewhere to advance to?".
 	// Kept primitive (and index-free) so recovering a failed earlier slide, which shifts
@@ -424,6 +426,31 @@
 	});
 </script>
 
+{#snippet cachedMediaSlide(
+	mediaUrl: string,
+	slideTitle: string,
+	slideId: string,
+	mountNonce: number,
+	testId: string
+)}
+	<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
+		<img
+			src={mediaUrl}
+			alt=""
+			aria-hidden="true"
+			class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl"
+			data-testid="slideshow.backdrop"
+		/>
+		<img
+			src={mediaUrl}
+			alt={slideTitle}
+			class="relative z-10 size-full object-contain"
+			data-testid={testId}
+			onerror={() => handleSlideError(slideId, mountNonce)}
+		/>
+	</div>
+{/snippet}
+
 <div class="relative h-screen w-full overflow-hidden bg-[#050716]" data-testid="slideshow.player">
 	{#if !currentSlide}
 		<SlideshowStandby
@@ -457,22 +484,13 @@
 						slideDriveFileId,
 						mediaVersions[slideId] ?? baselineMediaVersion
 					)}
-					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
-						<img
-							src={mediaUrl}
-							alt=""
-							aria-hidden="true"
-							class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl"
-							data-testid="slideshow.backdrop"
-						/>
-						<img
-							src={mediaUrl}
-							alt={slideTitle}
-							class="relative z-10 size-full object-contain"
-							data-testid="slideshow.image-slide"
-							onerror={() => handleSlideError(slideId, mountNonce)}
-						/>
-					</div>
+					{@render cachedMediaSlide(
+						mediaUrl,
+						slideTitle,
+						slideId,
+						mountNonce,
+						'slideshow.image-slide'
+					)}
 				{:else if slideKind === 'video'}
 					{@const mediaUrl = getMediaUrl(
 						slideDriveFileId,
@@ -509,18 +527,17 @@
 						{/if}
 					</div>
 				{:else if slideKind === 'url' && slideUrl}
-					<div class="relative size-full overflow-hidden bg-white">
-						<iframe
-							src={slideUrl}
-							title={slideTitle}
-							sandbox="allow-scripts allow-same-origin"
-							referrerpolicy="no-referrer"
-							loading="eager"
-							tabindex="-1"
-							class="pointer-events-none size-full border-0 bg-white"
-							data-testid="slideshow.url-slide"
-						></iframe>
-					</div>
+					{@const mediaUrl = getMediaUrl(
+						urlSlideCacheKey({ urlId: currentSlide.urlId, url: slideUrl }),
+						mediaVersions[slideId] ?? baselineMediaVersion
+					)}
+					{@render cachedMediaSlide(
+						mediaUrl,
+						slideTitle,
+						slideId,
+						mountNonce,
+						'slideshow.url-slide'
+					)}
 				{/if}
 			</div>
 		{/key}

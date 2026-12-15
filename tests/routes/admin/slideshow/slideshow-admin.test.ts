@@ -30,6 +30,7 @@ function fnName(fn: unknown): string {
 describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-#314)', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockAction.mockResolvedValue({ updated: false });
 	});
 
 	function mockQueries(options: {
@@ -675,12 +676,18 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 		});
 	});
 
-	it('manages Web URLs library (add with live preview, validate, check into playlist with 15s default, edit from Zone 1 & Zone 2, and blocked delete)', async () => {
+	it('manages Web URLs library (add with live preview, validate, thumbnails, Pi snapshot view, refresh snapshot, check into playlist with 15s default, edit from Zone 1 & Zone 2, and blocked delete)', async () => {
+		const tinyPng =
+			'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
 		const urlItem1 = {
 			_id: 'url-1' as Id<'slideshow_urls'>,
 			title: 'Student Robotics Site',
 			url: 'https://robotics.example.com/showcase',
 			note: 'Submitted by Mr. Chen',
+			thumbnailUrl: tinyPng,
+			thumbnailSource: 'pi_snapshot' as const,
+			thumbnailUpdatedAt: 1,
 			createdAt: 1,
 			updatedAt: 1
 		};
@@ -724,9 +731,12 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 
 		render(AdminSlideshowPage);
 
-		// Selected URL renders with Globe/hostname and Edit URL button; unselected URL appears in Zone 2 without iframes in the grid
+		// Selected URL renders with Pi thumbnail + hostname + Edit URL button; unselected URL without thumbnail shows Globe + hostname fallback
 		const selectedZone = page.getByTestId('admin-slideshow.selected-zone');
 		await expect.element(selectedZone.getByText('robotics.example.com')).toBeVisible();
+		await expect
+			.element(selectedZone.getByRole('img', { name: 'Student Robotics Site' }))
+			.toHaveAttribute('src', tinyPng);
 		await expect
 			.element(selectedZone.getByLabelText('Edit URL Student Robotics Site'))
 			.toBeVisible();
@@ -734,6 +744,7 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 		const urlsSection = page.getByTestId('admin-slideshow.urls-section');
 		await expect.element(urlsSection.getByText('Web URLs (1 unselected)')).toBeVisible();
 		await expect.element(urlsSection.getByText('art.example.com')).toBeVisible();
+		await expect.element(urlsSection.getByText('Syncs on Pi')).toBeVisible();
 		await expect
 			.element(page.getByTestId('admin-slideshow.url-preview-iframe'))
 			.not.toBeInTheDocument();
@@ -767,8 +778,10 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 			.toHaveAttribute('src', 'https://poetry.example.com/issue-4');
 		await expect
 			.element(previewIframe)
-			.toHaveAttribute('sandbox', 'allow-scripts allow-same-origin');
-		await expect.element(previewIframe).toHaveAttribute('referrerpolicy', 'no-referrer');
+			.toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation');
+		await expect
+			.element(previewIframe)
+			.toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
 		expect(previewIframe.element().style.width).toBe('1920px');
 		expect(previewIframe.element().style.height).toBe('1080px');
 		expect(previewIframe.element().style.transform).toContain('scale(');
@@ -820,6 +833,16 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 			url: 'https://poetry.example.com/issue-4',
 			note: 'Submitted by Ms. Wu'
 		});
+		expect(mockAction).toHaveBeenCalledWith(expect.anything(), { urlId: 'url-3' });
+
+		// Refresh snapshot from Zone 2
+		mockMutation.mockResolvedValueOnce({ urlId: 'url-2', updatedAt: 50, updatedPlaylistCount: 0 });
+		await urlsSection.getByLabelText('Refresh snapshot for Grade 10 Art Gallery').click();
+		const refreshCall = mockMutation.mock.calls.find(
+			(call) => fnName(call[0]) === 'slideshow:refreshUrlSnapshot'
+		);
+		expect(refreshCall).toBeDefined();
+		expect(refreshCall![1]).toEqual({ urlId: 'url-2' });
 
 		// Edit from Zone 2
 		await urlsSection.getByLabelText('Edit URL Grade 10 Art Gallery').click();
@@ -837,9 +860,15 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 			url: 'https://art.example.com/g10'
 		});
 
-		// Edit from Zone 1 while selected
+		// Edit from Zone 1 while selected: shows Pi 5 TV Snapshot preview for urlItem1 until URL is changed
 		await selectedZone.getByLabelText('Edit URL Student Robotics Site').click();
+		const snapshotImg = dialog.getByTestId('admin-slideshow.url-snapshot-preview');
+		await expect.element(snapshotImg).toBeVisible();
+		await expect.element(snapshotImg).toHaveAttribute('src', tinyPng);
+		await expect.element(dialog.getByText('Pi 5 TV Snapshot (1920×1080)')).toBeVisible();
+
 		await dialog.getByLabelText('HTTPS URL').fill('https://robotics.example.com/v2');
+		await expect.element(dialog.getByTestId('admin-slideshow.url-preview-iframe')).toBeVisible();
 		mockMutation.mockResolvedValueOnce({ item: urlItem1, updatedPlaylistCount: 1 });
 		await dialog.getByRole('button', { name: 'Save URL' }).click();
 

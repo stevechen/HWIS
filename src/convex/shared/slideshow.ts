@@ -63,6 +63,21 @@ export function defaultDurationForKind(kind: SlideKind): number {
 	}
 }
 
+export function isLoopbackHost(hostname: string): boolean {
+	const host = hostname.toLowerCase().replace(/\.+$/, '');
+	return (
+		host === 'localhost' ||
+		host.endsWith('.localhost') ||
+		/^127\./.test(host) ||
+		host === '0.0.0.0' ||
+		host === '::1' ||
+		host === '[::1]' ||
+		host === '::' ||
+		host === '[::]' ||
+		/^\[::ffff:(?:7f[\da-f]{0,2}:[\da-f]{1,4}|127\.|0:0)\]$/.test(host)
+	);
+}
+
 export function normalizeShowcaseUrl(
 	raw: string,
 	options?: { blockedOrigins?: readonly string[] }
@@ -89,18 +104,7 @@ export function normalizeShowcaseUrl(
 		throw new Error('URLs cannot contain embedded credentials');
 	}
 
-	const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, '');
-	const isLoopback =
-		hostname === 'localhost' ||
-		hostname.endsWith('.localhost') ||
-		/^127\./.test(hostname) ||
-		hostname === '0.0.0.0' ||
-		hostname === '::1' ||
-		hostname === '[::1]' ||
-		hostname === '::' ||
-		hostname === '[::]' ||
-		/^\[::ffff:(?:7f[\da-f]{0,2}:[\da-f]{1,4}|127\.|0:0)\]$/.test(hostname);
-	if (isLoopback) {
+	if (isLoopbackHost(parsed.hostname)) {
 		throw new Error('Local or loopback URLs are not allowed');
 	}
 
@@ -149,6 +153,32 @@ export function slideUniqueKey(
 			return _exhaustive;
 		}
 	}
+}
+
+const SAFE_CACHE_URL_ID_RE = /^[A-Za-z0-9_-]{1,120}$/;
+
+function fnv1a32(input: string, seed: number): string {
+	let hash = seed >>> 0;
+	for (let i = 0; i < input.length; i++) {
+		hash ^= input.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Computes a deterministic, filesystem/URL-safe cache identifier (matching `/^[A-Za-z0-9_-]{4,128}$/`)
+ * for a `url` slideshow slide so the Pi daemon and player agree on the cached screenshot path.
+ */
+export function urlSlideCacheKey(slide: { urlId?: string; url?: string }): string {
+	const urlId = slide.urlId?.trim();
+	if (urlId && SAFE_CACHE_URL_ID_RE.test(urlId)) {
+		return `url_${urlId}`;
+	}
+	const raw = slide.url?.trim() ?? '';
+	const lo = fnv1a32(raw, 0x811c9dc5);
+	const hi = fnv1a32(`hwis:${raw}`, 0x9e3779b9);
+	return `url_${lo}${hi}`;
 }
 
 export function validateSlideDuration(kind: SlideKind, durationSec: number): number {

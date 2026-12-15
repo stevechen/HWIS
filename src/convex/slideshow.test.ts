@@ -3,7 +3,11 @@ import { convexTest, modules, mockAuthUser, seedUser } from './test.setup';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { api } from './_generated/api';
 import schema from './schema';
-import { normalizePlaylistSlides, parseTaipeiDateTimeLocal } from './shared/slideshow';
+import {
+	normalizePlaylistSlides,
+	parseTaipeiDateTimeLocal,
+	urlSlideCacheKey
+} from './shared/slideshow';
 
 describe('slideshow multi-playlist library, migration, and display read (#311)', () => {
 	beforeEach(() => {
@@ -1237,6 +1241,18 @@ describe('slideshow Web URLs library and playlist integration', () => {
 		const { internal } = await import('./_generated/api');
 		const manifest = await t.query(internal.slideshow.getManifestForDisplay, { displayToken });
 		expect(manifest?.files.map((f) => f.driveFileId)).toEqual(['drive-img-99']);
+		expect(manifest?.urls).toEqual([
+			{
+				cacheKey: urlSlideCacheKey({
+					urlId: created!._id,
+					url: 'https://art.example.com/grade8/exhibit?embed=1'
+				}),
+				urlId: created!._id,
+				url: 'https://art.example.com/grade8/exhibit?embed=1',
+				updatedAt: created!.updatedAt,
+				needsThumbnail: true
+			}
+		]);
 
 		// Re-authenticate as admin and test updateUrl propagation + delete guard
 		await seedAdmin(t);
@@ -1373,5 +1389,153 @@ describe('slideshow Web URLs library and playlist integration', () => {
 		await expect(t.mutation(api.slideshow.deleteUrl, { urlId: created!._id })).rejects.toThrow(
 			/Forbidden/i
 		);
+		await expect(
+			t.mutation(api.slideshow.refreshUrlSnapshot, { urlId: created!._id })
+		).rejects.toThrow(/Forbidden/i);
+	});
+
+	it('manages URL thumbnail lifecycle, upload authz, OG->Pi upgrade guard, and refreshUrlSnapshot', async () => {
+		const t = await convexTest(schema, modules);
+		const lobbyToken = await pairDisplay(t, 'Lobby TV');
+		await seedAdmin(t);
+
+		const urlA = await t.mutation(api.slideshow.createUrl, {
+			title: 'Newton Espresso',
+			url: 'https://newtonespresso.co.nz/'
+		});
+		const urlB = await t.mutation(api.slideshow.createUrl, {
+			title: 'Unused Site',
+			url: 'https://greensdictofslang.com/'
+		});
+
+		await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Lobby Loop',
+			slides: [
+				{
+					kind: 'url',
+					title: urlA!.title,
+					url: urlA!.url,
+					urlId: urlA!._id,
+					durationSec: 15
+				}
+			]
+		});
+
+		const { internal } = await import('./_generated/api');
+
+		// Display thumbnail upload authz: allowed for urlA (in manifest), denied for urlB (unassigned) or bad token
+		const allowed = await t.query(internal.slideshow.getUrlForDisplayThumbnailUpload, {
+			displayToken: lobbyToken,
+			urlId: urlA!._id
+		});
+		expect(allowed).toEqual({
+			allowed: true,
+			urlId: urlA!._id,
+			updatedAt: urlA!.updatedAt
+		});
+		const deniedUnassigned = await t.query(internal.slideshow.getUrlForDisplayThumbnailUpload, {
+			displayToken: lobbyToken,
+			urlId: urlB!._id
+		});
+		expect(deniedUnassigned).toEqual({ allowed: false });
+		const deniedBadToken = await t.query(internal.slideshow.getUrlForDisplayThumbnailUpload, {
+			displayToken: 'invalid-token',
+			urlId: urlA!._id
+		});
+		expect(deniedBadToken).toEqual({ allowed: false });
+		const deniedInvalidId = await t.query(internal.slideshow.getUrlForDisplayThumbnailUpload, {
+			displayToken: lobbyToken,
+			urlId: 'not-a-valid-id'
+		});
+		expect(deniedInvalidId).toEqual({ allowed: false });
+
+		// Save og_image -> Pi manifest still asks for real Pi snapshot (needsThumbnail: true)
+		const ogBlobId = await t.run(async (ctx) =>
+			ctx.storage.store(new Blob(['og-img'], { type: 'image/jpeg' }))
+		);
+		const ogSaved = await t.mutation(internal.slideshow.saveUrlThumbnailInternal, {
+			urlId: urlA!._id,
+			storageId: ogBlobId,
+			source: 'og_image',
+			expectedUpdatedAt: urlA!.updatedAt
+		});
+		expect(ogSaved).toEqual({ saved: true });
+
+		let manifest = await t.query(internal.slideshow.getManifestForDisplay, {
+			displayToken: lobbyToken
+		});
+		expect(manifest?.urls[0].needsThumbnail).toBe(true);
+
+		// Upgrade to pi_snapshot -> needsThumbnail becomes false and old og blob is cleaned up
+		vi.setSystemTime(new Date('2026-12-02T12:05:00Z'));
+		const piBlobId = await t.run(async (ctx) =>
+			ctx.storage.store(new Blob(['pi-shot'], { type: 'image/jpeg' }))
+		);
+		const piSaved = await t.mutation(internal.slideshow.saveUrlThumbnailInternal, {
+			urlId: urlA!._id,
+			storageId: piBlobId,
+			source: 'pi_snapshot',
+			expectedUpdatedAt: urlA!.updatedAt
+		});
+		expect(piSaved).toEqual({ saved: true });
+
+		// Attempting to overwrite fresh pi_snapshot with og_image is rejected cleanly
+		const staleOgId = await t.run(async (ctx) =>
+			ctx.storage.store(new Blob(['stale-og'], { type: 'image/jpeg' }))
+		);
+		const downgraded = await t.mutation(internal.slideshow.saveUrlThumbnailInternal, {
+			urlId: urlA!._id,
+			storageId: staleOgId,
+			source: 'og_image',
+			expectedUpdatedAt: urlA!.updatedAt
+		});
+		expect(downgraded).toEqual({ saved: false });
+
+		manifest = await t.query(internal.slideshow.getManifestForDisplay, {
+			displayToken: lobbyToken
+		});
+		expect(manifest?.urls[0].needsThumbnail).toBe(false);
+
+		const library = await t.query(api.slideshow.listUrlLibrary, {});
+		const libA = library.find((i) => i._id === urlA!._id);
+		expect(libA?.thumbnailSource).toBe('pi_snapshot');
+		expect(libA?.thumbnailUrl).toBeTruthy();
+
+		// refreshUrlSnapshot bumps updatedAt on URL + referencing playlist so manifest needsThumbnail becomes true again
+		vi.setSystemTime(new Date('2026-12-02T12:06:00Z'));
+		const refreshed = await t.mutation(api.slideshow.refreshUrlSnapshot, { urlId: urlA!._id });
+		expect(refreshed.updatedPlaylistCount).toBe(1);
+		expect(refreshed.updatedAt).toBe(new Date('2026-12-02T12:06:00Z').getTime());
+
+		manifest = await t.query(internal.slideshow.getManifestForDisplay, {
+			displayToken: lobbyToken
+		});
+		expect(manifest?.urls[0].needsThumbnail).toBe(true);
+		expect(manifest?.urls[0].updatedAt).toBe(refreshed.updatedAt);
+
+		// Title-only edit keeps existing thumbnail; URL change clears thumbnail metadata
+		await t.mutation(api.slideshow.updateUrl, {
+			urlId: urlA!._id,
+			title: 'Newton Espresso Renamed',
+			url: urlA!.url
+		});
+		let libAfterTitle = (await t.query(api.slideshow.listUrlLibrary, {})).find(
+			(i) => i._id === urlA!._id
+		);
+		expect(libAfterTitle?.thumbnailSource).toBe('pi_snapshot');
+
+		await t.mutation(api.slideshow.updateUrl, {
+			urlId: urlA!._id,
+			title: 'Newton Espresso Shop',
+			url: 'https://newtonespresso.co.nz/collections/all'
+		});
+		libAfterTitle = (await t.query(api.slideshow.listUrlLibrary, {})).find(
+			(i) => i._id === urlA!._id
+		);
+		expect(libAfterTitle?.thumbnailSource).toBeUndefined();
+		expect(libAfterTitle?.thumbnailUrl).toBeUndefined();
+
+		const logs = await t.run((ctx) => ctx.db.query('audit_logs').collect());
+		expect(logs.some((l) => l.action === 'refresh_slideshow_url')).toBe(true);
 	});
 });

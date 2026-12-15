@@ -2,7 +2,13 @@ import { describe, it, expect, afterEach } from 'vite-plus/test';
 import { mkdtemp, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMediaDaemon, type MediaDaemonHandle, type ManifestFile } from './server';
+import {
+	createMediaDaemon,
+	type MediaDaemonHandle,
+	type ManifestFile,
+	type ManifestUrl
+} from './server';
+import { isCapturableShowcaseUrl } from './screenshot';
 
 function toUrlString(input: Parameters<typeof fetch>[0]): string {
 	if (typeof input === 'string') return input;
@@ -523,5 +529,172 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 		});
 		expect(untrustedRes.status).toBe(204);
 		expect(untrustedRes.headers.get('access-control-allow-private-network')).toBeNull();
+	});
+
+	it('captures 1920x1080 Web URL screenshots atomically, serves 503 while capturing, uploads thumbnails, re-captures on updatedAt bump, and prunes removed URLs', async () => {
+		const cacheDir = await makeTempDir();
+		let releaseFirstCapture!: () => void;
+		const captureGate = new Promise<void>((resolve) => {
+			releaseFirstCapture = resolve;
+		});
+		let firstCaptureStarted!: () => void;
+		const firstCaptureStartedPromise = new Promise<void>((resolve) => {
+			firstCaptureStarted = resolve;
+		});
+
+		let manifestUrls: ManifestUrl[] = [
+			{
+				cacheKey: 'url_coffee_1',
+				urlId: 'coffee_1',
+				url: 'https://newtonespresso.co.nz/',
+				updatedAt: 1000,
+				needsThumbnail: true
+			},
+			{
+				cacheKey: 'url_slang_2',
+				urlId: 'slang_2',
+				url: 'https://greensdictofslang.com/',
+				updatedAt: 1000,
+				needsThumbnail: false
+			}
+		];
+
+		const capturedUrls: string[] = [];
+		const uploadedThumbnails: Array<{
+			urlId: string | null;
+			updatedAt: string | null;
+			contentType: string | null;
+			size: number;
+		}> = [];
+		let closedSessions = 0;
+
+		const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		const jpegHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+
+		const fetchStub: typeof fetch = async (input, init) => {
+			const url = toUrlString(input);
+			if (url.endsWith('/api/display/manifest')) {
+				return new Response(JSON.stringify({ updatedAt: 1000, files: [], urls: manifestUrls }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			}
+			if (url.endsWith('/api/display/url-thumbnail')) {
+				const headers = new Headers(init?.headers);
+				const raw = init?.body instanceof Uint8Array ? init.body.byteLength : 0;
+				uploadedThumbnails.push({
+					urlId: headers.get('x-slideshow-url-id'),
+					updatedAt: headers.get('x-slideshow-url-updated-at'),
+					contentType: headers.get('content-type'),
+					size: raw
+				});
+				return new Response(JSON.stringify({ ok: true, saved: true }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			}
+			return new Response('Not found', { status: 404 });
+		};
+
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			createScreenshotSession: () => ({
+				capture: async (url) => {
+					capturedUrls.push(url);
+					if (url === 'https://newtonespresso.co.nz/' && capturedUrls.length === 1) {
+						firstCaptureStarted();
+						await captureGate;
+					}
+					if (url.includes('broken')) {
+						throw new Error('Navigation failed');
+					}
+					return {
+						png: Buffer.concat([pngHeader, Buffer.from(url)]),
+						thumbnailJpeg: Buffer.concat([jpegHeader, Buffer.from(url)])
+					};
+				},
+				close: async () => {
+					closedSessions += 1;
+				}
+			}),
+			fetchImpl: fetchStub
+		});
+		handles.push(daemon);
+
+		// Start first sync and verify 503 while screenshot is in flight
+		const syncPromise = daemon.syncOnce();
+		await firstCaptureStartedPromise;
+		const pendingRes = await fetch(`${daemon.baseUrl}/media/url_coffee_1`);
+		expect(pendingRes.status).toBe(503);
+		expect(pendingRes.headers.get('retry-after')).toBe('5');
+
+		releaseFirstCapture();
+		const firstStats = await syncPromise;
+		expect(firstStats).toEqual({ downloaded: 2, skipped: 0, pruned: 0, failed: 0 });
+		expect(closedSessions).toBe(1);
+		expect(capturedUrls).toEqual([
+			'https://newtonespresso.co.nz/',
+			'https://greensdictofslang.com/'
+		]);
+		expect(uploadedThumbnails).toEqual([
+			{
+				urlId: 'coffee_1',
+				updatedAt: '1000',
+				contentType: 'image/jpeg',
+				size: jpegHeader.length + 'https://newtonespresso.co.nz/'.length
+			}
+		]);
+
+		// Serve cached PNG via /media/<cacheKey>
+		const served = await fetch(`${daemon.baseUrl}/media/url_coffee_1`);
+		expect(served.status).toBe(200);
+		expect(served.headers.get('content-type')).toBe('image/png');
+		expect(Buffer.from(await served.arrayBuffer())).toEqual(
+			Buffer.concat([pngHeader, Buffer.from('https://newtonespresso.co.nz/')])
+		);
+
+		// Second sync with unchanged updatedAt skips capture & upload
+		const secondStats = await daemon.syncOnce();
+		expect(secondStats).toEqual({ downloaded: 0, skipped: 2, pruned: 0, failed: 0 });
+		expect(capturedUrls).toHaveLength(2);
+		expect(uploadedThumbnails).toHaveLength(1);
+
+		// Bump updatedAt on url_coffee_1, remove url_slang_2, add failing URL -> re-captures coffee, prunes slang, isolates failure
+		manifestUrls = [
+			{
+				cacheKey: 'url_coffee_1',
+				urlId: 'coffee_1',
+				url: 'https://newtonespresso.co.nz/',
+				updatedAt: 2000,
+				needsThumbnail: true
+			},
+			{
+				cacheKey: 'url_broken_3',
+				urlId: 'broken_3',
+				url: 'https://broken.example.com/',
+				updatedAt: 2000,
+				needsThumbnail: true
+			}
+		];
+		const thirdStats = await daemon.syncOnce();
+		expect(thirdStats).toEqual({ downloaded: 1, skipped: 0, pruned: 1, failed: 1 });
+		expect(closedSessions).toBe(2);
+
+		const prunedRes = await fetch(`${daemon.baseUrl}/media/url_slang_2`);
+		expect(prunedRes.status).toBe(404);
+		const metaEntries = await readdir(join(cacheDir, '.meta'));
+		expect(metaEntries).not.toContain('url_slang_2.json');
+		expect(metaEntries).not.toContain('url_slang_2.jpg');
+
+		expect(isCapturableShowcaseUrl('https://newtonespresso.co.nz/')).toBe(true);
+		expect(isCapturableShowcaseUrl('http://newtonespresso.co.nz/')).toBe(false);
+		expect(isCapturableShowcaseUrl('https://127.0.0.1/test')).toBe(false);
+		expect(isCapturableShowcaseUrl('https://192.168.1.10/admin')).toBe(false);
+		expect(isCapturableShowcaseUrl('https://localhost./')).toBe(false);
 	});
 });

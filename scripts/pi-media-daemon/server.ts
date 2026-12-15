@@ -4,6 +4,7 @@ import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'no
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { isCapturableShowcaseUrl, type UrlScreenshotSession } from './screenshot.ts';
 
 export type ManifestFile = {
 	driveFileId: string;
@@ -12,16 +13,29 @@ export type ManifestFile = {
 	md5Checksum?: string;
 };
 
+export type ManifestUrl = {
+	cacheKey: string;
+	urlId?: string;
+	url: string;
+	updatedAt: number;
+	needsThumbnail?: boolean;
+};
+
 type CachedMeta = {
 	driveFileId: string;
 	mimeType: string;
 	modifiedTime?: string;
 	md5Checksum?: string;
+	url?: string;
+	updatedAt?: number;
+	thumbnailUploadedAt?: number;
 };
 
 export type MediaDaemonOptions = {
 	cacheDir: string;
 	manifestUrl: string;
+	/** Optional endpoint to upload captured URL thumbnails (inferred from manifestUrl if omitted). */
+	thumbnailUploadUrl?: string;
 	/** Optional initial display token; may also be supplied dynamically via POST /token from the paired browser. */
 	displayToken?: string;
 	/** Optional 0600 file where a dynamically paired display token is persisted across reboots. */
@@ -29,6 +43,8 @@ export type MediaDaemonOptions = {
 	allowedOrigin: string;
 	port?: number;
 	getDriveAccessToken: () => Promise<string>;
+	/** Optional headless browser screenshot session factory for rendering Web URL slides. */
+	createScreenshotSession?: () => UrlScreenshotSession;
 	fetchImpl?: typeof fetch;
 };
 
@@ -48,9 +64,17 @@ export type MediaDaemonHandle = {
 };
 
 const VALID_FILE_ID_RE = /^[A-Za-z0-9_-]{4,128}$/;
+const MAX_URL_THUMBNAIL_UPLOAD_BYTES = 2 * 1024 * 1024;
 
 export function isSafeDriveFileId(value: string): boolean {
 	return VALID_FILE_ID_RE.test(value);
+}
+
+function resolveDefaultThumbnailUploadUrl(manifestUrl: string): string | undefined {
+	if (manifestUrl.endsWith('/api/display/manifest')) {
+		return manifestUrl.slice(0, -'/api/display/manifest'.length) + '/api/display/url-thumbnail';
+	}
+	return undefined;
 }
 
 function parseRangeHeader(
@@ -87,6 +111,8 @@ function parseRangeHeader(
 export async function createMediaDaemon(options: MediaDaemonOptions): Promise<MediaDaemonHandle> {
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const allowedOrigin = options.allowedOrigin.replace(/\/+$/, '');
+	const thumbnailUploadUrl =
+		options.thumbnailUploadUrl?.trim() || resolveDefaultThumbnailUploadUrl(options.manifestUrl);
 	const metaDir = join(options.cacheDir, '.meta');
 	const tmpDir = join(options.cacheDir, '.tmp');
 	await mkdir(metaDir, { recursive: true });
@@ -132,6 +158,50 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		return true;
 	}
 
+	async function isCachedUrlFresh(entry: ManifestUrl): Promise<boolean> {
+		try {
+			const fileStat = await stat(join(options.cacheDir, entry.cacheKey));
+			if (!fileStat.isFile()) return false;
+		} catch {
+			return false;
+		}
+		const meta = await readCachedMeta(entry.cacheKey);
+		if (!meta) return false;
+		return (
+			meta.url === entry.url &&
+			typeof meta.updatedAt === 'number' &&
+			meta.updatedAt >= entry.updatedAt
+		);
+	}
+
+	async function uploadUrlThumbnail(
+		entry: ManifestUrl,
+		bytes: Buffer,
+		contentType: 'image/jpeg' | 'image/png'
+	): Promise<boolean> {
+		if (!thumbnailUploadUrl || !entry.urlId || !currentDisplayToken) return false;
+		if (bytes.byteLength === 0 || bytes.byteLength > MAX_URL_THUMBNAIL_UPLOAD_BYTES) return false;
+		try {
+			const res = await fetchImpl(thumbnailUploadUrl, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${currentDisplayToken}`,
+					'Content-Type': contentType,
+					'X-Slideshow-Url-Id': entry.urlId,
+					'X-Slideshow-Url-Updated-At': String(entry.updatedAt)
+				},
+				body: new Uint8Array(bytes)
+			});
+			return res.ok;
+		} catch (err) {
+			console.warn(
+				`[hwis-media-daemon] Thumbnail upload failed for ${entry.cacheKey}:`,
+				err instanceof Error ? err.message : String(err)
+			);
+			return false;
+		}
+	}
+
 	async function runSyncOnceInternal(): Promise<SyncStats> {
 		if (!currentDisplayToken) {
 			return { downloaded: 0, skipped: 0, pruned: 0, failed: 0 };
@@ -145,8 +215,12 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		if (!manifestRes.ok) {
 			throw new Error(`Manifest fetch failed (HTTP ${manifestRes.status})`);
 		}
-		const manifest = (await manifestRes.json()) as { files?: ManifestFile[] };
+		const manifest = (await manifestRes.json()) as {
+			files?: ManifestFile[];
+			urls?: ManifestUrl[];
+		};
 		const files = Array.isArray(manifest.files) ? manifest.files : [];
+		const urls = Array.isArray(manifest.urls) ? manifest.urls : [];
 
 		let downloaded = 0;
 		let skipped = 0;
@@ -207,6 +281,101 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 			}
 		}
 
+		// Render and cache 1920x1080 headless Chromium screenshots for Web URL slides
+		let screenshotSession: UrlScreenshotSession | null = null;
+		try {
+			for (const entry of urls) {
+				if (!isSafeDriveFileId(entry.cacheKey) || !isCapturableShowcaseUrl(entry.url)) continue;
+				wantedIds.add(entry.cacheKey);
+
+				if (await isCachedUrlFresh(entry)) {
+					skipped += 1;
+					const existingMeta = await readCachedMeta(entry.cacheKey);
+					if (
+						entry.needsThumbnail &&
+						entry.urlId &&
+						(existingMeta?.thumbnailUploadedAt ?? 0) < entry.updatedAt
+					) {
+						try {
+							const thumbPath = join(metaDir, `${entry.cacheKey}.jpg`);
+							const thumbBytes = await readFile(thumbPath).catch(
+								async () => await readFile(join(options.cacheDir, entry.cacheKey))
+							);
+							const mime: 'image/jpeg' | 'image/png' =
+								thumbBytes[0] === 0xff && thumbBytes[1] === 0xd8 ? 'image/jpeg' : 'image/png';
+							const ok = await uploadUrlThumbnail(entry, thumbBytes, mime);
+							if (ok && existingMeta) {
+								await writeFile(
+									join(metaDir, `${entry.cacheKey}.json`),
+									JSON.stringify({ ...existingMeta, thumbnailUploadedAt: entry.updatedAt }),
+									'utf8'
+								);
+							}
+						} catch {
+							// Best-effort thumbnail retry; keep cached TV slide intact
+						}
+					}
+					continue;
+				}
+
+				if (!options.createScreenshotSession) {
+					failed += 1;
+					continue;
+				}
+
+				inFlight.add(entry.cacheKey);
+				const tmpPath = join(tmpDir, `${entry.cacheKey}.${Date.now()}.part`);
+				const finalPath = join(options.cacheDir, entry.cacheKey);
+				try {
+					if (!screenshotSession) {
+						screenshotSession = options.createScreenshotSession();
+					}
+					const shot = await screenshotSession.capture(entry.url);
+					await writeFile(tmpPath, shot.png);
+					await rename(tmpPath, finalPath);
+
+					const thumbPath = join(metaDir, `${entry.cacheKey}.jpg`);
+					if (shot.thumbnailJpeg && shot.thumbnailJpeg.byteLength > 0) {
+						await writeFile(thumbPath, shot.thumbnailJpeg);
+					}
+
+					let thumbnailUploadedAt: number | undefined;
+					if (entry.needsThumbnail && entry.urlId) {
+						const uploadBytes = shot.thumbnailJpeg ?? shot.png;
+						const uploadType: 'image/jpeg' | 'image/png' = shot.thumbnailJpeg
+							? 'image/jpeg'
+							: 'image/png';
+						if (await uploadUrlThumbnail(entry, uploadBytes, uploadType)) {
+							thumbnailUploadedAt = entry.updatedAt;
+						}
+					}
+
+					const meta: CachedMeta = {
+						driveFileId: entry.cacheKey,
+						mimeType: 'image/png',
+						url: entry.url,
+						updatedAt: entry.updatedAt,
+						...(thumbnailUploadedAt !== undefined ? { thumbnailUploadedAt } : {})
+					};
+					await writeFile(join(metaDir, `${entry.cacheKey}.json`), JSON.stringify(meta), 'utf8');
+					downloaded += 1;
+				} catch (err) {
+					failed += 1;
+					console.warn(
+						`[hwis-media-daemon] Screenshot failed for ${entry.url}:`,
+						err instanceof Error ? err.message : String(err)
+					);
+				} finally {
+					await rm(tmpPath, { force: true }).catch(() => {});
+					inFlight.delete(entry.cacheKey);
+				}
+			}
+		} finally {
+			if (screenshotSession) {
+				await screenshotSession.close().catch(() => {});
+			}
+		}
+
 		// Prune files no longer referenced in the active playlist
 		const existingEntries = await readdir(options.cacheDir);
 		for (const entry of existingEntries) {
@@ -214,6 +383,7 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 			if (!wantedIds.has(entry)) {
 				await rm(join(options.cacheDir, entry), { force: true });
 				await rm(join(metaDir, `${entry}.json`), { force: true });
+				await rm(join(metaDir, `${entry}.jpg`), { force: true });
 				pruned += 1;
 			}
 		}

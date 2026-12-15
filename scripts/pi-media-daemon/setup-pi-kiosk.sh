@@ -96,6 +96,7 @@ fi
 
 install -d -m 0755 "${INSTALL_DIR}"
 install -m 0644 "${SCRIPT_DIR}/server.ts" "${INSTALL_DIR}/server.ts"
+install -m 0644 "${SCRIPT_DIR}/screenshot.ts" "${INSTALL_DIR}/screenshot.ts"
 install -m 0755 "${SCRIPT_DIR}/cli.ts" "${INSTALL_DIR}/cli.ts"
 cat > "${INSTALL_DIR}/package.json" <<'EOF'
 {
@@ -129,6 +130,7 @@ HWIS_DISPLAY_TOKEN_FILE=${CACHE_DIR}/.display-token
 GOOGLE_TV_MEDIA_KEY_FILE=${KEY_DEST}
 HWIS_MEDIA_PORT=${MEDIA_PORT}
 HWIS_POLL_INTERVAL_MS=${POLL_INTERVAL_MS}
+HWIS_CHROMIUM_BIN=${CHROMIUM_BIN}
 EOF
 chown root:"${MEDIA_USER}" "${CONFIG_DIR}/daemon.env"
 chmod 0640 "${CONFIG_DIR}/daemon.env"
@@ -144,6 +146,9 @@ Wants=network-online.target
 Type=simple
 User=${MEDIA_USER}
 Group=${MEDIA_USER}
+Environment=HOME=/tmp
+Environment=XDG_CONFIG_HOME=/tmp/chromium-config
+Environment=XDG_CACHE_HOME=/tmp/chromium-cache
 EnvironmentFile=${CONFIG_DIR}/daemon.env
 ExecStart=${DAEMON_EXEC}
 Restart=always
@@ -155,7 +160,7 @@ ProtectHome=true
 ReadWritePaths=${CACHE_DIR}
 ProtectKernelTunables=true
 ProtectControlGroups=true
-RestrictAddressFamilies=AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target

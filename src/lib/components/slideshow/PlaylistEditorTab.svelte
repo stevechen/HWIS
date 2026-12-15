@@ -41,6 +41,7 @@
 		Image as ImageIcon,
 		Pencil,
 		Plus,
+		RefreshCw,
 		RotateCcw,
 		Save,
 		Star,
@@ -115,6 +116,7 @@
 	let urlFormNote = $state('');
 	let urlFormError = $state('');
 	let isSubmittingUrl = $state(false);
+	let refreshingUrlId = $state<Id<'slideshow_urls'> | null>(null);
 	let previewBoxWidth = $state(0);
 	let previewLoaded = $state(false);
 
@@ -325,6 +327,12 @@
 	function resolveSlideThumbnail(slide: AdminSlide): string | null {
 		if (slide.kind === 'leaderboard_houses') return boardThumbnails.houses;
 		if (slide.kind === 'leaderboard_classes') return boardThumbnails.classes;
+		if (slide.kind === 'url') {
+			const item =
+				(slide.urlId ? urlById.get(slide.urlId) : undefined) ??
+				(slide.url ? urlByUrl.get(slide.url) : undefined);
+			return item?.thumbnailUrl ?? null;
+		}
 		if (slide.driveFileId) {
 			return mediaByDriveId.get(slide.driveFileId)?.thumbnailUrl ?? null;
 		}
@@ -646,6 +654,7 @@
 		try {
 			if (editingUrlItem) {
 				const targetId = editingUrlItem._id;
+				const urlChanged = editingUrlItem.url !== validUrl;
 				const wasDirty = isDirty;
 				await client.mutation(api.slideshow.updateUrl, {
 					urlId: targetId,
@@ -653,6 +662,11 @@
 					url: validUrl,
 					...(note ? { note } : {})
 				});
+				if (urlChanged) {
+					void client
+						.action(api.slideshowUrl.fetchMetadataThumbnail, { urlId: targetId })
+						.catch(() => {});
+				}
 				const nextDrafts = draftSlides.map((slide) =>
 					slide.kind === 'url' && slide.urlId === targetId
 						? { ...slide, title, url: validUrl }
@@ -665,11 +679,16 @@
 				urlDialogOpen = false;
 				onFeedback({ success: `Updated Web URL "${title}".` });
 			} else {
-				await client.mutation(api.slideshow.createUrl, {
+				const created = await client.mutation(api.slideshow.createUrl, {
 					title,
 					url: validUrl,
 					...(note ? { note } : {})
 				});
+				if (created?._id) {
+					void client
+						.action(api.slideshowUrl.fetchMetadataThumbnail, { urlId: created._id })
+						.catch(() => {});
+				}
 				urlDialogOpen = false;
 				onFeedback({ success: `Added Web URL "${title}".` });
 			}
@@ -678,6 +697,26 @@
 				err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to save Web URL.';
 		} finally {
 			isSubmittingUrl = false;
+		}
+	}
+
+	async function handleRefreshUrlSnapshot(item: AdminUrlItem) {
+		onFeedback({});
+		refreshingUrlId = item._id;
+		try {
+			await client.mutation(api.slideshow.refreshUrlSnapshot, { urlId: item._id });
+			void client
+				.action(api.slideshowUrl.fetchMetadataThumbnail, { urlId: item._id })
+				.catch(() => {});
+			onFeedback({
+				success: `Requested fresh Pi snapshot for "${item.title}". Paired TVs will re-capture shortly.`
+			});
+		} catch (err) {
+			onFeedback({
+				error: err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to refresh snapshot.'
+			});
+		} finally {
+			refreshingUrlId = null;
 		}
 	}
 
@@ -862,7 +901,7 @@
 					{#each draftSlides as slide, index (slide.id)}
 						{@const thumbUrl = resolveSlideThumbnail(slide)}
 						{@const boardDisabled = isBoardDisabledForSlide(slide)}
-						{@const thumbKey = slideUniqueKey(slide)}
+						{@const thumbKey = `${slideUniqueKey(slide)}:${thumbUrl ?? ''}`}
 						<div
 							role="listitem"
 							draggable="true"
@@ -1101,6 +1140,7 @@
 				{:else}
 					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
 						{#each availableUrls as item (item._id)}
+							{@const thumbKey = `${slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url })}:${item.thumbnailUrl ?? ''}`}
 							<div
 								class="hover:bg-accent/40 flex flex-col justify-between gap-2.5 rounded-lg border p-3 transition"
 								data-testid="admin-slideshow.url-item"
@@ -1108,12 +1148,32 @@
 							>
 								<label class="flex cursor-pointer flex-col gap-2.5">
 									<div
-										class="bg-muted flex aspect-video flex-col items-center justify-center gap-2 rounded-md px-3 text-center"
+										class="bg-muted relative flex aspect-video flex-col items-center justify-center gap-2 overflow-hidden rounded-md text-center"
 									>
-										<Globe class="text-muted-foreground size-8" aria-hidden="true" />
-										<span class="text-muted-foreground max-w-full truncate text-xs font-medium">
-											{extractUrlHostname(item.url)}
-										</span>
+										{#if item.thumbnailUrl && !failedThumbnails[thumbKey]}
+											<img
+												src={item.thumbnailUrl}
+												alt={item.title}
+												referrerpolicy="no-referrer"
+												class="size-full object-cover"
+												loading="lazy"
+												onerror={() => {
+													failedThumbnails[thumbKey] = true;
+												}}
+											/>
+											<span
+												class="absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)] truncate rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white"
+											>
+												{extractUrlHostname(item.url)}
+											</span>
+										{:else}
+											<Globe class="text-muted-foreground size-8" aria-hidden="true" />
+											<span
+												class="text-muted-foreground max-w-full truncate px-3 text-xs font-medium"
+											>
+												{extractUrlHostname(item.url)}
+											</span>
+										{/if}
 									</div>
 									<div class="flex items-start gap-2">
 										<input
@@ -1127,6 +1187,13 @@
 											<p class="truncate text-sm font-medium" title={item.title}>{item.title}</p>
 											<div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
 												<Badge variant="outline">Web URL</Badge>
+												{#if item.thumbnailSource === 'pi_snapshot'}
+													<Badge variant="secondary">Pi Snapshot</Badge>
+												{:else if item.thumbnailSource === 'og_image'}
+													<Badge variant="secondary">Web Preview</Badge>
+												{:else}
+													<Badge variant="outline">Syncs on Pi</Badge>
+												{/if}
 												<span class="text-muted-foreground"
 													>{DEFAULT_URL_DURATION_SEC}s default</span
 												>
@@ -1140,6 +1207,19 @@
 									</div>
 								</label>
 								<div class="flex items-center justify-end gap-1.5 border-t pt-2">
+									<Button
+										variant="ghost"
+										size="sm"
+										aria-label={`Refresh snapshot for ${item.title}`}
+										title="Re-capture Pi 5 TV snapshot"
+										disabled={isSaving || isBusyAction || refreshingUrlId === item._id}
+										onclick={() => void handleRefreshUrlSnapshot(item)}
+									>
+										<RefreshCw
+											class="size-3.5 {refreshingUrlId === item._id ? 'animate-spin' : ''}"
+											aria-hidden="true"
+										/>
+									</Button>
 									<Button
 										variant="ghost"
 										size="sm"
@@ -1353,50 +1433,96 @@
 					{/if}
 				</div>
 				{#if urlPreviewValidation.validUrl}
+					{@const showPiSnapshot = Boolean(
+						editingUrlItem &&
+						editingUrlItem.thumbnailUrl &&
+						editingUrlItem.thumbnailSource === 'pi_snapshot' &&
+						editingUrlItem.url === urlPreviewValidation.validUrl
+					)}
 					<div class="space-y-1.5">
-						<div class="flex items-center justify-between gap-2">
-							<Label>Live Display Preview (1920×1080 scaled)</Label>
-							<a
-								href={urlPreviewValidation.validUrl}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="text-primary inline-flex items-center gap-1 text-xs hover:underline"
-							>
-								Open in new tab
-								<ExternalLink class="size-3" aria-hidden="true" />
-							</a>
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex items-center gap-2">
+								<Label>
+									{showPiSnapshot
+										? 'Pi 5 TV Snapshot (1920×1080)'
+										: 'Live Display Preview (1920×1080 scaled)'}
+								</Label>
+								{#if showPiSnapshot}
+									<Badge variant="secondary">Pi Snapshot</Badge>
+								{/if}
+							</div>
+							<div class="flex items-center gap-3">
+								{#if editingUrlItem && editingUrlItem.url === urlPreviewValidation.validUrl}
+									<button
+										type="button"
+										class="text-primary inline-flex items-center gap-1 text-xs hover:underline disabled:opacity-50"
+										disabled={refreshingUrlId === editingUrlItem._id}
+										onclick={() => editingUrlItem && void handleRefreshUrlSnapshot(editingUrlItem)}
+									>
+										<RefreshCw
+											class="size-3 {refreshingUrlId === editingUrlItem._id ? 'animate-spin' : ''}"
+											aria-hidden="true"
+										/>
+										Refresh Snapshot
+									</button>
+								{/if}
+								<a
+									href={urlPreviewValidation.validUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="text-primary inline-flex items-center gap-1 text-xs hover:underline"
+								>
+									Open in new tab
+									<ExternalLink class="size-3" aria-hidden="true" />
+								</a>
+							</div>
 						</div>
 						<div
 							bind:clientWidth={previewBoxWidth}
 							class="relative aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-white"
 							data-testid="admin-slideshow.url-preview-frame"
 						>
-							<iframe
-								src={urlPreviewValidation.validUrl}
-								title={`Preview of ${urlFormTitle.trim() || 'Web URL'}`}
-								sandbox="allow-scripts allow-same-origin"
-								referrerpolicy="no-referrer"
-								tabindex="-1"
-								style:width="1920px"
-								style:height="1080px"
-								style:color-scheme="light"
-								style:transform={`scale(${(previewBoxWidth || 624) / 1920})`}
-								onload={() => (previewLoaded = true)}
-								class="pointer-events-none absolute top-0 left-0 origin-top-left border-0 bg-white"
-								data-testid="admin-slideshow.url-preview-iframe"
-							></iframe>
-							{#if !previewLoaded}
-								<span
-									class="pointer-events-none absolute top-2 right-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-white"
-								>
-									Loading preview...
-								</span>
+							{#if showPiSnapshot && editingUrlItem?.thumbnailUrl}
+								<img
+									src={editingUrlItem.thumbnailUrl}
+									alt={editingUrlItem.title}
+									referrerpolicy="no-referrer"
+									class="size-full bg-black object-contain"
+									data-testid="admin-slideshow.url-snapshot-preview"
+								/>
+							{:else}
+								<iframe
+									src={urlPreviewValidation.validUrl}
+									title={`Preview of ${urlFormTitle.trim() || 'Web URL'}`}
+									sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
+									referrerpolicy="strict-origin-when-cross-origin"
+									tabindex="-1"
+									style:width="1920px"
+									style:height="1080px"
+									style:color-scheme="light"
+									style:transform={`scale(${(previewBoxWidth || 624) / 1920})`}
+									onload={() => (previewLoaded = true)}
+									class="pointer-events-none absolute top-0 left-0 origin-top-left border-0 bg-white"
+									data-testid="admin-slideshow.url-preview-iframe"
+								></iframe>
+								{#if !previewLoaded}
+									<span
+										class="pointer-events-none absolute top-2 right-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-white"
+									>
+										Loading preview...
+									</span>
+								{/if}
 							{/if}
 						</div>
 						<p class="text-muted-foreground text-xs">
-							If the preview shows "refused to connect" or stays blank, the site likely blocks
-							embedding via <code>X-Frame-Options</code> or CSP — ask the teacher for its embed/published
-							URL instead.
+							{#if showPiSnapshot}
+								Captured directly by your Raspberry Pi 5 kiosk (works even when sites block browser
+								iframes).
+							{:else}
+								Browser preview may stay blank if the site sets <code>X-Frame-Options</code> or CSP. Once
+								added to a playlist, the Raspberry Pi 5 captures a 1920×1080 headless Chromium screenshot
+								so it still displays on TV.
+							{/if}
 						</p>
 					</div>
 				{/if}

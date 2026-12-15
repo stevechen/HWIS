@@ -14,11 +14,14 @@
  *   HWIS_CACHE_DIR            Local media cache directory (default: /var/lib/hwis-media)
  *   HWIS_MEDIA_PORT           Loopback port (default: 8787)
  *   HWIS_POLL_INTERVAL_MS     Manifest poll interval in ms (default: 120000 = 2 minutes)
+ *   HWIS_CHROMIUM_BIN         Path to Chromium binary for capturing Web URL slides (auto-detected)
  */
 
 import { createSign } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createMediaDaemon } from './server.ts';
+import { createChromiumScreenshotSession } from './screenshot.ts';
 
 const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
@@ -104,6 +107,19 @@ async function readOptionalDisplayToken(): Promise<string | undefined> {
 	}
 }
 
+function resolveChromiumBinary(): string | undefined {
+	const configured = process.env.HWIS_CHROMIUM_BIN?.trim();
+	if (configured && existsSync(configured)) return configured;
+	for (const candidate of [
+		'/usr/bin/chromium',
+		'/usr/bin/chromium-browser',
+		'/usr/bin/google-chrome'
+	]) {
+		if (existsSync(candidate)) return candidate;
+	}
+	return undefined;
+}
+
 async function main() {
 	const manifestUrl = process.env.HWIS_MANIFEST_URL?.trim();
 	if (!manifestUrl) {
@@ -122,6 +138,7 @@ async function main() {
 	const pollIntervalMs = Number.parseInt(process.env.HWIS_POLL_INTERVAL_MS?.trim() || '120000', 10);
 
 	const getDriveAccessToken = await createDriveTokenProvider(keyFile);
+	const chromiumBin = resolveChromiumBinary();
 	const daemon = await createMediaDaemon({
 		cacheDir,
 		manifestUrl,
@@ -129,7 +146,10 @@ async function main() {
 		tokenFilePath,
 		allowedOrigin,
 		port,
-		getDriveAccessToken
+		getDriveAccessToken,
+		...(chromiumBin
+			? { createScreenshotSession: () => createChromiumScreenshotSession(chromiumBin) }
+			: {})
 	});
 
 	console.log(`[hwis-media-daemon] Serving ${cacheDir} on ${daemon.baseUrl}`);

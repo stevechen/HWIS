@@ -27,6 +27,7 @@ import {
 	normalizePlaylistSlides,
 	normalizeShowcaseUrl,
 	pickUrlSlideFields,
+	urlSlideCacheKey,
 	type ResolvedDisplaySchedule,
 	type ScheduleTargetScope,
 	type SlideshowSlide
@@ -542,11 +543,22 @@ export const listUrlLibrary = query({
 	args: {},
 	handler: async (ctx) => {
 		await requireAdminRole(ctx);
-		return await ctx.db
+		const items = await ctx.db
 			.query('slideshow_urls')
 			.withIndex('by_updatedAt')
 			.order('desc')
 			.take(MAX_URL_LIBRARY_ITEMS);
+		return await Promise.all(
+			items.map(async (item) => {
+				const thumbnailUrl = item.thumbnailStorageId
+					? ((await ctx.storage.getUrl(item.thumbnailStorageId)) ?? undefined)
+					: undefined;
+				return {
+					...item,
+					...(thumbnailUrl ? { thumbnailUrl } : {})
+				};
+			})
+		);
 	}
 });
 
@@ -633,10 +645,25 @@ export const updateUrl = mutation({
 		}
 
 		const now = Date.now();
+		const urlChanged = existing.url !== validated.url;
+		if (urlChanged && existing.thumbnailStorageId) {
+			try {
+				await ctx.storage.delete(existing.thumbnailStorageId);
+			} catch {
+				// Ignore already-deleted blob
+			}
+		}
 		await ctx.db.patch(existing._id, {
 			title: validated.title,
 			url: validated.url,
 			note: validated.note,
+			...(urlChanged
+				? {
+						thumbnailStorageId: undefined,
+						thumbnailSource: undefined,
+						thumbnailUpdatedAt: undefined
+					}
+				: {}),
 			updatedAt: now,
 			updatedBy: admin._id
 		});
@@ -731,6 +758,13 @@ export const deleteUrl = mutation({
 		}
 
 		const now = Date.now();
+		if (existing.thumbnailStorageId) {
+			try {
+				await ctx.storage.delete(existing.thumbnailStorageId);
+			} catch {
+				// Ignore already-deleted blob
+			}
+		}
 		await ctx.db.delete(existing._id);
 		await ctx.db.insert('audit_logs', {
 			action: 'delete_slideshow_url',
@@ -746,6 +780,129 @@ export const deleteUrl = mutation({
 		});
 
 		return { deleted: true };
+	}
+});
+
+/**
+ * Triggers a fresh Raspberry Pi screenshot capture for a Web URL library item by bumping
+ * `updatedAt` on the URL row and all referencing playlists so live displays sync immediately.
+ * Cost: 1 point-get + bounded playlist scan + patches + `audit_logs` insert.
+ */
+export const refreshUrlSnapshot = mutation({
+	args: {
+		urlId: v.id('slideshow_urls')
+	},
+	handler: async (ctx, args) => {
+		const admin = await requireAdminRole(ctx);
+		const existing = await ctx.db.get(args.urlId);
+		if (!existing) {
+			throw new Error('Web URL not found');
+		}
+
+		const now = Date.now();
+		await ctx.db.patch(existing._id, {
+			updatedAt: now,
+			updatedBy: admin._id
+		});
+
+		const playlists = await ctx.db.query('slideshow_playlists').take(MAX_PLAYLISTS + 5);
+		const playlistPatches: Promise<void>[] = [];
+		for (const pl of playlists) {
+			if (pl.slides.some((slide) => matchesUrlSlide(slide, existing._id, existing.url))) {
+				playlistPatches.push(
+					ctx.db.patch(pl._id, {
+						updatedAt: now,
+						updatedBy: admin._id
+					})
+				);
+			}
+		}
+		await Promise.all(playlistPatches);
+		const updatedPlaylistCount = playlistPatches.length;
+
+		await ctx.db.insert('audit_logs', {
+			action: 'refresh_slideshow_url',
+			performerId: admin._id,
+			targetTable: 'slideshow_urls',
+			targetId: existing._id,
+			newValue: {
+				title: existing.title,
+				url: existing.url,
+				updatedPlaylistCount
+			},
+			timestamp: now
+		});
+
+		return {
+			urlId: existing._id,
+			updatedAt: now,
+			updatedPlaylistCount
+		};
+	}
+});
+
+/** Internal lookup for the OG metadata thumbnail fetch action. */
+export const getUrlByIdInternal = internalQuery({
+	args: {
+		urlId: v.id('slideshow_urls')
+	},
+	handler: async (ctx, args) => {
+		return await ctx.db.get(args.urlId);
+	}
+});
+
+/**
+ * Internal write of a fetched OG preview or Raspberry Pi 5 screenshot thumbnail to `slideshow_urls`.
+ * Guards against stale captures and never downgrades a fresh `pi_snapshot` to an `og_image`.
+ */
+export const saveUrlThumbnailInternal = internalMutation({
+	args: {
+		urlId: v.id('slideshow_urls'),
+		storageId: v.id('_storage'),
+		source: v.union(v.literal('pi_snapshot'), v.literal('og_image')),
+		expectedUpdatedAt: v.optional(v.number())
+	},
+	handler: async (ctx, args): Promise<{ saved: boolean }> => {
+		const cleanup = async () => {
+			try {
+				await ctx.storage.delete(args.storageId);
+			} catch {
+				// Ignore already-deleted blob
+			}
+		};
+
+		const existing = await ctx.db.get(args.urlId);
+		if (!existing) {
+			await cleanup();
+			return { saved: false };
+		}
+		if (args.expectedUpdatedAt !== undefined && existing.updatedAt > args.expectedUpdatedAt) {
+			await cleanup();
+			return { saved: false };
+		}
+		if (
+			args.source === 'og_image' &&
+			existing.thumbnailSource === 'pi_snapshot' &&
+			(existing.thumbnailUpdatedAt ?? 0) >= existing.updatedAt
+		) {
+			await cleanup();
+			return { saved: false };
+		}
+
+		if (existing.thumbnailStorageId && existing.thumbnailStorageId !== args.storageId) {
+			try {
+				await ctx.storage.delete(existing.thumbnailStorageId);
+			} catch {
+				// Ignore already-deleted old blob
+			}
+		}
+
+		await ctx.db.patch(existing._id, {
+			thumbnailStorageId: args.storageId,
+			thumbnailSource: args.source,
+			thumbnailUpdatedAt: Date.now()
+		});
+		return { saved: true };
 	}
 });
 
@@ -782,11 +939,87 @@ export type DisplayManifestFile = {
 	md5Checksum?: string;
 };
 
+export type DisplayManifestUrl = {
+	cacheKey: string;
+	urlId?: string;
+	url: string;
+	updatedAt: number;
+	needsThumbnail: boolean;
+};
+
+async function loadDisplayManifestPlaylists(ctx: QueryCtx, display: Doc<'displays'>) {
+	const now = Date.now();
+	const [defaultPlaylist, activeOrUpcomingSchedules, lastSyncRow] = await Promise.all([
+		resolveDisplayDefaultPlaylist(ctx, display),
+		ctx.db
+			.query('slideshow_schedules')
+			.withIndex('by_endAt', (q) => q.gt('endAt', now))
+			.take(MAX_SCHEDULES),
+		ctx.db
+			.query('settings')
+			.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
+			.first()
+	]);
+	const hasSyncedDrive = Boolean(lastSyncRow?.value);
+
+	const relevantSchedules = activeOrUpcomingSchedules.filter(
+		(s) => s.targetScope === 'all' || s.displayIds.includes(display._id)
+	);
+
+	const distinctScheduledPlaylistIds = Array.from(
+		new Set(relevantSchedules.map((s) => s.playlistId))
+	).filter((id) => id !== defaultPlaylist?._id);
+
+	const scheduledDocs = await Promise.all(distinctScheduledPlaylistIds.map((id) => ctx.db.get(id)));
+
+	const allPlaylists: NormalizedPlaylist[] = [];
+	if (defaultPlaylist) allPlaylists.push(defaultPlaylist);
+	for (const doc of scheduledDocs) {
+		if (doc) allPlaylists.push(normalizePlaylistDoc(doc));
+	}
+
+	return {
+		hasSyncedDrive,
+		relevantSchedules,
+		allPlaylists
+	};
+}
+
+/**
+ * Verifies a display token and ensures the target `slideshow_urls` item is referenced by
+ * this display's active manifest before accepting a Pi 5 thumbnail upload.
+ */
+export const getUrlForDisplayThumbnailUpload = internalQuery({
+	args: {
+		displayToken: v.string(),
+		urlId: v.string()
+	},
+	handler: async (
+		ctx,
+		args
+	): Promise<{ allowed: boolean; urlId?: Id<'slideshow_urls'>; updatedAt?: number }> => {
+		const display = await verifyActiveDisplayToken(ctx, args.displayToken);
+		if (!display) return { allowed: false };
+		const normalizedUrlId = ctx.db.normalizeId('slideshow_urls', args.urlId);
+		if (!normalizedUrlId) return { allowed: false };
+
+		const { allPlaylists } = await loadDisplayManifestPlaylists(ctx, display);
+		const isReferenced = allPlaylists.some((pl) =>
+			pl.slides.some((slide) => slide.kind === 'url' && slide.urlId === normalizedUrlId)
+		);
+		if (!isReferenced) return { allowed: false };
+
+		const urlDoc = await ctx.db.get(normalizedUrlId);
+		if (!urlDoc) return { allowed: false };
+		return { allowed: true, urlId: urlDoc._id, updatedAt: urlDoc.updatedAt };
+	}
+});
+
 /**
  * Internal manifest query for the Raspberry Pi local media sync daemon.
- * Verifies the active display token and returns deduplicated Drive file metadata
- * across THIS display's Default Active playlist plus all active and upcoming schedules
- * targeting this display (All Displays or this display specifically).
+ * Verifies the active display token and returns deduplicated Drive file metadata and
+ * referenced Web URLs across THIS display's Default Active playlist plus all active
+ * and upcoming schedules targeting this display (All Displays or this display specifically).
  * Excludes expired schedules and other displays' playlists.
  */
 export const getManifestForDisplay = internalQuery({
@@ -796,70 +1029,80 @@ export const getManifestForDisplay = internalQuery({
 	handler: async (
 		ctx,
 		args
-	): Promise<{ updatedAt: number; files: DisplayManifestFile[] } | null> => {
+	): Promise<{
+		updatedAt: number;
+		files: DisplayManifestFile[];
+		urls: DisplayManifestUrl[];
+	} | null> => {
 		const display = await verifyActiveDisplayToken(ctx, args.displayToken);
 		if (!display) return null;
 
-		const now = Date.now();
-		const [defaultPlaylist, activeOrUpcomingSchedules, lastSyncRow] = await Promise.all([
-			resolveDisplayDefaultPlaylist(ctx, display),
-			ctx.db
-				.query('slideshow_schedules')
-				.withIndex('by_endAt', (q) => q.gt('endAt', now))
-				.take(MAX_SCHEDULES),
-			ctx.db
-				.query('settings')
-				.withIndex('by_key', (q) => q.eq('key', DRIVE_LAST_SYNC_SETTINGS_KEY))
-				.first()
-		]);
-		const hasSyncedDrive = Boolean(lastSyncRow?.value);
-
-		const relevantSchedules = activeOrUpcomingSchedules.filter(
-			(s) => s.targetScope === 'all' || s.displayIds.includes(display._id)
+		const { hasSyncedDrive, relevantSchedules, allPlaylists } = await loadDisplayManifestPlaylists(
+			ctx,
+			display
 		);
 
-		const distinctScheduledPlaylistIds = Array.from(
-			new Set(relevantSchedules.map((s) => s.playlistId))
-		).filter((id) => id !== defaultPlaylist?._id);
-
-		const scheduledDocs = await Promise.all(
-			distinctScheduledPlaylistIds.map((id) => ctx.db.get(id))
-		);
-
-		const allPlaylists: NormalizedPlaylist[] = [];
-		if (defaultPlaylist) allPlaylists.push(defaultPlaylist);
-		for (const doc of scheduledDocs) {
-			if (doc) allPlaylists.push(normalizePlaylistDoc(doc));
-		}
-
-		const seen = new Set<string>();
+		const seenDriveIds = new Set<string>();
+		const seenUrlKeys = new Set<string>();
 		const mediaRefs: Array<{ driveFileId: string; fallbackMimeType: string }> = [];
+		const urlRefs: Array<{
+			cacheKey: string;
+			urlId?: Id<'slideshow_urls'>;
+			url: string;
+			playlistUpdatedAt: number;
+		}> = [];
 		let latestUpdatedAt = 0;
 
 		for (const pl of allPlaylists) {
 			if (pl.updatedAt > latestUpdatedAt) latestUpdatedAt = pl.updatedAt;
 			for (const slide of pl.slides) {
-				if ((slide.kind !== 'image' && slide.kind !== 'video') || !slide.driveFileId) continue;
-				if (seen.has(slide.driveFileId)) continue;
-				seen.add(slide.driveFileId);
-				mediaRefs.push({
-					driveFileId: slide.driveFileId,
-					fallbackMimeType: slide.mimeType ?? (slide.kind === 'video' ? 'video/mp4' : 'image/jpeg')
-				});
+				if ((slide.kind === 'image' || slide.kind === 'video') && slide.driveFileId) {
+					if (seenDriveIds.has(slide.driveFileId)) continue;
+					seenDriveIds.add(slide.driveFileId);
+					mediaRefs.push({
+						driveFileId: slide.driveFileId,
+						fallbackMimeType:
+							slide.mimeType ?? (slide.kind === 'video' ? 'video/mp4' : 'image/jpeg')
+					});
+				} else if (slide.kind === 'url' && slide.url?.trim()) {
+					const trimmedUrl = slide.url.trim();
+					const cacheKey = urlSlideCacheKey({ urlId: slide.urlId, url: trimmedUrl });
+					if (seenUrlKeys.has(cacheKey)) continue;
+					seenUrlKeys.add(cacheKey);
+					urlRefs.push({
+						cacheKey,
+						urlId: slide.urlId,
+						url: trimmedUrl,
+						playlistUpdatedAt: pl.updatedAt
+					});
+				}
 			}
 		}
 		for (const s of relevantSchedules) {
 			if (s.updatedAt > latestUpdatedAt) latestUpdatedAt = s.updatedAt;
 		}
 
-		const mediaDocs = await Promise.all(
-			mediaRefs.map((ref) =>
-				ctx.db
-					.query('slideshow_media')
-					.withIndex('by_driveFileId', (q) => q.eq('driveFileId', ref.driveFileId))
-					.first()
+		const distinctUrlIds = Array.from(
+			new Set(
+				urlRefs.map((ref) => ref.urlId).filter((id): id is Id<'slideshow_urls'> => id !== undefined)
 			)
 		);
+		const [mediaDocs, urlDocs] = await Promise.all([
+			Promise.all(
+				mediaRefs.map((ref) =>
+					ctx.db
+						.query('slideshow_media')
+						.withIndex('by_driveFileId', (q) => q.eq('driveFileId', ref.driveFileId))
+						.first()
+				)
+			),
+			Promise.all(distinctUrlIds.map((id) => ctx.db.get(id)))
+		]);
+
+		const urlDocById = new Map<Id<'slideshow_urls'>, Doc<'slideshow_urls'>>();
+		for (const doc of urlDocs) {
+			if (doc) urlDocById.set(doc._id, doc);
+		}
 
 		const files: DisplayManifestFile[] = [];
 		for (let idx = 0; idx < mediaRefs.length; idx++) {
@@ -876,9 +1119,28 @@ export const getManifestForDisplay = internalQuery({
 			});
 		}
 
+		const urls: DisplayManifestUrl[] = [];
+		for (const ref of urlRefs) {
+			const doc = ref.urlId ? urlDocById.get(ref.urlId) : undefined;
+			const updatedAt = doc?.updatedAt ?? ref.playlistUpdatedAt;
+			if (updatedAt > latestUpdatedAt) latestUpdatedAt = updatedAt;
+			const needsThumbnail = Boolean(
+				doc &&
+				(doc.thumbnailSource !== 'pi_snapshot' || (doc.thumbnailUpdatedAt ?? 0) < doc.updatedAt)
+			);
+			urls.push({
+				cacheKey: ref.cacheKey,
+				...(ref.urlId ? { urlId: ref.urlId } : {}),
+				url: doc?.url ?? ref.url,
+				updatedAt,
+				needsThumbnail
+			});
+		}
+
 		return {
 			updatedAt: latestUpdatedAt,
-			files
+			files,
+			urls
 		};
 	}
 });

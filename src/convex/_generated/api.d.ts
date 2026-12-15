@@ -87,6 +87,7 @@ import type * as shared_student from "../shared/student.js";
 import type * as shared_weekly_report_read_model from "../shared/weekly_report_read_model.js";
 import type * as slideshow from "../slideshow.js";
 import type * as slideshowDrive from "../slideshowDrive.js";
+import type * as slideshowUrl from "../slideshowUrl.js";
 import type * as students from "../students.js";
 import type * as testAuth from "../testAuth.js";
 import type * as testData_weeklyReports from "../testData/weeklyReports.js";
@@ -182,6 +183,7 @@ declare const fullApi: ApiFromModules<{
   "shared/weekly_report_read_model": typeof shared_weekly_report_read_model;
   slideshow: typeof slideshow;
   slideshowDrive: typeof slideshowDrive;
+  slideshowUrl: typeof slideshowUrl;
   students: typeof students;
   testAuth: typeof testAuth;
   "testData/weeklyReports": typeof testData_weeklyReports;

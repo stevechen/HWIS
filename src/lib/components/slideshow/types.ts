@@ -40,6 +40,9 @@ export type AdminUrlItem = {
 	title: string;
 	url: string;
 	note?: string;
+	thumbnailUrl?: string;
+	thumbnailSource?: 'pi_snapshot' | 'og_image';
+	thumbnailUpdatedAt?: number;
 	createdAt: number;
 	updatedAt: number;
 };

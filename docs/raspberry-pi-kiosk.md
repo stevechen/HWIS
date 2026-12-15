@@ -8,7 +8,7 @@ Because the Raspberry Pi sits behind a TV in a shared school space with exposed 
 
 1. **No Google or Admin login on the Pi.** The browser opens `/display/slideshow`, shows a 10-minute 6-digit pairing code, and receives a revocable read-only display token when an Admin approves it in `/admin/slideshow`. That token grants read access only to the slideshow playlist and precomputed leaderboard snapshots.
 2. **Isolated read-only Google Drive account.** A school Admin creates a folder in their own `@hwhs.tc.edu.tw` Google Drive and shares that single folder as **Viewer** with a dedicated `hwis-tv-media` service account. The account is separate from `hwis-backup` and cannot read backups, write to Drive, or use personal Drive quota.
-3. **Loopback-only media caching.** The local media daemon runs under a dedicated `hwis-media` user, binds strictly to `127.0.0.1:8787`, downloads each referenced Drive file once atomically, and prunes removed files so the SD card does not fill up.
+3. **Loopback-only media caching.** The local media daemon runs under a dedicated `hwis-media` user, binds strictly to `127.0.0.1:8787`, downloads each referenced Drive file once atomically, renders any referenced Web URL slides via headless Chromium to cached `1920×1080` PNGs (bypassing `X-Frame-Options` / CSP blocks and uploading compact thumbnails back to HWIS Admin), and prunes removed files so the SD card does not fill up.
 4. **OS and physical port lockdown.** SSH accepts keys only, VNC is disabled, and `usbguard` blocks keyboards, mice, and USB drives plugged into the exposed USB ports behind the TV.
 
 ---
@@ -115,6 +115,17 @@ If a Raspberry Pi is ever stolen or tampered with:
 1. Open `/admin/slideshow` and click **Revoke** on that display. Its read-only display token stops working immediately for both the slideshow and leaderboard snapshots.
 2. Open Google Cloud Console -> **IAM & Admin -> Service Accounts -> `hwis-tv-media` -> Keys** and delete the compromised JSON key (then generate a new key for remaining displays).
 3. Neither HWIS Admin accounts, student rosters, evaluations, nor Drive archive backups are exposed by the Pi.
+
+## Updating an existing Raspberry Pi kiosk
+
+Whenever `scripts/pi-media-daemon/` changes (such as adding Web URL Chromium screenshot capture), copy the updated folder to the Pi and re-run the idempotent setup script:
+
+```bash
+scp -r scripts/pi-media-daemon pi@hwis-tv.local:/tmp/pi-media-daemon
+ssh pi@hwis-tv.local 'sudo HWIS_ORIGIN="https://hwis.vercel.app" HWIS_MANIFEST_URL="https://<your-deployment>.convex.site/api/display/manifest" bash /tmp/pi-media-daemon/setup-pi-kiosk.sh && rm -rf /tmp/pi-media-daemon'
+```
+
+_(Because `/etc/hwis-media/tv-media-key.json` and `/var/lib/hwis-media/.display-token` already exist on the Pi, you do not need `TV_MEDIA_KEY_SRC` or re-pairing.)_
 
 ## Manual hardware verification checklist
 

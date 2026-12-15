@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
-	import { page } from '$app/state';
+	import { page, updated } from '$app/state';
 	import { useConvexClient, useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
@@ -152,8 +152,26 @@
 			nowMs = Date.now();
 		}, 1000);
 
+		// Auto-reload unattended kiosks when a new Vercel build deploys so live displays
+		// never stay stuck on stale frontend JS over a long-lived Convex WebSocket.
+		const APP_UPDATE_POLL_MS = 5 * 60_000;
+		const updateCheck = setInterval(() => {
+			if (typeof updated?.check !== 'function') return;
+			void updated
+				.check()
+				.then((hasUpdate) => {
+					if (hasUpdate) {
+						window.location.reload();
+					}
+				})
+				.catch(() => {
+					// Ignore transient network errors when polling version.json
+				});
+		}, APP_UPDATE_POLL_MS);
+
 		return () => {
 			clearInterval(tick);
+			clearInterval(updateCheck);
 			document.documentElement.style.overflow = '';
 			document.body.style.overflow = '';
 		};
