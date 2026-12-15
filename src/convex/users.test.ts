@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vite-plus/test';
-import { convexTest, modules, mockAuthUser } from './test.setup';
-import { api } from './_generated/api';
+import { convexTest, modules, mockAuthUser, createMockAdapter } from './test.setup';
+import { api, internal } from './_generated/api';
 import schema from './schema';
 import type { Id } from './_generated/dataModel';
 import { setTestAuthRole } from './testAuth';
@@ -354,6 +354,67 @@ describe('users.update access-removal / restore timestamps', () => {
 		const teachers = await t.query(api.users.getTeachers, {});
 		expect(teachers.map((u) => u.name)).toContain('International Teacher');
 		expect(teachers.map((u) => u.name)).not.toContain('ESL Only Teacher');
+	});
+});
+
+describe('users.getTeachers & users.list for non-assignable accounts', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it('excludes steve.stevechen@gmail.com from users.getTeachers (opaque authId and direct email) while keeping other super, steve@hwhs.tc.edu.tw, steve.homecook@gmail.com, and visibility in users.list', async () => {
+		const t = await convexTest(schema, modules);
+		const mock = createMockAdapter([
+			{ id: 'BaDevSuper_CaseSensitive', email: 'steve.stevechen@gmail.com', name: 'Dev Super' },
+			{ id: 'ba-school-super', email: 'steve@hwhs.tc.edu.tw', name: 'School Super' },
+			{ id: 'ba-homecook', email: 'steve.homecook@gmail.com', name: 'Homecook Teacher' }
+		]);
+		vi.spyOn(authComponent, 'adapter').mockImplementation(() => {
+			return (() => Promise.resolve(mock.adapter)) as never;
+		});
+
+		const opaqueSuperId = await t.run((ctx) =>
+			ctx.db.insert('users', {
+				authId: 'BaDevSuper_CaseSensitive',
+				name: 'Dev Super',
+				role: 'super',
+				status: 'active',
+				departmentRoles: {}
+			})
+		);
+		const directSuperId = await t.run((ctx) =>
+			ctx.db.insert('users', {
+				authId: 'steve.stevechen@gmail.com',
+				name: 'Dev Super Direct',
+				role: 'super',
+				status: 'active'
+			})
+		);
+		const schoolSuperId = await t.run((ctx) =>
+			ctx.db.insert('users', {
+				authId: 'ba-school-super',
+				name: 'School Super',
+				role: 'super',
+				status: 'active'
+			})
+		);
+		const homecookId = await t.run((ctx) =>
+			ctx.db.insert('users', {
+				authId: 'ba-homecook',
+				name: 'Homecook Teacher',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { international: 'teacher' }
+			})
+		);
+
+		const teachers = await t.query(api.users.getTeachers, {});
+		expect(teachers.some((u) => u._id === opaqueSuperId)).toBe(false);
+		expect(teachers.some((u) => u._id === directSuperId)).toBe(false);
+		expect(teachers.some((u) => u._id === schoolSuperId)).toBe(true);
+		expect(teachers.some((u) => u._id === homecookId)).toBe(true);
+
+		const listed = await t.query(api.users.list, {});
+		expect(listed.some((u) => u._id === opaqueSuperId)).toBe(true);
+		expect(listed.some((u) => u._id === directSuperId)).toBe(true);
 	});
 });
 
@@ -891,5 +952,121 @@ describe('users.deleteUserAfter5Years', () => {
 		await expect(t.mutation(api.users.deleteUserAfter5Years, { userId })).rejects.toThrow(
 			/Forbidden: Super role required/
 		);
+	});
+});
+
+describe('users.unassignNonAssignableTeachers', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it('idempotently clears ESL and homeroom class assignments only for non-assignable accounts', async () => {
+		const t = await convexTest(schema, modules);
+		const mock = createMockAdapter([
+			{ id: 'BaDevSuper_CaseSensitive', email: 'steve.stevechen@gmail.com', name: 'Dev Super' },
+			{ id: 'ba-school-super', email: 'steve@hwhs.tc.edu.tw', name: 'School Super' }
+		]);
+		vi.spyOn(authComponent, 'adapter').mockImplementation(() => {
+			return (() => Promise.resolve(mock.adapter)) as never;
+		});
+
+		const {
+			devSuperEslClassId,
+			devSuperHomeroomClassId,
+			schoolSuperEslClassId,
+			teacherHomeroomClassId,
+			schoolSuperId,
+			teacherId
+		} = await t.run(async (ctx) => {
+			const devSuperId = await ctx.db.insert('users', {
+				authId: 'BaDevSuper_CaseSensitive',
+				name: 'Dev Super',
+				role: 'super',
+				status: 'active',
+				departmentRoles: {}
+			});
+			const schoolSuper = await ctx.db.insert('users', {
+				authId: 'ba-school-super',
+				name: 'School Super',
+				role: 'super',
+				status: 'active'
+			});
+			const teacher = await ctx.db.insert('users', {
+				authId: 'regular-teacher',
+				name: 'Regular Teacher',
+				role: 'teacher',
+				status: 'active'
+			});
+
+			const cohortId = await ctx.db.insert('esl_cohorts', {
+				year: '2026-2027',
+				grade: 7,
+				level: 'Basic',
+				classNumber: '1',
+				status: 'active',
+				createdAt: Date.now()
+			});
+
+			const devEsl = await ctx.db.insert('esl_classes', {
+				cohortId,
+				type: 'CLIL',
+				name: 'G7 Basic 1 CLIL',
+				teacherId: devSuperId,
+				status: 'active',
+				createdAt: Date.now()
+			});
+			const schoolEsl = await ctx.db.insert('esl_classes', {
+				cohortId,
+				type: 'Comm',
+				name: 'G7 Basic 1 Comm',
+				teacherId: schoolSuper,
+				status: 'active',
+				createdAt: Date.now()
+			});
+
+			const devHomeroom = await ctx.db.insert('classes', {
+				grade: 7,
+				class: '1',
+				homeroomTeacherId: devSuperId
+			});
+			const teacherHomeroom = await ctx.db.insert('classes', {
+				grade: 7,
+				class: '2',
+				homeroomTeacherId: teacher
+			});
+
+			return {
+				devSuperEslClassId: devEsl,
+				devSuperHomeroomClassId: devHomeroom,
+				schoolSuperEslClassId: schoolEsl,
+				teacherHomeroomClassId: teacherHomeroom,
+				schoolSuperId: schoolSuper,
+				teacherId: teacher
+			};
+		});
+
+		const firstRun = await t.mutation(internal.users.unassignNonAssignableTeachers, {});
+		expect(firstRun).toEqual({
+			matchedUsers: 1,
+			eslClassesCleared: 1,
+			homeroomClassesCleared: 1
+		});
+
+		const afterFirst = await t.run(async (ctx) => ({
+			devEsl: await ctx.db.get(devSuperEslClassId),
+			devHomeroom: await ctx.db.get(devSuperHomeroomClassId),
+			schoolEsl: await ctx.db.get(schoolSuperEslClassId),
+			teacherHomeroom: await ctx.db.get(teacherHomeroomClassId)
+		}));
+
+		expect(afterFirst.devEsl?.teacherId).toBeUndefined();
+		expect(afterFirst.devHomeroom?.homeroomTeacherId).toBeUndefined();
+		expect(afterFirst.schoolEsl?.teacherId).toBe(schoolSuperId);
+		expect(afterFirst.teacherHomeroom?.homeroomTeacherId).toBe(teacherId);
+
+		const secondRun = await t.mutation(internal.users.unassignNonAssignableTeachers, {});
+		expect(secondRun).toEqual({
+			matchedUsers: 1,
+			eslClassesCleared: 0,
+			homeroomClassesCleared: 0
+		});
 	});
 });

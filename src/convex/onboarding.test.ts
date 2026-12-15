@@ -60,7 +60,7 @@ describe('onboarding.ensureUserProfile', () => {
 		expect(users).toHaveLength(0);
 	});
 
-	it('creates an active super profile for an allowlisted email', async () => {
+	it('creates an active super profile without ESL/International department slots for steve.stevechen@gmail.com', async () => {
 		const t = await convexTest(schema, modules);
 		mockAuthUser({
 			authId: 'steve.stevechen@gmail.com',
@@ -70,14 +70,56 @@ describe('onboarding.ensureUserProfile', () => {
 
 		const result = await t.mutation(api.onboarding.ensureUserProfile, {});
 
-		expect(result).toEqual({ created: true, role: 'super', status: 'active', eslRole: 'admin' });
+		expect(result).toEqual({
+			created: true,
+			role: 'super',
+			status: 'active',
+			eslRole: undefined
+		});
 
 		const users = await t.run((ctx) => ctx.db.query('users').collect());
 		expect(users[0]).toMatchObject({
 			role: 'super',
 			status: 'active',
-			departmentRoles: { international: 'admin', esl: 'admin' }
+			departmentRoles: {}
 		});
+		expect(users[0].departmentRoles).toEqual({});
+	});
+
+	it('keeps departmentRoles empty on re-login for steve.stevechen@gmail.com instead of restoring ESL admin', async () => {
+		const t = await convexTest(schema, modules);
+
+		await t.run((ctx) =>
+			ctx.db.insert('users', {
+				authId: 'ba-dev-super',
+				name: 'Old Steve',
+				role: 'super',
+				status: 'active',
+				departmentRoles: { international: 'admin', esl: 'admin' }
+			})
+		);
+
+		mockAuthUser({
+			authId: 'ba-dev-super',
+			name: 'Steve',
+			email: 'steve.stevechen@gmail.com'
+		});
+
+		const result = await t.mutation(api.onboarding.ensureUserProfile, {});
+
+		expect(result).toEqual({
+			created: false,
+			role: 'super',
+			status: 'active',
+			eslRole: undefined
+		});
+
+		const users = await t.run((ctx) => ctx.db.query('users').collect());
+		expect(users[0]).toMatchObject({
+			role: 'super',
+			status: 'active'
+		});
+		expect(users[0].departmentRoles).toEqual({});
 	});
 
 	it('self-heals an existing user profile with the allowlisted role', async () => {

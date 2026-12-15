@@ -15,7 +15,9 @@ import {
 	isActiveStaff,
 	isEslAdmin,
 	isInternationalAdmin,
+	isNonAssignableEmail,
 	isSuper,
+	NON_ASSIGNABLE_EMAILS,
 	type Department,
 	type DepartmentRoles
 } from './shared/authorization';
@@ -483,3 +485,74 @@ export const requireDepartmentAdminForSensitiveOperation = async (
 	}
 	return user;
 };
+
+type BetterAuthNonAssignableRow = {
+	_id?: string;
+	id?: string;
+	email?: string | null;
+};
+
+/**
+ * Resolves `authId -> email` mappings for reserved non-assignable accounts.
+ *
+ * `users` does not store email directly; in production `users.authId` holds
+ * the Better Auth user id, while some tests/legacy rows store the email itself.
+ * Opaque Better Auth / Convex ids are case-sensitive, so matched `_id`/`id` keys
+ * preserve exact casing while email keys are stored lowercase.
+ */
+async function loadNonAssignableEmailByAuthId(ctx: AuthCtx): Promise<Map<string, string>> {
+	const byAuthId = new Map<string, string>();
+	for (const email of NON_ASSIGNABLE_EMAILS) {
+		byAuthId.set(email, email);
+	}
+
+	try {
+		const adapter = await authComponent.adapter(ctx)({
+			user: { fields: undefined }
+		});
+		for (const email of NON_ASSIGNABLE_EMAILS) {
+			const rows = (await adapter.findMany({
+				model: 'user',
+				where: [{ field: 'email', value: email }]
+			})) as BetterAuthNonAssignableRow[];
+			for (const row of rows) {
+				const rowEmail = row.email?.trim().toLowerCase();
+				if (!rowEmail || !isNonAssignableEmail(rowEmail)) continue;
+				const rowConvexId = row._id?.trim();
+				if (rowConvexId) byAuthId.set(rowConvexId, rowEmail);
+				const rowId = row.id?.trim();
+				if (rowId) byAuthId.set(rowId, rowEmail);
+			}
+		}
+	} catch {
+		// Degrade gracefully when the Better Auth component is absent (e.g. unit tests).
+	}
+
+	return byAuthId;
+}
+
+function matchedNonAssignableEmail(
+	user: Pick<Doc<'users'>, 'authId'>,
+	byAuthId: ReadonlyMap<string, string>
+): string | undefined {
+	const trimmed = user.authId?.trim();
+	if (!trimmed) return undefined;
+	return byAuthId.get(trimmed) ?? byAuthId.get(trimmed.toLowerCase());
+}
+
+/**
+ * Enriches user records with their matched non-assignable email (if any) so
+ * callers can evaluate `canTeachEslClass` / `canBeHomeroomTeacher` directly
+ * without carrying lookup maps around.
+ */
+export async function attachNonAssignableEmails<T extends Pick<Doc<'users'>, 'authId'>>(
+	ctx: AuthCtx,
+	users: readonly T[]
+): Promise<Array<T & { email?: string }>> {
+	if (users.length === 0) return [];
+	const byAuthId = await loadNonAssignableEmailByAuthId(ctx);
+	return users.map((user) => ({
+		...user,
+		email: matchedNonAssignableEmail(user, byAuthId)
+	}));
+}

@@ -1,10 +1,13 @@
-import { describe, it, expect } from 'vite-plus/test';
-import { convexTest, modules } from './test.setup';
+import { describe, it, expect, afterEach, vi } from 'vite-plus/test';
+import { convexTest, modules, createMockAdapter } from './test.setup';
+import { authComponent } from './auth';
 import { api } from './_generated/api';
 import schema from './schema';
 import type { Id } from './_generated/dataModel';
 
 describe('classes', () => {
+	afterEach(() => vi.restoreAllMocks());
+
 	describe('create', () => {
 		it('should create a new class successfully', async () => {
 			const t = await convexTest(schema, modules);
@@ -121,6 +124,66 @@ describe('classes', () => {
 				homeroomTeacherId: teacherId,
 				homeroomTeacherName: 'Test Teacher'
 			});
+		});
+
+		it('rejects creating a class with steve.stevechen@gmail.com as homeroom teacher while allowing another super', async () => {
+			const t = await convexTest(schema, modules);
+			const mock = createMockAdapter([
+				{ id: 'BaDevSuper_CaseSensitive', email: 'steve.stevechen@gmail.com', name: 'Dev Super' },
+				{ id: 'ba-other-super', email: 'steve@hwhs.tc.edu.tw', name: 'School Super' }
+			]);
+			vi.spyOn(authComponent, 'adapter').mockImplementation(() => {
+				return (() => Promise.resolve(mock.adapter)) as never;
+			});
+
+			const opaqueSuperId = await t.run((ctx) =>
+				ctx.db.insert('users', {
+					authId: 'BaDevSuper_CaseSensitive',
+					name: 'Dev Super',
+					role: 'super',
+					status: 'active'
+				})
+			);
+			const directSuperId = await t.run((ctx) =>
+				ctx.db.insert('users', {
+					authId: 'steve.stevechen@gmail.com',
+					name: 'Dev Super Direct',
+					role: 'super',
+					status: 'active'
+				})
+			);
+			const otherSuperId = await t.run((ctx) =>
+				ctx.db.insert('users', {
+					authId: 'ba-other-super',
+					name: 'School Super',
+					role: 'super',
+					status: 'active'
+				})
+			);
+
+			await expect(
+				t.mutation(api.classes.create, {
+					grade: 9,
+					class: '3',
+					homeroomTeacherId: opaqueSuperId
+				})
+			).rejects.toThrow('This account cannot be assigned to a class');
+
+			await expect(
+				t.mutation(api.classes.create, {
+					grade: 9,
+					class: '4',
+					homeroomTeacherId: directSuperId
+				})
+			).rejects.toThrow('This account cannot be assigned to a class');
+
+			const classId = await t.mutation(api.classes.create, {
+				grade: 9,
+				class: '5',
+				homeroomTeacherId: otherSuperId
+			});
+			const created = await t.query(api.classes.getById, { id: classId });
+			expect(created?.homeroomTeacherId).toBe(otherSuperId);
 		});
 	});
 
@@ -629,6 +692,77 @@ describe('classes', () => {
 					homeroomTeacherId: teacherId
 				})
 			).rejects.toThrow('Class not found');
+		});
+
+		it('rejects updating homeroomTeacherId to steve.stevechen@gmail.com while allowing another super or clearing', async () => {
+			const t = await convexTest(schema, modules);
+			const mock = createMockAdapter([
+				{ id: 'BaDevSuper_CaseSensitive', email: 'steve.stevechen@gmail.com', name: 'Dev Super' },
+				{ id: 'ba-other-super', email: 'steve@hwhs.tc.edu.tw', name: 'School Super' }
+			]);
+			vi.spyOn(authComponent, 'adapter').mockImplementation(() => {
+				return (() => Promise.resolve(mock.adapter)) as never;
+			});
+
+			const opaqueSuperId = await t.run((ctx) =>
+				ctx.db.insert('users', {
+					authId: 'BaDevSuper_CaseSensitive',
+					name: 'Dev Super',
+					role: 'super',
+					status: 'active'
+				})
+			);
+			const directSuperId = await t.run((ctx) =>
+				ctx.db.insert('users', {
+					authId: 'steve.stevechen@gmail.com',
+					name: 'Dev Super Direct',
+					role: 'super',
+					status: 'active'
+				})
+			);
+			const otherSuperId = await t.run((ctx) =>
+				ctx.db.insert('users', {
+					authId: 'ba-other-super',
+					name: 'School Super',
+					role: 'super',
+					status: 'active'
+				})
+			);
+
+			const classId = await t.mutation(api.classes.create, {
+				grade: 8,
+				class: '1'
+			});
+
+			await expect(
+				t.mutation(api.classes.update, {
+					id: classId,
+					homeroomTeacherId: opaqueSuperId
+				})
+			).rejects.toThrow('This account cannot be assigned to a class');
+
+			await expect(
+				t.mutation(api.classes.update, {
+					id: classId,
+					homeroomTeacherId: directSuperId
+				})
+			).rejects.toThrow('This account cannot be assigned to a class');
+
+			await t.mutation(api.classes.update, {
+				id: classId,
+				homeroomTeacherId: otherSuperId
+			});
+			expect((await t.query(api.classes.getById, { id: classId }))?.homeroomTeacherId).toBe(
+				otherSuperId
+			);
+
+			await t.mutation(api.classes.update, {
+				id: classId,
+				homeroomTeacherId: undefined
+			});
+			expect(
+				(await t.query(api.classes.getById, { id: classId }))?.homeroomTeacherId
+			).toBeUndefined();
 		});
 	});
 

@@ -42,7 +42,22 @@ export type AccessSubject = {
 	status?: UserStatus;
 	enrollmentStatus?: StudentStatus;
 	departmentRoles?: DepartmentRoles;
+	email?: string;
 };
+
+/**
+ * Accounts reserved purely for system administration/development that must never
+ * appear in class teacher dropdowns or be assigned to teach a class.
+ */
+export const NON_ASSIGNABLE_EMAILS = ['steve.stevechen@gmail.com'] as const;
+
+const NON_ASSIGNABLE_EMAIL_SET = new Set<string>(NON_ASSIGNABLE_EMAILS);
+
+/** True when the email belongs to an account excluded from class teaching assignment. */
+export function isNonAssignableEmail(email?: string | null): boolean {
+	if (!email) return false;
+	return NON_ASSIGNABLE_EMAIL_SET.has(email.trim().toLowerCase());
+}
 
 export const noEvaluationCapabilities: EvaluationCapabilities = {
 	viewAnyEvaluation: false,
@@ -181,7 +196,20 @@ export function isActiveEslStaff(subject: AccessSubject): boolean {
  * backend refuses to record.
  */
 export function canTeachEslClass(subject: AccessSubject): boolean {
-	return (subject.status ?? 'active') === 'active' && isEslStaff(subject);
+	return (
+		(subject.status ?? 'active') === 'active' &&
+		isEslStaff(subject) &&
+		!isNonAssignableEmail(subject.email)
+	);
+}
+
+/**
+ * True when the subject is eligible to be assigned as an International homeroom
+ * teacher: International staff (excluding students and ESL-only staff) and not
+ * a reserved non-assignable account.
+ */
+export function canBeHomeroomTeacher(subject: AccessSubject): boolean {
+	return isStaff(subject) && isInternationalStaff(subject) && !isNonAssignableEmail(subject.email);
 }
 
 /** True when the subject is a Student whose record is Enrolled. */

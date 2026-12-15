@@ -1,7 +1,12 @@
 import { mutation, query } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { authComponent, requireEslAdmin, requireEslStaff } from '../auth';
+import {
+	attachNonAssignableEmails,
+	authComponent,
+	requireEslAdmin,
+	requireEslStaff
+} from '../auth';
 import {
 	resolveDepartmentRoles,
 	isSuper,
@@ -194,7 +199,7 @@ export const getProfile = query({
  * Available to ESL staff (not just admins) because a teacher sees the same
  * dropdown on their own roster.
  *
- * cost: 1 bounded users take.
+ * cost: 1 bounded users take + 1 Better Auth lookup per non-assignable email.
  */
 export const listAssignable = query({
 	args: {},
@@ -202,8 +207,9 @@ export const listAssignable = query({
 		await requireEslStaff(ctx);
 
 		const users = await ctx.db.query('users').take(200);
+		const staff = await attachNonAssignableEmails(ctx, users);
 
-		return users
+		return staff
 			.filter((u) => staffRole(u.role) !== null && canTeachEslClass(u))
 			.map((u) => ({ _id: u._id, name: displayStaffName(u.name) }))
 			.sort((a, b) => normalizeStaffName(a.name).localeCompare(normalizeStaffName(b.name)));

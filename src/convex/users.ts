@@ -1,20 +1,22 @@
 import { v } from 'convex/values';
-import { query, mutation } from './_generated/server';
+import { query, mutation, internalMutation } from './_generated/server';
 import type { MutationCtx } from './_generated/server';
 import { verifyJWT } from 'better-auth/crypto';
 import {
 	requireAdminForSensitiveOperation,
 	requireSuperForSensitiveOperation,
 	getAuthenticatedUser,
-	authComponent
+	authComponent,
+	attachNonAssignableEmails
 } from './auth';
 import { isStudentEmailAddress, resolveStudentFromEmail } from './shared/student';
 import {
 	getEvaluationCapabilities,
 	noEvaluationCapabilities,
-	isStaff,
+	canBeHomeroomTeacher,
 	isInternationalStaff,
 	isEslStaff,
+	isNonAssignableEmail,
 	type AuthorizationActor,
 	type DepartmentRole
 } from './shared/authorization';
@@ -263,16 +265,21 @@ export const list = query({
 	}
 });
 
-// Optimized query to fetch only teachers and admins (for class assignment)
+/**
+ * Fetch active/pending International staff eligible for homeroom assignment.
+ *
+ * cost: 1 bounded users take + 1 Better Auth lookup per non-assignable email.
+ */
 export const getTeachers = query({
 	args: {},
 	handler: async (ctx) => {
 		await requireAdminForSensitiveOperation(ctx);
 
 		const allUsers = await ctx.db.query('users').take(200);
-		// Filter to International staff only (exclude ESL-only staff from homeroom pickers)
-		const teachers = allUsers
-			.filter((u) => isStaff(u) && isInternationalStaff(u))
+		const staff = await attachNonAssignableEmails(ctx, allUsers);
+		// Filter to eligible International staff only (exclude ESL-only staff and reserved non-assignable accounts)
+		const teachers = staff
+			.filter((u) => canBeHomeroomTeacher(u))
 			.map((u) => ({
 				...u,
 				name: displayStaffName(u.name),
@@ -590,5 +597,53 @@ export const deleteUserAfter5Years = mutation({
 		await ctx.db.delete(args.userId);
 
 		return { success: true, message: 'User and linked auth account permanently deleted' };
+	}
+});
+
+/**
+ * Idempotently clears any existing ESL (`esl_classes.teacherId`) or
+ * International homeroom (`classes.homeroomTeacherId`) class assignments
+ * pointing to a reserved non-assignable account (e.g. `steve.stevechen@gmail.com`).
+ *
+ * `.collect()` is used deliberately because this is an internal one-off cleanup
+ * mutation (not a public query) scanning a small staff table (tens of rows).
+ * cost: 1 Better Auth lookup per non-assignable email + 1 users scan +
+ * 2 indexed class scans per matched user + K class patches.
+ */
+export const unassignNonAssignableTeachers = internalMutation({
+	args: {},
+	handler: async (ctx) => {
+		const allUsers = await ctx.db.query('users').collect();
+		const enriched = await attachNonAssignableEmails(ctx, allUsers);
+		const targets = enriched.filter((u) => isNonAssignableEmail(u.email));
+
+		let eslClassesCleared = 0;
+		let homeroomClassesCleared = 0;
+
+		for (const user of targets) {
+			const eslClasses = await ctx.db
+				.query('esl_classes')
+				.withIndex('by_teacherId', (q) => q.eq('teacherId', user._id))
+				.collect();
+			for (const cls of eslClasses) {
+				await ctx.db.patch(cls._id, { teacherId: undefined });
+				eslClassesCleared++;
+			}
+
+			const homeroomClasses = await ctx.db
+				.query('classes')
+				.withIndex('by_teacher', (q) => q.eq('homeroomTeacherId', user._id))
+				.collect();
+			for (const cls of homeroomClasses) {
+				await ctx.db.patch(cls._id, { homeroomTeacherId: undefined });
+				homeroomClassesCleared++;
+			}
+		}
+
+		return {
+			matchedUsers: targets.length,
+			eslClassesCleared,
+			homeroomClassesCleared
+		};
 	}
 });

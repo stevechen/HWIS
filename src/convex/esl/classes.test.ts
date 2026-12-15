@@ -6,9 +6,11 @@ import {
 	seedEslStaff,
 	seedUser,
 	seedRosterReady,
+	createMockAdapter,
 	ESL_ALICE,
 	ESL_BOB
 } from '../test.setup';
+import { authComponent } from '../auth';
 import { api } from '../_generated/api';
 import schema from '../schema';
 
@@ -140,6 +142,50 @@ describe('esl classes', () => {
 			await expect(
 				t.mutation(api.esl.classes.assignTeacher, { id: classIds[0], teacherId: pendingId })
 			).rejects.toThrow('Teacher does not have an ESL role');
+		});
+
+		it('rejects assigning steve.stevechen@gmail.com via Better Auth opaque authId or direct email while allowing another active super', async () => {
+			const t = await asEslAdmin();
+			const mock = createMockAdapter([
+				{ id: 'BaDevSuper_CaseSensitive', email: 'steve.stevechen@gmail.com', name: 'Dev Super' },
+				{ id: 'ba-other-super', email: 'steve@hwhs.tc.edu.tw', name: 'School Super' }
+			]);
+			vi.spyOn(authComponent, 'adapter').mockImplementation(() => {
+				return (() => Promise.resolve(mock.adapter)) as never;
+			});
+
+			const { classIds } = await createG7(t);
+			const opaqueSuperId = await seedUser(t, {
+				authId: 'BaDevSuper_CaseSensitive',
+				name: 'Dev Super',
+				role: 'super',
+				status: 'active',
+				departmentRoles: { esl: 'admin' }
+			});
+			const directSuperId = await seedUser(t, {
+				authId: 'steve.stevechen@gmail.com',
+				name: 'Dev Super Direct',
+				role: 'super',
+				status: 'active'
+			});
+			const otherSuperId = await seedUser(t, {
+				authId: 'ba-other-super',
+				name: 'School Super',
+				role: 'super',
+				status: 'active'
+			});
+
+			await expect(
+				t.mutation(api.esl.classes.assignTeacher, { id: classIds[0], teacherId: opaqueSuperId })
+			).rejects.toThrow('This account cannot be assigned to a class');
+			await expect(
+				t.mutation(api.esl.classes.assignTeacher, { id: classIds[0], teacherId: directSuperId })
+			).rejects.toThrow('This account cannot be assigned to a class');
+
+			await t.mutation(api.esl.classes.assignTeacher, { id: classIds[0], teacherId: otherSuperId });
+			expect(
+				await t.query(api.esl.classes.listByTeacher, { teacherId: otherSuperId })
+			).toHaveLength(1);
 		});
 	});
 

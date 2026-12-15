@@ -1,7 +1,8 @@
-import { query, mutation } from './_generated/server';
+import { query, mutation, type MutationCtx } from './_generated/server';
 import { v } from 'convex/values';
-import { requireAdminForSensitiveOperation } from './auth';
+import { attachNonAssignableEmails, requireAdminForSensitiveOperation } from './auth';
 import type { Id } from './_generated/dataModel';
+import { canBeHomeroomTeacher, isNonAssignableEmail } from './shared/authorization';
 import {
 	GRADES,
 	MIN_IB_GRADE,
@@ -11,6 +12,22 @@ import {
 	protectedClassErrorMessage
 } from './shared/class_roster';
 import { displayStaffName } from './shared/staff_name';
+
+async function assertAssignableHomeroomTeacher(
+	ctx: MutationCtx,
+	teacherId: Id<'users'>
+): Promise<void> {
+	const teacher = await ctx.db.get(teacherId);
+	if (!teacher) throw new Error('Teacher not found');
+	const [subject] = await attachNonAssignableEmails(ctx, [teacher]);
+	if (!canBeHomeroomTeacher(subject)) {
+		throw new Error(
+			isNonAssignableEmail(subject.email)
+				? 'This account cannot be assigned to a class'
+				: 'Teacher is not eligible for an International homeroom class'
+		);
+	}
+}
 
 export const list = query({
 	args: {
@@ -219,6 +236,10 @@ export const create = mutation({
 			throw new Error(`Class ${getDisplayName(args.grade, className, gradeCount)} already exists`);
 		}
 
+		if (args.homeroomTeacherId) {
+			await assertAssignableHomeroomTeacher(ctx, args.homeroomTeacherId);
+		}
+
 		const id = await ctx.db.insert('classes', {
 			grade: args.grade,
 			class: className,
@@ -241,6 +262,10 @@ export const update = mutation({
 		const existing = await ctx.db.get(args.id);
 		if (!existing) {
 			throw new Error('Class not found');
+		}
+
+		if (args.homeroomTeacherId) {
+			await assertAssignableHomeroomTeacher(ctx, args.homeroomTeacherId);
 		}
 
 		await ctx.db.patch(args.id, {

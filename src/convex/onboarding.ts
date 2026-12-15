@@ -9,7 +9,7 @@ import {
 	requireAdminForSensitiveOperation
 } from './auth';
 import { isStudentEmailAddress } from './shared/student';
-import { isAdmin } from './shared/authorization';
+import { isAdmin, isNonAssignableEmail, type DepartmentRoles } from './shared/authorization';
 import { normalizeStaffName } from './shared/staff_name';
 
 type BetterAuthUser = {
@@ -64,13 +64,17 @@ export const ensureUserProfile = mutation({
 		const role = allowlistedRole ?? 'teacher';
 		const status = allowlistedRole ? 'active' : (existing?.status ?? 'pending');
 		const internationalRole = mapRoleToInternational(role);
-		// ESL access is strictly opt-in: only allowlisted owner accounts receive
-		// both departments automatically; every other new staff signup starts as
+		const isNonAssignable = isNonAssignableEmail(userEmail);
+		// ESL access is strictly opt-in: allowlisted teaching/admin owner accounts
+		// receive both departments automatically; non-assignable super accounts
+		// keep empty departmentRoles so "No ESL role" sticks across logins while
+		// `role: 'super'` retains universal access. Every other signup starts as
 		// International-only pending approval.
-		const eslRole = allowlistedRole !== null ? mapRoleToEsl(role) : undefined;
+		const eslRole = allowlistedRole !== null && !isNonAssignable ? mapRoleToEsl(role) : undefined;
 
-		const departmentRoles =
-			eslRole !== undefined
+		const departmentRoles: DepartmentRoles = isNonAssignable
+			? {}
+			: eslRole !== undefined
 				? { international: internationalRole, esl: eslRole }
 				: { international: internationalRole };
 

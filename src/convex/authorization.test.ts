@@ -32,6 +32,9 @@ import {
 	canDownloadBackup,
 	canRenameBackup,
 	canDeleteBackup,
+	isNonAssignableEmail,
+	canTeachEslClass,
+	canBeHomeroomTeacher,
 	type AccessSubject,
 	type Role,
 	type UserStatus
@@ -661,5 +664,120 @@ describe('department-scoped backup predicates', () => {
 			expect(canRenameBackup(superUser, systemBackup, department)).toBe(true);
 			expect(canDeleteBackup(superUser, systemBackup, department)).toBe(true);
 		}
+	});
+});
+
+describe('class teacher assignment predicates', () => {
+	it('identifies only steve.stevechen@gmail.com as non-assignable regardless of case or whitespace', () => {
+		expect(isNonAssignableEmail('steve.stevechen@gmail.com')).toBe(true);
+		expect(isNonAssignableEmail(' STEVE.SteveChen@gmail.com ')).toBe(true);
+		expect(isNonAssignableEmail(undefined)).toBe(false);
+		expect(isNonAssignableEmail(null)).toBe(false);
+		expect(isNonAssignableEmail('')).toBe(false);
+		expect(isNonAssignableEmail('steve@hwhs.tc.edu.tw')).toBe(false);
+		expect(isNonAssignableEmail('steve.homecook@gmail.com')).toBe(false);
+	});
+
+	it('excludes steve.stevechen@gmail.com from canTeachEslClass while keeping other super and assignable staff eligible', () => {
+		expect(
+			canTeachEslClass(
+				subject({
+					role: 'super',
+					status: 'active',
+					departmentRoles: { esl: 'admin' },
+					email: 'steve.stevechen@gmail.com'
+				})
+			)
+		).toBe(false);
+		expect(
+			canTeachEslClass(
+				subject({
+					role: 'super',
+					status: 'active',
+					email: 'other-super@hwhs.tc.edu.tw'
+				})
+			)
+		).toBe(true);
+		expect(canTeachEslClass(subject({ role: 'super', status: 'active' }))).toBe(true);
+		expect(
+			canTeachEslClass(
+				subject({
+					role: 'admin',
+					status: 'active',
+					departmentRoles: { international: 'admin', esl: 'admin' },
+					email: 'steve@hwhs.tc.edu.tw'
+				})
+			)
+		).toBe(true);
+		expect(
+			canTeachEslClass(
+				subject({
+					role: 'teacher',
+					status: 'active',
+					departmentRoles: { esl: 'teacher' },
+					email: 'steve.homecook@gmail.com'
+				})
+			)
+		).toBe(true);
+	});
+
+	it('excludes steve.stevechen@gmail.com from canBeHomeroomTeacher while preserving International staff rules', () => {
+		expect(
+			canBeHomeroomTeacher(
+				subject({
+					role: 'super',
+					status: 'active',
+					email: 'steve.stevechen@gmail.com'
+				})
+			)
+		).toBe(false);
+		expect(
+			canBeHomeroomTeacher(
+				subject({
+					role: 'teacher',
+					status: 'active',
+					departmentRoles: { esl: 'teacher' }
+				})
+			)
+		).toBe(false);
+		expect(canBeHomeroomTeacher(subject({ role: 'student', status: 'active' }))).toBe(false);
+		expect(
+			canBeHomeroomTeacher(
+				subject({
+					role: 'teacher',
+					status: 'active',
+					departmentRoles: undefined
+				})
+			)
+		).toBe(true);
+		expect(
+			canBeHomeroomTeacher(
+				subject({
+					role: 'admin',
+					status: 'active',
+					departmentRoles: { international: 'admin', esl: 'admin' },
+					email: 'steve@hwhs.tc.edu.tw'
+				})
+			)
+		).toBe(true);
+		expect(
+			canBeHomeroomTeacher(
+				subject({
+					role: 'teacher',
+					status: 'active',
+					departmentRoles: { international: 'teacher', esl: 'teacher' },
+					email: 'steve.homecook@gmail.com'
+				})
+			)
+		).toBe(true);
+		expect(
+			canBeHomeroomTeacher(
+				subject({
+					role: 'super',
+					status: 'active',
+					email: 'other-super@hwhs.tc.edu.tw'
+				})
+			)
+		).toBe(true);
 	});
 });

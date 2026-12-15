@@ -1,8 +1,8 @@
 import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslAdmin, requireEslStaff } from '../auth';
-import { canTeachEslClass } from '../shared/authorization';
+import { attachNonAssignableEmails, requireEslAdmin, requireEslStaff } from '../auth';
+import { canTeachEslClass, isNonAssignableEmail } from '../shared/authorization';
 import { displayStaffName } from '../shared/staff_name';
 import { cohortHomeroomSet, findBandCohorts, findBandCohortsWithHomerooms } from './bands';
 import {
@@ -248,10 +248,17 @@ export const assignTeacher = mutation({
 		if (args.teacherId) {
 			const teacher = await ctx.db.get(args.teacherId);
 			if (!teacher) throw new Error('Teacher not found');
+			const [subject] = await attachNonAssignableEmails(ctx, [teacher]);
 			// Eligibility is decided by the same predicate that fills the teacher
 			// dropdown (`listAssignable`), so a write can never accept a teacher
 			// the UI would refuse to offer.
-			if (!canTeachEslClass(teacher)) throw new Error('Teacher does not have an ESL role');
+			if (!canTeachEslClass(subject)) {
+				throw new Error(
+					isNonAssignableEmail(subject.email)
+						? 'This account cannot be assigned to a class'
+						: 'Teacher does not have an ESL role'
+				);
+			}
 		}
 
 		// The gate runs against the class's *saved* week, since a teacher is assigned

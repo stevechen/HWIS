@@ -1,5 +1,12 @@
 import { describe, it, expect, afterEach, vi } from 'vite-plus/test';
-import { convexTest, modules, mockAuthUser, seedEslStaff, seedUser } from '../test.setup';
+import {
+	convexTest,
+	modules,
+	mockAuthUser,
+	seedEslStaff,
+	seedUser,
+	createMockAdapter
+} from '../test.setup';
 import { authComponent } from '../auth';
 import { api } from '../_generated/api';
 import schema from '../schema';
@@ -58,6 +65,28 @@ describe('esl staff', () => {
 			const legacy = staff.find((s: { _id: string }) => s._id === legacyId);
 			expect(legacy?.eslRole).toBeNull();
 			expect(legacy?.internationalRole).toBe('teacher');
+		});
+
+		it('keeps steve.stevechen@gmail.com visible in the ESL department users list', async () => {
+			const { t } = await asEslAdmin();
+			const mock = createMockAdapter([
+				{ id: 'ba-dev-super', email: 'steve.stevechen@gmail.com', name: 'Dev Super' }
+			]);
+			vi.spyOn(authComponent, 'adapter').mockImplementation(() => {
+				return (() => Promise.resolve(mock.adapter)) as never;
+			});
+
+			const devSuperId = await seedUser(t, {
+				authId: 'ba-dev-super',
+				name: 'Dev Super',
+				role: 'super',
+				status: 'active',
+				departmentRoles: {}
+			});
+
+			const staff = await t.query(api.esl.staff.list, {});
+
+			expect(staff.some((s: { _id: string }) => s._id === devSuperId)).toBe(true);
 		});
 
 		it('excludes students', async () => {
@@ -127,6 +156,59 @@ describe('esl staff', () => {
 			const staff = await t.query(api.esl.staff.listAssignable, {});
 
 			expect(staff.some((s: { _id: string }) => s._id === superId)).toBe(true);
+		});
+
+		it('excludes steve.stevechen@gmail.com via Better Auth opaque authId while keeping steve.homecook@gmail.com and other super accounts', async () => {
+			const t = await asEslTeacher();
+			const mock = createMockAdapter([
+				{ id: 'BaDevSuper_CaseSensitive', email: 'steve.stevechen@gmail.com', name: 'Dev Super' },
+				{ id: 'ba-homecook', email: 'steve.homecook@gmail.com', name: 'Homecook Teacher' },
+				{ id: 'ba-school-super', email: 'steve@hwhs.tc.edu.tw', name: 'School Super' }
+			]);
+			vi.spyOn(authComponent, 'adapter').mockImplementation(() => {
+				return (() => Promise.resolve(mock.adapter)) as never;
+			});
+
+			const devSuperId = await seedUser(t, {
+				authId: 'BaDevSuper_CaseSensitive',
+				name: 'Dev Super',
+				role: 'super',
+				status: 'active',
+				departmentRoles: { esl: 'admin' }
+			});
+			const homecookId = await seedUser(t, {
+				authId: 'ba-homecook',
+				name: 'Homecook Teacher',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'teacher' }
+			});
+			const schoolSuperId = await seedUser(t, {
+				authId: 'ba-school-super',
+				name: 'School Super',
+				role: 'super',
+				status: 'active'
+			});
+
+			const staff = await t.query(api.esl.staff.listAssignable, {});
+
+			expect(staff.some((s: { _id: string }) => s._id === devSuperId)).toBe(false);
+			expect(staff.some((s: { _id: string }) => s._id === homecookId)).toBe(true);
+			expect(staff.some((s: { _id: string }) => s._id === schoolSuperId)).toBe(true);
+		});
+
+		it('excludes steve.stevechen@gmail.com when authId is stored directly as the email', async () => {
+			const t = await asEslTeacher();
+			const devSuperId = await seedUser(t, {
+				authId: 'steve.stevechen@gmail.com',
+				name: 'Dev Super Direct',
+				role: 'super',
+				status: 'active'
+			});
+
+			const staff = await t.query(api.esl.staff.listAssignable, {});
+
+			expect(staff.some((s: { _id: string }) => s._id === devSuperId)).toBe(false);
 		});
 
 		it('excludes staff who have no ESL assignment', async () => {
