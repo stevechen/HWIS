@@ -823,4 +823,88 @@ describe('restore versioning & snapshot completeness', () => {
 		const students = await t.run(async (ctx) => ctx.db.query('students').collect());
 		expect(students.map((student) => student._id)).toEqual([studentId]);
 	});
+
+	test('remaps users across deployments by email fallback when authId differs', async () => {
+		const t = await convexTest(schema, modules);
+
+		const prodTeacherId = await t.run(async (ctx) => {
+			return await ctx.db.insert('users', {
+				authId: 'prod-teacher-auth',
+				name: 'Prod Teacher',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'teacher' }
+			});
+		});
+
+		const payload: RestorePayload = {
+			version: SNAPSHOT_VERSION,
+			students: [
+				{
+					_id: 'stu-1',
+					englishName: 'Alice',
+					chineseName: '愛麗絲',
+					studentId: 'S001',
+					classId: 'cls-1',
+					status: 'Enrolled',
+					note: ''
+				}
+			],
+			evaluations: [
+				{
+					_id: 'eval-1',
+					studentId: 'stu-1',
+					teacherId: 'local-teacher-doc',
+					value: 2,
+					categoryId: 'cat-1',
+					details: 'Helpful',
+					timestamp: 1000,
+					semesterId: '2026-H1'
+				}
+			],
+			users: [
+				{
+					_id: 'local-teacher-doc',
+					authId: 'local-teacher-auth',
+					email: 'Teacher@hwhs.tc.edu.tw',
+					name: 'Local Teacher',
+					role: 'teacher',
+					status: 'active',
+					departmentRoles: { international: 'teacher' }
+				}
+			],
+			categories: [
+				{
+					_id: 'cat-1',
+					name: 'Citizenship',
+					meritCriteria: ['Good'],
+					demeritCriteria: ['Bad'],
+					casAlignment: []
+				}
+			],
+			classes: [{ _id: 'cls-1', grade: 10, class: '1', homeroomTeacherId: 'local-teacher-doc' }],
+			houseEvents: []
+		};
+
+		const result = await t.run(async (ctx) =>
+			applyRestore(ctx, payload, {
+				resolveAuthIdByEmail: async (email) =>
+					email === 'teacher@hwhs.tc.edu.tw' ? 'prod-teacher-auth' : null
+			})
+		);
+
+		expect(result.skippedEvaluations).toEqual([]);
+		const users = await t.run(async (ctx) => ctx.db.query('users').collect());
+		expect(users).toHaveLength(1);
+		expect(users[0]._id).toBe(prodTeacherId);
+		expect(users[0].authId).toBe('prod-teacher-auth');
+		expect(users[0].departmentRoles).toEqual({ esl: 'teacher', international: 'teacher' });
+
+		const classes = await t.run(async (ctx) => ctx.db.query('classes').collect());
+		expect(classes[0].homeroomTeacherId).toBe(prodTeacherId);
+
+		const evaluations = await t.run(async (ctx) => ctx.db.query('evaluations').collect());
+		expect(evaluations).toHaveLength(1);
+		expect(evaluations[0].teacherId).toBe(prodTeacherId);
+	});
 });

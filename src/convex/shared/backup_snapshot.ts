@@ -79,13 +79,23 @@ export const ESL_SNAPSHOT_TABLES = [
  * written before the HWIS/ESL split do not carry it; those read as
  * `international` through `resolveBackupDepartment`.
  */
+/** A user record serialized in a snapshot, optionally enriched with Better Auth email for cross-deployment restore. */
+export type SnapshotUser = Doc<'users'> & {
+	email?: string;
+};
+
+/** Options for collecting a department snapshot. */
+export type SnapshotBuildOptions = {
+	emailByAuthId?: ReadonlyMap<string, string>;
+};
+
 export type BackupSnapshot = {
 	exportedAt: string;
 	version: string;
 	department?: Department;
 	students: Doc<'students'>[];
 	evaluations: Doc<'evaluations'>[];
-	users: Doc<'users'>[];
+	users: SnapshotUser[];
 	categories: Doc<'point_categories'>[];
 	classes: Doc<'classes'>[];
 	houseEvents: Doc<'house_events'>[];
@@ -115,7 +125,10 @@ export type BackupSnapshot = {
  * - Explicit/hybrid staff are included for each department they belong to;
  *   legacy staff (base role only) read as International.
  */
-function filterUsersByDepartment(users: Doc<'users'>[], department: Department): Doc<'users'>[] {
+export function filterUsersByDepartment(
+	users: Doc<'users'>[],
+	department: Department
+): Doc<'users'>[] {
 	return users.filter((user) => {
 		if (user.role === 'super') return true;
 		if (user.role === 'student') return department === 'international';
@@ -123,11 +136,24 @@ function filterUsersByDepartment(users: Doc<'users'>[], department: Department):
 	});
 }
 
+function attachUserEmails(
+	users: Doc<'users'>[],
+	emailByAuthId?: ReadonlyMap<string, string>
+): SnapshotUser[] {
+	if (!emailByAuthId || emailByAuthId.size === 0) return users;
+	return users.map((user) => {
+		const raw = user.authId ? emailByAuthId.get(user.authId) : undefined;
+		const email = raw?.trim().toLowerCase();
+		return email ? { ...user, email } : user;
+	});
+}
+
 // Collects a department snapshot. Reads each table in parallel so a backup
 // reflects a single point in time.
 export async function buildSnapshot(
 	ctx: { db: GenericDatabaseReader<DataModel> },
-	department: Department
+	department: Department,
+	options: SnapshotBuildOptions = {}
 ): Promise<BackupSnapshot> {
 	const exportedAt = new Date().toISOString();
 
@@ -171,7 +197,7 @@ export async function buildSnapshot(
 			department,
 			students: [],
 			evaluations: [],
-			users: filterUsersByDepartment(users, department),
+			users: attachUserEmails(filterUsersByDepartment(users, department), options.emailByAuthId),
 			categories: [],
 			classes: [],
 			houseEvents: [],
@@ -218,7 +244,7 @@ export async function buildSnapshot(
 		department,
 		students,
 		evaluations,
-		users: filterUsersByDepartment(users, department),
+		users: attachUserEmails(filterUsersByDepartment(users, department), options.emailByAuthId),
 		categories,
 		classes,
 		houseEvents,
@@ -249,6 +275,7 @@ export type InsertBackupOptions = {
 	source?: BackupSource;
 	e2eTag?: string;
 	department?: Department;
+	emailByAuthId?: ReadonlyMap<string, string>;
 };
 
 /** The department a stored backup belongs to, defaulting legacy rows to HWIS. */
@@ -276,7 +303,9 @@ export async function createStoredBackup(
 	options: InsertBackupOptions = {}
 ): Promise<{ backupId: Id<'backups'>; snapshot: BackupSnapshot }> {
 	const department = normalizeDepartment(options.department);
-	const snapshot = await buildSnapshot(ctx, department);
+	const snapshot = await buildSnapshot(ctx, department, {
+		emailByAuthId: options.emailByAuthId
+	});
 	const backupId = await insertBackupRecord(ctx, snapshot, { ...options, department });
 	return { backupId, snapshot };
 }

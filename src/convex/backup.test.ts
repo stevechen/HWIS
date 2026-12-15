@@ -12,6 +12,7 @@ import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { buildSnapshot, insertBackupRecord } from './shared/backup_snapshot';
 import { setTestAuthRole } from './testAuth';
+import { authComponent } from './auth';
 
 describe('restoreFromBackup', () => {
 	test('clears existing data before restoring backup data', async () => {
@@ -1547,5 +1548,176 @@ describe('department-scoped backup authorization', () => {
 
 		await signInInternationalAdmin(t);
 		await expect(t.mutation(api.backup.clearEslData, {})).rejects.toThrow(/Forbidden/);
+	});
+
+	test('cross-deployment ESL export includes email and restoreFromBackupPayload remaps by email fallback', async () => {
+		const t = await convexTest(schema, modules);
+
+		const { adminId, teacherId } = await t.run(async (ctx) => {
+			const adminId = await ctx.db.insert('users', {
+				authId: 'local-esl-admin-auth',
+				name: 'ESL Admin',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'admin' }
+			});
+			const teacherId = await ctx.db.insert('users', {
+				authId: 'local-steve-auth',
+				name: 'Steve Chen',
+				role: 'admin',
+				status: 'active',
+				departmentRoles: { esl: 'admin', international: 'admin' }
+			});
+			const cohortId = await ctx.db.insert('esl_cohorts', {
+				year: '2026-2027',
+				grade: 7,
+				level: 'Basic',
+				classNumber: '1',
+				status: 'active',
+				createdAt: 1
+			});
+			const classId = await ctx.db.insert('esl_classes', {
+				cohortId,
+				type: 'CLIL',
+				name: 'G7 Basic 1 CLIL',
+				teacherId,
+				status: 'active',
+				createdAt: 2
+			});
+			await ctx.db.insert('teacher_notes', {
+				classId,
+				date: '2026-09-01',
+				teacherId,
+				text: 'Day 1 plan',
+				updatedAt: 3,
+				updatedBy: teacherId
+			});
+			return { adminId, teacherId };
+		});
+
+		try {
+			const emailByAuthId: Record<string, string> = {
+				'local-esl-admin-auth': 'esl-admin@hwhs.tc.edu.tw',
+				'local-steve-auth': 'Steve@hwhs.tc.edu.tw'
+			};
+			vi.spyOn(authComponent, 'getAnyUserById').mockImplementation(async (_ctx, id) => {
+				const email = emailByAuthId[id];
+				return email
+					? ({
+							_id: id,
+							name: 'User',
+							email,
+							emailVerified: true,
+							createdAt: 1,
+							updatedAt: 1
+						} as never)
+					: null;
+			});
+
+			mockAuthUser({
+				_id: adminId,
+				authId: 'local-esl-admin-auth',
+				name: 'ESL Admin',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'admin' }
+			});
+
+			// 1. Export carries normalized lowercase emails alongside local authIds.
+			const exported = await t.query(api.backup.exportData, { department: 'esl' });
+			expect(exported.users.find((u) => u._id === teacherId)?.email).toBe('steve@hwhs.tc.edu.tw');
+
+			// Also verify createBackup persists emails on stored backup records.
+			const created = await t.mutation(api.backup.createBackup, {
+				department: 'esl',
+				name: 'Local Export With Emails'
+			});
+			const stored = await t.run(async (ctx) => ctx.db.get(created.backupId));
+			const storedData = stored?.data as
+				| { users?: Array<{ _id: string; email?: string }> }
+				| undefined;
+			expect(storedData?.users?.find((u) => u._id === teacherId)?.email).toBe(
+				'steve@hwhs.tc.edu.tw'
+			);
+
+			// 2. Simulate importing that local JSON into a prod deployment with different authIds.
+			await t.run(async (ctx) => {
+				await ctx.db.delete(adminId);
+				await ctx.db.delete(teacherId);
+				for (const cls of await ctx.db.query('esl_classes').collect()) {
+					await ctx.db.delete(cls._id);
+				}
+				for (const note of await ctx.db.query('teacher_notes').collect()) {
+					await ctx.db.delete(note._id);
+				}
+				for (const cohort of await ctx.db.query('esl_cohorts').collect()) {
+					await ctx.db.delete(cohort._id);
+				}
+			});
+
+			const { prodAdminId, prodTeacherId } = await t.run(async (ctx) => {
+				const prodAdminId = await ctx.db.insert('users', {
+					authId: 'prod-esl-admin-auth',
+					name: 'Prod ESL Admin',
+					role: 'teacher',
+					status: 'active',
+					departmentRoles: { esl: 'admin' }
+				});
+				const prodTeacherId = await ctx.db.insert('users', {
+					authId: 'prod-steve-auth',
+					name: 'Steve Chen',
+					role: 'admin',
+					status: 'active',
+					departmentRoles: { esl: 'teacher', international: 'admin' }
+				});
+				return { prodAdminId, prodTeacherId };
+			});
+
+			mockAuthUser({
+				_id: prodAdminId,
+				authId: 'prod-esl-admin-auth',
+				name: 'Prod ESL Admin',
+				role: 'teacher',
+				status: 'active',
+				departmentRoles: { esl: 'admin' }
+			});
+
+			const findOne = vi.fn(
+				async ({ where }: { model: string; where?: Array<{ field: string; value: unknown }> }) => {
+					const emailArg = where?.find((w) => w.field === 'email')?.value;
+					if (emailArg === 'steve@hwhs.tc.edu.tw') {
+						return { id: 'prod-steve-auth', email: 'steve@hwhs.tc.edu.tw' };
+					}
+					if (emailArg === 'esl-admin@hwhs.tc.edu.tw') {
+						return { id: 'prod-esl-admin-auth', email: 'esl-admin@hwhs.tc.edu.tw' };
+					}
+					return null;
+				}
+			);
+			vi.spyOn(authComponent, 'adapter').mockImplementation(() => {
+				return (() => Promise.resolve({ findOne })) as never;
+			});
+
+			const payload = JSON.parse(JSON.stringify(exported));
+			const res = await t.mutation(api.backup.restoreFromBackupPayload, {
+				backupData: payload,
+				department: 'esl'
+			});
+
+			expect(res.skippedReferences).toBeUndefined();
+			const restoredClasses = await t.run(async (ctx) => ctx.db.query('esl_classes').collect());
+			expect(restoredClasses).toHaveLength(1);
+			expect(restoredClasses[0].teacherId).toBe(prodTeacherId);
+
+			const restoredNotes = await t.run(async (ctx) => ctx.db.query('teacher_notes').collect());
+			expect(restoredNotes).toHaveLength(1);
+			expect(restoredNotes[0].teacherId).toBe(prodTeacherId);
+			expect(restoredNotes[0].updatedBy).toBe(prodTeacherId);
+
+			const prodTeacher = await t.run(async (ctx) => ctx.db.get(prodTeacherId));
+			expect(prodTeacher?.departmentRoles).toEqual({ esl: 'teacher', international: 'admin' });
+		} finally {
+			vi.restoreAllMocks();
+		}
 	});
 });
