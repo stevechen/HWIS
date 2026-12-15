@@ -892,12 +892,15 @@ export default defineSchema({
 				kind: v.union(
 					v.literal('image'),
 					v.literal('video'),
+					v.literal('url'),
 					v.literal('leaderboard_houses'),
 					v.literal('leaderboard_classes')
 				),
 				title: v.string(),
 				driveFileId: v.optional(v.string()),
 				mimeType: v.optional(v.string()),
+				url: v.optional(v.string()),
+				urlId: v.optional(v.id('slideshow_urls')),
 				durationSec: v.number(),
 				enabled: v.boolean(),
 				startDate: v.optional(v.string()),
@@ -909,6 +912,23 @@ export default defineSchema({
 	})
 		.index('by_key', ['key'])
 		.index('by_isDefault', ['isDefault']),
+
+	/**
+	 * Reusable web URLs for student work showcases in slideshow playlists.
+	 * Admin-managed in `/admin/slideshow`; URLs are copied onto playlist slides
+	 * on save/edit so live TV `getForDisplay` reads zero rows from this table (ADR-0019/0021).
+	 */
+	slideshow_urls: defineTable({
+		title: v.string(),
+		url: v.string(),
+		note: v.optional(v.string()),
+		createdAt: v.number(),
+		createdBy: v.optional(v.id('users')),
+		updatedAt: v.number(),
+		updatedBy: v.optional(v.id('users'))
+	})
+		.index('by_url', ['url'])
+		.index('by_updatedAt', ['updatedAt']),
 
 	/**
 	 * Admin Media Library metadata synced on demand from the school Admin's shared

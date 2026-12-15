@@ -11,7 +11,8 @@
 		AdminDisplay,
 		AdminMediaItem,
 		AdminPlaylist,
-		AdminSchedule
+		AdminSchedule,
+		AdminUrlItem
 	} from '$lib/components/slideshow/types';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
@@ -26,6 +27,7 @@
 	const adminStateQuery = useQuery(api.slideshow.getAdminState, () => ({}));
 	const driveConfigQuery = useQuery(api.slideshow.getDriveConfig, () => ({}));
 	const mediaLibraryQuery = useQuery(api.slideshow.listMediaLibrary, () => ({}));
+	const urlLibraryQuery = useQuery(api.slideshow.listUrlLibrary, () => ({}));
 
 	const displays = $derived<AdminDisplay[]>(displaysQuery.data ?? []);
 	const playlists = $derived<AdminPlaylist[]>(adminStateQuery.data?.playlists ?? []);
@@ -42,6 +44,7 @@
 		!driveConfigQuery.isLoading && driveConfig !== undefined && !driveConfig.credentialsConfigured
 	);
 	const mediaItems = $derived<AdminMediaItem[]>(mediaLibraryQuery.data?.items ?? []);
+	const urlItems = $derived<AdminUrlItem[]>(urlLibraryQuery.data ?? []);
 
 	let nowMs = $state(Date.now());
 	let activeTab = $state('playlists');
@@ -279,10 +282,12 @@
 			<PlaylistEditorTab
 				{playlists}
 				{mediaItems}
+				{urlItems}
 				{boards}
 				{boardThumbnails}
 				isLoading={adminStateQuery.isLoading}
 				mediaLoading={mediaLibraryQuery.isLoading}
+				urlsLoading={urlLibraryQuery.isLoading}
 				onFeedback={handleFeedback}
 			/>
 		</Tabs.Content>

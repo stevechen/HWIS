@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
 	DEFAULT_IMAGE_DURATION_SEC,
 	DEFAULT_LEADERBOARD_DURATION_SEC,
+	DEFAULT_URL_DURATION_SEC,
+	MAX_SLIDESHOW_URL_LENGTH,
 	classifyScheduleStatus,
 	defaultDurationForKind,
+	extractUrlHostname,
 	filterEligibleSlides,
 	findSameScopeScheduleConflict,
 	formatTaipeiDateTimeLocal,
 	migrateLegacySlides,
 	normalizePlaylistSlides,
+	normalizeShowcaseUrl,
 	parseTaipeiDateTimeLocal,
 	resolveActivePlaylistForDisplay,
 	slideUniqueKey,
@@ -16,10 +20,12 @@ import {
 } from '$convex/shared/slideshow';
 
 describe('slideshow shared validation, defaults, and migration (#311)', () => {
-	it('uses 6s default for images, 10s for leaderboards, and 0s (play-through) for videos', () => {
+	it('uses 6s default for images, 15s for URLs, 10s for leaderboards, and 0s (play-through) for videos', () => {
 		expect(DEFAULT_IMAGE_DURATION_SEC).toBe(6);
+		expect(DEFAULT_URL_DURATION_SEC).toBe(15);
 		expect(DEFAULT_LEADERBOARD_DURATION_SEC).toBe(10);
 		expect(defaultDurationForKind('image')).toBe(6);
+		expect(defaultDurationForKind('url')).toBe(15);
 		expect(defaultDurationForKind('leaderboard_houses')).toBe(10);
 		expect(defaultDurationForKind('leaderboard_classes')).toBe(10);
 		expect(defaultDurationForKind('video')).toBe(0);
@@ -162,6 +168,139 @@ describe('slideshow shared validation, defaults, and migration (#311)', () => {
 		);
 
 		expect(eligible.map((s) => s.id)).toEqual(['s1', 's3']);
+	});
+
+	it('validates showcase URLs verbatim (https only, no credentials/loopback, no self /display embed)', () => {
+		expect(
+			normalizeShowcaseUrl('  https://docs.google.com/presentation/d/abc/embed?start=true  ')
+		).toBe('https://docs.google.com/presentation/d/abc/embed?start=true');
+		expect(normalizeShowcaseUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe(
+			'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+		);
+
+		expect(() => normalizeShowcaseUrl('')).toThrow(/required/i);
+		expect(() =>
+			normalizeShowcaseUrl(`https://example.com/${'a'.repeat(MAX_SLIDESHOW_URL_LENGTH)}`)
+		).toThrow(/characters or fewer/i);
+		expect(() => normalizeShowcaseUrl('not a url')).toThrow(/valid https/i);
+		expect(() => normalizeShowcaseUrl('http://student-site.example.com')).toThrow(/https:\/\//i);
+		expect(() => normalizeShowcaseUrl('javascript:alert(1)')).toThrow(/https:\/\//i);
+		expect(() => normalizeShowcaseUrl('data:text/html,<h1>Hi</h1>')).toThrow(/https:\/\//i);
+		expect(() => normalizeShowcaseUrl('https://user:pass@example.com/work')).toThrow(
+			/credentials/i
+		);
+		expect(() => normalizeShowcaseUrl('https://localhost:5173/work')).toThrow(/loopback/i);
+		expect(() => normalizeShowcaseUrl('https://localhost./work')).toThrow(/loopback/i);
+		expect(() => normalizeShowcaseUrl('https://sub.localhost/work')).toThrow(/loopback/i);
+		expect(() => normalizeShowcaseUrl('https://127.0.0.1/work')).toThrow(/loopback/i);
+		expect(() => normalizeShowcaseUrl('https://0.0.0.0/work')).toThrow(/loopback/i);
+		expect(() => normalizeShowcaseUrl('https://[::1]/work')).toThrow(/loopback/i);
+		expect(() => normalizeShowcaseUrl('https://[::ffff:127.0.0.1]/work')).toThrow(/loopback/i);
+		expect(() => normalizeShowcaseUrl('https://[::ffff:0.0.0.0]/work')).toThrow(/loopback/i);
+
+		const opts = { blockedOrigins: ['https://hwis.vercel.app'] };
+		expect(() => normalizeShowcaseUrl('https://hwis.vercel.app/display/slideshow', opts)).toThrow(
+			/cannot embed hwis display/i
+		);
+		expect(() => normalizeShowcaseUrl('https://hwis.vercel.app/display', opts)).toThrow(
+			/cannot embed hwis display/i
+		);
+		expect(normalizeShowcaseUrl('https://hwis.vercel.app/showcase/art', opts)).toBe(
+			'https://hwis.vercel.app/showcase/art'
+		);
+		expect(normalizeShowcaseUrl('https://other.example.com/display/slideshow', opts)).toBe(
+			'https://other.example.com/display/slideshow'
+		);
+
+		expect(extractUrlHostname('https://student-art.hwis.edu/gallery/2026')).toBe(
+			'student-art.hwis.edu'
+		);
+		expect(extractUrlHostname('not-a-url')).toBe('not-a-url');
+	});
+
+	it('normalizes, deduplicates, migrates, and filters url slides properly', () => {
+		expect(slideUniqueKey({ kind: 'url', urlId: 'u1', url: 'https://a.example.com' })).toBe(
+			'url-id:u1'
+		);
+		expect(slideUniqueKey({ kind: 'url', url: 'https://a.example.com' })).toBe(
+			'url:https://a.example.com'
+		);
+
+		expect(() =>
+			normalizePlaylistSlides([
+				{
+					id: 's1',
+					kind: 'url',
+					title: 'Student Project A',
+					url: 'https://projects.example.com/a',
+					urlId: 'u1',
+					durationSec: 15
+				},
+				{
+					id: 's2',
+					kind: 'url',
+					title: 'Student Project A Again',
+					url: 'https://projects.example.com/a',
+					urlId: 'u2',
+					durationSec: 20
+				}
+			])
+		).toThrow(/duplicate/i);
+
+		const migrated = migrateLegacySlides([
+			{
+				id: 'u-slide',
+				kind: 'url',
+				title: 'Science Fair Site',
+				url: 'https://science.example.com/fair',
+				urlId: 'url_1',
+				durationSec: 25,
+				enabled: true
+			},
+			{
+				id: 'u-slide-bad-dur',
+				kind: 'url',
+				title: 'Fallback Duration',
+				url: 'https://art.example.com/show',
+				durationSec: 1,
+				enabled: true
+			}
+		]);
+		expect(migrated).toEqual([
+			{
+				id: 'u-slide',
+				kind: 'url',
+				title: 'Science Fair Site',
+				url: 'https://science.example.com/fair',
+				urlId: 'url_1',
+				durationSec: 25,
+				enabled: true
+			},
+			{
+				id: 'u-slide-bad-dur',
+				kind: 'url',
+				title: 'Fallback Duration',
+				url: 'https://art.example.com/show',
+				durationSec: 15,
+				enabled: true
+			}
+		]);
+
+		const eligible = filterEligibleSlides(
+			[
+				...migrated,
+				{
+					id: 'u-blank',
+					kind: 'url',
+					title: 'Broken URL',
+					url: '   ',
+					durationSec: 15,
+					enabled: true
+				}
+			],
+			{ housesEnabled: true, classesEnabled: true }
+		);
+		expect(eligible.map((s) => s.id)).toEqual(['u-slide', 'u-slide-bad-dur']);
 	});
 });
 

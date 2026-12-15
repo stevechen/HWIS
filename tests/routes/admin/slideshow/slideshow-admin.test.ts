@@ -44,6 +44,7 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 			credentialsConfigured: boolean;
 		};
 		mediaItems?: unknown[];
+		urlItems?: unknown[];
 	}) {
 		mockUseQuery.mockImplementation((fn: unknown) => {
 			const name = getFunctionName(fn as FunctionReference<'query'>);
@@ -81,6 +82,13 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 						lastSyncedAt: options.driveConfig?.lastSyncedAt ?? null,
 						items: options.mediaItems ?? []
 					},
+					isLoading: false,
+					error: undefined
+				};
+			}
+			if (name === 'slideshow:listUrlLibrary') {
+				return {
+					data: options.urlItems ?? [],
 					isLoading: false,
 					error: undefined
 				};
@@ -663,6 +671,202 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 		expect(saveCall![1]).toMatchObject({
 			playlistId: 'pl-default',
 			name: 'Default Playlist Updated'
+		});
+	});
+
+	it('manages Web URLs library (add with live preview, validate, check into playlist with 15s default, edit from Zone 1 & Zone 2, and blocked delete)', async () => {
+		const urlItem1 = {
+			_id: 'url-1' as Id<'slideshow_urls'>,
+			title: 'Student Robotics Site',
+			url: 'https://robotics.example.com/showcase',
+			note: 'Submitted by Mr. Chen',
+			createdAt: 1,
+			updatedAt: 1
+		};
+		const urlItem2 = {
+			_id: 'url-2' as Id<'slideshow_urls'>,
+			title: 'Grade 10 Art Gallery',
+			url: 'https://art.example.com/g10',
+			createdAt: 2,
+			updatedAt: 2
+		};
+
+		mockQueries({
+			playlists: [
+				{
+					_id: 'pl-1',
+					name: 'Default Playlist',
+					isDefault: true,
+					updatedAt: 1,
+					slides: [
+						{
+							id: 's1',
+							kind: 'url',
+							title: 'Student Robotics Site',
+							url: 'https://robotics.example.com/showcase',
+							urlId: 'url-1',
+							durationSec: 15,
+							enabled: true
+						}
+					]
+				}
+			],
+			urlItems: [urlItem1, urlItem2]
+		});
+		mockMutation.mockResolvedValue({
+			_id: 'pl-1',
+			name: 'Default Playlist',
+			isDefault: true,
+			slides: [],
+			updatedAt: 2
+		});
+
+		render(AdminSlideshowPage);
+
+		// Selected URL renders with Globe/hostname and Edit URL button; unselected URL appears in Zone 2 without iframes in the grid
+		const selectedZone = page.getByTestId('admin-slideshow.selected-zone');
+		await expect.element(selectedZone.getByText('robotics.example.com')).toBeVisible();
+		await expect
+			.element(selectedZone.getByLabelText('Edit URL Student Robotics Site'))
+			.toBeVisible();
+
+		const urlsSection = page.getByTestId('admin-slideshow.urls-section');
+		await expect.element(urlsSection.getByText('Web URLs (1 unselected)')).toBeVisible();
+		await expect.element(urlsSection.getByText('art.example.com')).toBeVisible();
+		await expect
+			.element(page.getByTestId('admin-slideshow.url-preview-iframe'))
+			.not.toBeInTheDocument();
+
+		// Add URL dialog: validates http:// rejection and renders live sandboxed preview for valid https://
+		await page.getByTestId('admin-slideshow.add-url-button').click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByLabelText('Title').fill('Poetry Zine');
+		await dialog.getByLabelText('HTTPS URL').fill('http://insecure.example.com');
+		await expect
+			.element(dialog.getByTestId('admin-slideshow.url-validation-error'))
+			.toHaveTextContent('URL must start with https://');
+		await expect.element(dialog.getByRole('button', { name: 'Add URL' })).toBeDisabled();
+
+		await dialog.getByLabelText('HTTPS URL').fill('https://hwis.vercel.app/display/slideshow');
+		await expect
+			.element(dialog.getByTestId('admin-slideshow.url-validation-error'))
+			.toHaveTextContent('Cannot embed HWIS display pages inside a slideshow');
+		await expect.element(dialog.getByRole('button', { name: 'Add URL' })).toBeDisabled();
+
+		await dialog.getByLabelText('HTTPS URL').fill('https://poetry.example.com/issue-4');
+		await dialog
+			.getByLabelText('Admin Note (optional, not shown on TV)')
+			.fill('Submitted by Ms. Wu');
+
+		const previewIframe = dialog.getByTestId('admin-slideshow.url-preview-iframe');
+		await expect.element(previewIframe).toBeVisible();
+		await expect
+			.element(previewIframe)
+			.toHaveAttribute('src', 'https://poetry.example.com/issue-4');
+		await expect
+			.element(previewIframe)
+			.toHaveAttribute('sandbox', 'allow-scripts allow-same-origin');
+		await expect.element(previewIframe).toHaveAttribute('referrerpolicy', 'no-referrer');
+		expect(previewIframe.element().style.width).toBe('1920px');
+		expect(previewIframe.element().style.height).toBe('1080px');
+		expect(previewIframe.element().style.transform).toContain('scale(');
+		await expect.element(dialog.getByText(/X-Frame-Options/i)).toBeVisible();
+
+		mockMutation.mockResolvedValueOnce({ _id: 'url-3' });
+		await dialog.getByRole('button', { name: 'Add URL' }).click();
+
+		const createCall = mockMutation.mock.calls.find(
+			(call) => fnName(call[0]) === 'slideshow:createUrl'
+		);
+		expect(createCall).toBeDefined();
+		expect(createCall![1]).toEqual({
+			title: 'Poetry Zine',
+			url: 'https://poetry.example.com/issue-4',
+			note: 'Submitted by Ms. Wu'
+		});
+
+		// Edit from Zone 2
+		await urlsSection.getByLabelText('Edit URL Grade 10 Art Gallery').click();
+		await dialog.getByLabelText('Title').fill('Grade 10 Art Spring');
+		mockMutation.mockResolvedValueOnce({ item: urlItem2, updatedPlaylistCount: 0 });
+		await dialog.getByRole('button', { name: 'Save URL' }).click();
+
+		const zone2UpdateCall = mockMutation.mock.calls.find(
+			(call) => fnName(call[0]) === 'slideshow:updateUrl'
+		);
+		expect(zone2UpdateCall).toBeDefined();
+		expect(zone2UpdateCall![1]).toEqual({
+			urlId: 'url-2',
+			title: 'Grade 10 Art Spring',
+			url: 'https://art.example.com/g10'
+		});
+
+		// Edit from Zone 1 while selected
+		await selectedZone.getByLabelText('Edit URL Student Robotics Site').click();
+		await dialog.getByLabelText('HTTPS URL').fill('https://robotics.example.com/v2');
+		mockMutation.mockResolvedValueOnce({ item: urlItem1, updatedPlaylistCount: 1 });
+		await dialog.getByRole('button', { name: 'Save URL' }).click();
+
+		const zone1UpdateCall = mockMutation.mock.calls
+			.filter((call) => fnName(call[0]) === 'slideshow:updateUrl')
+			.at(-1);
+		expect(zone1UpdateCall![1]).toEqual({
+			urlId: 'url-1',
+			title: 'Student Robotics Site',
+			url: 'https://robotics.example.com/v2',
+			note: 'Submitted by Mr. Chen'
+		});
+
+		// Delete URL when blocked by playlist reference shows alert feedback
+		mockMutation.mockRejectedValueOnce(
+			new Error(
+				'[CONVEX M(slideshow:deleteUrl)] Server Error Uncaught Error: Cannot delete "Grade 10 Art Gallery" because it is used in playlist(s): Assembly Loop. Remove it from those playlists first.'
+			)
+		);
+		await urlsSection.getByLabelText('Delete URL Grade 10 Art Gallery').click();
+		await expect
+			.element(page.getByRole('alert'))
+			.toHaveTextContent(
+				'Cannot delete "Grade 10 Art Gallery" because it is used in playlist(s): Assembly Loop. Remove it from those playlists first.'
+			);
+
+		// Check unselected URL into playlist (defaults to 15s) and save
+		await urlsSection.getByLabelText('Include Grade 10 Art Gallery').click();
+		await expect
+			.element(page.getByLabelText('Duration in seconds for Grade 10 Art Gallery'))
+			.toHaveValue(15);
+
+		mockMutation.mockResolvedValueOnce({
+			_id: 'pl-1',
+			name: 'Default Playlist',
+			isDefault: true,
+			slides: [],
+			updatedAt: 3
+		});
+		await page.getByRole('button', { name: 'Save Playlist' }).click();
+
+		const saveCall = mockMutation.mock.calls.find(
+			(call) => fnName(call[0]) === 'slideshow:savePlaylist'
+		);
+		expect(saveCall).toBeDefined();
+		expect(saveCall![1]).toMatchObject({
+			playlistId: 'pl-1',
+			slides: [
+				{
+					kind: 'url',
+					title: 'Student Robotics Site',
+					url: 'https://robotics.example.com/v2',
+					urlId: 'url-1',
+					durationSec: 15
+				},
+				{
+					kind: 'url',
+					title: 'Grade 10 Art Gallery',
+					url: 'https://art.example.com/g10',
+					urlId: 'url-2',
+					durationSec: 15
+				}
+			]
 		});
 	});
 });

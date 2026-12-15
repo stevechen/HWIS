@@ -1,7 +1,7 @@
 import type { Id } from '$convex/_generated/dataModel';
 import type { ScheduleTargetScope, SlideshowSlide } from '$convex/shared/slideshow';
 
-export type AdminSlide = SlideshowSlide & {
+export type AdminSlide = SlideshowSlide<Id<'slideshow_urls'>> & {
 	sourceMissing?: boolean;
 };
 
@@ -33,6 +33,15 @@ export type AdminMediaItem = {
 	sizeBytes: number;
 	modifiedTime: string;
 	thumbnailUrl?: string;
+};
+
+export type AdminUrlItem = {
+	_id: Id<'slideshow_urls'>;
+	title: string;
+	url: string;
+	note?: string;
+	createdAt: number;
+	updatedAt: number;
 };
 
 export type AdminDisplay = {

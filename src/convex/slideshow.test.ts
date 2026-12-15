@@ -1086,3 +1086,292 @@ describe('slideshow multi-playlist library, migration, and display read (#311)',
 		expect(mediaSlide?.sourceMissing).toBe(false);
 	});
 });
+
+describe('slideshow Web URLs library and playlist integration', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	async function seedAdmin(t: Awaited<ReturnType<typeof convexTest>>) {
+		await seedUser(t, {
+			authId: 'admin-urls',
+			name: 'URL Admin',
+			role: 'admin',
+			status: 'active'
+		});
+		mockAuthUser({
+			authId: 'admin-urls',
+			name: 'URL Admin',
+			role: 'admin',
+			status: 'active'
+		});
+	}
+
+	async function pairDisplay(t: Awaited<ReturnType<typeof convexTest>>, name = 'Lobby TV') {
+		mockAuthUser(null);
+		const req = await t.mutation(api.displays.requestPairing, {});
+		await seedAdmin(t);
+		await t.mutation(api.displays.approvePairing, { code: req.code, name });
+		mockAuthUser(null);
+		const claimed = await t.mutation(api.displays.claimDisplayToken, {
+			requestId: req.requestId,
+			claimSecret: req.claimSecret
+		});
+		return claimed.displayToken;
+	}
+
+	it('creates, lists, validates, propagates updates to playlists, blocks in-use delete, and audits Web URLs', async () => {
+		const t = await convexTest(schema, modules);
+		const displayToken = await pairDisplay(t, 'Lobby TV');
+		await seedAdmin(t);
+
+		// Reject invalid protocols, loopback, and HWIS /display self-embeds
+		await expect(
+			t.mutation(api.slideshow.createUrl, {
+				title: 'Insecure Link',
+				url: 'http://student-work.example.com'
+			})
+		).rejects.toThrow(/https:\/\//i);
+
+		await expect(
+			t.mutation(api.slideshow.createUrl, {
+				title: 'Loopback',
+				url: 'https://127.0.0.1:8080/demo'
+			})
+		).rejects.toThrow(/loopback/i);
+
+		await expect(
+			t.mutation(api.slideshow.createUrl, {
+				title: 'Recursive Display',
+				url: 'https://hwis.vercel.app/display/slideshow'
+			})
+		).rejects.toThrow(/cannot embed hwis display/i);
+
+		// Create first URL
+		const created = await t.mutation(api.slideshow.createUrl, {
+			title: 'Grade 8 Art Showcase',
+			url: 'https://art.example.com/grade8/exhibit?embed=1',
+			note: 'Submitted by Ms. Lin'
+		});
+		expect(created).toMatchObject({
+			title: 'Grade 8 Art Showcase',
+			url: 'https://art.example.com/grade8/exhibit?embed=1',
+			note: 'Submitted by Ms. Lin'
+		});
+
+		// Reject duplicate normalized URL
+		await expect(
+			t.mutation(api.slideshow.createUrl, {
+				title: 'Duplicate Art',
+				url: 'https://art.example.com/grade8/exhibit?embed=1'
+			})
+		).rejects.toThrow(/already in the web urls library/i);
+
+		vi.setSystemTime(new Date('2026-12-02T12:01:00Z'));
+		const second = await t.mutation(api.slideshow.createUrl, {
+			title: 'Coding Club Game',
+			url: 'https://scratch.mit.edu/projects/123456/embed'
+		});
+
+		const list = await t.query(api.slideshow.listUrlLibrary, {});
+		expect(list.map((i) => i._id)).toEqual([second!._id, created!._id]);
+
+		// Save two playlists referencing the first URL (plus a Drive image to verify Pi manifest)
+		const defaultPl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Main Lobby',
+			slides: [
+				{
+					kind: 'url',
+					title: 'Stale Client Title',
+					url: 'https://art.example.com/grade8/exhibit?embed=1',
+					urlId: created!._id,
+					durationSec: 15
+				},
+				{
+					kind: 'image',
+					title: 'poster.png',
+					driveFileId: 'drive-img-99',
+					mimeType: 'image/png',
+					durationSec: 6
+				}
+			]
+		});
+		// savePlaylist pulls authoritative title & url from slideshow_urls
+		expect(defaultPl.slides[0]).toMatchObject({
+			kind: 'url',
+			title: 'Grade 8 Art Showcase',
+			url: 'https://art.example.com/grade8/exhibit?embed=1',
+			urlId: created!._id,
+			durationSec: 15
+		});
+
+		const assemblyPl = await t.mutation(api.slideshow.savePlaylist, {
+			name: 'Assembly Showcase',
+			slides: [
+				{
+					kind: 'url',
+					title: 'Grade 8 Art Showcase',
+					url: 'https://art.example.com/grade8/exhibit?embed=1',
+					urlId: created!._id,
+					durationSec: 20
+				}
+			]
+		});
+
+		// Live TV display receives url slide, while Pi media manifest ignores url slides
+		mockAuthUser(null);
+		let displayPayload = await t.query(api.slideshow.getForDisplay, { displayToken });
+		expect(displayPayload.slides[0]).toMatchObject({
+			kind: 'url',
+			title: 'Grade 8 Art Showcase',
+			url: 'https://art.example.com/grade8/exhibit?embed=1',
+			durationSec: 15
+		});
+
+		const { internal } = await import('./_generated/api');
+		const manifest = await t.query(internal.slideshow.getManifestForDisplay, { displayToken });
+		expect(manifest?.files.map((f) => f.driveFileId)).toEqual(['drive-img-99']);
+
+		// Re-authenticate as admin and test updateUrl propagation + delete guard
+		await seedAdmin(t);
+		await expect(
+			t.mutation(api.slideshow.updateUrl, {
+				urlId: created!._id,
+				title: 'Conflict',
+				url: second!.url
+			})
+		).rejects.toThrow(/already uses this url/i);
+
+		vi.setSystemTime(new Date('2026-12-02T12:02:00Z'));
+		const updatedRes = await t.mutation(api.slideshow.updateUrl, {
+			urlId: created!._id,
+			title: 'Grade 8 Art Final Showcase',
+			url: 'https://art.example.com/grade8/final'
+		});
+		expect(updatedRes.updatedPlaylistCount).toBe(2);
+		expect(updatedRes.item).toMatchObject({
+			title: 'Grade 8 Art Final Showcase',
+			url: 'https://art.example.com/grade8/final'
+		});
+		expect(updatedRes.item?.note).toBeUndefined();
+
+		// Both playlists and live display read reflect the updated title & URL
+		mockAuthUser(null);
+		displayPayload = await t.query(api.slideshow.getForDisplay, { displayToken });
+		expect(displayPayload.slides[0]).toMatchObject({
+			title: 'Grade 8 Art Final Showcase',
+			url: 'https://art.example.com/grade8/final',
+			durationSec: 15
+		});
+
+		await seedAdmin(t);
+		const adminStateAfterUpdate = await t.query(api.slideshow.getAdminState, {});
+		const updatedAssembly = adminStateAfterUpdate.playlists.find((p) => p._id === assemblyPl._id);
+		expect(updatedAssembly?.slides[0]).toMatchObject({
+			title: 'Grade 8 Art Final Showcase',
+			url: 'https://art.example.com/grade8/final',
+			durationSec: 20
+		});
+
+		// Deleting while referenced is blocked with both playlist names
+		await expect(t.mutation(api.slideshow.deleteUrl, { urlId: created!._id })).rejects.toThrow(
+			/Main Lobby.*Assembly Showcase|Assembly Showcase.*Main Lobby/
+		);
+
+		// Remove from both playlists (replace with second URL on default so it stays non-empty)
+		await t.mutation(api.slideshow.savePlaylist, {
+			playlistId: defaultPl._id,
+			name: 'Main Lobby',
+			slides: [
+				{
+					kind: 'url',
+					title: second!.title,
+					url: second!.url,
+					urlId: second!._id,
+					durationSec: 15
+				}
+			]
+		});
+		await t.mutation(api.slideshow.savePlaylist, {
+			playlistId: assemblyPl._id,
+			name: 'Assembly Showcase',
+			slides: []
+		});
+
+		// Now deletion succeeds
+		const deletedRes = await t.mutation(api.slideshow.deleteUrl, { urlId: created!._id });
+		expect(deletedRes).toEqual({ deleted: true });
+
+		// Attempting to save a playlist referencing the deleted URL fails cleanly
+		await expect(
+			t.mutation(api.slideshow.savePlaylist, {
+				playlistId: assemblyPl._id,
+				name: 'Assembly Showcase',
+				slides: [
+					{
+						kind: 'url',
+						title: 'Grade 8 Art Final Showcase',
+						url: 'https://art.example.com/grade8/final',
+						urlId: created!._id,
+						durationSec: 15
+					}
+				]
+			})
+		).rejects.toThrow(/deleted from the library/i);
+
+		// Audit logs recorded for create, update, delete
+		const logs = await t.run((ctx) => ctx.db.query('audit_logs').collect());
+		const actions = new Set(logs.map((l) => l.action));
+		expect(actions.has('create_slideshow_url')).toBe(true);
+		expect(actions.has('update_slideshow_url')).toBe(true);
+		expect(actions.has('delete_slideshow_url')).toBe(true);
+	});
+
+	it('rejects non-admin and ESL-only admin from Web URLs library queries and mutations', async () => {
+		const t = await convexTest(schema, modules);
+		await seedAdmin(t);
+		const created = await t.mutation(api.slideshow.createUrl, {
+			title: 'Student Site',
+			url: 'https://showcase.example.com/site'
+		});
+
+		await seedUser(t, {
+			authId: 'esl-admin-url',
+			name: 'ESL Admin',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+		mockAuthUser({
+			authId: 'esl-admin-url',
+			name: 'ESL Admin',
+			role: 'teacher',
+			status: 'active',
+			departmentRoles: { esl: 'admin' }
+		});
+
+		await expect(t.query(api.slideshow.listUrlLibrary, {})).rejects.toThrow(/Forbidden/i);
+		await expect(
+			t.mutation(api.slideshow.createUrl, {
+				title: 'Blocked',
+				url: 'https://example.com/blocked'
+			})
+		).rejects.toThrow(/Forbidden/i);
+		await expect(
+			t.mutation(api.slideshow.updateUrl, {
+				urlId: created!._id,
+				title: 'Blocked Update',
+				url: 'https://example.com/blocked'
+			})
+		).rejects.toThrow(/Forbidden/i);
+		await expect(t.mutation(api.slideshow.deleteUrl, { urlId: created!._id })).rejects.toThrow(
+			/Forbidden/i
+		);
+	});
+});

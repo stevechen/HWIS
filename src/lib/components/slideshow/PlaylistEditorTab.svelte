@@ -1,15 +1,23 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { browser } from '$app/environment';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import {
+		DEFAULT_BLOCKED_DISPLAY_ORIGINS,
 		DEFAULT_IMAGE_DURATION_SEC,
 		DEFAULT_LEADERBOARD_DURATION_SEC,
 		DEFAULT_PLAYLIST_NAME,
+		DEFAULT_URL_DURATION_SEC,
+		MAX_SLIDESHOW_URL_NOTE_LENGTH,
+		MAX_SLIDESHOW_URL_TITLE_LENGTH,
 		MAX_SLIDE_DURATION_SEC,
 		MIN_SLIDE_DURATION_SEC,
 		defaultDurationForKind,
+		extractUrlHostname,
+		normalizeShowcaseUrl,
+		pickUrlSlideFields,
 		slideUniqueKey,
 		type SlideKind
 	} from '$convex/shared/slideshow';
@@ -27,8 +35,10 @@
 		ArrowUp,
 		Copy,
 		Film,
+		Globe,
 		GripVertical,
 		Image as ImageIcon,
+		Pencil,
 		Plus,
 		RotateCcw,
 		Save,
@@ -40,6 +50,7 @@
 		AdminMediaItem,
 		AdminPlaylist,
 		AdminSlide,
+		AdminUrlItem,
 		BoardFlags,
 		BoardThumbnails
 	} from './types';
@@ -47,10 +58,12 @@
 	type Props = {
 		playlists: readonly AdminPlaylist[];
 		mediaItems: readonly AdminMediaItem[];
+		urlItems?: readonly AdminUrlItem[];
 		boards: BoardFlags;
 		boardThumbnails: BoardThumbnails;
 		isLoading: boolean;
 		mediaLoading: boolean;
+		urlsLoading?: boolean;
 		onFeedback: (result: { error?: string; success?: string }) => void;
 	};
 
@@ -59,10 +72,12 @@
 	let {
 		playlists,
 		mediaItems,
+		urlItems = [],
 		boards,
 		boardThumbnails,
 		isLoading,
 		mediaLoading,
+		urlsLoading = false,
 		onFeedback
 	}: Props = $props();
 
@@ -91,9 +106,19 @@
 	let saveAsDialogOpen = $state(false);
 	let saveAsName = $state('');
 
+	// Add / Edit Web URL dialog
+	let urlDialogOpen = $state(false);
+	let editingUrlItem = $state<AdminUrlItem | null>(null);
+	let urlFormTitle = $state('');
+	let urlFormUrl = $state('');
+	let urlFormNote = $state('');
+	let urlFormError = $state('');
+	let isSubmittingUrl = $state(false);
+	let previewBoxWidth = $state(0);
+
 	function computeSignature(name: string, slides: readonly AdminSlide[]): string {
 		const slideSig = slides
-			.map((s) => `${slideUniqueKey(s)}:${s.durationSec}:${s.title}`)
+			.map((s) => `${slideUniqueKey(s)}:${s.durationSec}:${s.title}:${s.url ?? ''}`)
 			.join('|');
 		return `${name.trim()}::${slideSig}`;
 	}
@@ -108,6 +133,28 @@
 	);
 
 	const mediaByDriveId = $derived(new Map(mediaItems.map((m) => [m.driveFileId, m])));
+	const urlById = $derived(new Map<string, AdminUrlItem>(urlItems.map((u) => [u._id, u])));
+	const urlByUrl = $derived(new Map<string, AdminUrlItem>(urlItems.map((u) => [u.url, u])));
+
+	const urlPreviewValidation = $derived.by(() => {
+		const raw = urlFormUrl.trim();
+		if (!raw) {
+			return { validUrl: null as string | null, error: '' };
+		}
+		try {
+			const blockedOrigins = [
+				...DEFAULT_BLOCKED_DISPLAY_ORIGINS,
+				...(browser ? [window.location.origin] : [])
+			];
+			const normalized = normalizeShowcaseUrl(raw, { blockedOrigins });
+			return { validUrl: normalized, error: '' };
+		} catch (err) {
+			return {
+				validUrl: null,
+				error: err instanceof Error ? err.message : 'Enter a valid https:// URL'
+			};
+		}
+	});
 
 	function loadPlaylistIntoDraft(playlist: AdminPlaylist) {
 		const slidesCopy = playlist.slides.map((s) => ({ ...s }));
@@ -189,6 +236,18 @@
 		)
 	);
 
+	const selectedUrlSet = $derived(
+		new Set(draftSlides.filter((s) => s.kind === 'url' && s.url).map((s) => s.url!))
+	);
+
+	const availableUrls = $derived(
+		urlItems.filter(
+			(item) =>
+				!selectedKeySet.has(slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url })) &&
+				!selectedUrlSet.has(item.url)
+		)
+	);
+
 	function requestWithUnsavedGuard(action: () => void) {
 		if (!isDirty) {
 			action();
@@ -250,6 +309,8 @@
 				return 'Image';
 			case 'video':
 				return 'Video';
+			case 'url':
+				return 'Web URL';
 		}
 	}
 
@@ -282,6 +343,23 @@
 				durationSec: defaultDurationForKind(item.mediaKind),
 				enabled: true,
 				sourceMissing: false
+			}
+		];
+	}
+
+	function checkUrlItem(item: AdminUrlItem) {
+		const key = slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url });
+		if (selectedKeySet.has(key) || selectedUrlSet.has(item.url)) return;
+		draftSlides = [
+			...draftSlides,
+			{
+				id: `draft_url_${item._id}_${Date.now()}`,
+				kind: 'url',
+				title: item.title,
+				url: item.url,
+				urlId: item._id,
+				durationSec: defaultDurationForKind('url'),
+				enabled: true
 			}
 		];
 	}
@@ -370,6 +448,7 @@
 			title: slide.title,
 			...(slide.driveFileId ? { driveFileId: slide.driveFileId } : {}),
 			...(slide.mimeType ? { mimeType: slide.mimeType } : {}),
+			...pickUrlSlideFields(slide.kind, slide.url, slide.urlId),
 			durationSec: slide.kind === 'video' ? 0 : slide.durationSec
 		}));
 	}
@@ -515,6 +594,94 @@
 		} catch (err) {
 			onFeedback({
 				error: err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to delete playlist.'
+			});
+		} finally {
+			isBusyAction = false;
+		}
+	}
+
+	function openAddUrlDialog() {
+		editingUrlItem = null;
+		urlFormTitle = '';
+		urlFormUrl = '';
+		urlFormNote = '';
+		urlFormError = '';
+		urlDialogOpen = true;
+	}
+
+	function openEditUrlDialog(item: AdminUrlItem) {
+		editingUrlItem = item;
+		urlFormTitle = item.title;
+		urlFormUrl = item.url;
+		urlFormNote = item.note ?? '';
+		urlFormError = '';
+		urlDialogOpen = true;
+	}
+
+	async function handleSubmitUrlForm(event: SubmitEvent) {
+		event.preventDefault();
+		urlFormError = '';
+		const title = urlFormTitle.trim();
+		if (!title) {
+			urlFormError = 'Title is required.';
+			return;
+		}
+
+		const validUrl = urlPreviewValidation.validUrl;
+		if (!validUrl) {
+			urlFormError = urlPreviewValidation.error || 'Enter a valid https:// URL.';
+			return;
+		}
+		const note = urlFormNote.trim();
+
+		isSubmittingUrl = true;
+		try {
+			if (editingUrlItem) {
+				const targetId = editingUrlItem._id;
+				const wasDirty = isDirty;
+				await client.mutation(api.slideshow.updateUrl, {
+					urlId: targetId,
+					title,
+					url: validUrl,
+					...(note ? { note } : {})
+				});
+				const nextDrafts = draftSlides.map((slide) =>
+					slide.kind === 'url' && slide.urlId === targetId
+						? { ...slide, title, url: validUrl }
+						: slide
+				);
+				draftSlides = nextDrafts;
+				if (!wasDirty) {
+					baselineSignature = computeSignature(draftName, nextDrafts);
+				}
+				urlDialogOpen = false;
+				onFeedback({ success: `Updated Web URL "${title}".` });
+			} else {
+				await client.mutation(api.slideshow.createUrl, {
+					title,
+					url: validUrl,
+					...(note ? { note } : {})
+				});
+				urlDialogOpen = false;
+				onFeedback({ success: `Added Web URL "${title}".` });
+			}
+		} catch (err) {
+			urlFormError =
+				err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to save Web URL.';
+		} finally {
+			isSubmittingUrl = false;
+		}
+	}
+
+	async function handleDeleteUrl(item: AdminUrlItem) {
+		onFeedback({});
+		isBusyAction = true;
+		try {
+			await client.mutation(api.slideshow.deleteUrl, { urlId: item._id });
+			onFeedback({ success: `Deleted Web URL "${item.title}".` });
+		} catch (err) {
+			onFeedback({
+				error: err instanceof Error ? humanConvexErrorMessage(err) : 'Failed to delete Web URL.'
 			});
 		} finally {
 			isBusyAction = false;
@@ -738,6 +905,8 @@
 										<Film class="text-muted-foreground size-5" aria-hidden="true" />
 									{:else if slide.kind === 'image'}
 										<ImageIcon class="text-muted-foreground size-5" aria-hidden="true" />
+									{:else if slide.kind === 'url'}
+										<Globe class="text-muted-foreground size-5" aria-hidden="true" />
 									{:else}
 										<Trophy class="text-muted-foreground size-5" aria-hidden="true" />
 									{/if}
@@ -749,6 +918,11 @@
 											{slide.title}
 										</span>
 										<Badge variant="outline">{slideKindLabel(slide.kind)}</Badge>
+										{#if slide.kind === 'url' && slide.url}
+											<span class="text-muted-foreground truncate text-xs" title={slide.url}>
+												{extractUrlHostname(slide.url)}
+											</span>
+										{/if}
 										{#if slide.sourceMissing}
 											<Badge class="border-transparent bg-amber-500 text-white">
 												<AlertTriangle class="mr-1 size-3" />
@@ -784,6 +958,21 @@
 							</div>
 
 							<div class="flex shrink-0 items-center gap-1.5 self-end md:self-center">
+								{#if slide.kind === 'url'}
+									{@const libraryUrlItem =
+										(slide.urlId ? urlById.get(slide.urlId) : undefined) ??
+										(slide.url ? urlByUrl.get(slide.url) : undefined)}
+									{#if libraryUrlItem}
+										<Button
+											variant="outline"
+											size="sm"
+											aria-label={`Edit URL ${slide.title}`}
+											onclick={() => openEditUrlDialog(libraryUrlItem)}
+										>
+											<Pencil class="size-4" />
+										</Button>
+									{/if}
+								{/if}
 								<Button
 									variant="outline"
 									size="sm"
@@ -816,7 +1005,8 @@
 			<Card.Title class="text-base">Available Media & Leaderboards</Card.Title>
 			<Card.Description>
 				Check any card to append it to Playback Order. Defaults: images {DEFAULT_IMAGE_DURATION_SEC}s,
-				leaderboards {DEFAULT_LEADERBOARD_DURATION_SEC}s, videos play through.
+				web URLs {DEFAULT_URL_DURATION_SEC}s, leaderboards {DEFAULT_LEADERBOARD_DURATION_SEC}s,
+				videos play through.
 			</Card.Description>
 		</Card.Header>
 		<Card.Content class="space-y-5">
@@ -873,6 +1063,101 @@
 					</div>
 				</div>
 			{/if}
+
+			<div class="space-y-2" data-testid="admin-slideshow.urls-section">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<h3 class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
+						Web URLs ({availableUrls.length} unselected)
+					</h3>
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={openAddUrlDialog}
+						data-testid="admin-slideshow.add-url-button"
+					>
+						<Plus class="mr-1.5 size-4" />
+						Add URL
+					</Button>
+				</div>
+				{#if urlsLoading}
+					<p class="text-muted-foreground py-4 text-center text-sm">Loading Web URLs...</p>
+				{:else if urlItems.length === 0}
+					<p class="text-muted-foreground py-4 text-center text-sm">
+						No Web URLs added yet. Click "Add URL" to showcase student websites, slides, or
+						interactive projects.
+					</p>
+				{:else if availableUrls.length === 0}
+					<p class="text-muted-foreground py-4 text-center text-sm">
+						All saved Web URLs are currently included in this playlist.
+					</p>
+				{:else}
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+						{#each availableUrls as item (item._id)}
+							<div
+								class="hover:bg-accent/40 flex flex-col justify-between gap-2.5 rounded-lg border p-3 transition"
+								data-testid="admin-slideshow.url-item"
+								data-url-id={item._id}
+							>
+								<label class="flex cursor-pointer flex-col gap-2.5">
+									<div
+										class="bg-muted flex aspect-video flex-col items-center justify-center gap-2 rounded-md px-3 text-center"
+									>
+										<Globe class="text-muted-foreground size-8" aria-hidden="true" />
+										<span class="text-muted-foreground max-w-full truncate text-xs font-medium">
+											{extractUrlHostname(item.url)}
+										</span>
+									</div>
+									<div class="flex items-start gap-2">
+										<input
+											type="checkbox"
+											checked={false}
+											aria-label={`Include ${item.title}`}
+											onchange={() => checkUrlItem(item)}
+											class="border-input text-primary mt-0.5 size-4 shrink-0 rounded"
+										/>
+										<div class="min-w-0 flex-1">
+											<p class="truncate text-sm font-medium" title={item.title}>{item.title}</p>
+											<div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+												<Badge variant="outline">Web URL</Badge>
+												<span class="text-muted-foreground"
+													>{DEFAULT_URL_DURATION_SEC}s default</span
+												>
+											</div>
+											{#if item.note}
+												<p class="text-muted-foreground mt-1 truncate text-xs" title={item.note}>
+													{item.note}
+												</p>
+											{/if}
+										</div>
+									</div>
+								</label>
+								<div class="flex items-center justify-end gap-1.5 border-t pt-2">
+									<Button
+										variant="ghost"
+										size="sm"
+										aria-label={`Edit URL ${item.title}`}
+										disabled={isSaving || isBusyAction}
+										onclick={() => openEditUrlDialog(item)}
+									>
+										<Pencil class="mr-1 size-3.5" />
+										Edit / Preview
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										class="text-destructive hover:text-destructive"
+										aria-label={`Delete URL ${item.title}`}
+										disabled={isSaving || isBusyAction}
+										onclick={() => void handleDeleteUrl(item)}
+									>
+										<Trash2 class="size-3.5" />
+									</Button>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</div>
 
 			<div class="space-y-2">
 				<h3 class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
@@ -997,6 +1282,101 @@
 				</Button>
 				<Button type="submit" disabled={isSaving}>
 					{isSaving ? 'Saving...' : 'Create Playlist'}
+				</Button>
+			</Dialog.Footer>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Add / Edit Web URL dialog -->
+<Dialog.Root bind:open={urlDialogOpen}>
+	<Dialog.Content class="max-w-2xl">
+		<Dialog.Header>
+			<Dialog.Title>{editingUrlItem ? 'Edit Web URL' : 'Add Web URL'}</Dialog.Title>
+			<Dialog.Description>
+				Add an HTTPS link for student showcase slides (websites, Google Slides/Canva embeds,
+				Scratch, etc.). Check the live preview below before saving.
+			</Dialog.Description>
+		</Dialog.Header>
+		<form onsubmit={handleSubmitUrlForm} class="space-y-4">
+			{#if urlFormError}
+				<div
+					class="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+					role="alert"
+				>
+					{urlFormError}
+				</div>
+			{/if}
+			<div class="space-y-1.5">
+				<Label for="slideshow-url-title">Title</Label>
+				<Input
+					id="slideshow-url-title"
+					bind:value={urlFormTitle}
+					maxlength={MAX_SLIDESHOW_URL_TITLE_LENGTH}
+					placeholder="e.g. Grade 9 Science Showcase"
+					required
+				/>
+			</div>
+			<div class="space-y-1.5">
+				<Label for="slideshow-url-input">HTTPS URL</Label>
+				<Input
+					id="slideshow-url-input"
+					type="url"
+					bind:value={urlFormUrl}
+					placeholder="https://..."
+					required
+				/>
+				{#if urlPreviewValidation.error}
+					<p class="text-destructive text-xs" data-testid="admin-slideshow.url-validation-error">
+						{urlPreviewValidation.error}
+					</p>
+				{/if}
+			</div>
+			<div class="space-y-1.5">
+				<Label for="slideshow-url-note">Admin Note (optional, not shown on TV)</Label>
+				<Input
+					id="slideshow-url-note"
+					bind:value={urlFormNote}
+					maxlength={MAX_SLIDESHOW_URL_NOTE_LENGTH}
+					placeholder="e.g. Submitted by Ms. Lin for Dec showcase"
+				/>
+			</div>
+			{#if urlPreviewValidation.validUrl}
+				<div class="space-y-1.5">
+					<Label>Live Display Preview (1920×1080 scaled)</Label>
+					<div
+						bind:clientWidth={previewBoxWidth}
+						class="relative aspect-video w-full overflow-hidden rounded-md border bg-white"
+					>
+						<iframe
+							src={urlPreviewValidation.validUrl}
+							title={`Preview of ${urlFormTitle.trim() || 'Web URL'}`}
+							sandbox="allow-scripts allow-same-origin"
+							referrerpolicy="no-referrer"
+							tabindex="-1"
+							style:width="1920px"
+							style:height="1080px"
+							style:transform={`scale(${(previewBoxWidth || 624) / 1920})`}
+							class="pointer-events-none origin-top-left border-0 bg-white"
+							data-testid="admin-slideshow.url-preview-iframe"
+						></iframe>
+					</div>
+					<p class="text-muted-foreground text-xs">
+						If the preview shows "refused to connect" or stays blank, the site likely blocks
+						embedding via <code>X-Frame-Options</code> or CSP — ask the teacher for its embed/published
+						URL instead.
+					</p>
+				</div>
+			{/if}
+			<Dialog.Footer class="gap-2">
+				<Button variant="outline" type="button" onclick={() => (urlDialogOpen = false)}>
+					Cancel
+				</Button>
+				<Button
+					type="submit"
+					disabled={isSubmittingUrl || !urlFormTitle.trim() || !urlPreviewValidation.validUrl}
+				>
+					{isSubmittingUrl ? 'Saving...' : editingUrlItem ? 'Save URL' : 'Add URL'}
 				</Button>
 			</Dialog.Footer>
 		</form>

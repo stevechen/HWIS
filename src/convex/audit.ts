@@ -17,7 +17,10 @@ const ACTION_LABELS: Record<string, string> = {
 	pair_display: 'Display Paired',
 	revoke_display: 'Display Revoked',
 	update_slideshow_playlist: 'Slideshow Playlist Updated',
-	update_slideshow_drive_folder: 'Slideshow Drive Folder Updated'
+	update_slideshow_drive_folder: 'Slideshow Drive Folder Updated',
+	create_slideshow_url: 'Slideshow URL Added',
+	update_slideshow_url: 'Slideshow URL Updated',
+	delete_slideshow_url: 'Slideshow URL Deleted'
 };
 
 export function getAuditActionLabel(action: string): string {

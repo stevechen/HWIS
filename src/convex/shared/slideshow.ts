@@ -1,14 +1,16 @@
 import { TAIWAN_OFFSET_MS } from './evaluation_week';
 
-export type SlideKind = 'image' | 'video' | 'leaderboard_houses' | 'leaderboard_classes';
+export type SlideKind = 'image' | 'video' | 'url' | 'leaderboard_houses' | 'leaderboard_classes';
 
-export type SlideshowSlide = {
+export type SlideshowSlide<TUrlId extends string = string> = {
 	id: string;
 	kind: SlideKind;
 	title: string;
 	driveFileId?: string;
 	mimeType?: string;
-	/** Display duration in seconds for images and leaderboards; 0 for videos (play-through). */
+	url?: string;
+	urlId?: TUrlId;
+	/** Display duration in seconds for images, URLs, and leaderboards; 0 for videos (play-through). */
 	durationSec: number;
 	enabled: boolean;
 	/** Legacy fields tolerated on read for pre-migration rows; dropped on save. */
@@ -16,12 +18,14 @@ export type SlideshowSlide = {
 	endDate?: string;
 };
 
-export type SlideDraftInput = {
+export type SlideDraftInput<TUrlId extends string = string> = {
 	id?: string;
 	kind: SlideKind;
 	title: string;
 	driveFileId?: string;
 	mimeType?: string;
+	url?: string;
+	urlId?: TUrlId;
 	durationSec: number;
 };
 
@@ -31,9 +35,15 @@ export const MAX_PLAYLIST_SLIDES = 100;
 export const MAX_PLAYLISTS = 50;
 export const MAX_SCHEDULES = 200;
 export const MAX_MEDIA_LIBRARY_ITEMS = 500;
+export const MAX_URL_LIBRARY_ITEMS = 500;
+export const MAX_SLIDESHOW_URL_LENGTH = 2048;
+export const MAX_SLIDESHOW_URL_TITLE_LENGTH = 160;
+export const MAX_SLIDESHOW_URL_NOTE_LENGTH = 300;
 export const DEFAULT_IMAGE_DURATION_SEC = 6;
+export const DEFAULT_URL_DURATION_SEC = 15;
 export const DEFAULT_LEADERBOARD_DURATION_SEC = 10;
 export const DEFAULT_PLAYLIST_NAME = 'Default Playlist';
+export const DEFAULT_BLOCKED_DISPLAY_ORIGINS = ['https://hwis.vercel.app'] as const;
 
 export function defaultDurationForKind(kind: SlideKind): number {
 	switch (kind) {
@@ -41,6 +51,8 @@ export function defaultDurationForKind(kind: SlideKind): number {
 			return 0;
 		case 'image':
 			return DEFAULT_IMAGE_DURATION_SEC;
+		case 'url':
+			return DEFAULT_URL_DURATION_SEC;
 		case 'leaderboard_houses':
 		case 'leaderboard_classes':
 			return DEFAULT_LEADERBOARD_DURATION_SEC;
@@ -51,12 +63,82 @@ export function defaultDurationForKind(kind: SlideKind): number {
 	}
 }
 
-export function slideUniqueKey(slide: Pick<SlideshowSlide, 'kind' | 'driveFileId'>): string {
+export function normalizeShowcaseUrl(
+	raw: string,
+	options?: { blockedOrigins?: readonly string[] }
+): string {
+	const trimmed = raw.trim();
+	if (!trimmed) {
+		throw new Error('URL is required');
+	}
+	if (trimmed.length > MAX_SLIDESHOW_URL_LENGTH) {
+		throw new Error(`URL must be ${MAX_SLIDESHOW_URL_LENGTH} characters or fewer`);
+	}
+
+	let parsed: URL;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		throw new Error('Enter a valid https:// URL');
+	}
+
+	if (parsed.protocol !== 'https:') {
+		throw new Error('URL must start with https://');
+	}
+	if (parsed.username || parsed.password) {
+		throw new Error('URLs cannot contain embedded credentials');
+	}
+
+	const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+	const isLoopback =
+		hostname === 'localhost' ||
+		hostname.endsWith('.localhost') ||
+		/^127\./.test(hostname) ||
+		hostname === '0.0.0.0' ||
+		hostname === '::1' ||
+		hostname === '[::1]' ||
+		hostname === '::' ||
+		hostname === '[::]' ||
+		/^\[::ffff:(?:7f[\da-f]{0,2}:[\da-f]{1,4}|127\.|0:0)\]$/.test(hostname);
+	if (isLoopback) {
+		throw new Error('Local or loopback URLs are not allowed');
+	}
+
+	const blockedOrigins = new Set(
+		(options?.blockedOrigins ?? []).map((origin) => origin.trim().toLowerCase()).filter(Boolean)
+	);
+	if (blockedOrigins.has(parsed.origin.toLowerCase())) {
+		const pathname = parsed.pathname.toLowerCase();
+		if (pathname === '/display' || pathname.startsWith('/display/')) {
+			throw new Error('Cannot embed HWIS display pages inside a slideshow');
+		}
+	}
+
+	return parsed.href;
+}
+
+export function extractUrlHostname(raw: string): string {
+	try {
+		return new URL(raw).hostname;
+	} catch {
+		return raw;
+	}
+}
+
+export function slideUniqueKey(
+	slide: Pick<SlideshowSlide, 'kind' | 'driveFileId' | 'urlId' | 'url'>
+): string {
 	switch (slide.kind) {
 		case 'leaderboard_houses':
 			return 'leaderboard:houses';
 		case 'leaderboard_classes':
 			return 'leaderboard:classes';
+		case 'url': {
+			const urlId = slide.urlId?.trim();
+			if (urlId) return `url-id:${urlId}`;
+			const url = slide.url?.trim() ?? '';
+			return `url:${url}`;
+		}
 		case 'image':
 		case 'video': {
 			const id = slide.driveFileId?.trim() ?? '';
@@ -86,17 +168,33 @@ export function validateSlideDuration(kind: SlideKind, durationSec: number): num
 	return durationSec;
 }
 
-export function normalizePlaylistSlides(
-	slides: readonly SlideDraftInput[],
-	generateId: (index: number) => string = (idx) => `slide_${idx + 1}`
-): SlideshowSlide[] {
+export function pickUrlSlideFields<TUrlId extends string>(
+	kind: SlideKind,
+	url: string | undefined,
+	urlId: TUrlId | undefined
+): { url?: string; urlId?: TUrlId } {
+	if (kind !== 'url') return {};
+	const trimmedUrl = url?.trim();
+	const hasUrlId = typeof urlId === 'string' && urlId.trim().length > 0;
+	return {
+		...(trimmedUrl ? { url: trimmedUrl } : {}),
+		...(hasUrlId ? { urlId } : {})
+	};
+}
+
+export function normalizePlaylistSlides<TUrlId extends string = string>(
+	slides: readonly SlideDraftInput<TUrlId>[],
+	generateId: (index: number) => string = (idx) => `slide_${idx + 1}`,
+	options?: { blockedOrigins?: readonly string[] }
+): SlideshowSlide<TUrlId>[] {
 	if (slides.length > MAX_PLAYLIST_SLIDES) {
 		throw new Error(`Playlist cannot exceed ${MAX_PLAYLIST_SLIDES} slides`);
 	}
 
 	const seenKeys = new Set<string>();
+	const seenUrls = new Set<string>();
 	const seenIds = new Set<string>();
-	const normalized: SlideshowSlide[] = [];
+	const normalized: SlideshowSlide<TUrlId>[] = [];
 
 	for (let i = 0; i < slides.length; i++) {
 		const item = slides[i];
@@ -109,11 +207,18 @@ export function normalizePlaylistSlides(
 			throw new Error('Media slides require a Google Drive file ID');
 		}
 
-		const key = slideUniqueKey({ kind: item.kind, driveFileId });
-		if (seenKeys.has(key)) {
+		const normalizedUrl =
+			item.kind === 'url' ? normalizeShowcaseUrl(item.url ?? '', options) : undefined;
+		const urlId = item.kind === 'url' && item.urlId?.trim() ? item.urlId : undefined;
+
+		const key = slideUniqueKey({ kind: item.kind, driveFileId, urlId, url: normalizedUrl });
+		if (seenKeys.has(key) || (normalizedUrl && seenUrls.has(normalizedUrl))) {
 			throw new Error(`Duplicate item "${title}" is not allowed in the same playlist`);
 		}
 		seenKeys.add(key);
+		if (normalizedUrl) {
+			seenUrls.add(normalizedUrl);
+		}
 
 		const durationSec = validateSlideDuration(item.kind, item.durationSec);
 		let id = item.id?.trim() || generateId(i);
@@ -136,6 +241,7 @@ export function normalizePlaylistSlides(
 			title,
 			...(driveFileId ? { driveFileId } : {}),
 			...(mimeType ? { mimeType } : {}),
+			...pickUrlSlideFields(item.kind, normalizedUrl, urlId),
 			durationSec,
 			enabled: true
 		});
@@ -150,9 +256,11 @@ export function normalizePlaylistSlides(
  * Drive files or leaderboards (first occurrence wins), normalizes video
  * durations to 0, and drops legacy per-slide start/end dates.
  */
-export function migrateLegacySlides(slides: readonly SlideshowSlide[]): SlideshowSlide[] {
+export function migrateLegacySlides<TUrlId extends string = string>(
+	slides: readonly SlideshowSlide<TUrlId>[]
+): SlideshowSlide<TUrlId>[] {
 	const seenKeys = new Set<string>();
-	const result: SlideshowSlide[] = [];
+	const result: SlideshowSlide<TUrlId>[] = [];
 
 	for (const slide of slides) {
 		if (!slide.enabled) continue;
@@ -175,6 +283,7 @@ export function migrateLegacySlides(slides: readonly SlideshowSlide[]): Slidesho
 			title: slide.title,
 			...(slide.driveFileId ? { driveFileId: slide.driveFileId } : {}),
 			...(slide.mimeType ? { mimeType: slide.mimeType } : {}),
+			...pickUrlSlideFields(slide.kind, slide.url, slide.urlId),
 			durationSec,
 			enabled: true
 		});
@@ -183,17 +292,18 @@ export function migrateLegacySlides(slides: readonly SlideshowSlide[]): Slidesho
 	return result;
 }
 
-export function filterEligibleSlides(
-	slides: readonly SlideshowSlide[],
+export function filterEligibleSlides<TUrlId extends string = string>(
+	slides: readonly SlideshowSlide<TUrlId>[],
 	options: {
 		housesEnabled: boolean;
 		classesEnabled: boolean;
 	}
-): SlideshowSlide[] {
+): SlideshowSlide<TUrlId>[] {
 	return slides.filter((slide) => {
 		if (!slide.enabled) return false;
 		if (slide.kind === 'leaderboard_houses' && !options.housesEnabled) return false;
 		if (slide.kind === 'leaderboard_classes' && !options.classesEnabled) return false;
+		if (slide.kind === 'url' && !slide.url?.trim()) return false;
 		return true;
 	});
 }

@@ -1074,3 +1074,92 @@ describe('SlideshowPlayer healthy+broken slide rotation and late error guards', 
 			.toHaveAttribute('data-slide-id', 'slide-outgoing');
 	});
 });
+
+describe('SlideshowPlayer Web URL slides', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockUseQuery.mockImplementation(() => ({
+			data: undefined,
+			isLoading: false,
+			error: undefined
+		}));
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('renders url slide as sandboxed full-screen iframe, advances after configured duration, and reloads on URL update', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+
+		const tinyPng =
+			'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+		const screen = await render(SlideshowPlayer, {
+			displayToken: 'tv-token-1',
+			displayName: 'Main Lobby TV',
+			localMediaBaseUrl: 'http://127.0.0.1:8787',
+			resolveMediaUrl: () => tinyPng,
+			boards: { housesEnabled: true, classesEnabled: true },
+			slides: [
+				{
+					id: 'slide-url-1',
+					kind: 'url',
+					title: 'Student Robotics Showcase',
+					url: 'about:blank',
+					urlId: 'url-1',
+					durationSec: 15,
+					enabled: true
+				},
+				{
+					id: 'slide-img-2',
+					kind: 'image',
+					title: 'Fallback Poster',
+					driveFileId: 'drive-img-2',
+					mimeType: 'image/png',
+					durationSec: 6,
+					enabled: true
+				}
+			]
+		});
+
+		const iframe = page.getByTestId('slideshow.url-slide');
+		await expect.element(iframe).toBeVisible();
+		await expect.element(iframe).toHaveAttribute('src', 'about:blank');
+		await expect.element(iframe).toHaveAttribute('title', 'Student Robotics Showcase');
+		await expect.element(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin');
+		await expect.element(iframe).toHaveAttribute('referrerpolicy', 'no-referrer');
+		await expect.element(iframe).toHaveAttribute('tabindex', '-1');
+		await expect.element(iframe).not.toHaveAttribute('allow');
+
+		// Advance 15s -> advances to next slide
+		await vi.advanceTimersByTimeAsync(15_000);
+		await expect
+			.element(page.getByTestId('slideshow.active-slide').last())
+			.toHaveAttribute('data-slide-id', 'slide-img-2');
+
+		// Updating the url slide prop triggers playlistSignature reset and updates iframe src immediately
+		await screen.rerender({
+			slides: [
+				{
+					id: 'slide-url-1',
+					kind: 'url',
+					title: 'Student Robotics Showcase v2',
+					url: 'about:blank#updated',
+					urlId: 'url-1',
+					durationSec: 15,
+					enabled: true
+				}
+			]
+		});
+
+		const updatedIframe = page.getByTestId('slideshow.url-slide').last();
+		await expect.element(updatedIframe).toHaveAttribute('src', 'about:blank#updated');
+		const firstEl = updatedIframe.element();
+
+		// Sole URL slide stays mounted without reloading when its duration elapses
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(page.getByTestId('slideshow.url-slide').last().element()).toBe(firstEl);
+	});
+});

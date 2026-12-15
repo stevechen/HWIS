@@ -139,7 +139,9 @@
 	// scheduled switches and newly saved playlists take effect immediately.
 	const playlistSignature = $derived(
 		`${resolvedPlaylist.source}:${resolvedPlaylist.playlistId ?? ''}:${resolvedPlaylist.activeSchedule?.id ?? ''}::` +
-			eligibleSlides.map((s) => `${s.id}:${s.driveFileId ?? ''}:${s.durationSec}`).join('|')
+			eligibleSlides
+				.map((s) => `${s.id}:${s.kind}:${s.driveFileId ?? ''}:${s.url ?? ''}:${s.durationSec}`)
+				.join('|')
 	);
 	let lastSignature = '';
 	$effect(() => {
@@ -431,11 +433,12 @@
 				: 'Waiting for active slideshow items from HWIS Admin.'}
 		/>
 	{:else}
-		{#key `${currentSlide.id}:${replayNonce}`}
+		{#key `${currentSlide.id}:${currentSlide.url ?? ''}:${replayNonce}`}
 			{@const slideId = currentSlide.id}
 			{@const slideKind = currentSlide.kind}
 			{@const slideTitle = currentSlide.title}
 			{@const slideDriveFileId = currentSlide.driveFileId}
+			{@const slideUrl = currentSlide.url}
 			{@const mountNonce = replayNonce}
 			<div
 				class="absolute inset-0 size-full"
@@ -504,6 +507,19 @@
 								Sound muted by browser — click to unmute
 							</button>
 						{/if}
+					</div>
+				{:else if slideKind === 'url' && slideUrl}
+					<div class="relative size-full overflow-hidden bg-white">
+						<iframe
+							src={slideUrl}
+							title={slideTitle}
+							sandbox="allow-scripts allow-same-origin"
+							referrerpolicy="no-referrer"
+							loading="eager"
+							tabindex="-1"
+							class="pointer-events-none size-full border-0 bg-white"
+							data-testid="slideshow.url-slide"
+						></iframe>
 					</div>
 				{/if}
 			</div>

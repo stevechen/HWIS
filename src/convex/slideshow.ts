@@ -13,14 +13,20 @@ import { verifyActiveDisplayToken } from './displays';
 import { generateRandomHex } from './shared/display_pairing';
 import { parseDriveFolderId, resolveMediaDriveCredential } from './shared/slideshow_drive';
 import {
+	DEFAULT_BLOCKED_DISPLAY_ORIGINS,
 	DEFAULT_PLAYLIST_NAME,
 	MAX_MEDIA_LIBRARY_ITEMS,
 	MAX_PLAYLISTS,
 	MAX_SCHEDULES,
+	MAX_SLIDESHOW_URL_NOTE_LENGTH,
+	MAX_SLIDESHOW_URL_TITLE_LENGTH,
+	MAX_URL_LIBRARY_ITEMS,
 	findSameScopeScheduleConflict,
 	formatTaipeiDateTimeDisplay,
 	migrateLegacySlides,
 	normalizePlaylistSlides,
+	normalizeShowcaseUrl,
+	pickUrlSlideFields,
 	type ResolvedDisplaySchedule,
 	type ScheduleTargetScope,
 	type SlideshowSlide
@@ -32,6 +38,7 @@ const DRIVE_LAST_SYNC_SETTINGS_KEY = 'slideshow.driveLastSyncedAt';
 const slideKindValidator = v.union(
 	v.literal('image'),
 	v.literal('video'),
+	v.literal('url'),
 	v.literal('leaderboard_houses'),
 	v.literal('leaderboard_classes')
 );
@@ -42,8 +49,79 @@ const slideDraftValidator = v.object({
 	title: v.string(),
 	driveFileId: v.optional(v.string()),
 	mimeType: v.optional(v.string()),
+	url: v.optional(v.string()),
+	urlId: v.optional(v.id('slideshow_urls')),
 	durationSec: v.number()
 });
+
+type StoredPlaylistSlide = Doc<'slideshow_playlists'>['slides'][number];
+
+function getBlockedDisplayOrigins(): string[] {
+	const origins = new Set<string>(DEFAULT_BLOCKED_DISPLAY_ORIGINS);
+	const siteUrl = getEnvValue('SITE_URL')?.trim();
+	if (siteUrl) {
+		try {
+			origins.add(new URL(siteUrl).origin);
+		} catch {
+			// Ignore malformed SITE_URL env
+		}
+	}
+	return Array.from(origins);
+}
+
+function toStoredSlides(
+	slides: readonly SlideshowSlide<Id<'slideshow_urls'>>[]
+): StoredPlaylistSlide[] {
+	return slides.map((slide) => ({
+		id: slide.id,
+		kind: slide.kind,
+		title: slide.title,
+		...(slide.driveFileId ? { driveFileId: slide.driveFileId } : {}),
+		...(slide.mimeType ? { mimeType: slide.mimeType } : {}),
+		...pickUrlSlideFields(slide.kind, slide.url, slide.urlId),
+		durationSec: slide.durationSec,
+		enabled: slide.enabled
+	}));
+}
+
+function matchesUrlSlide(
+	slide: Pick<StoredPlaylistSlide, 'kind' | 'urlId' | 'url'>,
+	urlId: Id<'slideshow_urls'>,
+	legacyUrl: string
+): boolean {
+	return (
+		slide.kind === 'url' && (slide.urlId === urlId || (!slide.urlId && slide.url === legacyUrl))
+	);
+}
+
+function validateUrlLibraryInput(input: { title: string; url: string; note?: string }): {
+	title: string;
+	url: string;
+	note?: string;
+} {
+	const title = input.title.trim();
+	if (!title) {
+		throw new Error('Title is required');
+	}
+	if (title.length > MAX_SLIDESHOW_URL_TITLE_LENGTH) {
+		throw new Error(`Title must be ${MAX_SLIDESHOW_URL_TITLE_LENGTH} characters or fewer`);
+	}
+
+	const url = normalizeShowcaseUrl(input.url, {
+		blockedOrigins: getBlockedDisplayOrigins()
+	});
+
+	const note = input.note?.trim();
+	if (note && note.length > MAX_SLIDESHOW_URL_NOTE_LENGTH) {
+		throw new Error(`Note must be ${MAX_SLIDESHOW_URL_NOTE_LENGTH} characters or fewer`);
+	}
+
+	return {
+		title,
+		url,
+		...(note ? { note } : {})
+	};
+}
 
 type BoardTheme =
 	| 'default'
@@ -102,7 +180,7 @@ export type NormalizedPlaylist = {
 	_id: Id<'slideshow_playlists'>;
 	name: string;
 	isDefault: boolean;
-	slides: SlideshowSlide[];
+	slides: SlideshowSlide<Id<'slideshow_urls'>>[];
 	updatedAt: number;
 };
 
@@ -459,6 +537,218 @@ export const listMediaLibrary = query({
 	}
 });
 
+/** Admin Web URLs library for student showcases (never subscribed to by live TVs). */
+export const listUrlLibrary = query({
+	args: {},
+	handler: async (ctx) => {
+		await requireAdminRole(ctx);
+		return await ctx.db
+			.query('slideshow_urls')
+			.withIndex('by_updatedAt')
+			.order('desc')
+			.take(MAX_URL_LIBRARY_ITEMS);
+	}
+});
+
+/**
+ * Adds a reusable `https://` showcase URL to the admin Web URLs library.
+ * Cost: indexed duplicate lookup (`slideshow_urls.by_url`) + bounded cap check + 2 writes (`slideshow_urls` insert, `audit_logs` insert) + 1 point-get.
+ */
+export const createUrl = mutation({
+	args: {
+		title: v.string(),
+		url: v.string(),
+		note: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const admin = await requireAdminRole(ctx);
+		const validated = validateUrlLibraryInput(args);
+
+		const duplicate = await ctx.db
+			.query('slideshow_urls')
+			.withIndex('by_url', (q) => q.eq('url', validated.url))
+			.first();
+		if (duplicate) {
+			throw new Error(`This URL is already in the Web URLs library ("${duplicate.title}").`);
+		}
+
+		const existingItems = await ctx.db.query('slideshow_urls').take(MAX_URL_LIBRARY_ITEMS);
+		if (existingItems.length >= MAX_URL_LIBRARY_ITEMS) {
+			throw new Error(`Web URLs library cannot exceed ${MAX_URL_LIBRARY_ITEMS} items.`);
+		}
+
+		const now = Date.now();
+		const urlId = await ctx.db.insert('slideshow_urls', {
+			title: validated.title,
+			url: validated.url,
+			...(validated.note ? { note: validated.note } : {}),
+			createdAt: now,
+			createdBy: admin._id,
+			updatedAt: now,
+			updatedBy: admin._id
+		});
+
+		await ctx.db.insert('audit_logs', {
+			action: 'create_slideshow_url',
+			performerId: admin._id,
+			targetTable: 'slideshow_urls',
+			targetId: urlId,
+			newValue: {
+				title: validated.title,
+				url: validated.url,
+				...(validated.note ? { note: validated.note } : {})
+			},
+			timestamp: now
+		});
+
+		return await ctx.db.get(urlId);
+	}
+});
+
+/**
+ * Updates a Web URL library item and propagates its updated title/URL to every playlist referencing it.
+ * Cost: point-get + indexed duplicate check + bounded playlist scan + patches + `audit_logs` insert.
+ */
+export const updateUrl = mutation({
+	args: {
+		urlId: v.id('slideshow_urls'),
+		title: v.string(),
+		url: v.string(),
+		note: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const admin = await requireAdminRole(ctx);
+		const existing = await ctx.db.get(args.urlId);
+		if (!existing) {
+			throw new Error('Web URL not found');
+		}
+		const validated = validateUrlLibraryInput(args);
+
+		const duplicate = await ctx.db
+			.query('slideshow_urls')
+			.withIndex('by_url', (q) => q.eq('url', validated.url))
+			.first();
+		if (duplicate && duplicate._id !== existing._id) {
+			throw new Error(`Another library entry ("${duplicate.title}") already uses this URL.`);
+		}
+
+		const now = Date.now();
+		await ctx.db.patch(existing._id, {
+			title: validated.title,
+			url: validated.url,
+			note: validated.note,
+			updatedAt: now,
+			updatedBy: admin._id
+		});
+
+		const playlists = await ctx.db.query('slideshow_playlists').take(MAX_PLAYLISTS + 5);
+		const playlistPatches: Promise<void>[] = [];
+		for (const pl of playlists) {
+			let changed = false;
+			const updatedSlides = pl.slides.map((slide) => {
+				if (matchesUrlSlide(slide, existing._id, existing.url)) {
+					if (
+						slide.title !== validated.title ||
+						slide.url !== validated.url ||
+						slide.urlId !== existing._id
+					) {
+						changed = true;
+						return {
+							...slide,
+							title: validated.title,
+							url: validated.url,
+							urlId: existing._id
+						};
+					}
+				}
+				return slide;
+			});
+			if (changed) {
+				playlistPatches.push(
+					ctx.db.patch(pl._id, {
+						slides: updatedSlides,
+						updatedAt: now,
+						updatedBy: admin._id
+					})
+				);
+			}
+		}
+		await Promise.all(playlistPatches);
+		const updatedPlaylistCount = playlistPatches.length;
+
+		await ctx.db.insert('audit_logs', {
+			action: 'update_slideshow_url',
+			performerId: admin._id,
+			targetTable: 'slideshow_urls',
+			targetId: existing._id,
+			oldValue: {
+				title: existing.title,
+				url: existing.url,
+				note: existing.note
+			},
+			newValue: {
+				title: validated.title,
+				url: validated.url,
+				note: validated.note,
+				updatedPlaylistCount
+			},
+			timestamp: now
+		});
+
+		const item = await ctx.db.get(existing._id);
+		return { item, updatedPlaylistCount };
+	}
+});
+
+/**
+ * Deletes an unused Web URL from the library. Blocks deletion if any playlist still references it.
+ * Cost: point-get + bounded playlist scan + delete + `audit_logs` insert.
+ */
+export const deleteUrl = mutation({
+	args: {
+		urlId: v.id('slideshow_urls')
+	},
+	handler: async (ctx, args) => {
+		const admin = await requireAdminRole(ctx);
+		const existing = await ctx.db.get(args.urlId);
+		if (!existing) {
+			throw new Error('Web URL not found');
+		}
+
+		const playlists = await ctx.db.query('slideshow_playlists').take(MAX_PLAYLISTS + 5);
+		const referencingNames: string[] = [];
+		for (const pl of playlists) {
+			const norm = normalizePlaylistDoc(pl);
+			if (norm.slides.some((slide) => matchesUrlSlide(slide, existing._id, existing.url))) {
+				referencingNames.push(norm.name);
+			}
+		}
+
+		if (referencingNames.length > 0) {
+			throw new Error(
+				`Cannot delete "${existing.title}" because it is used in playlist(s): ${referencingNames.join(', ')}. Remove it from those playlists first.`
+			);
+		}
+
+		const now = Date.now();
+		await ctx.db.delete(existing._id);
+		await ctx.db.insert('audit_logs', {
+			action: 'delete_slideshow_url',
+			performerId: admin._id,
+			targetTable: 'slideshow_urls',
+			targetId: existing._id,
+			oldValue: {
+				title: existing.title,
+				url: existing.url,
+				note: existing.note
+			},
+			timestamp: now
+		});
+
+		return { deleted: true };
+	}
+});
+
 /** Internal lookup of existing media thumbnail cache state for incremental Drive sync. */
 export const listMediaThumbnailStateInternal = internalQuery({
 	args: {},
@@ -753,7 +1043,7 @@ function formatScheduleSummary(
 /**
  * Creates a new playlist or saves edits to an existing playlist.
  * Enforces non-empty slides for the Global Default, assigned displays, and scheduled playlists.
- * Cost: bounded indexed reads (playlists/displays/schedules) + 2 writes (playlist + `audit_logs`).
+ * Cost: batch point-gets on referenced `slideshow_urls` + bounded reads on playlists/displays/schedules + 2 writes (playlist + `audit_logs`).
  */
 export const savePlaylist = mutation({
 	args: {
@@ -770,8 +1060,37 @@ export const savePlaylist = mutation({
 
 		const normalizedSlides = normalizePlaylistSlides(
 			args.slides,
-			() => `slide_${generateRandomHex(8)}`
+			() => `slide_${generateRandomHex(8)}`,
+			{ blockedOrigins: getBlockedDisplayOrigins() }
 		);
+
+		const urlIdsToResolve = Array.from(
+			new Set(
+				normalizedSlides
+					.map((s) => (s.kind === 'url' && s.urlId ? s.urlId : null))
+					.filter((id): id is Id<'slideshow_urls'> => id !== null)
+			)
+		);
+		const urlDocs = await Promise.all(urlIdsToResolve.map((id) => ctx.db.get(id)));
+		const urlDocById = new Map<Id<'slideshow_urls'>, Doc<'slideshow_urls'>>();
+		for (const doc of urlDocs) {
+			if (doc) urlDocById.set(doc._id, doc);
+		}
+		const resolvedSlides = normalizedSlides.map((slide) => {
+			if (slide.kind !== 'url' || !slide.urlId) return slide;
+			const doc = urlDocById.get(slide.urlId);
+			if (!doc) {
+				throw new Error('One or more selected Web URLs were deleted from the library.');
+			}
+			return {
+				...slide,
+				title: doc.title,
+				url: doc.url,
+				urlId: doc._id
+			};
+		});
+		const storedSlides = toStoredSlides(resolvedSlides);
+
 		const now = Date.now();
 
 		if (args.playlistId) {
@@ -782,11 +1101,11 @@ export const savePlaylist = mutation({
 			const existingNorm = normalizePlaylistDoc(existing);
 			const isDefault = existingNorm.isDefault;
 
-			if (isDefault && normalizedSlides.length === 0) {
+			if (isDefault && resolvedSlides.length === 0) {
 				throw new Error('The Global Default playlist must contain at least one checked item.');
 			}
 
-			if (normalizedSlides.length === 0) {
+			if (resolvedSlides.length === 0) {
 				const deps = await readPlaylistDependencies(ctx, existing._id, now);
 				if (deps.activeDisplays.length > 0) {
 					const names = deps.activeDisplays.map((d) => d.name).join(', ');
@@ -806,7 +1125,7 @@ export const savePlaylist = mutation({
 				name,
 				isDefault,
 				key: undefined,
-				slides: normalizedSlides,
+				slides: storedSlides,
 				updatedAt: now,
 				updatedBy: admin._id
 			});
@@ -820,7 +1139,7 @@ export const savePlaylist = mutation({
 					operation: 'update',
 					name,
 					isDefault,
-					slideCount: normalizedSlides.length
+					slideCount: resolvedSlides.length
 				},
 				timestamp: now
 			});
@@ -829,7 +1148,7 @@ export const savePlaylist = mutation({
 				_id: existing._id,
 				name,
 				isDefault,
-				slides: normalizedSlides,
+				slides: resolvedSlides,
 				updatedAt: now
 			};
 		}
@@ -840,14 +1159,14 @@ export const savePlaylist = mutation({
 		}
 
 		const isDefault = existingPlaylists.length === 0;
-		if (isDefault && normalizedSlides.length === 0) {
+		if (isDefault && resolvedSlides.length === 0) {
 			throw new Error('The Global Default playlist must contain at least one checked item.');
 		}
 
 		const playlistId = await ctx.db.insert('slideshow_playlists', {
 			name,
 			isDefault,
-			slides: normalizedSlides,
+			slides: storedSlides,
 			updatedAt: now,
 			updatedBy: admin._id
 		});
@@ -861,7 +1180,7 @@ export const savePlaylist = mutation({
 				operation: 'create',
 				name,
 				isDefault,
-				slideCount: normalizedSlides.length
+				slideCount: resolvedSlides.length
 			},
 			timestamp: now
 		});
@@ -870,7 +1189,7 @@ export const savePlaylist = mutation({
 			_id: playlistId,
 			name,
 			isDefault,
-			slides: normalizedSlides,
+			slides: resolvedSlides,
 			updatedAt: now
 		};
 	}
@@ -942,11 +1261,12 @@ export const duplicatePlaylist = mutation({
 			...s,
 			id: `slide_${generateRandomHex(8)}`
 		}));
+		const storedSlides = toStoredSlides(slides);
 		const now = Date.now();
 		const playlistId = await ctx.db.insert('slideshow_playlists', {
 			name,
 			isDefault: false,
-			slides,
+			slides: storedSlides,
 			updatedAt: now,
 			updatedBy: admin._id
 		});
@@ -997,7 +1317,7 @@ export const setGlobalDefaultPlaylist = mutation({
 			name: targetNorm.name,
 			isDefault: true,
 			key: undefined,
-			slides: targetNorm.slides,
+			slides: toStoredSlides(targetNorm.slides),
 			updatedAt: now,
 			updatedBy: admin._id
 		});
