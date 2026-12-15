@@ -1,3 +1,4 @@
+import '$src/app.css';
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
@@ -758,6 +759,7 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 			.getByLabelText('Admin Note (optional, not shown on TV)')
 			.fill('Submitted by Ms. Wu');
 
+		const previewFrame = dialog.getByTestId('admin-slideshow.url-preview-frame');
 		const previewIframe = dialog.getByTestId('admin-slideshow.url-preview-iframe');
 		await expect.element(previewIframe).toBeVisible();
 		await expect
@@ -770,7 +772,41 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 		expect(previewIframe.element().style.width).toBe('1920px');
 		expect(previewIframe.element().style.height).toBe('1080px');
 		expect(previewIframe.element().style.transform).toContain('scale(');
+		await expect
+			.element(dialog.getByRole('link', { name: /Open in new tab/i }))
+			.toHaveAttribute('href', 'https://poetry.example.com/issue-4');
 		await expect.element(dialog.getByText(/X-Frame-Options/i)).toBeVisible();
+
+		// Wait for layout geometry under real CSS to confirm dialog + preview + footer controls fit cleanly in the viewport
+		await vi.waitFor(() => {
+			const dialogRect = dialog.element().getBoundingClientRect();
+			const frameRect = previewFrame.element().getBoundingClientRect();
+			const iframeRect = previewIframe.element().getBoundingClientRect();
+			const cancelRect = dialog
+				.getByRole('button', { name: 'Cancel' })
+				.element()
+				.getBoundingClientRect();
+			const addBtnRect = dialog
+				.getByRole('button', { name: 'Add URL' })
+				.element()
+				.getBoundingClientRect();
+
+			expect(dialogRect.width).toBeLessThanOrEqual(700);
+			expect(dialogRect.top).toBeGreaterThanOrEqual(0);
+			expect(dialogRect.bottom).toBeLessThanOrEqual(window.innerHeight);
+
+			expect(frameRect.width).toBeLessThanOrEqual(dialogRect.width);
+			expect(frameRect.height).toBeGreaterThan(100);
+			expect(frameRect.height).toBeLessThan(450);
+
+			expect(iframeRect.width).toBeLessThanOrEqual(frameRect.width + 2);
+			expect(iframeRect.height).toBeLessThanOrEqual(frameRect.height + 2);
+
+			expect(cancelRect.bottom).toBeLessThanOrEqual(window.innerHeight);
+			expect(cancelRect.right).toBeLessThanOrEqual(window.innerWidth);
+			expect(addBtnRect.bottom).toBeLessThanOrEqual(window.innerHeight);
+			expect(addBtnRect.right).toBeLessThanOrEqual(window.innerWidth);
+		});
 
 		mockMutation.mockResolvedValueOnce({ _id: 'url-3' });
 		await dialog.getByRole('button', { name: 'Add URL' }).click();

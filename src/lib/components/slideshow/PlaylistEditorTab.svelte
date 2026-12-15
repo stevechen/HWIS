@@ -34,6 +34,7 @@
 		ArrowDown,
 		ArrowUp,
 		Copy,
+		ExternalLink,
 		Film,
 		Globe,
 		GripVertical,
@@ -115,6 +116,13 @@
 	let urlFormError = $state('');
 	let isSubmittingUrl = $state(false);
 	let previewBoxWidth = $state(0);
+	let previewLoaded = $state(false);
+
+	$effect(() => {
+		void urlPreviewValidation.validUrl;
+		void urlDialogOpen;
+		previewLoaded = false;
+	});
 
 	function computeSignature(name: string, slides: readonly AdminSlide[]): string {
 		const slideSig = slides
@@ -1290,85 +1298,110 @@
 
 <!-- Add / Edit Web URL dialog -->
 <Dialog.Root bind:open={urlDialogOpen}>
-	<Dialog.Content class="max-w-2xl">
-		<Dialog.Header>
+	<Dialog.Content class="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-2xl">
+		<Dialog.Header class="shrink-0">
 			<Dialog.Title>{editingUrlItem ? 'Edit Web URL' : 'Add Web URL'}</Dialog.Title>
 			<Dialog.Description>
 				Add an HTTPS link for student showcase slides (websites, Google Slides/Canva embeds,
 				Scratch, etc.). Check the live preview below before saving.
 			</Dialog.Description>
 		</Dialog.Header>
-		<form onsubmit={handleSubmitUrlForm} class="space-y-4">
-			{#if urlFormError}
-				<div
-					class="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-					role="alert"
-				>
-					{urlFormError}
+		<form onsubmit={handleSubmitUrlForm} class="flex min-h-0 flex-1 flex-col gap-4">
+			<div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-0.5">
+				{#if urlFormError}
+					<div
+						class="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+						role="alert"
+					>
+						{urlFormError}
+					</div>
+				{/if}
+				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+					<div class="space-y-1.5">
+						<Label for="slideshow-url-title">Title</Label>
+						<Input
+							id="slideshow-url-title"
+							bind:value={urlFormTitle}
+							maxlength={MAX_SLIDESHOW_URL_TITLE_LENGTH}
+							placeholder="e.g. Grade 9 Science Showcase"
+							required
+						/>
+					</div>
+					<div class="space-y-1.5">
+						<Label for="slideshow-url-note">Admin Note (optional, not shown on TV)</Label>
+						<Input
+							id="slideshow-url-note"
+							bind:value={urlFormNote}
+							maxlength={MAX_SLIDESHOW_URL_NOTE_LENGTH}
+							placeholder="e.g. Submitted by Ms. Lin for Dec showcase"
+						/>
+					</div>
 				</div>
-			{/if}
-			<div class="space-y-1.5">
-				<Label for="slideshow-url-title">Title</Label>
-				<Input
-					id="slideshow-url-title"
-					bind:value={urlFormTitle}
-					maxlength={MAX_SLIDESHOW_URL_TITLE_LENGTH}
-					placeholder="e.g. Grade 9 Science Showcase"
-					required
-				/>
-			</div>
-			<div class="space-y-1.5">
-				<Label for="slideshow-url-input">HTTPS URL</Label>
-				<Input
-					id="slideshow-url-input"
-					type="url"
-					bind:value={urlFormUrl}
-					placeholder="https://..."
-					required
-				/>
-				{#if urlPreviewValidation.error}
-					<p class="text-destructive text-xs" data-testid="admin-slideshow.url-validation-error">
-						{urlPreviewValidation.error}
-					</p>
+				<div class="space-y-1.5">
+					<Label for="slideshow-url-input">HTTPS URL</Label>
+					<Input
+						id="slideshow-url-input"
+						type="url"
+						bind:value={urlFormUrl}
+						placeholder="https://..."
+						required
+					/>
+					{#if urlPreviewValidation.error}
+						<p class="text-destructive text-xs" data-testid="admin-slideshow.url-validation-error">
+							{urlPreviewValidation.error}
+						</p>
+					{/if}
+				</div>
+				{#if urlPreviewValidation.validUrl}
+					<div class="space-y-1.5">
+						<div class="flex items-center justify-between gap-2">
+							<Label>Live Display Preview (1920×1080 scaled)</Label>
+							<a
+								href={urlPreviewValidation.validUrl}
+								target="_blank"
+								rel="noopener noreferrer"
+								class="text-primary inline-flex items-center gap-1 text-xs hover:underline"
+							>
+								Open in new tab
+								<ExternalLink class="size-3" aria-hidden="true" />
+							</a>
+						</div>
+						<div
+							bind:clientWidth={previewBoxWidth}
+							class="relative aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-white"
+							data-testid="admin-slideshow.url-preview-frame"
+						>
+							<iframe
+								src={urlPreviewValidation.validUrl}
+								title={`Preview of ${urlFormTitle.trim() || 'Web URL'}`}
+								sandbox="allow-scripts allow-same-origin"
+								referrerpolicy="no-referrer"
+								tabindex="-1"
+								style:width="1920px"
+								style:height="1080px"
+								style:color-scheme="light"
+								style:transform={`scale(${(previewBoxWidth || 624) / 1920})`}
+								onload={() => (previewLoaded = true)}
+								class="pointer-events-none absolute top-0 left-0 origin-top-left border-0 bg-white"
+								data-testid="admin-slideshow.url-preview-iframe"
+							></iframe>
+							{#if !previewLoaded}
+								<span
+									class="pointer-events-none absolute top-2 right-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-white"
+								>
+									Loading preview...
+								</span>
+							{/if}
+						</div>
+						<p class="text-muted-foreground text-xs">
+							If the preview shows "refused to connect" or stays blank, the site likely blocks
+							embedding via <code>X-Frame-Options</code> or CSP — ask the teacher for its embed/published
+							URL instead.
+						</p>
+					</div>
 				{/if}
 			</div>
-			<div class="space-y-1.5">
-				<Label for="slideshow-url-note">Admin Note (optional, not shown on TV)</Label>
-				<Input
-					id="slideshow-url-note"
-					bind:value={urlFormNote}
-					maxlength={MAX_SLIDESHOW_URL_NOTE_LENGTH}
-					placeholder="e.g. Submitted by Ms. Lin for Dec showcase"
-				/>
-			</div>
-			{#if urlPreviewValidation.validUrl}
-				<div class="space-y-1.5">
-					<Label>Live Display Preview (1920×1080 scaled)</Label>
-					<div
-						bind:clientWidth={previewBoxWidth}
-						class="relative aspect-video w-full overflow-hidden rounded-md border bg-white"
-					>
-						<iframe
-							src={urlPreviewValidation.validUrl}
-							title={`Preview of ${urlFormTitle.trim() || 'Web URL'}`}
-							sandbox="allow-scripts allow-same-origin"
-							referrerpolicy="no-referrer"
-							tabindex="-1"
-							style:width="1920px"
-							style:height="1080px"
-							style:transform={`scale(${(previewBoxWidth || 624) / 1920})`}
-							class="pointer-events-none origin-top-left border-0 bg-white"
-							data-testid="admin-slideshow.url-preview-iframe"
-						></iframe>
-					</div>
-					<p class="text-muted-foreground text-xs">
-						If the preview shows "refused to connect" or stays blank, the site likely blocks
-						embedding via <code>X-Frame-Options</code> or CSP — ask the teacher for its embed/published
-						URL instead.
-					</p>
-				</div>
-			{/if}
-			<Dialog.Footer class="gap-2">
+			<Dialog.Footer class="shrink-0 gap-2 border-t pt-3">
 				<Button variant="outline" type="button" onclick={() => (urlDialogOpen = false)}>
 					Cancel
 				</Button>
