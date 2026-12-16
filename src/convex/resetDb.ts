@@ -1,5 +1,6 @@
 import { mutation } from './_generated/server';
 import { authComponent, requireAdminForSensitiveOperation } from './auth';
+import { resetRollupsToEmptyInDb, scheduleImmediateRefreshIfReady } from './board_rollups';
 
 type BetterAuthUser = {
 	id: string;
@@ -59,6 +60,7 @@ export const resetDatabase = mutation({
 		for (const e of evaluations) {
 			await ctx.db.delete(e._id);
 		}
+		await resetRollupsToEmptyInDb(ctx.db);
 
 		// Delete all audit logs
 		const auditLogs = await ctx.db.query('audit_logs').collect();
@@ -139,6 +141,8 @@ export const resetDatabase = mutation({
 		for (const student of defaultStudents) {
 			await ctx.db.insert('students', { ...student, note: '' });
 		}
+
+		await scheduleImmediateRefreshIfReady(ctx);
 
 		return {
 			message: 'Database reset complete',

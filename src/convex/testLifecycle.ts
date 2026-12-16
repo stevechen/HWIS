@@ -6,6 +6,12 @@ import { authComponent, requireAdminForSensitiveOperation } from './auth';
 import { resolveDepartmentRoles } from './shared/authorization';
 import { resolveBackupDepartment } from './shared/backup_snapshot';
 import { weekStartOf } from './shared/evaluation_week';
+import {
+	applyDeltasToRollupRows,
+	readSnapshotState,
+	requestBoardRefresh,
+	type EvaluationDelta
+} from './board_rollups';
 
 // Core infrastructure users that are shared across parallel tests and have
 // valid storageState; they must never be deleted by any teardown path.
@@ -67,12 +73,19 @@ const SCOPE = v.union(
 	v.literal('all')
 );
 
+type TeardownEvaluationRecord = {
+	studentId: Id<'students'>;
+	categoryId: Id<'point_categories'>;
+	value: number;
+};
+
 type TeardownContext = {
 	ctx: MutationCtx;
 	e2eTag?: string;
 	deleted: Record<string, number>;
 	studentIds: Id<'students'>[];
 	evaluationIds: Id<'evaluations'>[];
+	deletedEvaluations: TeardownEvaluationRecord[];
 	studentClassIds: Id<'classes'>[];
 	limitClassesToStudentIds: boolean;
 };
@@ -89,29 +102,88 @@ function bump(teardown: TeardownContext, table: string, count: number) {
 	teardown.deleted[table] = (teardown.deleted[table] ?? 0) + count;
 }
 
+async function deleteRollupsForStudents(
+	db: MutationCtx['db'],
+	studentIds: ReadonlyArray<Id<'students'>>
+): Promise<void> {
+	if (studentIds.length === 0) return;
+	const rollups = await Promise.all(
+		studentIds.map((studentId) =>
+			db
+				.query('student_point_totals')
+				.withIndex('by_studentId', (q) => q.eq('studentId', studentId))
+				.first()
+		)
+	);
+	await Promise.all(
+		rollups
+			.filter((rollup): rollup is NonNullable<typeof rollup> => rollup !== null)
+			.map((rollup) => db.delete(rollup._id))
+	);
+}
+
+async function syncBoardRollupsAfterTeardown(
+	ctx: MutationCtx,
+	params: {
+		deletedEvaluations: ReadonlyArray<TeardownEvaluationRecord>;
+		deletedStudentIds: ReadonlyArray<Id<'students'>>;
+		touchedBoardInputs: boolean;
+	}
+): Promise<void> {
+	const state = await readSnapshotState(ctx.db);
+	if (!state || state.status === 'uninitialized') return;
+
+	if (state.status === 'backfilling') {
+		if (params.deletedEvaluations.length > 0 || params.deletedStudentIds.length > 0) {
+			await ctx.db.patch(state._id, { lastEvalWriteAt: Date.now(), dirty: true });
+		} else if (params.touchedBoardInputs && !state.dirty) {
+			await ctx.db.patch(state._id, { dirty: true });
+		}
+		return;
+	}
+
+	const deletedStudentSet = new Set(params.deletedStudentIds);
+	const deltas: EvaluationDelta[] = params.deletedEvaluations
+		.filter((evaluation) => !deletedStudentSet.has(evaluation.studentId))
+		.map((evaluation) => ({
+			studentId: evaluation.studentId,
+			categoryId: evaluation.categoryId,
+			delta: -evaluation.value
+		}));
+	if (deltas.length > 0) {
+		await applyDeltasToRollupRows(ctx.db, deltas);
+	}
+	if (params.touchedBoardInputs) {
+		await requestBoardRefresh(ctx);
+	}
+}
+
 async function deleteStudentsByTag(teardown: TeardownContext) {
 	const students = await teardown.ctx.db
 		.query('students')
 		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', teardown.e2eTag))
 		.collect();
 	const ids = students.map((s) => s._id);
-	for (const id of ids) {
-		await teardown.ctx.db.delete(id);
-	}
+	await deleteRollupsForStudents(teardown.ctx.db, ids);
+	await Promise.all(ids.map((id) => teardown.ctx.db.delete(id)));
 	if (ids.length > 0) bump(teardown, 'students', ids.length);
 	teardown.studentIds.push(...ids);
 	return ids;
 }
 
 async function deleteEvaluationsByTag(teardown: TeardownContext) {
-	const ids = new Set<Id<'evaluations'>>();
+	const evaluationsById = new Map<Id<'evaluations'>, TeardownEvaluationRecord>();
 	const timestamps: number[] = [];
 	const tagged = await teardown.ctx.db
 		.query('evaluations')
 		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', teardown.e2eTag))
 		.collect();
 	for (const evaluation of tagged) {
-		ids.add(evaluation._id);
+		evaluationsById.set(evaluation._id, {
+			studentId: evaluation.studentId,
+			categoryId: evaluation.categoryId,
+			value: evaluation.value
+		});
 		timestamps.push(evaluation.timestamp);
 	}
 	for (const studentId of teardown.studentIds) {
@@ -120,15 +192,20 @@ async function deleteEvaluationsByTag(teardown: TeardownContext) {
 			.withIndex('by_studentId', (q) => q.eq('studentId', studentId))
 			.collect();
 		for (const evaluation of dependents) {
-			ids.add(evaluation._id);
+			evaluationsById.set(evaluation._id, {
+				studentId: evaluation.studentId,
+				categoryId: evaluation.categoryId,
+				value: evaluation.value
+			});
 			timestamps.push(evaluation.timestamp);
 		}
 	}
-	for (const id of ids) {
+	for (const id of evaluationsById.keys()) {
 		await teardown.ctx.db.delete(id);
 	}
-	if (ids.size > 0) bump(teardown, 'evaluations', ids.size);
-	teardown.evaluationIds.push(...ids);
+	if (evaluationsById.size > 0) bump(teardown, 'evaluations', evaluationsById.size);
+	teardown.evaluationIds.push(...evaluationsById.keys());
+	teardown.deletedEvaluations.push(...evaluationsById.values());
 
 	// Weekly report snapshots (ADR-0022) are derived from evaluations, so drop
 	// the rows for every week these deletions touched. Deleting the row (rather
@@ -149,7 +226,7 @@ async function deleteEvaluationsByTag(teardown: TeardownContext) {
 	}
 	if (deletedSnapshots > 0) bump(teardown, 'weekly_report_weeks', deletedSnapshots);
 
-	return [...ids];
+	return [...evaluationsById.keys()];
 }
 
 async function deleteAuditLogsByTag(teardown: TeardownContext, targets?: ReadonlySet<string>) {
@@ -333,6 +410,7 @@ export const teardownByTag = mutation({
 			deleted: {},
 			studentIds: [],
 			evaluationIds: [],
+			deletedEvaluations: [],
 			studentClassIds: [],
 			limitClassesToStudentIds: scope === 'students'
 		};
@@ -404,6 +482,17 @@ export const teardownByTag = mutation({
 		} else if (scope === 'students') {
 			await deleteOrphanedClasses(teardown);
 		}
+
+		await syncBoardRollupsAfterTeardown(ctx, {
+			deletedEvaluations: teardown.deletedEvaluations,
+			deletedStudentIds: teardown.studentIds,
+			touchedBoardInputs: Boolean(
+				teardown.deleted.students ||
+				teardown.deleted.evaluations ||
+				teardown.deleted.point_categories ||
+				teardown.deleted.house_events
+			)
+		});
 
 		return { deleted: teardown.deleted };
 	}
@@ -756,6 +845,7 @@ export const teardownAllTagged = mutation({
 			deleted: {},
 			studentIds: [],
 			evaluationIds: [],
+			deletedEvaluations: [],
 			studentClassIds: [],
 			limitClassesToStudentIds: false
 		};
@@ -764,29 +854,45 @@ export const teardownAllTagged = mutation({
 			.query('students')
 			.filter((q) => q.neq(q.field('e2eTag'), undefined))
 			.collect();
-		for (const student of students) {
-			await ctx.db.delete(student._id);
-			teardown.studentIds.push(student._id);
-		}
+		const taggedStudentIds = students.map((student) => student._id);
+		await deleteRollupsForStudents(ctx.db, taggedStudentIds);
+		await Promise.all(taggedStudentIds.map((id) => ctx.db.delete(id)));
+		teardown.studentIds.push(...taggedStudentIds);
 		if (students.length > 0) bump(teardown, 'students', students.length);
 
 		const evaluationIds = new Set<Id<'evaluations'>>();
+		const evalRecords = new Map<Id<'evaluations'>, TeardownEvaluationRecord>();
 		const evaluations = await ctx.db
 			.query('evaluations')
 			.filter((q) => q.neq(q.field('e2eTag'), undefined))
 			.collect();
-		for (const evaluation of evaluations) evaluationIds.add(evaluation._id);
+		for (const evaluation of evaluations) {
+			evaluationIds.add(evaluation._id);
+			evalRecords.set(evaluation._id, {
+				studentId: evaluation.studentId,
+				categoryId: evaluation.categoryId,
+				value: evaluation.value
+			});
+		}
 		for (const studentId of teardown.studentIds) {
 			const dependents = await ctx.db
 				.query('evaluations')
 				.withIndex('by_studentId', (q) => q.eq('studentId', studentId))
 				.collect();
-			for (const evaluation of dependents) evaluationIds.add(evaluation._id);
+			for (const evaluation of dependents) {
+				evaluationIds.add(evaluation._id);
+				evalRecords.set(evaluation._id, {
+					studentId: evaluation.studentId,
+					categoryId: evaluation.categoryId,
+					value: evaluation.value
+				});
+			}
 		}
 		for (const id of evaluationIds) {
 			await ctx.db.delete(id);
 		}
 		teardown.evaluationIds.push(...evaluationIds);
+		teardown.deletedEvaluations.push(...evalRecords.values());
 		if (evaluationIds.size > 0) bump(teardown, 'evaluations', evaluationIds.size);
 
 		const auditIds = new Set<Id<'audit_logs'>>();
@@ -860,6 +966,17 @@ export const teardownAllTagged = mutation({
 
 		await deleteEslSweep(teardown);
 		await deleteOrphanedClasses(teardown);
+
+		await syncBoardRollupsAfterTeardown(ctx, {
+			deletedEvaluations: teardown.deletedEvaluations,
+			deletedStudentIds: teardown.studentIds,
+			touchedBoardInputs: Boolean(
+				teardown.deleted.students ||
+				teardown.deleted.evaluations ||
+				teardown.deleted.point_categories ||
+				teardown.deleted.house_events
+			)
+		});
 
 		return { deleted: teardown.deleted };
 	}
@@ -972,6 +1089,13 @@ export const teardownAllHouseEvents = mutation({
 		const events = await ctx.db.query('house_events').collect();
 		for (const event of events) {
 			await ctx.db.delete(event._id);
+		}
+		if (events.length > 0) {
+			await syncBoardRollupsAfterTeardown(ctx, {
+				deletedEvaluations: [],
+				deletedStudentIds: [],
+				touchedBoardInputs: true
+			});
 		}
 		return { deleted: { house_events: events.length } };
 	}

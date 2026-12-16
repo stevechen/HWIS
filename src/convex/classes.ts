@@ -12,6 +12,7 @@ import {
 	protectedClassErrorMessage
 } from './shared/class_roster';
 import { displayStaffName } from './shared/staff_name';
+import { requestBoardRefresh } from './board_rollups';
 
 async function assertAssignableHomeroomTeacher(
 	ctx: MutationCtx,
@@ -246,6 +247,7 @@ export const create = mutation({
 			homeroomTeacherId: args.homeroomTeacherId ?? undefined,
 			e2eTag: args.e2eTag
 		});
+		await requestBoardRefresh(ctx);
 
 		return id;
 	}
@@ -305,6 +307,7 @@ export const rename = mutation({
 		// Students are linked via classId, so renaming the class automatically updates all students
 		// Just update the class record
 		await ctx.db.patch(args.id, { class: args.newClass });
+		await requestBoardRefresh(ctx);
 
 		return {
 			studentsUpdated: 0 // No longer needed - students reference by ID
@@ -348,6 +351,7 @@ export const remove = mutation({
 		}
 
 		await ctx.db.delete(args.id);
+		await requestBoardRefresh(ctx);
 	}
 });
 
@@ -392,6 +396,8 @@ export const seedDefaultClasses = mutation({
 				}
 			}
 		}
+
+		if (created.length > 0) await requestBoardRefresh(ctx);
 
 		return {
 			message: `Created ${created.length} default classes`,
@@ -506,6 +512,7 @@ export const moveStudent = mutation({
 		await ctx.db.patch(args.studentId, {
 			classId: args.targetClassId
 		});
+		await requestBoardRefresh(ctx);
 
 		return {
 			success: true,

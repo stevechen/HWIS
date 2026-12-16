@@ -247,8 +247,37 @@ export default defineSchema({
 		board: v.union(v.literal('houses'), v.literal('classes')),
 		stats: v.string(), // JSON payload mirroring the live fetch*Stats return shape
 		generatedAt: v.number(),
-		watermark: v.number() // max evaluations.timestamp seen at last refresh
+		watermark: v.number() // legacy timestamp (set to generatedAt under incremental rollups)
 	}).index('by_board', ['board']),
+
+	/**
+	 * Per-student incremental point totals feeding `board_snapshots:refreshAll`
+	 * (ADR-0020 amendment). Maintained by O(1) deltas on evaluation writes and
+	 * reconciled weekly via chunked pagination. `pointsByCategory` is keyed by
+	 * `point_categories` ID string so category renames need no rollup rewrites.
+	 */
+	student_point_totals: defineTable({
+		studentId: v.id('students'),
+		totalPoints: v.number(),
+		pointsByCategory: v.record(v.string(), v.number()),
+		updatedAt: v.number()
+	}).index('by_studentId', ['studentId']),
+
+	/**
+	 * Singleton coordination state for `leaderboard_snapshots` coalescing and
+	 * chunked backfill/reconciliation.
+	 */
+	board_snapshot_state: defineTable({
+		key: v.literal('default'),
+		status: v.union(v.literal('uninitialized'), v.literal('backfilling'), v.literal('ready')),
+		refreshScheduled: v.boolean(),
+		dirty: v.boolean(),
+		backfillGeneration: v.number(),
+		backfillStartedAt: v.number(),
+		lastEvalWriteAt: v.number(),
+		backfillRetries: v.number(),
+		lastRefreshedAt: v.number()
+	}).index('by_key', ['key']),
 
 	/**
 	 * Materialized weekly report counts (ADR-0022). One row per evaluation week

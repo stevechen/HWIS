@@ -18,6 +18,7 @@ import type { DataModel } from '../_generated/dataModel';
 import type { Department } from './authorization';
 import { createStoredBackup } from './backup_snapshot';
 import { normalizeDepartment } from './departments';
+import { resetRollupsToEmptyInDb } from './board_rollups';
 
 export type MigrationResult = {
 	gradesAdvanced: number;
@@ -63,6 +64,7 @@ export async function runYearEndMigration(
 	for (const evaluation of evaluations) {
 		await ctx.db.delete(evaluation._id);
 	}
+	await resetRollupsToEmptyInDb(ctx.db);
 
 	const auditLogs = await ctx.db.query('audit_logs').collect();
 	let auditLogsCleared = 0;

@@ -65,16 +65,15 @@ watermark (max `timestamp` via `by_timestamp`) has moved, with a nightly forced
 rebuild as the safety net. (b) remains the follow-up if the 5-minute staleness
 turns out to matter.
 
-### 3. [Open — cheap] The 30-day "recent" dimension is computed and never rendered
+### 3. [Fixed — removed in ADR-0020 amendment] The 30-day "recent" dimension is computed and never rendered
 
-`fetchHouseStats` builds `recentTotalPoints`, `recentRank`,
+`fetchHouseStats` used to build `recentTotalPoints`, `recentRank`,
 `recentPointsByCategory`, `topContributorsRecent`, `growthOpportunitiesRecent`
-and the matching `recentRanking`. Nothing consumes any of them: the boards
+and the matching `recentRanking`. Nothing consumed any of them: the boards
 render `totalPoints`, `pointsByCategory`, `rank`, `topContributors`,
-`growthOpportunities`, `studentCount`, and `displayName`. Deleting the recent
-dimension removes a second pass over every evaluation, halves the payload pushed
-to each subscription, and drops ~80 lines — but it is a product call (it may be
-the seed of a future "last 30 days" board).
+`growthOpportunities`, `studentCount`, and `displayName`. The recent dimension
+has been removed, which drops the second pass over every evaluation and halves
+the payload pushed to each subscription.
 
 ### 4. [Open — cheap] The admin screenshot sweep runs the full aggregation 10×
 
@@ -137,3 +136,31 @@ finding 3 rather than being an independent win.
   (`getHouseStats`/`getClassStats`) still compute live on demand.
 - Board read set per subscription update: one small row (was: every evaluation
   ever recorded). Board staleness: up to ~5 minutes.
+
+## What changed in the incremental rollup pass (ADR-0020 amendment)
+
+- New `student_point_totals` table: one row per student (`totalPoints`,
+  `pointsByCategory` keyed by `point_categories` ID). Evaluation writes apply
+  O(1) deltas instead of triggering a full aggregation.
+- New singleton `board_snapshot_state` row coordinating `status`
+  (`uninitialized` | `backfilling` | `ready`), `dirty`, `refreshScheduled`, and
+  chunked-backfill generation/retry state.
+- `board_snapshots:refreshAll` is now single-pass: it reads the rollup table
+  (plus bounded student/class/category/house-event reads) and rebuilds **both**
+  the `houses` and `classes` snapshots with zero `evaluations` reads on the
+  happy path.
+- The refresh is **5-minute coalesced and event-driven** (also hooked to
+  `houseEvents`, student, class, and category mutations): the first write
+  schedules one run, later writes only mark the state dirty. There are zero
+  idle refresh runs overnight or at weekends.
+- Removed the 30-minute polling cron, the unfiltered `audit_logs` watermark,
+  and the unused 30-day `recent*` house fields (finding 3).
+- Deploy/restore safe: an `uninitialized` state starts a chunked backfill
+  (`clearRollupsChunk` → paginated `reconcileEvaluationsChunk`) while existing
+  snapshots keep serving; `refreshAll` answers
+  `{ skipped: true, reason: 'backfilling' }` until the backfill completes. A
+  write during the backfill restarts it in a new generation and stale
+  generations abort.
+- Weekly chunked reconciliation via the `leaderboard-rollup-reconcile` cron
+  (Sundays 21:30 UTC) heals drift from direct database edits; run it manually
+  with `bunx convex run board_snapshots:startReconcile`.

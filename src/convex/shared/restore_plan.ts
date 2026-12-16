@@ -15,6 +15,7 @@ import type { BackupSnapshot } from './backup_snapshot';
 import { ESL_SNAPSHOT_TABLES, SNAPSHOT_VERSION } from './backup_snapshot';
 import { normalizeStaffName } from './staff_name';
 import type { DepartmentRoles } from './authorization';
+import { markRollupsUninitializedInDb } from './board_rollups';
 
 type SerializedDocument<T> = Omit<T, '_id' | '_creationTime'> & { _id: string };
 
@@ -233,7 +234,8 @@ const CLEARED_TABLES = [
 	'classes',
 	'point_categories',
 	'leaderboard_thumbnails',
-	'leaderboard_snapshots'
+	'leaderboard_snapshots',
+	'student_point_totals'
 ] as const;
 
 export const HWIS_REQUIRED_ARRAYS = [
@@ -705,6 +707,8 @@ export async function applyRestore(
 			watermark: snapshot.watermark
 		});
 	}
+
+	await markRollupsUninitializedInDb(ctx.db);
 
 	return { skippedEvaluations };
 }

@@ -67,3 +67,42 @@ a leaderboard that lags a few minutes behind is acceptable.
   `＋5 Alice` chip the moment a write lands, while the debounced snapshot
   catches the totals up ~45s later. The feed ignores anything older than the
   page load so a refresh never replays old evaluations.
+
+## Amendment (2026-12-16): Incremental rollups & single-pass coalesced refresh
+
+The original snapshot refresh rebuilt both boards by scanning the whole
+`evaluations` table, and a 30-minute cron kept it fresh even when nothing had
+changed. This amendment replaces that with incremental per-student rollups.
+
+- **`student_point_totals`** holds one row per student (`studentId`,
+  `totalPoints`, `pointsByCategory` keyed by `point_categories` ID). Evaluation
+  create/update/remove/updateMany/removeMany apply O(1) deltas through
+  `applyEvaluationDeltas`; zero-total rows are deleted. A singleton
+  **`board_snapshot_state`** row (`key: 'default'`) coordinates `status`
+  (`uninitialized` | `backfilling` | `ready`), `dirty`, `refreshScheduled`, and
+  the chunked-backfill generation/retry bookkeeping.
+- **Single-pass `board_snapshots:refreshAll`** reads the rollup table (plus
+  bounded student/class/category/house-event reads) and writes both the `houses`
+  and `classes` snapshots. It performs **zero `evaluations` reads** on the happy
+  path.
+- **Removed:** the 30-minute polling cron, the unfiltered `audit_logs`
+  watermark (any audit row used to dirty the boards), and the unused 30-day
+  `recent*` house fields (`recentRanking`, `recentTotalPoints`,
+  `recentPointsByCategory`, `topContributorsRecent`, `recentRank`).
+- **5-minute coalesced, event-driven refresh:** the first board-relevant write
+  schedules one `refreshAll`; further writes inside the window only mark the
+  state dirty. Result: zero idle refresh runs overnight and at weekends, and
+  the boards still converge within ~5 minutes of a write. The same trigger is
+  wired into `houseEvents` and student/class/category mutations, not just
+  evaluations.
+- **Safe chunked auto-bootstrap:** when the state is `uninitialized` (fresh
+  deploy or restore) the first write starts a chunked backfill
+  (`clearRollupsChunk` → paginated `reconcileEvaluationsChunk`). Existing
+  `leaderboard_snapshots` rows are served untouched until the backfill
+  completes, so boards never flash 0 points; `refreshAll` answers
+  `{ skipped: true, reason: 'backfilling' }` meanwhile. A concurrent evaluation
+  write during the backfill marks `lastEvalWriteAt`, and the finishing chunk
+  restarts with a new generation; stale generations abort.
+- **Weekly chunked reconciliation:** the `leaderboard-rollup-reconcile` cron
+  (Sundays 21:30 UTC) runs the same chunked reconcile to heal drift from direct
+  database edits. Manual repair: `bunx convex run board_snapshots:startReconcile`.

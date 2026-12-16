@@ -4,6 +4,7 @@ import {
 	requireAdminForSensitiveOperation,
 	requireInternationalStaffForSensitiveOperation
 } from './auth';
+import { applyEvaluationDeltas, requestBoardRefresh } from './board_rollups';
 
 export const list = query({
 	args: {},
@@ -234,6 +235,7 @@ export const update = mutation({
 		}
 
 		await ctx.db.patch(args.id, patchData);
+		await requestBoardRefresh(ctx);
 	}
 });
 
@@ -250,13 +252,22 @@ export const remove = mutation({
 		const relatedEvaluations = await ctx.db
 			.query('evaluations')
 			.withIndex('by_categoryId', (q) => q.eq('categoryId', args.id))
-			.take(500);
+			.collect();
+
+		const deltas = relatedEvaluations.map((eval_) => ({
+			studentId: eval_.studentId,
+			categoryId: eval_.categoryId,
+			delta: -eval_.value
+		}));
 
 		for (const eval_ of relatedEvaluations) {
 			await ctx.db.delete(eval_._id);
 		}
 
 		await ctx.db.delete(args.id);
+
+		if (deltas.some((d) => d.delta !== 0)) await applyEvaluationDeltas(ctx, deltas);
+		else await requestBoardRefresh(ctx);
 
 		return { deletedEvaluationCount: relatedEvaluations.length };
 	}

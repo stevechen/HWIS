@@ -1,8 +1,16 @@
-import { mutation } from './_generated/server';
+import { mutation, type MutationCtx } from './_generated/server';
 import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
 import { authComponent, getAuthenticatedUser, requireAdminForSensitiveOperation } from './auth';
 import { GRADES } from './shared/class_roster';
+import { applyEvaluationDeltas, readSnapshotState, requestBoardRefresh } from './board_rollups';
+
+async function refreshBoardsIfReady(ctx: MutationCtx): Promise<void> {
+	const state = await readSnapshotState(ctx.db);
+	if (state?.status === 'ready') {
+		await requestBoardRefresh(ctx);
+	}
+}
 
 // Helper to get or create a class for e2e tests
 // className: "default", "IB", "1", "2", etc.
@@ -246,6 +254,7 @@ export const seedBaseline = mutation({
 					note: ''
 				});
 			}
+			await refreshBoardsIfReady(ctx);
 		}
 
 		return { success: true, timestamp: now };
@@ -347,6 +356,9 @@ export const createEvaluationForStudent = mutation({
 			semesterId: '2024-H2',
 			e2eTag: args.e2eTag || getE2ETag()
 		});
+		await applyEvaluationDeltas(ctx, [
+			{ studentId: student._id, categoryId: category._id, delta: 1 }
+		]);
 
 		return evaluationId;
 	}
@@ -366,7 +378,7 @@ export const createStudent = mutation({
 	handler: async (ctx, args) => {
 		await requireAdminForSensitiveOperation(ctx);
 		const tag = args.e2eTag || getE2ETag();
-		return await ctx.db.insert('students', {
+		const studentDocId = await ctx.db.insert('students', {
 			englishName: args.englishName ?? generateStudentName(),
 			chineseName: args.chineseName ?? generateChineseName(),
 			studentId: args.studentId ?? generateUniqueId(''),
@@ -374,6 +386,8 @@ export const createStudent = mutation({
 			status: (args.status as 'Enrolled' | 'Not Enrolled') ?? 'Enrolled',
 			e2eTag: tag
 		});
+		await refreshBoardsIfReady(ctx);
+		return studentDocId;
 	}
 });
 
@@ -412,10 +426,11 @@ export const createStudentWithId = mutation({
 				status: (args.status as 'Enrolled' | 'Not Enrolled') ?? existing.status,
 				e2eTag: tag
 			});
+			await refreshBoardsIfReady(ctx);
 			return existing._id;
 		}
 
-		return await ctx.db.insert('students', {
+		const createdStudentId = await ctx.db.insert('students', {
 			englishName: args.englishName ?? `Student_${args.studentId}`,
 			chineseName: args.chineseName ?? '',
 			studentId: args.studentId,
@@ -423,6 +438,8 @@ export const createStudentWithId = mutation({
 			status: (args.status as 'Enrolled' | 'Not Enrolled') ?? 'Enrolled',
 			e2eTag: tag
 		});
+		await refreshBoardsIfReady(ctx);
+		return createdStudentId;
 	}
 });
 
@@ -453,6 +470,8 @@ export const seedManyStudents = mutation({
 				})
 			);
 		}
+
+		if (ids.length > 0) await refreshBoardsIfReady(ctx);
 
 		return { count: ids.length, classId };
 	}
@@ -644,7 +663,9 @@ export const createHwisClass = mutation({
 	handler: async (ctx, args) => {
 		await requireAdminForSensitiveOperation(ctx);
 		const tag = args.e2eTag || getE2ETag();
-		return await getOrCreateClass(ctx, args.grade, args.class || 'default', tag);
+		const classId = await getOrCreateClass(ctx, args.grade, args.class || 'default', tag);
+		await refreshBoardsIfReady(ctx);
+		return classId;
 	}
 });
 

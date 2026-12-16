@@ -36,23 +36,13 @@ crons.daily(
 	internal.backupWatchdog.checkBackupFreshness,
 	{}
 );
-// Safety-net cron: event-driven refreshes (scheduled by evaluation mutations)
-// keep snapshots fresh within ~45s of a write; this slow cron only heals
-// anything that slipped past (e.g. direct data changes outside the app).
-crons.interval(
-	'leaderboard-snapshot-refresh',
-	{ minutes: 30 },
-	internal.board_snapshots.refreshAll,
+// Weekly chunked reconciliation (ADR-0020 amendment): heals any drift from
+// direct DB edits outside app mutations without daily full-table scans.
+crons.weekly(
+	'leaderboard-rollup-reconcile',
+	{ dayOfWeek: 'sunday', hourUTC: 21, minuteUTC: 30 },
+	internal.board_snapshots.startReconcile,
 	{}
-);
-
-// Safety net: force a full rebuild nightly in case an evaluation edit slipped
-// past the watermark (edits that keep count + max timestamp unchanged).
-crons.daily(
-	'leaderboard-snapshot-rebuild',
-	{ hourUTC: 21, minuteUTC: 30 },
-	internal.board_snapshots.refreshAll,
-	{ force: true }
 );
 
 // Weekly report counts (ADR-0022). The event-driven refresh skips itself when

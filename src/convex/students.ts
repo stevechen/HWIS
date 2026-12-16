@@ -21,6 +21,16 @@ import {
 	classSortPriority
 } from './shared/class_roster';
 import { assertUniqueStudentId } from './shared/student';
+import {
+	HOUSES,
+	buildTotalsMapFromEvaluations,
+	deleteStudentPointTotal,
+	projectClassStats,
+	projectHouseStats,
+	requestBoardRefresh,
+	type ClassStats,
+	type HousesStats
+} from './board_rollups';
 import { displayStaffName } from './shared/staff_name';
 import { verifyActiveDisplayToken } from './displays';
 import type { MutationCtx, QueryCtx } from './_generated/server';
@@ -413,6 +423,7 @@ export const create = mutation({
 					note: args.note ?? '',
 					house: args.house
 				});
+				await requestBoardRefresh(ctx);
 				return existing._id;
 			}
 			throw new Error('Student ID already exists');
@@ -427,6 +438,7 @@ export const create = mutation({
 			note: args.note ?? '',
 			house: args.house
 		});
+		await requestBoardRefresh(ctx);
 		return id;
 	}
 });
@@ -483,6 +495,7 @@ export const update = mutation({
 		}
 
 		await ctx.db.patch(args.id, updateData);
+		await requestBoardRefresh(ctx);
 	}
 });
 
@@ -502,6 +515,7 @@ export const remove = mutation({
 		}
 
 		await ctx.db.delete(args.id);
+		await requestBoardRefresh(ctx);
 	}
 });
 
@@ -524,6 +538,7 @@ export const removeWithCascade = mutation({
 		}
 
 		await ctx.db.delete(args.id);
+		await deleteStudentPointTotal(ctx, args.id);
 
 		return {
 			deletedStudent: student.englishName,
@@ -540,6 +555,7 @@ export const changeStatus = mutation({
 	handler: async (ctx, args) => {
 		await requireAdminForSensitiveOperation(ctx);
 		await ctx.db.patch(args.id, { status: args.status });
+		await requestBoardRefresh(ctx);
 	}
 });
 
@@ -608,6 +624,8 @@ export const importFromExcel = mutation({
 				results.push({ studentId: student.studentId, success: false, error });
 			}
 		}
+
+		if (results.some((r) => r.success)) await requestBoardRefresh(ctx);
 
 		return results;
 	}
@@ -691,6 +709,8 @@ export const seed = mutation({
 		for (const s of students) {
 			await ctx.db.insert('students', s);
 		}
+
+		await requestBoardRefresh(ctx);
 
 		return { message: 'Seeded students', count: students.length };
 	}
@@ -781,6 +801,7 @@ export const disableStudent = mutation({
 	handler: async (ctx, args) => {
 		await requireAdminForSensitiveOperation(ctx);
 		await ctx.db.patch(args.id, { status: 'Not Enrolled' });
+		await requestBoardRefresh(ctx);
 	}
 });
 
@@ -944,6 +965,8 @@ export const bulkImportWithDuplicateCheck = mutation({
 			}
 		}
 
+		if (results.created.length > 0 || results.updated.length > 0) await requestBoardRefresh(ctx);
+
 		return results;
 	}
 });
@@ -1051,6 +1074,8 @@ export const bulkAssignHouses = mutation({
 			assigned++;
 		}
 
+		if (assigned > 0) await requestBoardRefresh(ctx);
+
 		return { assigned, total: args.assignments.length };
 	}
 });
@@ -1069,16 +1094,17 @@ export const assignHouse = mutation({
 		if (!student) throw new Error('Student not found');
 
 		await ctx.db.patch(args.studentId, { house: args.house });
+		await requestBoardRefresh(ctx);
 	}
 });
 
-// Houses competition page - get statistics for all houses (internal shared logic)
-// Exported so the snapshot cron (board_snapshots.refresh) can reuse the exact
-// same aggregation the boards used to run inline — the snapshot payload must
-// be byte-compatible with what the pre-snapshot getPublicHouseStats returned.
-export async function fetchHouseStats(ctx: QueryCtx) {
-	const HOUSES = ['Heracles', 'Wukong', 'Ixbalam', 'Setna'] as const;
-
+// Houses competition page - get statistics for all houses (internal shared logic).
+// Exported so the snapshot cron (`board_snapshots.refreshAll`) and live admin
+// query (`students.getHouseStats`) share one projection.
+// cost: 4 indexed house reads on `students` + full `evaluations` scan +
+// `house_events.take(200)` + `point_categories.take(100)`. Used only by admin
+// queries and the cold-deploy snapshot fallback (ADR-0021).
+export async function fetchHouseStats(ctx: QueryCtx): Promise<HousesStats> {
 	// Use by_house index to fetch only housed students (4 indexed queries)
 	const studentGroups = await Promise.all(
 		HOUSES.map((house) =>
@@ -1088,238 +1114,18 @@ export async function fetchHouseStats(ctx: QueryCtx) {
 				.collect()
 		)
 	);
-	const studentsWithHouses = studentGroups.flat();
-	// Free-quota: replace N per-student indexed queries (N = housed students, ~300-400)
-	// with a single table scan + Set filter. Saves `databaseQueries` quota and
-	// reduces scheduler overhead; document reads stay O(relevant evals) when table
-	// is small-moderate (<10k). If evaluations grows large, switch to batched
-	// indexed fetch via scheduler to avoid full scan.
-	const studentIdSet = new Set(studentsWithHouses.map((s) => s._id as unknown as string));
-	const allEvalsForHouses = await ctx.db.query('evaluations').collect();
-	const evaluations = allEvalsForHouses.filter((ev) =>
-		studentIdSet.has(ev.studentId as unknown as string)
-	);
+	const [evaluations, houseEvents, categories] = await Promise.all([
+		ctx.db.query('evaluations').collect(),
+		ctx.db.query('house_events').take(200),
+		ctx.db.query('point_categories').take(100)
+	]);
 
-	const allEvents = await ctx.db.query('house_events').take(200);
-
-	const categories = await ctx.db.query('point_categories').take(100);
-	const categoryMap = new Map(categories.map((c) => [c._id, c]));
-
-	// Type for student points data
-	type StudentPointsData = {
-		studentId: string;
-		house: string;
-		englishName: string;
-		chineseName: string;
-		totalPoints: number;
-		positivePoints: number;
-		negativePoints: number;
-		pointsByCategory: Record<string, number>;
-		recentTotalPoints: number;
-		recentPositivePoints: number;
-		recentNegativePoints: number;
-		recentPointsByCategory: Record<string, number>;
-	};
-
-	const studentPointsMap = new Map<string, StudentPointsData>();
-
-	// Get timestamp for 30 days ago, rounded to day boundary for cache friendliness
-	const thirtyDaysAgo = Math.floor((Date.now() - 30 * 24 * 60 * 60 * 1000) / 86400000) * 86400000;
-
-	for (const student of studentsWithHouses) {
-		studentPointsMap.set(student._id, {
-			studentId: student.studentId,
-			house: student.house!,
-			englishName: student.englishName,
-			chineseName: student.chineseName,
-			totalPoints: 0,
-			positivePoints: 0,
-			negativePoints: 0,
-			pointsByCategory: {},
-			recentTotalPoints: 0,
-			recentPositivePoints: 0,
-			recentNegativePoints: 0,
-			recentPointsByCategory: {}
-		});
-	}
-
-	for (const eval_ of evaluations) {
-		const studentData = studentPointsMap.get(eval_.studentId);
-		if (!studentData) continue;
-
-		const category = categoryMap.get(eval_.categoryId);
-		const categoryName = category?.name || 'Unknown';
-
-		// All-time stats
-		if (!studentData.pointsByCategory[categoryName]) {
-			studentData.pointsByCategory[categoryName] = 0;
-		}
-		studentData.pointsByCategory[categoryName] += eval_.value;
-		studentData.totalPoints += eval_.value;
-
-		if (eval_.value > 0) {
-			studentData.positivePoints += eval_.value;
-		} else if (eval_.value < 0) {
-			studentData.negativePoints += eval_.value; // This is negative
-		}
-
-		// Recent stats (last 30 days)
-		const isRecent = eval_.timestamp && eval_.timestamp >= thirtyDaysAgo;
-		if (isRecent) {
-			if (!studentData.recentPointsByCategory[categoryName]) {
-				studentData.recentPointsByCategory[categoryName] = 0;
-			}
-			studentData.recentPointsByCategory[categoryName] += eval_.value;
-			studentData.recentTotalPoints += eval_.value;
-
-			if (eval_.value > 0) {
-				studentData.recentPositivePoints += eval_.value;
-			} else if (eval_.value < 0) {
-				studentData.recentNegativePoints += eval_.value;
-			}
-		}
-	}
-
-	const houseStats: Record<
-		string,
-		{
-			totalPoints: number;
-			recentTotalPoints: number;
-			studentCount: number;
-			pointsByCategory: Record<string, number>;
-			recentPointsByCategory: Record<string, number>;
-			topContributors: { studentId: string; englishName: string; totalPoints: number }[];
-			topContributorsRecent: { studentId: string; englishName: string; totalPoints: number }[];
-		}
-	> = {};
-
-	for (const house of HOUSES) {
-		houseStats[house] = {
-			totalPoints: 0,
-			recentTotalPoints: 0,
-			studentCount: 0,
-			pointsByCategory: {},
-			recentPointsByCategory: {},
-			topContributors: [],
-			topContributorsRecent: []
-		};
-	}
-
-	for (const [, studentData] of studentPointsMap) {
-		const stats = houseStats[studentData.house];
-		if (!stats) continue;
-
-		stats.totalPoints += studentData.totalPoints;
-		stats.recentTotalPoints += studentData.recentTotalPoints;
-		stats.studentCount++;
-
-		for (const [cat, points] of Object.entries(studentData.pointsByCategory)) {
-			if (!stats.pointsByCategory[cat]) {
-				stats.pointsByCategory[cat] = 0;
-			}
-			stats.pointsByCategory[cat] += points;
-		}
-
-		for (const [cat, points] of Object.entries(studentData.recentPointsByCategory)) {
-			if (!stats.recentPointsByCategory[cat]) {
-				stats.recentPointsByCategory[cat] = 0;
-			}
-			stats.recentPointsByCategory[cat] += points;
-		}
-	}
-
-	// Add house event points to house totals
-	const EVENTS_CATEGORY = 'Events';
-	for (const event of allEvents) {
-		if (!event.housePoints) continue;
-
-		for (const [houseName, housePoints] of Object.entries(event.housePoints)) {
-			const stats = houseStats[houseName];
-			if (!stats) continue;
-
-			stats.totalPoints += housePoints;
-			if (!stats.pointsByCategory[EVENTS_CATEGORY]) {
-				stats.pointsByCategory[EVENTS_CATEGORY] = 0;
-			}
-			stats.pointsByCategory[EVENTS_CATEGORY] += housePoints;
-
-			// If the event overlaps the last 30 days, also count it as recent
-			if (event.endDate >= thirtyDaysAgo) {
-				stats.recentTotalPoints += housePoints;
-				if (!stats.recentPointsByCategory[EVENTS_CATEGORY]) {
-					stats.recentPointsByCategory[EVENTS_CATEGORY] = 0;
-				}
-				stats.recentPointsByCategory[EVENTS_CATEGORY] += housePoints;
-			}
-		}
-	}
-
-	const studentsByHouse: Record<string, StudentPointsData[]> = {
-		Heracles: [],
-		Wukong: [],
-		Ixbalam: [],
-		Setna: []
-	};
-
-	for (const [, studentData] of studentPointsMap) {
-		if (studentsByHouse[studentData.house]) {
-			studentsByHouse[studentData.house].push(studentData);
-		}
-	}
-
-	for (const house of HOUSES) {
-		const houseStudents = studentsByHouse[house];
-
-		// Top contributors - All Time (by net points: positive - negative)
-		houseStats[house].topContributors = houseStudents
-			.filter((s) => s.totalPoints > 0)
-			.sort((a, b) => b.totalPoints - a.totalPoints)
-			.slice(0, 10)
-			.map((s) => ({
-				studentId: s.studentId,
-				englishName: s.englishName,
-				totalPoints: s.totalPoints
-			}));
-
-		// Top contributors - Most Recent (last 30 days)
-		houseStats[house].topContributorsRecent = houseStudents
-			.filter((s) => s.recentTotalPoints > 0)
-			.sort((a, b) => b.recentTotalPoints - a.recentTotalPoints)
-			.slice(0, 10)
-			.map((s) => ({
-				studentId: s.studentId,
-				englishName: s.englishName,
-				totalPoints: s.recentTotalPoints
-			}));
-	}
-
-	const allCategories = [...new Set(categories.map((c) => c.name))];
-
-	const ranking = [...HOUSES].sort((a, b) => houseStats[b].totalPoints - houseStats[a].totalPoints);
-
-	const recentRanking = [...HOUSES].sort(
-		(a, b) => houseStats[b].recentTotalPoints - houseStats[a].recentTotalPoints
-	);
-
-	const result = HOUSES.map((house) => ({
-		house,
-		totalPoints: houseStats[house].totalPoints,
-		recentTotalPoints: houseStats[house].recentTotalPoints,
-		studentCount: houseStats[house].studentCount,
-		pointsByCategory: houseStats[house].pointsByCategory,
-		recentPointsByCategory: houseStats[house].recentPointsByCategory,
-		topContributors: houseStats[house].topContributors,
-		topContributorsRecent: houseStats[house].topContributorsRecent,
-		rank: ranking.indexOf(house) + 1,
-		recentRank: recentRanking.indexOf(house) + 1
-	}));
-
-	return {
-		houses: result,
-		ranking,
-		recentRanking,
-		categories: allCategories
-	};
+	return projectHouseStats({
+		housedStudents: studentGroups.flat(),
+		totalsByStudentId: buildTotalsMapFromEvaluations(evaluations),
+		categories,
+		houseEvents
+	});
 }
 
 export const getHouseStats = query({
@@ -1384,121 +1190,27 @@ export async function assertBoardViewer(ctx: QueryCtx, displayToken?: string) {
 }
 
 // Class leaderboard — aggregate evaluation points per class (Enrolled students only, all-time)
-// Shared logic so public + admin queries stay identical.
-// Exported so the snapshot cron (board_snapshots.refresh) can reuse the exact
-// same aggregation the boards used to run inline.
-export async function fetchClassStats(ctx: QueryCtx) {
-	const allClasses = await ctx.db.query('classes').take(100);
-	const categories = await ctx.db.query('point_categories').take(100);
-	const categoryMap = new Map(categories.map((c) => [c._id, c]));
+// Shared logic so public fallback + admin queries stay identical.
+// cost: `classes.take(100)` + `point_categories.take(100)` + indexed `Enrolled`
+// students read + full `evaluations` scan. Used only by admin queries and the
+// cold-deploy snapshot fallback (ADR-0021).
+export async function fetchClassStats(ctx: QueryCtx): Promise<ClassStats> {
+	const [allClasses, categories, enrolledStudents, evaluations] = await Promise.all([
+		ctx.db.query('classes').take(100),
+		ctx.db.query('point_categories').take(100),
+		ctx.db
+			.query('students')
+			.withIndex('by_status', (q) => q.eq('status', 'Enrolled'))
+			.collect(),
+		ctx.db.query('evaluations').collect()
+	]);
 
-	// Enrolled students only (house leaderboard likewise excludes non-enrolled implicitly via housed filter)
-	const enrolledStudents = await ctx.db
-		.query('students')
-		.withIndex('by_status', (q) => q.eq('status', 'Enrolled'))
-		.collect();
-
-	// Map student _id -> class display key helpers
-	const studentsByClassId = new Map<string, typeof enrolledStudents>();
-	for (const s of enrolledStudents) {
-		const key = s.classId as unknown as string;
-		if (!studentsByClassId.has(key)) studentsByClassId.set(key, []);
-		studentsByClassId.get(key)!.push(s);
-	}
-
-	// Free-quota: single scan + Set filter instead of N per-student queries
-	// (N ≈ enrolled students, ~500). Cuts `databaseQueries` from ~500 to 1.
-	const enrolledIdSet = new Set(enrolledStudents.map((s) => s._id as unknown as string));
-	const allEvalsForClasses = await ctx.db.query('evaluations').collect();
-	const evaluations = allEvalsForClasses.filter((ev) =>
-		enrolledIdSet.has(ev.studentId as unknown as string)
-	);
-
-	type PerStudent = { totalPoints: number; pointsByCategory: Record<string, number> };
-	const perStudent = new Map<string, PerStudent>();
-	for (const s of enrolledStudents) {
-		perStudent.set(s._id as unknown as string, { totalPoints: 0, pointsByCategory: {} });
-	}
-	for (const ev of evaluations) {
-		const entry = perStudent.get(ev.studentId as unknown as string);
-		if (!entry) continue;
-		const cat = categoryMap.get(ev.categoryId);
-		const catName = cat?.name ?? 'Unknown';
-		entry.pointsByCategory[catName] = (entry.pointsByCategory[catName] ?? 0) + ev.value;
-		entry.totalPoints += ev.value;
-	}
-
-	type ClassStat = {
-		classId: string;
-		grade: number;
-		class: string;
-		displayName: string;
-		totalPoints: number;
-		studentCount: number;
-		pointsByCategory: Record<string, number>;
-		rank: number;
-	};
-
-	const gradeCounts = countClassesByGrade(allClasses);
-	const raws: Omit<ClassStat, 'rank'>[] = allClasses.map((cls) => {
-		const classStudents = studentsByClassId.get(cls._id as unknown as string) ?? [];
-		let totalPoints = 0;
-		const pointsByCategory: Record<string, number> = {};
-		for (const st of classStudents) {
-			const ps = perStudent.get(st._id as unknown as string);
-			if (!ps) continue;
-			totalPoints += ps.totalPoints;
-			for (const [cat, val] of Object.entries(ps.pointsByCategory)) {
-				pointsByCategory[cat] = (pointsByCategory[cat] ?? 0) + val;
-			}
-		}
-		return {
-			classId: cls._id as unknown as string,
-			grade: cls.grade,
-			class: cls.class,
-			displayName: getDisplayName(cls.grade, cls.class, gradeCounts.get(cls.grade) ?? 1),
-			totalPoints,
-			studentCount: classStudents.length,
-			pointsByCategory
-		};
+	return projectClassStats({
+		enrolledStudents,
+		totalsByStudentId: buildTotalsMapFromEvaluations(evaluations),
+		classes: allClasses,
+		categories
 	});
-
-	// Dense rank by totalPoints DESC, tie-break displayName ASC for determinism
-	const sortedByScore = [...raws].sort((a, b) => {
-		if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
-		return a.displayName.localeCompare(b.displayName);
-	});
-	const rankById = new Map<string, number>();
-	let denseRank = 0;
-	let prevPoints: number | null = null;
-	for (const item of sortedByScore) {
-		if (prevPoints === null || item.totalPoints !== prevPoints) {
-			denseRank += 1;
-			prevPoints = item.totalPoints;
-		}
-		rankById.set(item.classId, denseRank);
-	}
-
-	const ranked: ClassStat[] = raws.map((r) => ({
-		...r,
-		rank: rankById.get(r.classId) ?? denseRank + 1
-	}));
-
-	// Alphabetical order for display (grade ASC -> classSortPriority ASC -> displayName)
-	const ordered = [...ranked].sort((a, b) => {
-		if (a.grade !== b.grade) return a.grade - b.grade;
-		const pa = classSortPriority(a.class);
-		const pb = classSortPriority(b.class);
-		if (pa !== pb) return pa - pb;
-		return a.displayName.localeCompare(b.displayName);
-	});
-
-	const allCategories = [...new Set(categories.map((c) => c.name))];
-
-	return {
-		classes: ordered,
-		categories: allCategories
-	};
 }
 
 export const getClassStats = query({

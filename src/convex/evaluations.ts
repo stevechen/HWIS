@@ -18,6 +18,7 @@ import { projectWeeklyReport } from './shared/weekly_report_read_model';
 import type { RecentBatch, RecentBatchEvaluation } from './shared/recentActions';
 import { derivedBatchKey } from './shared/recentActions';
 import { resolveStudentFromEmail, isStudentEmailAddress } from './shared/student';
+import { applyEvaluationDeltas, type EvaluationDelta } from './board_rollups';
 import { internal } from './_generated/api';
 import {
 	canReadTeacherHistory,
@@ -30,15 +31,52 @@ import {
 } from './shared/authorization';
 
 // Derived reads (leaderboard boards, ADR-0020; weekly report counts, ADR-0022)
-// are precomputed. Every evaluation write schedules a debounced refresh so both
-// update within ~45s, and their crons/rebuilds heal anything that slips past.
-// Skipped under unit tests: convex-test's fake scheduler can't execute chained
-// scheduled functions (refresh → schedule → refresh) and raises unhandled
-// errors. Real deployments (dev/prod/e2e) always schedule.
+// are precomputed. Leaderboard boards are updated inline on every evaluation
+// write via `applyEvaluationDeltas`, which applies O(1) rollup deltas and
+// requests a coalesced board refresh. Weekly report counts schedule a debounced
+// refresh here so they update within ~45s, and their crons/rebuilds heal
+// anything that slips past. Skipped under unit tests: convex-test's fake
+// scheduler can't execute chained scheduled functions (refresh → schedule →
+// refresh) and raises unhandled errors. Real deployments (dev/prod/e2e) always
+// schedule.
 function scheduleDerivedRefresh(ctx: MutationCtx) {
 	if (isTestRuntime) return;
-	void ctx.scheduler.runAfter(0, internal.board_snapshots.scheduleRefresh, {});
 	void ctx.scheduler.runAfter(0, internal.weekly_report_snapshots.scheduleRefresh, {});
+}
+
+function buildEvaluationUpdateDeltas(
+	evaluation: {
+		studentId: Id<'students'>;
+		categoryId: Id<'point_categories'>;
+		value: number;
+	},
+	updates: { value?: number; categoryId?: Id<'point_categories'> }
+): EvaluationDelta[] {
+	const nextValue = updates.value ?? evaluation.value;
+	const nextCategoryId = updates.categoryId ?? evaluation.categoryId;
+	if (nextCategoryId === evaluation.categoryId) {
+		return nextValue !== evaluation.value
+			? [
+					{
+						studentId: evaluation.studentId,
+						categoryId: evaluation.categoryId,
+						delta: nextValue - evaluation.value
+					}
+				]
+			: [];
+	}
+	return [
+		{
+			studentId: evaluation.studentId,
+			categoryId: evaluation.categoryId,
+			delta: -evaluation.value
+		},
+		{
+			studentId: evaluation.studentId,
+			categoryId: nextCategoryId,
+			delta: nextValue
+		}
+	];
 }
 
 export const getUserByAuthId = query({
@@ -116,6 +154,14 @@ export const create = mutation({
 			});
 		}
 
+		await applyEvaluationDeltas(
+			ctx,
+			args.studentIds.map((studentId) => ({
+				studentId,
+				categoryId: args.categoryId,
+				delta: args.value
+			}))
+		);
 		scheduleDerivedRefresh(ctx);
 		return evaluationIds;
 	}
@@ -157,6 +203,13 @@ export const remove = mutation({
 			timestamp: Date.now(),
 			e2eTag: evaluation.e2eTag
 		});
+		await applyEvaluationDeltas(ctx, [
+			{
+				studentId: evaluation.studentId,
+				categoryId: evaluation.categoryId,
+				delta: -evaluation.value
+			}
+		]);
 		scheduleDerivedRefresh(ctx);
 	}
 });
@@ -557,6 +610,11 @@ export const update = mutation({
 			timestamp: Date.now()
 		});
 
+		const deltas = buildEvaluationUpdateDeltas(evaluation, args);
+		if (deltas.length > 0) {
+			await applyEvaluationDeltas(ctx, deltas);
+		}
+
 		scheduleDerivedRefresh(ctx);
 		return { success: true };
 	}
@@ -585,6 +643,7 @@ export const updateMany = mutation({
 		if (args.details !== undefined) updates.details = args.details;
 
 		const timestamp = Date.now();
+		const deltas: EvaluationDelta[] = [];
 
 		// All-or-nothing: any locked, unauthorized, or missing row aborts the
 		// whole call before any row is touched (mutations are transactional).
@@ -604,6 +663,8 @@ export const updateMany = mutation({
 
 			await ctx.db.patch(id, updates);
 
+			deltas.push(...buildEvaluationUpdateDeltas(evaluation, args));
+
 			await ctx.db.insert('audit_logs', {
 				action: 'update_evaluation',
 				performerId: userDoc._id,
@@ -616,6 +677,10 @@ export const updateMany = mutation({
 				},
 				timestamp
 			});
+		}
+
+		if (deltas.length > 0) {
+			await applyEvaluationDeltas(ctx, deltas);
 		}
 
 		scheduleDerivedRefresh(ctx);
@@ -631,6 +696,7 @@ export const removeMany = mutation({
 		const userDoc = await requireUserProfile(ctx);
 
 		const timestamp = Date.now();
+		const deltas: EvaluationDelta[] = [];
 
 		for (const id of args.ids) {
 			const evaluation = await ctx.db.get(id);
@@ -648,6 +714,12 @@ export const removeMany = mutation({
 
 			await ctx.db.delete(id);
 
+			deltas.push({
+				studentId: evaluation.studentId,
+				categoryId: evaluation.categoryId,
+				delta: -evaluation.value
+			});
+
 			await ctx.db.insert('audit_logs', {
 				action: 'delete_evaluation',
 				performerId: userDoc._id,
@@ -663,6 +735,10 @@ export const removeMany = mutation({
 				timestamp,
 				e2eTag: evaluation.e2eTag
 			});
+		}
+
+		if (deltas.length > 0) {
+			await applyEvaluationDeltas(ctx, deltas);
 		}
 
 		scheduleDerivedRefresh(ctx);

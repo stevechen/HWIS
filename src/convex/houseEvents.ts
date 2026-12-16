@@ -1,6 +1,7 @@
 import { query, mutation } from './_generated/server';
 import { v } from 'convex/values';
 import { requireAdminForSensitiveOperation } from './auth';
+import { requestBoardRefresh } from './board_rollups';
 
 const HOUSE_POINTS_SCHEMA = v.object({
 	Heracles: v.optional(v.number()),
@@ -57,6 +58,7 @@ export const create = mutation({
 			housePoints: args.housePoints ?? undefined,
 			e2eTag: args.e2eTag
 		});
+		await requestBoardRefresh(ctx);
 
 		return id;
 	}
@@ -89,6 +91,7 @@ export const update = mutation({
 			...(args.endDate !== undefined && { endDate: args.endDate }),
 			...(args.housePoints !== undefined && { housePoints: args.housePoints })
 		});
+		await requestBoardRefresh(ctx);
 	}
 });
 
@@ -113,5 +116,6 @@ export const remove = mutation({
 		}
 
 		await ctx.db.delete(args.id);
+		await requestBoardRefresh(ctx);
 	}
 });

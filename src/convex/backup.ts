@@ -39,6 +39,11 @@ import {
 	type RestorePayload
 } from './shared/restore_plan';
 import { runYearEndMigration } from './shared/migration_plan';
+import {
+	beginChunkedReconcile,
+	resetRollupsToEmptyInDb,
+	scheduleImmediateRefreshIfReady
+} from './board_rollups';
 
 type BetterAuthUserLookup = {
 	_id?: string;
@@ -192,6 +197,7 @@ export const restoreFromBackup = mutation({
 		const data = raw as RestorePayload;
 		assertHwisRestorePayload(data);
 		const { skippedEvaluations } = await applyRestore(ctx, data, { resolveAuthIdByEmail });
+		await beginChunkedReconcile(ctx, { resetRetries: true });
 
 		return {
 			message: `Restored data: ${data.students.length} students, ${data.evaluations.length - skippedEvaluations.length} evaluations (${skippedEvaluations.length} skipped), ${data.users.length} users, ${data.categories.length} categories, ${data.classes.length} classes`,
@@ -265,6 +271,7 @@ export const restoreFromBackupPayload = mutation({
 
 		const data = args.backupData as RestorePayload;
 		const { skippedEvaluations } = await applyRestore(ctx, data, { resolveAuthIdByEmail });
+		await beginChunkedReconcile(ctx, { resetRetries: true });
 
 		return {
 			message: `Restored data: ${data.students.length} students, ${data.evaluations.length - skippedEvaluations.length} evaluations (${skippedEvaluations.length} skipped), ${data.users.length} users, ${data.categories.length} categories, ${data.classes.length} classes`,
@@ -313,6 +320,9 @@ export const clearAllData = mutation({
 				await ctx.db.delete(log._id);
 			}
 		}
+
+		await resetRollupsToEmptyInDb(ctx.db);
+		await scheduleImmediateRefreshIfReady(ctx);
 
 		return { message: `Cleared data` };
 	}
@@ -493,6 +503,9 @@ export const clearEvaluations = mutation({
 			}
 		}
 
+		await resetRollupsToEmptyInDb(ctx.db);
+		await scheduleImmediateRefreshIfReady(ctx);
+
 		return {
 			message: `Cleared ${evaluations.length} evaluations and ${auditLogsCleared} audit logs`
 		};
@@ -510,6 +523,7 @@ export const advanceGradesAndClearEvaluations = mutation({
 			e2eTag: args.e2eTag,
 			emailByAuthId
 		});
+		await scheduleImmediateRefreshIfReady(ctx);
 
 		return {
 			message: `Advanced grades for ${result.gradesAdvanced} students, deleted ${result.grade12Deleted} grade 12 students, deleted ${result.notEnrolledDeleted} not enrolled students, cleared ${result.evaluationsCleared} evaluations and ${result.auditLogsCleared} audit logs, deleted ${result.eventsDeleted} events, deleted ${result.emptyClassesDeleted} empty classes`
