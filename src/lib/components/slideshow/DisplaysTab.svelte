@@ -50,6 +50,7 @@
 		onFeedback: (result: { error?: string; success?: string }) => void;
 		powerState?: AdminPowerState;
 		powerLoading?: boolean;
+		powerError?: string | null;
 	};
 
 	let {
@@ -61,7 +62,8 @@
 		nowMs,
 		onFeedback,
 		powerState,
-		powerLoading = false
+		powerLoading = false,
+		powerError = null
 	}: Props = $props();
 
 	const client = useConvexClient();
@@ -511,6 +513,19 @@
 			{#if powerLoading}
 				<p class="text-muted-foreground mb-2 text-xs">Loading TV power status...</p>
 			{/if}
+			{#if powerError}
+				<div
+					class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+					role="alert"
+					data-testid="admin-slideshow.power-error"
+				>
+					<p class="font-medium">Unable to load TV power status from Convex.</p>
+					<p class="mt-1 text-xs text-red-700">
+						{powerError} — If you recently updated the app, make sure the latest Convex backend functions
+						are deployed.
+					</p>
+				</div>
+			{/if}
 			{#if isLoading}
 				<p class="text-muted-foreground py-6 text-center text-sm">Loading paired displays...</p>
 			{:else if displays.length === 0}
@@ -546,7 +561,7 @@
 										{/if}
 									</div>
 
-									{#if display.status === 'active'}
+									{#if display.status === 'active' && !powerError}
 										<div
 											class="flex flex-wrap items-center gap-1.5"
 											data-testid="admin-slideshow.display-power-badges"

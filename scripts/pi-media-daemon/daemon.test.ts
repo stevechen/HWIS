@@ -1438,6 +1438,81 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 		expect(mock.calls).toEqual(['status', 'status', 'status', 'status']);
 	});
 
+	it('retries status reporting on the next poll when power-status returns non-2xx or rejects', async () => {
+		const cacheDir = await makeTempDir();
+		let currentNow = tp('2026-12-14', '10:00');
+		const mock = createMockCec({ power: 'on' });
+		const reports: Record<string, unknown>[] = [];
+		let mode: '404' | 'network_error' | 'ok' = '404';
+		const fetchStub: typeof fetch = async (input, init) => {
+			const url = toUrlString(input);
+			if (url.endsWith('/api/display/manifest')) {
+				return new Response(JSON.stringify({ updatedAt: 1, files: [], power: makePowerConfig() }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			}
+			if (url.endsWith('/api/display/power-status')) {
+				if (mode === '404') {
+					return new Response('No matching routes found', { status: 404 });
+				}
+				if (mode === 'network_error') {
+					throw new Error('ECONNREFUSED');
+				}
+				const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+				reports.push(JSON.parse(rawBody) as Record<string, unknown>);
+				return new Response(JSON.stringify({ ok: true }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			}
+			return new Response('Not found', { status: 404 });
+		};
+
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: fetchStub,
+			cecController: mock,
+			now: () => currentNow,
+			powerStatusReportIntervalMs: 5 * 60 * 1000
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+
+		// 404 must return reported: false and must NOT suppress retries for 5 minutes
+		const firstAttempt = await daemon.pollPowerStatus();
+		expect(firstAttempt.reported).toBe(false);
+		expect(reports).toHaveLength(0);
+
+		mode = 'network_error';
+		currentNow += 1000;
+		const secondAttempt = await daemon.pollPowerStatus();
+		expect(secondAttempt.reported).toBe(false);
+		expect(reports).toHaveLength(0);
+
+		mode = 'ok';
+		currentNow += 1000;
+		const recoveredAttempt = await daemon.pollPowerStatus();
+		expect(recoveredAttempt.reported).toBe(true);
+		expect(reports).toHaveLength(1);
+		expect(reports[0]).toMatchObject({
+			reportedPower: 'on',
+			cecAvailable: true,
+			daemonVersion: POWER_DAEMON_VERSION
+		});
+
+		// Once a 200 succeeds, normal throttling applies within statusReportIntervalMs
+		currentNow += 1000;
+		const throttledAttempt = await daemon.pollPowerStatus();
+		expect(throttledAttempt.reported).toBe(false);
+		expect(reports).toHaveLength(1);
+	});
+
 	it('wipes persisted power state and display token on DELETE /token and HTTP 401 responses and stops CEC transitions', async () => {
 		const cacheDir = await makeTempDir();
 		let currentNow = tp('2026-12-14', '09:00');
@@ -1677,6 +1752,77 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 			expect(onRes.ok).toBe(true);
 			expect(statusRes.ok).toBe(true);
 			expect(maxActive).toBe(1);
+		});
+
+		it('claims --playback before --give-device-power-status and --standby, and recovers when cec-ctl prints unconfigured', async () => {
+			let statusChecks = 0;
+			const exec = makeExec(({ file, args }) => {
+				if (file !== 'cec-ctl') throw new Error(`Unexpected binary ${file}`);
+				if (args.includes('--give-device-power-status')) {
+					statusChecks += 1;
+					if (statusChecks === 1) {
+						return {
+							stdout: 'Adapter is unconfigured, please configure it first.\n',
+							stderr: ''
+						};
+					}
+					return { stdout: 'pwr-state: standby\n', stderr: '' };
+				}
+				return { stdout: '', stderr: '' };
+			});
+			const controller = createSystemCecController({
+				cecDevice: '/dev/cec0',
+				execFileImpl: exec.impl
+			});
+
+			const statusRes = await controller.queryPowerStatus();
+			expect(statusRes).toMatchObject({
+				ok: true,
+				power: 'standby',
+				cecAvailable: true,
+				adapter: 'cec-ctl'
+			});
+			// Initial --playback + retry --playback after unconfigured output
+			expect(exec.calls.filter((call) => call.args.includes('--playback'))).toHaveLength(2);
+			expect(exec.calls[0].args).toContain('--playback');
+
+			const offRes = await controller.turnOff();
+			expect(offRes).toMatchObject({ ok: true, adapter: 'cec-ctl' });
+			expect(exec.calls.some((call) => call.args.includes('--standby'))).toBe(true);
+		});
+
+		it('treats exit-0 cec-ctl error output as unavailable instead of reporting success', async () => {
+			for (const failureOutput of [
+				'Adapter is unconfigured, please configure it first.\n',
+				'Tx, Not Acknowledged\n',
+				'Physical Address           : f.f.f.f\n'
+			]) {
+				const exec = makeExec(({ file, args }) => {
+					if (file === 'cec-client') throw new Error('cec-client: not found');
+					if (args.includes('--playback')) return { stdout: '', stderr: '' };
+					return { stdout: failureOutput, stderr: '' };
+				});
+				const controller = createSystemCecController({
+					cecDevice: '/dev/cec0',
+					execFileImpl: exec.impl
+				});
+
+				const statusRes = await controller.queryPowerStatus();
+				expect(statusRes).toMatchObject({
+					ok: false,
+					power: 'unknown',
+					cecAvailable: false
+				});
+				expect(statusRes.error).toBeTruthy();
+
+				const onRes = await controller.turnOn();
+				expect(onRes.ok).toBe(false);
+				expect(onRes.error).toBeTruthy();
+
+				const offRes = await controller.turnOff();
+				expect(offRes.ok).toBe(false);
+				expect(offRes.error).toBeTruthy();
+			}
 		});
 	});
 });

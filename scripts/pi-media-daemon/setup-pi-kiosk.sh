@@ -92,6 +92,9 @@ echo "==> Provisioning dedicated ${MEDIA_USER} user and directories..."
 if ! id -u "${MEDIA_USER}" >/dev/null 2>&1; then
 	useradd --system --no-create-home --shell /usr/sbin/nologin "${MEDIA_USER}"
 fi
+if getent group video >/dev/null 2>&1; then
+	usermod -aG video "${MEDIA_USER}"
+fi
 
 install -d -m 0755 "${INSTALL_DIR}"
 install -m 0644 "${SCRIPT_DIR}/server.ts" "${INSTALL_DIR}/server.ts"
@@ -279,10 +282,10 @@ if [[ "${ENABLE_CEC_SCHEDULE}" == "1" ]]; then
 	echo "NOTICE: ENABLE_CEC_SCHEDULE static CEC cron is deprecated and has been replaced by Admin-managed schedules in ${HWIS_ORIGIN%/}/admin/slideshow."
 fi
 
-echo "==> Enabling services..."
+echo "==> Enabling and restarting services..."
 systemctl daemon-reload
-systemctl enable --now hwis-media-daemon.service
-systemctl enable --now hwis-kiosk.service
+systemctl enable hwis-media-daemon.service hwis-kiosk.service
+systemctl restart hwis-media-daemon.service hwis-kiosk.service
 
 echo ""
 echo "Setup complete."

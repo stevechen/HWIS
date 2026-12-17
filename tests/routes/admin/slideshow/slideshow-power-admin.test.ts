@@ -139,7 +139,9 @@ function renderPowerScheduleCard(displays: AdminDisplay[], powerState: AdminPowe
 	});
 }
 
-function mockQueries(options: { displays?: unknown[]; powerState?: AdminPowerState } = {}) {
+function mockQueries(
+	options: { displays?: unknown[]; powerState?: AdminPowerState; powerError?: Error } = {}
+) {
 	mockUseQuery.mockImplementation((fn: unknown) => {
 		const name = getFunctionName(fn as FunctionReference<'query'>);
 		if (name === 'displays:list') {
@@ -176,6 +178,9 @@ function mockQueries(options: { displays?: unknown[]; powerState?: AdminPowerSta
 			return { data: [], isLoading: false };
 		}
 		if (name === 'displayPower:getAdminPowerState') {
+			if (options.powerError) {
+				return { data: undefined, isLoading: false, error: options.powerError };
+			}
 			return { data: options.powerState ?? makePowerState(), isLoading: false, error: undefined };
 		}
 		return { data: undefined, isLoading: false, error: undefined };
@@ -204,6 +209,29 @@ describe('/admin/slideshow Displays & Power tab (#321)', () => {
 					'displayPower:getAdminPowerState'
 			)
 		).toBe(true);
+	});
+
+	it('surfaces displayPower query errors instead of misreporting Daemon update needed', async () => {
+		mockQueries({
+			displays: [makeDisplay('disp-main', 'Main Lobby TV')],
+			powerError: new Error('Could not find public function displayPower:getAdminPowerState')
+		});
+
+		render(AdminSlideshowPage);
+
+		await page.getByRole('tab', { name: /Displays & Power/ }).click();
+		const powerErrorBanner = page.getByTestId('admin-slideshow.power-error');
+		await expect.element(powerErrorBanner).toBeVisible();
+		expect(powerErrorBanner.element().textContent ?? '').toContain(
+			'Unable to load TV power status from Convex.'
+		);
+		expect(powerErrorBanner.element().textContent ?? '').toContain(
+			'Could not find public function displayPower:getAdminPowerState'
+		);
+		await expect.element(page.getByText('Active', { exact: true })).toBeVisible();
+		await expect
+			.element(page.getByText('Daemon update needed', { exact: true }))
+			.not.toBeInTheDocument();
 	});
 
 	it('renders live power & diagnostics badges per active display (#321)', async () => {

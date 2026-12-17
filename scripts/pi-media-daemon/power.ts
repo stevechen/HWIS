@@ -121,11 +121,24 @@ function defaultExecFile(
 	});
 }
 
-function resolveCecDevice(explicitDevice?: string): string | null {
+function resolveCecDevices(explicitDevice?: string): string[] {
 	const configured = explicitDevice?.trim() || process.env.HWIS_CEC_DEVICE?.trim();
-	if (configured) return configured;
-	for (const candidate of ['/dev/cec0', '/dev/cec1']) {
-		if (existsSync(candidate)) return candidate;
+	if (configured) return [configured];
+	return ['/dev/cec0', '/dev/cec1'].filter((candidate) => existsSync(candidate));
+}
+
+function extractCecCtlOutputError(output: string): string | null {
+	if (/adapter is unconfigured/i.test(output)) {
+		return 'CEC adapter is unconfigured';
+	}
+	if (/physical address\s*:\s*f\.f\.f\.f/i.test(output)) {
+		return 'HDMI display disconnected (Physical Address f.f.f.f)';
+	}
+	if (/tx,\s*(?:not acknowledged|max retries|error|arbitration lost)/i.test(output)) {
+		return 'TV did not acknowledge HDMI-CEC command (check TV CEC setting or HDMI port)';
+	}
+	if (/timed out waiting for reply/i.test(output)) {
+		return 'Timed out waiting for HDMI-CEC reply from TV';
 	}
 	return null;
 }
@@ -168,11 +181,37 @@ export function createSystemCecController(
 ): CecController {
 	const exec = options.execFileImpl ?? defaultExecFile;
 	const serialize = createSerialQueue();
+	const configuredDevices = new Set<string>();
 
 	async function runCecCtl(device: string, args: readonly string[]) {
 		return exec('cec-ctl', ['-d', device, ...args], {
 			timeoutMs: CEC_COMMAND_TIMEOUT_MS
 		});
+	}
+
+	async function ensureCecCtlConfigured(device: string, force = false): Promise<void> {
+		if (!force && configuredDevices.has(device)) return;
+		// Claim the playback logical address once per adapter; some kernels reject
+		// subsequent CEC transmissions with "Adapter is unconfigured" otherwise.
+		try {
+			await runCecCtl(device, ['--playback']);
+		} catch {
+			// Best-effort: the command below surfaces any concrete adapter failure.
+		}
+		configuredDevices.add(device);
+	}
+
+	async function runCecCtlCommand(
+		device: string,
+		args: readonly string[]
+	): Promise<CecExecFileResult> {
+		await ensureCecCtlConfigured(device);
+		const first = await runCecCtl(device, args);
+		if (/adapter is unconfigured/i.test(`${first.stdout}\n${first.stderr}`)) {
+			await ensureCecCtlConfigured(device, true);
+			return await runCecCtl(device, args);
+		}
+		return first;
 	}
 
 	async function runCecClient(input: string) {
@@ -183,15 +222,12 @@ export function createSystemCecController(
 	}
 
 	async function cecCtlTurnOn(device: string): Promise<CecCommandResult> {
-		// Claim the playback logical address when possible; some setups already
-		// have it claimed, so failure here is non-fatal.
 		try {
-			await runCecCtl(device, ['--playback']);
-		} catch {
-			// Best-effort
-		}
-		try {
-			await runCecCtl(device, ['--to', '0', '--image-view-on']);
+			const res = await runCecCtlCommand(device, ['--to', '0', '--image-view-on']);
+			const outputErr = extractCecCtlOutputError(`${res.stdout}\n${res.stderr}`);
+			if (outputErr) {
+				return { ok: false, adapter: 'cec-ctl', error: outputErr };
+			}
 		} catch (err) {
 			return { ok: false, adapter: 'cec-ctl', error: errorMessage(err) };
 		}
@@ -211,7 +247,11 @@ export function createSystemCecController(
 
 	async function cecCtlTurnOff(device: string): Promise<CecCommandResult> {
 		try {
-			await runCecCtl(device, ['--to', '0', '--standby']);
+			const res = await runCecCtlCommand(device, ['--to', '0', '--standby']);
+			const outputErr = extractCecCtlOutputError(`${res.stdout}\n${res.stderr}`);
+			if (outputErr) {
+				return { ok: false, adapter: 'cec-ctl', error: outputErr };
+			}
 			return { ok: true, adapter: 'cec-ctl' };
 		} catch (err) {
 			return { ok: false, adapter: 'cec-ctl', error: errorMessage(err) };
@@ -220,8 +260,19 @@ export function createSystemCecController(
 
 	async function cecCtlQueryPowerStatus(device: string): Promise<CecStatusResult> {
 		try {
-			const result = await runCecCtl(device, ['--to', '0', '--give-device-power-status']);
-			const power = parsePowerStatusOutput(`${result.stdout}\n${result.stderr}`);
+			const result = await runCecCtlCommand(device, ['--to', '0', '--give-device-power-status']);
+			const combined = `${result.stdout}\n${result.stderr}`;
+			const outputErr = extractCecCtlOutputError(combined);
+			if (outputErr) {
+				return {
+					ok: false,
+					power: 'unknown',
+					cecAvailable: false,
+					adapter: 'cec-ctl',
+					error: outputErr
+				};
+			}
+			const power = parsePowerStatusOutput(combined);
 			return { ok: true, power, cecAvailable: true, adapter: 'cec-ctl' };
 		} catch (err) {
 			return {
@@ -278,12 +329,14 @@ export function createSystemCecController(
 		runClient: () => Promise<T>,
 		makeUnavailable: (error: string) => T
 	): Promise<T> {
-		const device = resolveCecDevice(options.cecDevice);
+		const devices = resolveCecDevices(options.cecDevice);
 		const errors: string[] = [];
-		if (device) {
-			const ctl = await runCtl(device);
-			if (ctl.ok) return ctl;
-			errors.push(`cec-ctl: ${ctl.error ?? 'failed'}`);
+		if (devices.length > 0) {
+			for (const device of devices) {
+				const ctl = await runCtl(device);
+				if (ctl.ok) return ctl;
+				errors.push(`cec-ctl (${device}): ${ctl.error ?? 'failed'}`);
+			}
 		} else {
 			errors.push('no /dev/cec adapter found');
 		}
@@ -529,11 +582,18 @@ export function createPowerManager(options: PowerManagerOptions): PowerManager {
 				}
 				return false;
 			}
-		} catch {
-			// Status reporting is best-effort; offline schedules keep running locally
+			if (!res.ok) {
+				console.warn(
+					`[hwis-media-daemon] Power status report failed (HTTP ${res.status}) for ${url}`
+				);
+				return false;
+			}
+			lastReportedAt = now();
+			return true;
+		} catch (err) {
+			console.warn('[hwis-media-daemon] Power status report failed:', errorMessage(err));
+			return false;
 		}
-		lastReportedAt = now();
-		return true;
 	}
 
 	function applyCommandResultToRuntime(

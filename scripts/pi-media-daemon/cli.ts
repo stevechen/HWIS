@@ -187,6 +187,14 @@ async function main() {
 			err instanceof Error ? err.message : String(err)
 		);
 	}
+	try {
+		await daemon.pollPowerStatus({ forceReport: true });
+	} catch (err) {
+		console.error(
+			'[hwis-media-daemon] Initial power status poll failed:',
+			err instanceof Error ? err.message : String(err)
+		);
+	}
 	const timer = setInterval(() => void runSync(), Math.max(15_000, pollIntervalMs));
 	const powerScheduleTimer = setInterval(() => {
 		void daemon.tickPowerSchedule().catch((err) => {

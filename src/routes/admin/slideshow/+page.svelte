@@ -51,6 +51,15 @@
 	const powerState = $derived<AdminPowerState>(
 		powerStateQuery.data ?? createEmptyAdminPowerState()
 	);
+	const powerError = $derived(
+		powerStateQuery.error
+			? humanConvexErrorMessage(
+					powerStateQuery.error instanceof Error
+						? powerStateQuery.error
+						: new Error(String(powerStateQuery.error))
+				)
+			: null
+	);
 
 	let nowMs = $state(Date.now());
 	let activeTab = $state('playlists');
@@ -312,6 +321,7 @@
 				{nowMs}
 				{powerState}
 				powerLoading={powerStateQuery.isLoading}
+				{powerError}
 				onFeedback={handleFeedback}
 			/>
 		</Tabs.Content>
