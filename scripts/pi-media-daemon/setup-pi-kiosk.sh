@@ -8,7 +8,7 @@
 #   2. Chromium kiosk auto-boot to /display/slideshow with unmuted video autoplay
 #   3. SSH key-only remote maintenance (disabling password SSH and VNC)
 #   4. Physical USB lockdown via usbguard (blocks keyboards, mice, and USB drives)
-#   5. Optional HDMI-CEC school-hours power schedule
+#   5. HDMI-CEC power control prepared for Admin-managed schedules in /admin/slideshow
 #
 # Usage:
 #   sudo HWIS_ORIGIN="https://hwis.vercel.app" \
@@ -40,8 +40,6 @@ MEDIA_PORT="${HWIS_MEDIA_PORT:-8787}"
 POLL_INTERVAL_MS="${HWIS_POLL_INTERVAL_MS:-120000}"
 ENABLE_USBGUARD="${ENABLE_USBGUARD:-0}"
 ENABLE_CEC_SCHEDULE="${ENABLE_CEC_SCHEDULE:-0}"
-CEC_ON_CRON="${CEC_ON_CRON:-30 7 * * 1-5}"
-CEC_OFF_CRON="${CEC_OFF_CRON:-30 17 * * 1-5}"
 
 if [[ -z "${HWIS_MANIFEST_URL}" ]]; then
 	echo "HWIS_MANIFEST_URL is required (e.g. https://<deployment>.convex.site/api/display/manifest)." >&2
@@ -63,7 +61,8 @@ apt-get install -y -qq \
 	cec-utils \
 	curl \
 	unclutter \
-	usbguard
+	usbguard \
+	v4l-utils
 
 if ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
 	apt-get install -y -qq chromium || apt-get install -y -qq chromium-browser
@@ -97,6 +96,8 @@ fi
 install -d -m 0755 "${INSTALL_DIR}"
 install -m 0644 "${SCRIPT_DIR}/server.ts" "${INSTALL_DIR}/server.ts"
 install -m 0644 "${SCRIPT_DIR}/screenshot.ts" "${INSTALL_DIR}/screenshot.ts"
+install -m 0644 "${SCRIPT_DIR}/power.ts" "${INSTALL_DIR}/power.ts"
+install -m 0644 "${SCRIPT_DIR}/power-schedule.ts" "${INSTALL_DIR}/power-schedule.ts"
 install -m 0755 "${SCRIPT_DIR}/cli.ts" "${INSTALL_DIR}/cli.ts"
 cat > "${INSTALL_DIR}/package.json" <<'EOF'
 {
@@ -146,6 +147,7 @@ Wants=network-online.target
 Type=simple
 User=${MEDIA_USER}
 Group=${MEDIA_USER}
+SupplementaryGroups=video
 Environment=HOME=/tmp
 Environment=XDG_CONFIG_HOME=/tmp/chromium-config
 Environment=XDG_CACHE_HOME=/tmp/chromium-cache
@@ -271,17 +273,10 @@ else
 	echo "==> Skipping usbguard activation (set ENABLE_USBGUARD=1 after verifying SSH key login)."
 fi
 
+echo "==> Removing legacy static HDMI-CEC cron (power schedules are Admin-managed in /admin/slideshow)..."
+rm -f /etc/cron.d/hwis-tv-power
 if [[ "${ENABLE_CEC_SCHEDULE}" == "1" ]]; then
-	echo "==> Installing HDMI-CEC school-hours TV power schedule..."
-	cat > /etc/cron.d/hwis-tv-power <<EOF
-SHELL=/bin/sh
-PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-# Turn HDTV on before school hours
-${CEC_ON_CRON} root echo 'on 0' | /usr/bin/cec-client -s -d 1 >/dev/null 2>&1
-# Put HDTV into standby after school hours
-${CEC_OFF_CRON} root echo 'standby 0' | /usr/bin/cec-client -s -d 1 >/dev/null 2>&1
-EOF
-	chmod 0644 /etc/cron.d/hwis-tv-power
+	echo "NOTICE: ENABLE_CEC_SCHEDULE static CEC cron is deprecated and has been replaced by Admin-managed schedules in ${HWIS_ORIGIN%/}/admin/slideshow."
 fi
 
 echo "==> Enabling services..."

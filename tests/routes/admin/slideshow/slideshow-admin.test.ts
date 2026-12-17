@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import { getFunctionName, type FunctionReference } from 'convex/server';
 import { parseTaipeiDateTimeLocal } from '$convex/shared/slideshow';
+import { DEFAULT_WEEKLY_POWER_SCHEDULE } from '$convex/shared/display_power';
 
 const mockUseQuery = vi.fn();
 const mockMutation = vi.fn();
@@ -91,6 +92,22 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 			if (name === 'slideshow:listUrlLibrary') {
 				return {
 					data: options.urlItems ?? [],
+					isLoading: false,
+					error: undefined
+				};
+			}
+			if (name === 'displayPower:getAdminPowerState') {
+				return {
+					data: {
+						globalSchedule: {
+							enabled: false,
+							days: DEFAULT_WEEKLY_POWER_SCHEDULE,
+							updatedAt: 0
+						},
+						overrides: [],
+						configs: [],
+						states: []
+					},
 					isLoading: false,
 					error: undefined
 				};
@@ -440,7 +457,7 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 		});
 	});
 
-	it('pairs displays, assigns per-display Default Active playlists, shows live Currently Playing status, and revokes in Displays & Pairing tab (#303, #313, #314)', async () => {
+	it('pairs displays, assigns per-display Default Active playlists, shows live Currently Playing status, and revokes in Displays & Power tab (#303, #313, #314)', async () => {
 		const liveStart = Date.now() - 10 * 60 * 1000;
 		const liveEnd = Date.now() + 50 * 60 * 1000;
 
@@ -514,7 +531,7 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 
 		render(AdminSlideshowPage);
 
-		await page.getByRole('tab', { name: /Displays & Pairing/ }).click();
+		await page.getByRole('tab', { name: /Displays & Power/ }).click();
 
 		// Live Currently Playing status reflects the active schedule override
 		await expect.element(page.getByText(/Playing: Gym Loop \(Scheduled/)).toBeVisible();

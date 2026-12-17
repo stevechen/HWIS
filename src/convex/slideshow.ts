@@ -10,6 +10,7 @@ import { v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { getEnvValue, requireAdminRole } from './auth';
 import { verifyActiveDisplayToken } from './displays';
+import { buildPowerPayloadForDisplay } from './displayPower';
 import { generateRandomHex } from './shared/display_pairing';
 import { parseDriveFolderId, resolveMediaDriveCredential } from './shared/slideshow_drive';
 import {
@@ -32,6 +33,7 @@ import {
 	type ScheduleTargetScope,
 	type SlideshowSlide
 } from './shared/slideshow';
+import type { DisplayPowerConfigPayload } from './shared/display_power';
 
 const DRIVE_FOLDER_SETTINGS_KEY = 'slideshow.driveFolderId';
 const DRIVE_LAST_SYNC_SETTINGS_KEY = 'slideshow.driveLastSyncedAt';
@@ -1033,14 +1035,15 @@ export const getManifestForDisplay = internalQuery({
 		updatedAt: number;
 		files: DisplayManifestFile[];
 		urls: DisplayManifestUrl[];
+		power: DisplayPowerConfigPayload;
 	} | null> => {
 		const display = await verifyActiveDisplayToken(ctx, args.displayToken);
 		if (!display) return null;
 
-		const { hasSyncedDrive, relevantSchedules, allPlaylists } = await loadDisplayManifestPlaylists(
-			ctx,
-			display
-		);
+		const [{ hasSyncedDrive, relevantSchedules, allPlaylists }, power] = await Promise.all([
+			loadDisplayManifestPlaylists(ctx, display),
+			buildPowerPayloadForDisplay(ctx, display)
+		]);
 
 		const seenDriveIds = new Set<string>();
 		const seenUrlKeys = new Set<string>();
@@ -1140,7 +1143,8 @@ export const getManifestForDisplay = internalQuery({
 		return {
 			updatedAt: latestUpdatedAt,
 			files,
-			urls
+			urls,
+			power
 		};
 	}
 });

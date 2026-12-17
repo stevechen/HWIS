@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vite-plus/test';
-import { mkdtemp, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,6 +9,23 @@ import {
 	type ManifestUrl
 } from './server';
 import { isCapturableShowcaseUrl } from './screenshot';
+import {
+	createSystemCecController,
+	type CecCommandResult,
+	type CecController,
+	type CecExecFileImpl,
+	type CecStatusResult
+} from './power';
+import {
+	DEFAULT_WEEKLY_POWER_SCHEDULE,
+	POWER_COMMAND_TTL_MS,
+	POWER_DAEMON_VERSION,
+	cloneWeeklyPowerSchedule,
+	taipeiDateTimeToEpochMs,
+	type DisplayPowerCommand,
+	type DisplayPowerConfigPayload,
+	type ReportedPowerState
+} from './power-schedule';
 
 function toUrlString(input: Parameters<typeof fetch>[0]): string {
 	if (typeof input === 'string') return input;
@@ -696,5 +713,970 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 		expect(isCapturableShowcaseUrl('https://127.0.0.1/test')).toBe(false);
 		expect(isCapturableShowcaseUrl('https://192.168.1.10/admin')).toBe(false);
 		expect(isCapturableShowcaseUrl('https://localhost./')).toBe(false);
+	});
+});
+
+type StatusReport = { auth: string | null; body: Record<string, unknown> };
+
+type MockCecController = CecController & {
+	calls: Array<'on' | 'off' | 'status'>;
+	setPower: (next: ReportedPowerState) => void;
+	setAvailable: (next: boolean) => void;
+};
+
+function createMockCec(
+	options: {
+		power?: ReportedPowerState;
+		available?: boolean;
+		failTurnOn?: string;
+		failTurnOff?: string;
+		failStatus?: string;
+		adapter?: string;
+	} = {}
+): MockCecController {
+	const calls: Array<'on' | 'off' | 'status'> = [];
+	let power: ReportedPowerState = options.power ?? 'unknown';
+	let available = options.available ?? true;
+	const adapter = options.adapter ?? 'mock-cec';
+	return {
+		calls,
+		setPower(next: ReportedPowerState) {
+			power = next;
+		},
+		setAvailable(next: boolean) {
+			available = next;
+		},
+		turnOn: async (): Promise<CecCommandResult> => {
+			calls.push('on');
+			if (options.failTurnOn) return { ok: false, error: options.failTurnOn };
+			power = 'on';
+			return { ok: true, adapter };
+		},
+		turnOff: async (): Promise<CecCommandResult> => {
+			calls.push('off');
+			if (options.failTurnOff) return { ok: false, error: options.failTurnOff };
+			power = 'standby';
+			return { ok: true, adapter };
+		},
+		queryPowerStatus: async (): Promise<CecStatusResult> => {
+			calls.push('status');
+			if (options.failStatus) {
+				return { ok: false, power: 'unknown', cecAvailable: false, error: options.failStatus };
+			}
+			return { ok: true, power, cecAvailable: available, adapter };
+		}
+	};
+}
+
+function makePowerConfig(
+	overrides: Partial<DisplayPowerConfigPayload> = {}
+): DisplayPowerConfigPayload {
+	return {
+		displayId: 'display-1',
+		scheduleMode: 'inherit',
+		globalEnabled: true,
+		globalDays: cloneWeeklyPowerSchedule(DEFAULT_WEEKLY_POWER_SCHEDULE),
+		customDays: null,
+		scheduleUpdatedAt: 0,
+		overrides: [],
+		lastCommand: null,
+		lastPowerCommand: null,
+		...overrides
+	};
+}
+
+function makePowerCommand(
+	action: 'on' | 'off' | 'refresh',
+	issuedAt: number,
+	overrides: Partial<DisplayPowerCommand> = {}
+): DisplayPowerCommand {
+	return {
+		commandId: `cmd-${action}-${issuedAt}`,
+		action,
+		issuedAt,
+		expiresAt: issuedAt + POWER_COMMAND_TTL_MS,
+		...overrides
+	};
+}
+
+function tp(dateStr: string, hhmm: string): number {
+	return taipeiDateTimeToEpochMs(dateStr, hhmm);
+}
+
+function createFetchStub(getManifest: () => { status?: number; body?: unknown; error?: Error }) {
+	const reports: StatusReport[] = [];
+	const stub: typeof fetch = async (input, init) => {
+		const url = toUrlString(input);
+		if (url.endsWith('/api/display/manifest')) {
+			const result = getManifest();
+			if (result.error) throw result.error;
+			return new Response(JSON.stringify(result.body ?? { updatedAt: 1, files: [] }), {
+				status: result.status ?? 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		}
+		if (url.endsWith('/api/display/power-status')) {
+			const headers = new Headers(init?.headers);
+			const rawBody = typeof init?.body === 'string' ? init.body : '';
+			reports.push({
+				auth: headers.get('authorization'),
+				body: JSON.parse(rawBody) as Record<string, unknown>
+			});
+			return new Response(JSON.stringify({ ok: true }), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		}
+		return new Response('Not found', { status: 404 });
+	};
+	return { stub, reports };
+}
+
+async function fileExists(path: string): Promise<boolean> {
+	try {
+		await stat(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)', () => {
+	const tempDirs: string[] = [];
+	const handles: MediaDaemonHandle[] = [];
+
+	afterEach(async () => {
+		while (handles.length > 0) {
+			const h = handles.pop();
+			if (h) await h.close();
+		}
+		while (tempDirs.length > 0) {
+			const dir = tempDirs.pop();
+			if (dir) await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	async function makeTempDir(): Promise<string> {
+		const dir = await mkdtemp(join(tmpdir(), 'hwis-pi-power-'));
+		tempDirs.push(dir);
+		return dir;
+	}
+
+	it('executes loopback power commands with Origin/JSON guards, dedupes manifest echoes, and handles refresh', async () => {
+		const cacheDir = await makeTempDir();
+		const t0 = tp('2026-12-14', '09:00');
+		const currentNow = t0;
+		const mock = createMockCec({ power: 'on' });
+		let manifestBody: unknown = { updatedAt: 1, files: [], power: makePowerConfig() };
+		const { stub, reports } = createFetchStub(() => ({ body: manifestBody }));
+
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow,
+			powerStatusReportIntervalMs: 5 * 60 * 1000
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+		expect(reports).toHaveLength(0);
+
+		const commandEndpoint = `${daemon.baseUrl}/power/command`;
+		const evilOrigin = await fetch(commandEndpoint, {
+			method: 'POST',
+			headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+			body: JSON.stringify(makePowerCommand('off', t0))
+		});
+		expect(evilOrigin.status).toBe(403);
+		const plainText = await fetch(commandEndpoint, {
+			method: 'POST',
+			headers: { Origin: 'https://hwis.vercel.app', 'Content-Type': 'text/plain' },
+			body: JSON.stringify(makePowerCommand('off', t0))
+		});
+		expect(plainText.status).toBe(415);
+		const getCommand = await fetch(commandEndpoint);
+		expect(getCommand.status).toBe(405);
+
+		for (const invalidBody of [
+			{ action: 'off', issuedAt: t0, expiresAt: t0 + 1000 },
+			{ commandId: '', action: 'off', issuedAt: t0, expiresAt: t0 + 1000 },
+			{ commandId: 'bad-action', action: 'toggle', issuedAt: t0, expiresAt: t0 + 1000 },
+			{ commandId: 'bad-times', action: 'off', issuedAt: 'x', expiresAt: t0 + 1000 }
+		]) {
+			const invalidRes = await fetch(commandEndpoint, {
+				method: 'POST',
+				headers: { Origin: 'https://hwis.vercel.app', 'Content-Type': 'application/json' },
+				body: JSON.stringify(invalidBody)
+			});
+			expect(invalidRes.status).toBe(400);
+		}
+		expect(mock.calls).toEqual([]);
+
+		const offCmd = makePowerCommand('off', t0, { commandId: 'cmd-off-1' });
+		const offRes = await fetch(commandEndpoint, {
+			method: 'POST',
+			headers: { Origin: 'https://hwis.vercel.app', 'Content-Type': 'application/json' },
+			body: JSON.stringify(offCmd)
+		});
+		expect(offRes.status).toBe(200);
+		expect(await offRes.json()).toEqual({
+			ok: true,
+			deduped: false,
+			executed: true,
+			status: 'succeeded'
+		});
+		expect(mock.calls).toEqual(['off']);
+		expect(reports).toHaveLength(1);
+		expect(reports[0].auth).toBe('Bearer tv-display-token');
+		expect(reports[0].body).toMatchObject({
+			reportedPower: 'standby',
+			cecAvailable: true,
+			cecAdapter: 'mock-cec',
+			daemonVersion: POWER_DAEMON_VERSION,
+			lastCommandId: 'cmd-off-1',
+			lastCommandStatus: 'succeeded'
+		});
+
+		// The same command echoed by the next manifest sync must not re-run CEC
+		manifestBody = {
+			updatedAt: 2,
+			files: [],
+			power: makePowerConfig({
+				lastCommand: offCmd,
+				lastPowerCommand: {
+					commandId: offCmd.commandId,
+					action: 'off',
+					issuedAt: offCmd.issuedAt,
+					expiresAt: offCmd.expiresAt
+				}
+			})
+		};
+		await daemon.syncOnce();
+		expect(mock.calls).toEqual(['off']);
+		expect(reports).toHaveLength(1);
+
+		// A new manifest command executes once
+		const onCmd = makePowerCommand('on', t0 + 1000, { commandId: 'cmd-on-2' });
+		manifestBody = { updatedAt: 3, files: [], power: makePowerConfig({ lastCommand: onCmd }) };
+		await daemon.syncOnce();
+		expect(mock.calls).toEqual(['off', 'on']);
+		expect(reports).toHaveLength(2);
+		expect(reports[1].body).toMatchObject({
+			reportedPower: 'on',
+			lastCommandId: 'cmd-on-2',
+			lastCommandStatus: 'succeeded'
+		});
+
+		// Refresh queries CEC without changing lastAppliedDesiredState
+		const refreshCmd = makePowerCommand('refresh', t0 + 2000, { commandId: 'cmd-refresh-3' });
+		const refreshRes = await fetch(commandEndpoint, {
+			method: 'POST',
+			headers: { Origin: 'https://hwis.vercel.app', 'Content-Type': 'application/json' },
+			body: JSON.stringify(refreshCmd)
+		});
+		expect(refreshRes.status).toBe(200);
+		expect(await refreshRes.json()).toMatchObject({
+			ok: true,
+			status: 'succeeded',
+			executed: true
+		});
+		expect(mock.calls).toEqual(['off', 'on', 'status']);
+		const health = (await (await fetch(`${daemon.baseUrl}/health`)).json()) as Record<
+			string,
+			unknown
+		>;
+		expect(health.lastAppliedDesiredState).toBe('on');
+		expect(health).toMatchObject({
+			cecAvailable: true,
+			cecAdapter: 'mock-cec',
+			reportedPower: 'on',
+			powerScheduleMode: 'inherit',
+			daemonVersion: POWER_DAEMON_VERSION
+		});
+	});
+
+	it('reports failed CEC commands with error details', async () => {
+		const cacheDir = await makeTempDir();
+		const t0 = tp('2026-12-14', '09:00');
+		const mock = createMockCec({ failTurnOff: 'CEC standby failed' });
+		const { stub, reports } = createFetchStub(() => ({
+			body: { updatedAt: 1, files: [], power: makePowerConfig() }
+		}));
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => t0
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+
+		const offCmd = makePowerCommand('off', t0, { commandId: 'cmd-fail-1' });
+		const res = await fetch(`${daemon.baseUrl}/power/command`, {
+			method: 'POST',
+			headers: { Origin: 'https://hwis.vercel.app', 'Content-Type': 'application/json' },
+			body: JSON.stringify(offCmd)
+		});
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			ok: true,
+			deduped: false,
+			executed: true,
+			status: 'failed'
+		});
+		expect(mock.calls).toEqual(['off']);
+		expect(reports).toHaveLength(1);
+		expect(reports[0].body).toMatchObject({
+			lastCommandId: 'cmd-fail-1',
+			lastCommandStatus: 'failed',
+			lastCommandError: 'CEC standby failed',
+			cecAvailable: false,
+			daemonVersion: POWER_DAEMON_VERSION
+		});
+	});
+
+	it('records timed_out for stale commands and boundary-crossing commands without invoking CEC', async () => {
+		const cacheDir = await makeTempDir();
+		const t0 = tp('2026-12-14', '09:00');
+		let currentNow = t0;
+		const mock = createMockCec();
+		const staleCmd: DisplayPowerCommand = {
+			commandId: 'stale-1',
+			action: 'off',
+			issuedAt: t0 - 20 * 60 * 1000,
+			expiresAt: t0 - 5 * 60 * 1000
+		};
+		let manifestBody: unknown = {
+			updatedAt: 1,
+			files: [],
+			power: makePowerConfig({ lastCommand: staleCmd })
+		};
+		const { stub, reports } = createFetchStub(() => ({ body: manifestBody }));
+
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+		expect(mock.calls).toEqual([]);
+		expect(reports).toHaveLength(1);
+		expect(reports[0].body).toMatchObject({
+			lastCommandId: 'stale-1',
+			lastCommandStatus: 'timed_out',
+			lastCommandError: 'Timed out (Display offline)',
+			cecAvailable: false,
+			reportedPower: 'unknown',
+			daemonVersion: POWER_DAEMON_VERSION
+		});
+		await daemon.syncOnce();
+		expect(reports).toHaveLength(1);
+
+		// Within the 15-minute TTL, but the scheduled off boundary (17:30) already passed
+		currentNow = tp('2026-12-14', '17:31');
+		const issuedAt = tp('2026-12-14', '17:20');
+		const boundaryCmd = makePowerCommand('off', issuedAt, { commandId: 'boundary-1' });
+		manifestBody = {
+			updatedAt: 2,
+			files: [],
+			power: makePowerConfig({ lastCommand: boundaryCmd })
+		};
+		await daemon.syncOnce();
+		expect(mock.calls).toEqual([]);
+		expect(reports).toHaveLength(2);
+		expect(reports[1].body).toMatchObject({
+			lastCommandId: 'boundary-1',
+			lastCommandStatus: 'timed_out',
+			lastCommandError: 'Timed out (Display offline)'
+		});
+	});
+
+	it('fires offline schedule transitions while the manifest endpoint is unreachable', async () => {
+		const cacheDir = await makeTempDir();
+		let currentNow = tp('2026-12-14', '07:25');
+		let manifestError: Error | null = null;
+		const mock = createMockCec();
+		const { stub, reports } = createFetchStub(() => {
+			if (manifestError) return { error: manifestError };
+			return { body: { updatedAt: 1, files: [], power: makePowerConfig() } };
+		});
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+
+		const earlyTick = await daemon.tickPowerSchedule();
+		expect(earlyTick.transitioned).toBe(false);
+		expect(mock.calls).toEqual([]);
+
+		currentNow = tp('2026-12-14', '07:31');
+		manifestError = new Error('network unreachable');
+		const morningTick = await daemon.tickPowerSchedule();
+		expect(morningTick).toMatchObject({ transitioned: true, desiredState: 'on' });
+		expect(mock.calls).toEqual(['on']);
+
+		await expect(daemon.syncOnce()).rejects.toThrow('network unreachable');
+		const health = (await (await fetch(`${daemon.baseUrl}/health`)).json()) as Record<
+			string,
+			unknown
+		>;
+		expect(health).toMatchObject({
+			reportedPower: 'on',
+			lastAppliedDesiredState: 'on',
+			powerScheduleMode: 'inherit'
+		});
+
+		currentNow = tp('2026-12-14', '17:31');
+		const eveningTick = await daemon.tickPowerSchedule();
+		expect(eveningTick).toMatchObject({ transitioned: true, desiredState: 'off' });
+		expect(mock.calls).toEqual(['on', 'off']);
+		expect(reports[reports.length - 1].body).toMatchObject({
+			reportedPower: 'standby'
+		});
+	});
+
+	it('enforces the Friday 18:30 manual override 23:59 safety cutoff', async () => {
+		const cacheDir = await makeTempDir();
+		const friday1830 = tp('2026-12-18', '18:30');
+		let currentNow = friday1830;
+		const mock = createMockCec();
+		const onCmd = makePowerCommand('on', friday1830, { commandId: 'fri-on-cmd' });
+		const { stub, reports } = createFetchStub(() => ({
+			body: {
+				updatedAt: 1,
+				files: [],
+				power: makePowerConfig({
+					lastCommand: onCmd,
+					lastPowerCommand: {
+						commandId: onCmd.commandId,
+						action: 'on',
+						issuedAt: onCmd.issuedAt,
+						expiresAt: onCmd.expiresAt
+					}
+				})
+			}
+		}));
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+		expect(mock.calls).toEqual(['on']);
+
+		const tickStart = await daemon.tickPowerSchedule();
+		expect(tickStart.transitioned).toBe(false);
+
+		currentNow = tp('2026-12-18', '23:58');
+		const beforeCutoff = await daemon.tickPowerSchedule();
+		expect(beforeCutoff.transitioned).toBe(false);
+		expect(mock.calls).toEqual(['on']);
+
+		currentNow = tp('2026-12-18', '23:59');
+		const atCutoff = await daemon.tickPowerSchedule();
+		expect(atCutoff).toMatchObject({ transitioned: true, desiredState: 'off' });
+		expect(mock.calls).toEqual(['on', 'off']);
+		expect(reports[reports.length - 1].body).toMatchObject({ reportedPower: 'standby' });
+	});
+
+	it('does not prematurely toggle live TV after a mid-day schedule edit', async () => {
+		const cacheDir = await makeTempDir();
+		let currentNow = tp('2026-12-14', '14:00');
+		const mock = createMockCec();
+		let manifestBody: unknown = { updatedAt: 1, files: [], power: makePowerConfig() };
+		const { stub } = createFetchStub(() => ({ body: manifestBody }));
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+		const boot = await daemon.reconcilePowerOnBoot();
+		expect(boot).toMatchObject({ reconciled: true, desiredState: 'on' });
+		expect(mock.calls).toEqual(['on']);
+
+		// Admin disables Monday at 14:01; live playback must stay on until the next transition
+		const editedAt = tp('2026-12-14', '14:01');
+		const editedDays = cloneWeeklyPowerSchedule(DEFAULT_WEEKLY_POWER_SCHEDULE);
+		editedDays.mon = { enabled: false, onTime: '07:30', offTime: '17:30' };
+		currentNow = editedAt;
+		manifestBody = {
+			updatedAt: 2,
+			files: [],
+			power: makePowerConfig({ globalDays: editedDays, scheduleUpdatedAt: editedAt })
+		};
+		await daemon.syncOnce();
+
+		currentNow = tp('2026-12-14', '14:02');
+		const midDayTick = await daemon.tickPowerSchedule();
+		expect(midDayTick.transitioned).toBe(false);
+		expect(mock.calls).toEqual(['on']);
+
+		currentNow = tp('2026-12-14', '17:31');
+		const afterOldBoundary = await daemon.tickPowerSchedule();
+		expect(afterOldBoundary.transitioned).toBe(false);
+		expect(mock.calls).toEqual(['on']);
+		const health = (await (await fetch(`${daemon.baseUrl}/health`)).json()) as Record<
+			string,
+			unknown
+		>;
+		expect(health.lastAppliedDesiredState).toBe('on');
+	});
+
+	it('persists power state across restarts, dedupes commands after restart, and reconciles on boot', async () => {
+		const cacheDir = await makeTempDir();
+		const t0 = tp('2026-12-14', '09:00');
+		let currentNow = t0;
+		const mock1 = createMockCec();
+		const onCmd = makePowerCommand('on', t0, { commandId: 'persist-cmd-1' });
+		const manifestBody = {
+			updatedAt: 1,
+			files: [],
+			power: makePowerConfig({ lastCommand: onCmd })
+		};
+		const { stub: stub1 } = createFetchStub(() => ({ body: manifestBody }));
+		const daemon1 = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub1,
+			cecController: mock1,
+			now: () => currentNow
+		});
+		await daemon1.syncOnce();
+		expect(mock1.calls).toEqual(['on']);
+		const persistedPath = join(cacheDir, '.power-state.json');
+		expect(await fileExists(persistedPath)).toBe(true);
+		const persisted = JSON.parse(await readFile(persistedPath, 'utf8')) as {
+			lastExecutedCommandId?: string;
+			lastCommandStatus?: string;
+			lastAppliedDesiredState?: string;
+			config?: DisplayPowerConfigPayload | null;
+		};
+		expect(persisted.lastExecutedCommandId).toBe('persist-cmd-1');
+		expect(persisted.lastCommandStatus).toBe('succeeded');
+		expect(persisted.lastAppliedDesiredState).toBe('on');
+		expect(persisted.config?.scheduleMode).toBe('inherit');
+		await daemon1.close();
+
+		currentNow = tp('2026-12-14', '09:05');
+		const mock2 = createMockCec();
+		const { stub: stub2 } = createFetchStub(() => ({ body: manifestBody }));
+		const daemon2 = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub2,
+			cecController: mock2,
+			now: () => currentNow
+		});
+		handles.push(daemon2);
+
+		const boot = await daemon2.reconcilePowerOnBoot();
+		expect(boot).toMatchObject({ reconciled: true, desiredState: 'on' });
+		expect(mock2.calls).toEqual(['on']);
+
+		await daemon2.syncOnce();
+		expect(mock2.calls).toEqual(['on']);
+	});
+
+	it('skips boot reconciliation, schedule evaluation, and TTL expiry until the clock is synced (>= 2025)', async () => {
+		const cacheDir = await makeTempDir();
+		let currentNow = Date.UTC(2024, 5, 1, 0, 0, 0);
+		const mock = createMockCec();
+		const { stub } = createFetchStub(() => ({
+			body: { updatedAt: 1, files: [], power: makePowerConfig() }
+		}));
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+
+		const boot = await daemon.reconcilePowerOnBoot();
+		expect(boot).toMatchObject({ reconciled: false });
+		const tick = await daemon.tickPowerSchedule();
+		expect(tick).toMatchObject({ transitioned: false });
+		expect(mock.calls).toEqual([]);
+
+		// An unprimed clock must not mark a command timed_out
+		const staleByUnsyncedClock = makePowerCommand('off', currentNow, {
+			commandId: 'unsynced-clock-cmd',
+			expiresAt: currentNow - 1000
+		});
+		const res = await fetch(`${daemon.baseUrl}/power/command`, {
+			method: 'POST',
+			headers: { Origin: 'https://hwis.vercel.app', 'Content-Type': 'application/json' },
+			body: JSON.stringify(staleByUnsyncedClock)
+		});
+		expect(await res.json()).toMatchObject({ ok: true, executed: true, status: 'succeeded' });
+		expect(mock.calls).toEqual(['off']);
+
+		currentNow = tp('2026-12-14', '09:00');
+		// After NTP syncs the clock >= 2025, the 15s tick retries the deferred boot reconcile
+		const recoveredTick = await daemon.tickPowerSchedule();
+		expect(recoveredTick).toMatchObject({ transitioned: true, desiredState: 'on' });
+		expect(mock.calls).toEqual(['off', 'on']);
+
+		const syncedBoot = await daemon.reconcilePowerOnBoot();
+		expect(syncedBoot).toMatchObject({ reconciled: true, desiredState: 'on' });
+		expect(mock.calls).toEqual(['off', 'on', 'on']);
+	});
+
+	it('reports physical IR remote changes from pollPowerStatus without issuing corrective CEC commands', async () => {
+		const cacheDir = await makeTempDir();
+		let currentNow = tp('2026-12-14', '10:00');
+		const mock = createMockCec({ power: 'on' });
+		const { stub, reports } = createFetchStub(() => ({
+			body: { updatedAt: 1, files: [], power: makePowerConfig() }
+		}));
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow,
+			powerStatusReportIntervalMs: 5 * 60 * 1000
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+
+		const first = await daemon.pollPowerStatus();
+		expect(first).toMatchObject({
+			reportedPower: 'on',
+			cecAvailable: true,
+			cecAdapter: 'mock-cec',
+			reported: true
+		});
+		expect(reports).toHaveLength(1);
+		expect(reports[0].body).toMatchObject({
+			reportedPower: 'on',
+			cecAvailable: true,
+			daemonVersion: POWER_DAEMON_VERSION
+		});
+
+		currentNow += 30_000;
+		const unchanged = await daemon.pollPowerStatus();
+		expect(unchanged.reported).toBe(false);
+		expect(reports).toHaveLength(1);
+
+		// Someone turns the TV off with the physical IR remote
+		mock.setPower('standby');
+		currentNow += 30_000;
+		const remoteOff = await daemon.pollPowerStatus();
+		expect(remoteOff).toMatchObject({ reportedPower: 'standby', reported: true });
+		expect(reports).toHaveLength(2);
+		expect(reports[1].body).toMatchObject({ reportedPower: 'standby' });
+		expect(mock.calls).toEqual(['status', 'status', 'status']);
+
+		currentNow += 1000;
+		const forcedPoll = await daemon.pollPowerStatus({ forceReport: true });
+		expect(forcedPoll).toMatchObject({
+			reportedPower: 'standby',
+			cecAvailable: true,
+			reported: true
+		});
+		expect(reports).toHaveLength(3);
+		expect(mock.calls).toEqual(['status', 'status', 'status', 'status']);
+	});
+
+	it('wipes persisted power state and display token on DELETE /token and HTTP 401 responses and stops CEC transitions', async () => {
+		const cacheDir = await makeTempDir();
+		let currentNow = tp('2026-12-14', '09:00');
+		let manifestStatus = 200;
+		const mock = createMockCec();
+		const { stub } = createFetchStub(() => {
+			if (manifestStatus === 401) {
+				return { status: 401, body: { error: 'Unauthorized' } };
+			}
+			return { body: { updatedAt: 1, files: [], power: makePowerConfig() } };
+		});
+		const tokenFilePath = join(cacheDir, '.display-token');
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			tokenFilePath,
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+		const statePath = join(cacheDir, '.power-state.json');
+		expect(await fileExists(statePath)).toBe(true);
+
+		const delRes = await fetch(`${daemon.baseUrl}/token`, {
+			method: 'DELETE',
+			headers: { Origin: 'https://hwis.vercel.app' }
+		});
+		expect(delRes.status).toBe(200);
+		expect(await fileExists(statePath)).toBe(false);
+		expect(await fileExists(tokenFilePath)).toBe(false);
+
+		currentNow = tp('2026-12-14', '17:31');
+		const tickAfterDelete = await daemon.tickPowerSchedule();
+		expect(tickAfterDelete).toMatchObject({ transitioned: false });
+		expect(mock.calls).toEqual([]);
+
+		// Re-pair and sync while manifest is healthy
+		const pairRes = await fetch(`${daemon.baseUrl}/token`, {
+			method: 'POST',
+			headers: { Origin: 'https://hwis.vercel.app', 'Content-Type': 'application/json' },
+			body: JSON.stringify({ displayToken: 'tv-display-token-abcdef123456' })
+		});
+		expect(pairRes.status).toBe(200);
+		await daemon.syncOnce();
+		expect(await fileExists(statePath)).toBe(true);
+		expect(await fileExists(tokenFilePath)).toBe(true);
+
+		// A revoked token (HTTP 401) wipes both local power state and .display-token
+		manifestStatus = 401;
+		await expect(daemon.syncOnce()).rejects.toThrow('Manifest fetch failed (HTTP 401)');
+		expect(await fileExists(statePath)).toBe(false);
+		expect(await fileExists(tokenFilePath)).toBe(false);
+		const healthAfter401 = (await (await fetch(`${daemon.baseUrl}/health`)).json()) as Record<
+			string,
+			unknown
+		>;
+		expect(healthAfter401.paired).toBe(false);
+		currentNow = tp('2026-12-15', '07:31');
+		const tickAfter401 = await daemon.tickPowerSchedule();
+		expect(tickAfter401).toMatchObject({ transitioned: false });
+		expect(mock.calls).toEqual([]);
+	});
+
+	describe('createSystemCecController', () => {
+		type ExecCall = { file: string; args: readonly string[]; input?: string };
+
+		function makeExec(
+			handler: (
+				call: ExecCall
+			) => Promise<{ stdout: string; stderr: string }> | { stdout: string; stderr: string }
+		) {
+			const calls: ExecCall[] = [];
+			const impl: CecExecFileImpl = async (file, args, options) => {
+				const call: ExecCall = { file, args: [...args], input: options?.input };
+				calls.push(call);
+				return await handler(call);
+			};
+			return { impl, calls };
+		}
+
+		it('uses cec-ctl with Image View On, physical address, Active Source, standby, and status parsing', async () => {
+			let statusOutput = 'pwr-state: on\n';
+			const exec = makeExec(({ file, args }) => {
+				if (file !== 'cec-ctl') throw new Error(`Unexpected binary ${file}`);
+				if (args.includes('--phys-addr')) {
+					return { stdout: 'phys-addr: 1.0.0.0\n', stderr: '' };
+				}
+				if (args.includes('--give-device-power-status')) {
+					return { stdout: statusOutput, stderr: '' };
+				}
+				return { stdout: '', stderr: '' };
+			});
+			const controller = createSystemCecController({
+				cecDevice: '/dev/cec0',
+				execFileImpl: exec.impl
+			});
+
+			const onRes = await controller.turnOn();
+			expect(onRes).toMatchObject({ ok: true, adapter: 'cec-ctl' });
+			expect(
+				exec.calls.some((call) => call.file === 'cec-ctl' && call.args.includes('--image-view-on'))
+			).toBe(true);
+			expect(
+				exec.calls.some(
+					(call) => call.args.includes('--active-source') && call.args.includes('phys-addr=1.0.0.0')
+				)
+			).toBe(true);
+
+			const offRes = await controller.turnOff();
+			expect(offRes).toMatchObject({ ok: true, adapter: 'cec-ctl' });
+			expect(
+				exec.calls.some((call) => call.args.includes('--standby') && call.args.includes('--to'))
+			).toBe(true);
+
+			const onStatus = await controller.queryPowerStatus();
+			expect(onStatus).toMatchObject({
+				ok: true,
+				power: 'on',
+				cecAvailable: true,
+				adapter: 'cec-ctl'
+			});
+			statusOutput = 'Power Status: standby\n';
+			const standbyStatus = await controller.queryPowerStatus();
+			expect(standbyStatus).toMatchObject({ ok: true, power: 'standby', cecAvailable: true });
+			statusOutput = 'pwr-state: in-transition-standby-to-on\n';
+			const transitionStatus = await controller.queryPowerStatus();
+			expect(transitionStatus).toMatchObject({ ok: true, power: 'on', cecAvailable: true });
+		});
+
+		it('still succeeds via cec-ctl when Active Source cannot be sent after Image View On', async () => {
+			const exec = makeExec(({ file, args }) => {
+				if (file !== 'cec-ctl') throw new Error(`Unexpected binary ${file}`);
+				if (args.includes('--phys-addr')) throw new Error('phys-addr unavailable');
+				if (args.includes('--active-source')) throw new Error('active-source failed');
+				return { stdout: '', stderr: '' };
+			});
+			const controller = createSystemCecController({
+				cecDevice: '/dev/cec0',
+				execFileImpl: exec.impl
+			});
+			const res = await controller.turnOn();
+			expect(res).toMatchObject({ ok: true, adapter: 'cec-ctl' });
+		});
+
+		it('falls back to cec-client with stdin payloads when cec-ctl is unavailable', async () => {
+			const exec = makeExec(({ file, input }) => {
+				if (file === 'cec-ctl') throw new Error('cec-ctl: not found');
+				if (file === 'cec-client') {
+					if (input === 'pow 0\n') return { stdout: 'power status: on\n', stderr: '' };
+					return { stdout: '', stderr: '' };
+				}
+				throw new Error(`Unexpected binary ${file}`);
+			});
+			const controller = createSystemCecController({
+				cecDevice: '/dev/cec0',
+				execFileImpl: exec.impl
+			});
+
+			const onRes = await controller.turnOn();
+			expect(onRes).toMatchObject({ ok: true, adapter: 'cec-client' });
+			const clientInputs = exec.calls
+				.filter((call) => call.file === 'cec-client')
+				.map((call) => call.input);
+			expect(clientInputs).toEqual(expect.arrayContaining(['on 0\n', 'as\n']));
+
+			const offRes = await controller.turnOff();
+			expect(offRes).toMatchObject({ ok: true, adapter: 'cec-client' });
+			expect(
+				exec.calls.some((call) => call.file === 'cec-client' && call.input === 'standby 0\n')
+			).toBe(true);
+
+			const status = await controller.queryPowerStatus();
+			expect(status).toMatchObject({
+				ok: true,
+				power: 'on',
+				cecAvailable: true,
+				adapter: 'cec-client'
+			});
+			expect(
+				exec.calls.some((call) => call.file === 'cec-client' && call.input === 'pow 0\n')
+			).toBe(true);
+		});
+
+		it('reports unavailable CEC gracefully when neither cec-ctl nor cec-client works', async () => {
+			const exec = makeExec(({ file }) => {
+				throw new Error(`${file}: not found`);
+			});
+			const controller = createSystemCecController({
+				cecDevice: '/dev/cec0',
+				execFileImpl: exec.impl
+			});
+
+			const onRes = await controller.turnOn();
+			expect(onRes.ok).toBe(false);
+			expect(onRes.error).toBeTruthy();
+			const offRes = await controller.turnOff();
+			expect(offRes.ok).toBe(false);
+			expect(offRes.error).toBeTruthy();
+			const status = await controller.queryPowerStatus();
+			expect(status.ok).toBe(false);
+			expect(status.power).toBe('unknown');
+			expect(status.cecAvailable).toBe(false);
+			expect(status.error).toBeTruthy();
+		});
+
+		it('serializes concurrent CEC operations behind a single queue', async () => {
+			let active = 0;
+			let maxActive = 0;
+			const exec: CecExecFileImpl = async (file, args) => {
+				if (file !== 'cec-ctl') throw new Error(`Unexpected binary ${file}`);
+				active += 1;
+				maxActive = Math.max(maxActive, active);
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				active -= 1;
+				if (args.includes('--phys-addr')) {
+					return { stdout: 'phys-addr: 1.0.0.0\n', stderr: '' };
+				}
+				if (args.includes('--give-device-power-status')) {
+					return { stdout: 'pwr-state: on\n', stderr: '' };
+				}
+				return { stdout: '', stderr: '' };
+			};
+			const controller = createSystemCecController({
+				cecDevice: '/dev/cec0',
+				execFileImpl: exec
+			});
+			const [onRes, statusRes] = await Promise.all([
+				controller.turnOn(),
+				controller.queryPowerStatus()
+			]);
+			expect(onRes.ok).toBe(true);
+			expect(statusRes.ok).toBe(true);
+			expect(maxActive).toBe(1);
+		});
 	});
 });

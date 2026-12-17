@@ -5,6 +5,14 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { isCapturableShowcaseUrl, type UrlScreenshotSession } from './screenshot.ts';
+import {
+	createPowerManager,
+	type BootReconcileResult,
+	type CecController,
+	type CecPollResult,
+	type ScheduleTickResult
+} from './power.ts';
+import type { DisplayPowerCommand, DisplayPowerConfigPayload } from './power-schedule.ts';
 
 export type ManifestFile = {
 	driveFileId: string;
@@ -46,6 +54,12 @@ export type MediaDaemonOptions = {
 	/** Optional headless browser screenshot session factory for rendering Web URL slides. */
 	createScreenshotSession?: () => UrlScreenshotSession;
 	fetchImpl?: typeof fetch;
+	/** Optional HDMI-CEC controller; defaults to a no-op stub when omitted. */
+	cecController?: CecController;
+	/** Optional endpoint to report HDMI-CEC power status (inferred from manifestUrl if omitted). */
+	powerStatusUrl?: string;
+	now?: () => number;
+	powerStatusReportIntervalMs?: number;
 };
 
 export type SyncStats = {
@@ -60,6 +74,9 @@ export type MediaDaemonHandle = {
 	port: number;
 	baseUrl: string;
 	syncOnce: () => Promise<SyncStats>;
+	reconcilePowerOnBoot: () => Promise<BootReconcileResult>;
+	tickPowerSchedule: () => Promise<ScheduleTickResult>;
+	pollPowerStatus: (options?: { forceReport?: boolean }) => Promise<CecPollResult>;
 	close: () => Promise<void>;
 };
 
@@ -75,6 +92,41 @@ function resolveDefaultThumbnailUploadUrl(manifestUrl: string): string | undefin
 		return manifestUrl.slice(0, -'/api/display/manifest'.length) + '/api/display/url-thumbnail';
 	}
 	return undefined;
+}
+
+function resolveDefaultPowerStatusUrl(manifestUrl: string): string | undefined {
+	if (manifestUrl.endsWith('/api/display/manifest')) {
+		return manifestUrl.slice(0, -'/api/display/manifest'.length) + '/api/display/power-status';
+	}
+	return undefined;
+}
+
+const unconfiguredCecController: CecController = {
+	turnOn: async () => ({ ok: false, error: 'CEC controller not configured' }),
+	turnOff: async () => ({ ok: false, error: 'CEC controller not configured' }),
+	queryPowerStatus: async () => ({
+		ok: false,
+		power: 'unknown',
+		cecAvailable: false,
+		error: 'CEC controller not configured'
+	})
+};
+
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parsePowerCommandBody(body: unknown): DisplayPowerCommand | null {
+	if (!isJsonRecord(body)) return null;
+	const commandId = typeof body.commandId === 'string' ? body.commandId.trim() : '';
+	const action = body.action;
+	const issuedAt = body.issuedAt;
+	const expiresAt = body.expiresAt;
+	if (!commandId) return null;
+	if (action !== 'on' && action !== 'off' && action !== 'refresh') return null;
+	if (typeof issuedAt !== 'number' || !Number.isFinite(issuedAt)) return null;
+	if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null;
+	return { commandId, action, issuedAt, expiresAt };
 }
 
 function parseRangeHeader(
@@ -130,6 +182,24 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 			// Unpaired until browser pushes a token via POST /token
 		}
 	}
+
+	async function revokeLocalDisplay(): Promise<void> {
+		currentDisplayToken = '';
+		await rm(tokenFilePath, { force: true }).catch(() => {});
+		await powerManager.clearState();
+	}
+
+	const powerManager = createPowerManager({
+		cacheDir: options.cacheDir,
+		cecController: options.cecController ?? unconfiguredCecController,
+		getDisplayToken: () => currentDisplayToken,
+		onTokenRevoked: revokeLocalDisplay,
+		powerStatusUrl:
+			options.powerStatusUrl?.trim() || resolveDefaultPowerStatusUrl(options.manifestUrl),
+		fetchImpl,
+		now: options.now,
+		statusReportIntervalMs: options.powerStatusReportIntervalMs
+	});
 
 	async function readCachedMeta(driveFileId: string): Promise<CachedMeta | null> {
 		try {
@@ -212,15 +282,21 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 				Authorization: `Bearer ${currentDisplayToken}`
 			}
 		});
+		if (manifestRes.status === 401) {
+			await revokeLocalDisplay();
+			throw new Error(`Manifest fetch failed (HTTP ${manifestRes.status})`);
+		}
 		if (!manifestRes.ok) {
 			throw new Error(`Manifest fetch failed (HTTP ${manifestRes.status})`);
 		}
 		const manifest = (await manifestRes.json()) as {
 			files?: ManifestFile[];
 			urls?: ManifestUrl[];
+			power?: DisplayPowerConfigPayload;
 		};
 		const files = Array.isArray(manifest.files) ? manifest.files : [];
 		const urls = Array.isArray(manifest.urls) ? manifest.urls : [];
+		await powerManager.applyManifestPower(manifest.power);
 
 		let downloaded = 0;
 		let skipped = 0;
@@ -447,6 +523,33 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
 	}
 
+	function enforceLoopbackPost(
+		req: IncomingMessage,
+		res: ServerResponse,
+		options?: { allowMethods?: readonly string[]; skipMethodCheck?: boolean }
+	): boolean {
+		const originHeader = req.headers.origin;
+		if (originHeader && originHeader !== allowedOrigin) {
+			res.writeHead(403);
+			res.end('Forbidden origin');
+			return false;
+		}
+		if (!options?.skipMethodCheck && req.method !== 'POST') {
+			res.writeHead(405);
+			res.end('Method Not Allowed');
+			return false;
+		}
+		if (req.method === 'POST') {
+			const contentType = (req.headers['content-type'] ?? '').toLowerCase();
+			if (!contentType.startsWith('application/json')) {
+				res.writeHead(415);
+				res.end('Content-Type must be application/json');
+				return false;
+			}
+		}
+		return true;
+	}
+
 	async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 		applyCors(req, res);
 
@@ -462,19 +565,8 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		// Enforces exact Origin (when sent by a browser) and application/json Content-Type
 		// so cross-site CORS-simple POSTs cannot overwrite the display token.
 		if (reqUrl.pathname === '/token') {
-			const originHeader = req.headers.origin;
-			if (originHeader && originHeader !== allowedOrigin) {
-				res.writeHead(403);
-				res.end('Forbidden origin');
-				return;
-			}
+			if (!enforceLoopbackPost(req, res, { skipMethodCheck: true })) return;
 			if (req.method === 'POST') {
-				const contentType = (req.headers['content-type'] ?? '').toLowerCase();
-				if (!contentType.startsWith('application/json')) {
-					res.writeHead(415);
-					res.end('Content-Type must be application/json');
-					return;
-				}
 				let body: unknown;
 				try {
 					body = await readJsonBody(req);
@@ -503,8 +595,7 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 				return;
 			}
 			if (req.method === 'DELETE') {
-				currentDisplayToken = '';
-				await rm(tokenFilePath, { force: true }).catch(() => {});
+				await revokeLocalDisplay();
 				res.writeHead(200, { 'Content-Type': 'application/json' });
 				res.end(JSON.stringify({ ok: true }));
 				return;
@@ -518,26 +609,34 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		// Same loopback Origin + JSON guards as POST /token so cross-site simple requests
 		// cannot spam Drive downloads.
 		if (reqUrl.pathname === '/sync') {
-			const originHeader = req.headers.origin;
-			if (originHeader && originHeader !== allowedOrigin) {
-				res.writeHead(403);
-				res.end('Forbidden origin');
-				return;
-			}
-			if (req.method !== 'POST') {
-				res.writeHead(405);
-				res.end('Method Not Allowed');
-				return;
-			}
-			const contentType = (req.headers['content-type'] ?? '').toLowerCase();
-			if (!contentType.startsWith('application/json')) {
-				res.writeHead(415);
-				res.end('Content-Type must be application/json');
-				return;
-			}
+			if (!enforceLoopbackPost(req, res)) return;
 			const stats = await syncOnce();
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			res.end(JSON.stringify({ ok: true, ...stats }));
+			return;
+		}
+
+		// Loopback-only HDMI-CEC remote power commands and status refresh.
+		// Same exact Origin + application/json Content-Type guards as /token and /sync.
+		if (reqUrl.pathname === '/power/command') {
+			if (!enforceLoopbackPost(req, res)) return;
+			let body: unknown;
+			try {
+				body = await readJsonBody(req);
+			} catch {
+				res.writeHead(400);
+				res.end('Invalid JSON');
+				return;
+			}
+			const command = parsePowerCommandBody(body);
+			if (!command) {
+				res.writeHead(400);
+				res.end('Invalid power command');
+				return;
+			}
+			const result = await powerManager.executeCommand(command);
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify({ ok: true, ...result }));
 			return;
 		}
 
@@ -555,7 +654,8 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 					ok: true,
 					paired: Boolean(currentDisplayToken),
 					cachedCount: entries.length,
-					inFlightCount: inFlight.size
+					inFlightCount: inFlight.size,
+					...powerManager.getHealthSnapshot()
 				})
 			);
 			return;
@@ -673,6 +773,9 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		port: boundPort,
 		baseUrl: `http://127.0.0.1:${boundPort}`,
 		syncOnce,
+		reconcilePowerOnBoot: () => powerManager.reconcileOnBoot(),
+		tickPowerSchedule: () => powerManager.tickSchedule(),
+		pollPowerStatus: (pollOptions) => powerManager.pollCecStatus(pollOptions),
 		close: () =>
 			new Promise<void>((resolve, reject) => {
 				server.close((err) => (err ? reject(err) : resolve()));

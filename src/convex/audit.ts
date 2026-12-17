@@ -21,7 +21,14 @@ const ACTION_LABELS: Record<string, string> = {
 	create_slideshow_url: 'Slideshow URL Added',
 	update_slideshow_url: 'Slideshow URL Updated',
 	delete_slideshow_url: 'Slideshow URL Deleted',
-	refresh_slideshow_url: 'Slideshow URL Snapshot Refreshed'
+	refresh_slideshow_url: 'Slideshow URL Snapshot Refreshed',
+	display_power_command: 'TV Power Command',
+	bulk_display_power_command: 'Bulk TV Power Command',
+	update_global_power_schedule: 'TV Global Power Schedule Updated',
+	update_display_power_schedule: 'TV Display Power Schedule Updated',
+	create_power_override: 'TV Power Override Created',
+	update_power_override: 'TV Power Override Updated',
+	delete_power_override: 'TV Power Override Deleted'
 };
 
 export function getAuditActionLabel(action: string): string {

@@ -15,11 +15,13 @@
  *   HWIS_MEDIA_PORT           Loopback port (default: 8787)
  *   HWIS_POLL_INTERVAL_MS     Manifest poll interval in ms (default: 120000 = 2 minutes)
  *   HWIS_CHROMIUM_BIN         Path to Chromium binary for capturing Web URL slides (auto-detected)
+ *   HWIS_CEC_DEVICE           HDMI-CEC device path override (default: auto-detect /dev/cec0 or /dev/cec1)
  */
 
 import { createSign } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { createSystemCecController } from './power.ts';
 import { createMediaDaemon } from './server.ts';
 import { createChromiumScreenshotSession } from './screenshot.ts';
 
@@ -147,6 +149,7 @@ async function main() {
 		allowedOrigin,
 		port,
 		getDriveAccessToken,
+		cecController: createSystemCecController(),
 		...(chromiumBin
 			? { createScreenshotSession: () => createChromiumScreenshotSession(chromiumBin) }
 			: {})
@@ -176,10 +179,36 @@ async function main() {
 	};
 
 	await runSync();
+	try {
+		await daemon.reconcilePowerOnBoot();
+	} catch (err) {
+		console.error(
+			'[hwis-media-daemon] Boot power reconcile failed:',
+			err instanceof Error ? err.message : String(err)
+		);
+	}
 	const timer = setInterval(() => void runSync(), Math.max(15_000, pollIntervalMs));
+	const powerScheduleTimer = setInterval(() => {
+		void daemon.tickPowerSchedule().catch((err) => {
+			console.error(
+				'[hwis-media-daemon] Power schedule tick failed:',
+				err instanceof Error ? err.message : String(err)
+			);
+		});
+	}, 15_000);
+	const powerStatusTimer = setInterval(() => {
+		void daemon.pollPowerStatus().catch((err) => {
+			console.error(
+				'[hwis-media-daemon] Power status poll failed:',
+				err instanceof Error ? err.message : String(err)
+			);
+		});
+	}, 60_000);
 
 	const shutdown = async () => {
 		clearInterval(timer);
+		clearInterval(powerScheduleTimer);
+		clearInterval(powerStatusTimer);
 		await daemon.close();
 		process.exit(0);
 	};

@@ -87,14 +87,26 @@ rm -rf /tmp/hwis-tv-media.json /tmp/pi-media-daemon
 Optional environment overrides:
 
 - `ENABLE_USBGUARD=0` (default) skips USB lockdown until you have verified SSH key login; set `ENABLE_USBGUARD=1` once SSH key login is confirmed.
-- `ENABLE_CEC_SCHEDULE=1` installs `/etc/cron.d/hwis-tv-power` to wake the TV at 07:30 and put it in standby at 17:30 Monday through Friday (override with `CEC_ON_CRON` and `CEC_OFF_CRON`).
+- `ENABLE_CEC_SCHEDULE=1` is deprecated: static `/etc/cron.d/hwis-tv-power` schedules have been replaced by Admin-managed HDMI-CEC schedules in `/admin/slideshow`. The setup script always removes `/etc/cron.d/hwis-tv-power` if it exists, and prints a deprecation notice when `ENABLE_CEC_SCHEDULE=1` is still set.
 - `HWIS_POLL_INTERVAL_MS=120000` controls how often the daemon checks the manifest (default 2 minutes).
+- `HWIS_CEC_DEVICE` overrides HDMI-CEC adapter auto-detection (default: first existing `/dev/cec0` or `/dev/cec1`).
 
 ## Step 6: Pair the TV
 
 1. Chromium launches `/display/slideshow` in fullscreen kiosk mode and displays a 6-digit pairing code (valid for 10 minutes).
 2. From your own computer or phone, open `/admin/slideshow`, enter the 6-digit code and a display name (such as `Main Lobby TV`), and click **Approve Display**.
 3. The TV automatically claims its read-only display token, hands it to `http://127.0.0.1:8787/token` so the local media daemon starts syncing referenced Drive files to `/var/lib/hwis-media` (persisted in `0600` `.display-token`), and starts playing the shared playlist.
+
+## HDMI-CEC remote power and Asia/Taipei schedules
+
+The `hwis-media-daemon` service controls HDTV power directly over HDMI-CEC and evaluates schedules locally, so TVs still turn on and off on time even if the network or Convex is unreachable.
+
+- **Packages and permissions:** the setup script installs `cec-utils` and `v4l-utils`, adds `SupplementaryGroups=video` to `hwis-media-daemon.service`, and copies `power.ts` and `power-schedule.ts` alongside the other daemon files so the service user can access `/dev/cec0` (or `/dev/cec1`).
+- **Admin-managed schedules:** open `/admin/slideshow` to configure the global weekly power schedule, per-display overrides, display-specific holiday/event overrides, and Manual Only mode. Schedules use Asia/Taipei wall-clock time and are evaluated offline by the daemon with the same logic as the backend.
+- **Remote commands:** Admin buttons in `/admin/slideshow` send `on`, `off`, and `refresh` commands through the loopback endpoint `POST /power/command`. Commands expire after 15 minutes and are deduplicated and acknowledged over `POST /api/display/power-status`.
+- **Physical IR remote:** the daemon polls `queryPowerStatus()` every 60 seconds and reports real TV state changes to HWIS without issuing corrective `on`/`off` commands, so a teacher using the physical remote remains in control.
+- **Clock guard:** schedule transitions, boot reconciliation, and command expiry are skipped while the Pi clock is before 2025 so an unpaired RTC cannot misfire power commands before NTP syncs.
+- **Upgrading from cron:** earlier installs used `/etc/cron.d/hwis-tv-power`. Re-running `setup-pi-kiosk.sh` always deletes that legacy cron file; existing static times should be recreated as an Admin-managed schedule in `/admin/slideshow`.
 
 ## USB maintenance over SSH
 
@@ -125,17 +137,17 @@ scp -r scripts/pi-media-daemon pi@hwis-tv.local:/tmp/pi-media-daemon
 ssh pi@hwis-tv.local 'sudo HWIS_ORIGIN="https://hwis.vercel.app" HWIS_MANIFEST_URL="https://<your-deployment>.convex.site/api/display/manifest" bash /tmp/pi-media-daemon/setup-pi-kiosk.sh && rm -rf /tmp/pi-media-daemon'
 ```
 
-_(Because `/etc/hwis-media/tv-media-key.json` and `/var/lib/hwis-media/.display-token` already exist on the Pi, you do not need `TV_MEDIA_KEY_SRC` or re-pairing.)_
+_(Because `/etc/hwis-media/tv-media-key.json` and `/var/lib/hwis-media/.display-token` already exist on the Pi, you do not need `TV_MEDIA_KEY_SRC` or re-pairing. Re-running the script also installs `power.ts` + `power-schedule.ts`, adds `SupplementaryGroups=video` to the daemon unit, and automatically removes any legacy `/etc/cron.d/hwis-tv-power` cron file.)_
 
 ## Manual hardware verification checklist
 
 Run through these checks before mounting the Pi behind the lobby HDTV:
 
-- [ ] **Local media daemon health:** `curl -s http://127.0.0.1:8787/health` returns `{"ok":true,"paired":true,...}` and `ss -tlnp | grep 8787` shows it bound only to `127.0.0.1`.
+- [ ] **Local media daemon health:** `curl -s http://127.0.0.1:8787/health` returns `{"ok":true,"paired":true,...,"cecAvailable":true,"cecAdapter":"cec-ctl","reportedPower":"on","daemonVersion":2}` (CEC fields show `cecAvailable:false` and a `cecError` if no adapter/TV is connected) and `ss -tlnp | grep 8787` shows it bound only to `127.0.0.1`.
 - [ ] **File permissions:** `stat -c '%a %U:%G' /etc/hwis-media/tv-media-key.json /var/lib/hwis-media/.display-token` both show `600 hwis-media:hwis-media`.
 - [ ] **Auto-boot recovery:** Unplug and reconnect the Pi's power; verify Chromium boots straight back to `/display/slideshow` with no login prompt, no "Restore pages?" dialog, and starts playing cached media.
 - [ ] **Unmuted HDMI video playback:** Add an MP4 video to the Playlist, wait for the daemon to cache it, and confirm it plays full-screen with audio through the HDTV speakers and advances to the next slide when finished.
 - [ ] **USB port lockdown:** Plug a USB keyboard and a USB flash drive into the Pi's USB ports; confirm `sudo usbguard list-devices` marks them `block` and keystrokes do nothing on the TV.
 - [ ] **SSH key-only enforcement:** From another machine without your SSH key, confirm `ssh -o PubkeyAuthentication=no pi@hwis-tv.local` fails with `Permission denied (publickey)` and VNC ports are closed.
 - [ ] **Instant revocation:** Click **Revoke** for the test screen in `/admin/slideshow` and confirm the TV drops playback immediately and returns to the 6-digit pairing screen.
-- [ ] **HDMI-CEC power control (if enabled):** Test `echo 'standby 0' | cec-client -s -d 1` and `echo 'on 0' | cec-client -s -d 1` to confirm the HDTV supports CEC power commands.
+- [ ] **HDMI-CEC power control:** Confirm `/health` reports `cecAvailable:true` and `cecAdapter` (`cec-ctl` preferred, `cec-client` fallback), use the Admin `on`/`off`/`refresh` controls in `/admin/slideshow` to verify the HDTV powers on/off and reports `reportedPower`, and confirm `ls /etc/cron.d/hwis-tv-power` returns "No such file or directory".

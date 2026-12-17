@@ -7,12 +7,14 @@
 	import PlaylistEditorTab from '$lib/components/slideshow/PlaylistEditorTab.svelte';
 	import SchedulesTab from '$lib/components/slideshow/SchedulesTab.svelte';
 	import DisplaysTab from '$lib/components/slideshow/DisplaysTab.svelte';
-	import type {
-		AdminDisplay,
-		AdminMediaItem,
-		AdminPlaylist,
-		AdminSchedule,
-		AdminUrlItem
+	import {
+		createEmptyAdminPowerState,
+		type AdminDisplay,
+		type AdminMediaItem,
+		type AdminPlaylist,
+		type AdminPowerState,
+		type AdminSchedule,
+		type AdminUrlItem
 	} from '$lib/components/slideshow/types';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
@@ -28,6 +30,7 @@
 	const driveConfigQuery = useQuery(api.slideshow.getDriveConfig, () => ({}));
 	const mediaLibraryQuery = useQuery(api.slideshow.listMediaLibrary, () => ({}));
 	const urlLibraryQuery = useQuery(api.slideshow.listUrlLibrary, () => ({}));
+	const powerStateQuery = useQuery(api.displayPower.getAdminPowerState, () => ({}));
 
 	const displays = $derived<AdminDisplay[]>(displaysQuery.data ?? []);
 	const playlists = $derived<AdminPlaylist[]>(adminStateQuery.data?.playlists ?? []);
@@ -45,6 +48,9 @@
 	);
 	const mediaItems = $derived<AdminMediaItem[]>(mediaLibraryQuery.data?.items ?? []);
 	const urlItems = $derived<AdminUrlItem[]>(urlLibraryQuery.data ?? []);
+	const powerState = $derived<AdminPowerState>(
+		powerStateQuery.data ?? createEmptyAdminPowerState()
+	);
 
 	let nowMs = $state(Date.now());
 	let activeTab = $state('playlists');
@@ -273,7 +279,7 @@
 				<Badge variant="secondary" class="px-1.5 py-0 text-xs">{activeScheduleCount}</Badge>
 			</Tabs.Trigger>
 			<Tabs.Trigger value="displays" class="gap-2">
-				<span>Displays &amp; Pairing</span>
+				<span>Displays &amp; Power</span>
 				<Badge variant="secondary" class="px-1.5 py-0 text-xs">{activeDisplayCount}</Badge>
 			</Tabs.Trigger>
 		</Tabs.List>
@@ -304,6 +310,8 @@
 				{boards}
 				isLoading={displaysQuery.isLoading}
 				{nowMs}
+				{powerState}
+				powerLoading={powerStateQuery.isLoading}
 				onFeedback={handleFeedback}
 			/>
 		</Tabs.Content>

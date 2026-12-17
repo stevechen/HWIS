@@ -42,7 +42,7 @@ test.describe('HDTV Slideshow Pairing, Multi-Playlist Rotation, and Revocation @
 			});
 
 			// 3. Admin approves pairing code and assigns the new playlist to this display
-			await adminPage.getByRole('tab', { name: /Displays & Pairing/ }).click();
+			await adminPage.getByRole('tab', { name: /Displays & Power/ }).click();
 			await adminPage.getByLabel('6-Digit Pairing Code').fill(pairingCode);
 			await adminPage.getByLabel('Display Name').fill(tvName);
 			await adminPage.getByRole('button', { name: 'Approve Display' }).click();

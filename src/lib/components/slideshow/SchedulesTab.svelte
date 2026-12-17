@@ -241,8 +241,7 @@
 						<p class="text-xs font-medium">Choose Active Display(s)</p>
 						{#if activeDisplays.length === 0}
 							<p class="text-muted-foreground text-xs">
-								No active paired displays yet. Pair a display in the Displays &amp; Pairing tab
-								first.
+								No active paired displays yet. Pair a display in the Displays &amp; Power tab first.
 							</p>
 						{:else}
 							<div class="flex flex-wrap gap-3">

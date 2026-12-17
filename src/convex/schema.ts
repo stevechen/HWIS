@@ -1000,5 +1000,114 @@ export default defineSchema({
 	})
 		.index('by_playlistId', ['playlistId'])
 		.index('by_playlistId_endAt', ['playlistId', 'endAt'])
-		.index('by_endAt', ['endAt'])
+		.index('by_endAt', ['endAt']),
+
+	/**
+	 * Singleton Global Default TV power schedule (Asia/Taipei wall-clock
+	 * windows). Starts disabled on rollout with the Mon-Fri template so
+	 * deploying power control never turns live displays off unexpectedly.
+	 */
+	display_power_schedules: defineTable({
+		key: v.literal('default'),
+		enabled: v.boolean(),
+		days: v.object({
+			mon: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+			tue: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+			wed: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+			thu: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+			fri: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+			sat: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+			sun: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() })
+		}),
+		updatedAt: v.number(),
+		updatedBy: v.optional(v.id('users'))
+	}).index('by_key', ['key']),
+
+	/**
+	 * Per-display power schedule mode, optional Custom Schedule days, and the
+	 * last issued command(s). `lastCommand` includes `refresh`; `lastPowerCommand`
+	 * stores only `on`/`off` so status refreshes never cancel a manual override.
+	 * Isolated from `displays` so live playlist reads do not re-run on power
+	 * command writes (ADR-0021).
+	 */
+	display_power_configs: defineTable({
+		displayId: v.id('displays'),
+		scheduleMode: v.union(v.literal('inherit'), v.literal('custom'), v.literal('manual')),
+		customDays: v.optional(
+			v.object({
+				mon: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+				tue: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+				wed: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+				thu: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+				fri: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+				sat: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() }),
+				sun: v.object({ enabled: v.boolean(), onTime: v.string(), offTime: v.string() })
+			})
+		),
+		scheduleUpdatedAt: v.number(),
+		lastCommand: v.optional(
+			v.object({
+				commandId: v.string(),
+				action: v.union(v.literal('on'), v.literal('off'), v.literal('refresh')),
+				issuedAt: v.number(),
+				expiresAt: v.number()
+			})
+		),
+		lastPowerCommand: v.optional(
+			v.object({
+				commandId: v.string(),
+				action: v.union(v.literal('on'), v.literal('off')),
+				issuedAt: v.number(),
+				expiresAt: v.number()
+			})
+		),
+		updatedAt: v.number(),
+		updatedBy: v.optional(v.id('users'))
+	}).index('by_displayId', ['displayId']),
+
+	/**
+	 * Manual date-specific power overrides (`Stay Off` or `Custom Hours`) in
+	 * Asia/Taipei calendar dates. Indexed by `endDate` for bounded active-window
+	 * reads; same-scope overlaps are blocked on write.
+	 */
+	display_power_overrides: defineTable({
+		startDate: v.string(),
+		endDate: v.string(),
+		kind: v.union(v.literal('off'), v.literal('custom')),
+		onTime: v.optional(v.string()),
+		offTime: v.optional(v.string()),
+		label: v.optional(v.string()),
+		targetScope: v.union(v.literal('all'), v.literal('displays')),
+		displayIds: v.array(v.id('displays')),
+		createdAt: v.number(),
+		createdBy: v.optional(v.id('users')),
+		updatedAt: v.number(),
+		updatedBy: v.optional(v.id('users'))
+	}).index('by_endDate', ['endDate']),
+
+	/**
+	 * Volatile CEC power/command telemetry reported by paired Pi displays.
+	 * Isolated from `displays`, `display_power_configs`, and `display_heartbeats`
+	 * so live TV subscriptions do not re-run on status polls (ADR-0021).
+	 */
+	display_power_states: defineTable({
+		displayId: v.id('displays'),
+		reportedPower: v.union(v.literal('on'), v.literal('standby'), v.literal('unknown')),
+		cecAvailable: v.boolean(),
+		cecAdapter: v.optional(v.string()),
+		cecError: v.optional(v.string()),
+		daemonVersion: v.optional(v.number()),
+		lastCommandId: v.optional(v.string()),
+		lastCommandStatus: v.optional(
+			v.union(
+				v.literal('pending'),
+				v.literal('succeeded'),
+				v.literal('failed'),
+				v.literal('timed_out')
+			)
+		),
+		lastCommandError: v.optional(v.string()),
+		lastCommandAt: v.optional(v.number()),
+		reportedAt: v.number()
+	}).index('by_displayId', ['displayId'])
 });

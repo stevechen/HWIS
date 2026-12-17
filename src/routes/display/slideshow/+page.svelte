@@ -1,11 +1,16 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { browser } from '$app/environment';
 	import { page, updated } from '$app/state';
 	import { useConvexClient, useQuery } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { formatPairingCode, HEARTBEAT_THROTTLE_MS } from '$convex/shared/display_pairing';
+	import {
+		evaluateEffectivePowerState,
+		isCommandExpired,
+		type DisplayPowerConfigPayload
+	} from '$convex/shared/display_power';
 	import {
 		clearStoredDisplayToken,
 		DEFAULT_LOCAL_MEDIA_BASE_URL,
@@ -37,6 +42,8 @@
 	let mediaSyncNonce = $state(0);
 	let tokenSyncPromise: Promise<void> = Promise.resolve();
 	let lastTriggeredSyncKey = '';
+	let lastForwardedCommandId = '';
+	let lastAppliedDesiredState = $state<'on' | 'off' | null>(null);
 
 	const pairingStatusQuery = useQuery(api.displays.watchPairingStatus, () =>
 		!displayToken && pairingRequest
@@ -52,6 +59,10 @@
 	);
 
 	const playlistQuery = useQuery(api.slideshow.getForDisplay, () =>
+		displayToken && sessionQuery.data?.valid ? { displayToken } : 'skip'
+	);
+
+	const powerQuery = useQuery(api.displayPower.getForDisplay, () =>
 		displayToken && sessionQuery.data?.valid ? { displayToken } : 'skip'
 	);
 
@@ -93,6 +104,18 @@
 		const mins = Math.floor(secondsRemaining / 60);
 		const secs = secondsRemaining % 60;
 		return `${mins}:${String(secs).padStart(2, '0')}`;
+	});
+
+	const effectivePower = $derived.by(() => {
+		const payload: DisplayPowerConfigPayload | null | undefined = powerQuery.data;
+		if (!payload) return null;
+		// Evaluate initial mount/boot state directly (`context: 'boot'`) so a rebooted or
+		// freshly paired display aligns with the Pi daemon; once mounted, live schedule edits
+		// defer until the next transition (`context: 'live'`).
+		return evaluateEffectivePowerState(payload, nowMs, {
+			context: lastAppliedDesiredState === null ? 'boot' : 'live',
+			lastAppliedDesiredState
+		});
 	});
 
 	async function startPairingRequest() {
@@ -256,6 +279,41 @@
 		};
 	});
 
+	// Track the last desired state applied so a mid-day schedule edit defers until the
+	// next boundary without overwriting the held state while `pending_next_transition`.
+	$effect(() => {
+		const effective = effectivePower;
+		if (!effective || effective.source === 'pending_next_transition') return;
+		if (untrack(() => lastAppliedDesiredState) === effective.desiredState) return;
+		lastAppliedDesiredState = effective.desiredState;
+	});
+
+	// Forward a newly issued power command to the local Pi daemon (best-effort; harmless
+	// no-op when previewing in a desktop browser without the daemon). `/power/command`
+	// must never race ahead of the initial token handoff above.
+	$effect(() => {
+		if (!browser || !displayToken || !sessionQuery.data?.valid) return;
+		const payload = powerQuery.data;
+		const cmd = payload?.lastCommand;
+		if (!payload || !cmd) return;
+		if (cmd.commandId === lastForwardedCommandId) return;
+		lastForwardedCommandId = cmd.commandId;
+		if (isCommandExpired(cmd, payload, Date.now())) return;
+		const base = localMediaBaseUrl.replace(/\/+$/, '');
+		void (async () => {
+			try {
+				await tokenSyncPromise;
+				await fetch(`${base}/power/command`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(cmd)
+				});
+			} catch {
+				// Local daemon not running on this machine
+			}
+		})();
+	});
+
 	// Disconnect immediately if an Admin revokes this display
 	$effect(() => {
 		if (displayToken && sessionQuery.data && sessionQuery.data.valid === false) {
@@ -268,6 +326,8 @@
 			// always re-runs the initial `POST /sync` handshake.
 			lastTriggeredSyncKey = '';
 			mediaSyncNonce = 0;
+			lastForwardedCommandId = '';
+			lastAppliedDesiredState = null;
 			void startPairingRequest();
 		}
 	});
@@ -296,7 +356,13 @@
 {:else if displayToken && sessionQuery.isLoading}
 	<SlideshowStandby message="Connecting to HWIS..." />
 {:else if displayToken && sessionQuery.data?.valid}
-	{#if playlistQuery.data}
+	{#if effectivePower?.desiredState === 'off'}
+		<main
+			class="h-screen w-full bg-black"
+			data-testid="slideshow.powered-off"
+			aria-label="Display powered off"
+		></main>
+	{:else if playlistQuery.data}
 		<SlideshowPlayer
 			{displayToken}
 			displayId={playlistQuery.data.displayId}
