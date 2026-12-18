@@ -1,6 +1,7 @@
 import { mutation } from '../_generated/server';
 import { v } from 'convex/values';
 import { normalizeEslCustomRooms, isEslRoomLimit } from '../shared/esl_rooms';
+import { ESL_PERIOD_NUMBERS } from '../shared/esl_timetable';
 import type { Doc, Id } from '../_generated/dataModel';
 import { requireEslAdmin } from '../auth';
 import { eslEventTargetValidator } from './_validators';
@@ -120,6 +121,13 @@ const semesterPayloadArgs = {
 		mock3: nullableDates,
 		g8FieldTrip: v.optional(nullableDates)
 	}),
+	mockPeriods: v.optional(
+		v.object({
+			mock1: v.optional(v.array(v.array(v.number()))),
+			mock2: v.optional(v.array(v.array(v.number()))),
+			mock3: v.optional(v.array(v.array(v.number())))
+		})
+	),
 	ranges: v.object({
 		q1: nullableDates,
 		q2: nullableDates,
@@ -162,6 +170,11 @@ export type WizardSavePayload = {
 		mock2: string[] | null;
 		mock3: string[] | null;
 		g8FieldTrip?: string[] | null;
+	};
+	mockPeriods?: {
+		mock1?: number[][];
+		mock2?: number[][];
+		mock3?: number[][];
 	};
 	ranges: Record<
 		| 'q1'
@@ -390,16 +403,26 @@ function buildWizardWrites(payload: WizardSavePayload): DesiredRow[] {
 		}
 	}
 
-	// G9 mocks fan out to their two consecutive days inside `events.create`.
-	for (const pair of [payload.pairs.mock1, payload.pairs.mock2, payload.pairs.mock3]) {
-		const start = pair?.[0];
+	// G9 mocks emit one row per consecutive day directly, carrying that day's
+	// surviving class periods when picked.
+	for (const slot of ['mock1', 'mock2', 'mock3'] as const) {
+		const start = payload.pairs[slot]?.[0];
 		if (start === undefined) continue;
-		writes.push({
-			type: 'g9_mock',
-			title: ESL_EVENT_TITLES.g9_mock,
-			target: 'G9',
-			date: start,
-			family: { kind: 'mock' }
+		const dates = g9MockDates(start);
+		const slotPeriods = payload.mockPeriods?.[slot];
+		if (slotPeriods !== undefined && slotPeriods.length !== dates.length) {
+			throw new Error('Each G9 mock day needs one period list per mock day.');
+		}
+		dates.forEach((date, dayIndex) => {
+			const raw = slotPeriods?.[dayIndex];
+			writes.push({
+				type: 'g9_mock',
+				title: ESL_EVENT_TITLES.g9_mock,
+				target: 'G9',
+				date,
+				...(raw !== undefined && raw.length > 0 ? { classPeriods: [...raw] } : {}),
+				family: { kind: 'mock' }
+			});
 		});
 	}
 
@@ -782,6 +805,12 @@ function matchesFamily(family: Family, desired: DesiredRow, row: Doc<'esl_events
 }
 
 /** The fields a family owns — everything else on the row is left alone. */
+function normalizedMockPeriods(periods: number[] | undefined): number[] | undefined {
+	if (periods === undefined) return undefined;
+	const unique = ESL_PERIOD_NUMBERS.filter((period) => periods.includes(period));
+	return unique.length === 0 ? undefined : unique;
+}
+
 function familyPatch(
 	family: Family,
 	desired: DesiredRow,
@@ -813,9 +842,16 @@ function familyPatch(
 		case 'sports':
 		case 'grad':
 		case 'g8FieldTrip':
-		case 'mock':
 			if (row.date !== desired.date) fields.date = desired.date;
 			return fields;
+		case 'mock': {
+			const desiredPeriods = normalizedMockPeriods(desired.classPeriods);
+			if (row.date !== desired.date) fields.date = desired.date;
+			if (!samePeriods(row.classPeriods, desiredPeriods)) {
+				fields.classPeriods = desiredPeriods;
+			}
+			return fields;
+		}
 		case 'bbq':
 			if (row.date !== desired.date) fields.date = desired.date;
 			// BBQ is a partial afternoon: P1–P4 still meet, P5–P8 are out of
@@ -830,6 +866,8 @@ function familyPatch(
 /** The insert shape for a desired row with no existing counterpart. */
 function desiredToNewRow(row: DesiredRow, e2eTag: string | undefined): NewEventRow {
 	const note = visibleNoteOf(row);
+	const classPeriods =
+		row.type === 'g9_mock' ? normalizedMockPeriods(row.classPeriods) : row.classPeriods;
 	return {
 		type: row.type,
 		...(row.reminderKind === undefined ? {} : { reminderKind: row.reminderKind }),
@@ -840,7 +878,7 @@ function desiredToNewRow(row: DesiredRow, e2eTag: string | undefined): NewEventR
 		...(row.endDate === undefined ? {} : { endDate: row.endDate }),
 		...(note === undefined ? {} : { note }),
 		...(row.examGroup === undefined ? {} : { examGroup: row.examGroup }),
-		...(row.classPeriods === undefined ? {} : { classPeriods: row.classPeriods }),
+		...(classPeriods === undefined ? {} : { classPeriods }),
 		...(e2eTag === undefined ? {} : { e2eTag })
 	};
 }
@@ -894,7 +932,8 @@ function planReconcile(
 		offDates.add(row.date);
 	}
 
-	// Expand exams and mocks to their final per-day rows.
+	// Expand exams to their final per-day rows (G9 mocks are already emitted
+	// per day by `buildWizardWrites`).
 	const desiredRows: DesiredRow[] = [];
 	for (const row of desired) {
 		if (row.type === 'exam') {
@@ -905,10 +944,6 @@ function planReconcile(
 			});
 			for (const date of days) {
 				desiredRows.push({ ...row, date, examGroup: row.title });
-			}
-		} else if (row.type === 'g9_mock') {
-			for (const date of g9MockDates(row.date)) {
-				desiredRows.push({ ...row, date });
 			}
 		} else {
 			desiredRows.push({ ...row });

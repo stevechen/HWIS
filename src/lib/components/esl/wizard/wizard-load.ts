@@ -260,6 +260,7 @@ export function loadWizardState(
 		}
 	}
 	const g8FieldTripOn = pairs.g8FieldTrip !== null;
+	const mockPeriods: NonNullable<WizardState['step4']['mockPeriods']> = {};
 	let mockIndex = 0;
 	for (let i = 0; i < mockRows.length;) {
 		const first = mockRows[i];
@@ -271,6 +272,12 @@ export function loadWizardState(
 			use(second);
 			if (slot !== undefined) {
 				pairs[slot] = [first.date, second.date];
+				if (first.classPeriods !== undefined || second.classPeriods !== undefined) {
+					mockPeriods[slot] = [
+						first.classPeriods ? [...first.classPeriods] : [],
+						second.classPeriods ? [...second.classPeriods] : []
+					];
+				}
 				recordLoadedIds(`step4:pairs:${slot}`, [first, second]);
 				mockIndex += 1;
 			}
@@ -434,7 +441,15 @@ export function loadWizardState(
 		},
 		step2: { endDate: derivedEndDate, offDays, holidaysImported: false },
 		step3: { exams },
-		step4: { singles, pairs, ranges, sportsOn, g8FieldTripOn, extras },
+		step4: {
+			singles,
+			pairs,
+			ranges,
+			sportsOn,
+			g8FieldTripOn,
+			extras,
+			...(Object.keys(mockPeriods).length > 0 ? { mockPeriods } : {})
+		},
 		step5: {
 			customEvents: customs,
 			eventEdits: [],

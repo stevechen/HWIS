@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { type EslClassType } from './esl_cohorts';
+import { buildTeacherDayRows } from './esl_schedule_join';
 import {
 	ESL_DAYS,
 	ESL_PERIODS,
@@ -340,5 +341,152 @@ describe('classifySchedule', () => {
 			state: 'conflicting',
 			other: { classId: 'self' }
 		});
+	});
+});
+
+describe('G9 mock per-period schedule join', () => {
+	const g9Meetings = [
+		{ classId: 'g9', type: 'G9' as const, cohortGrade: 9, day: 'Monday' as const, period: 3 },
+		{ classId: 'g9', type: 'G9' as const, cohortGrade: 9, day: 'Monday' as const, period: 8 }
+	];
+
+	it('mocks only cancelled periods while a surviving period stays active teaching', () => {
+		const rows = buildTeacherDayRows({
+			meetings: g9Meetings,
+			events: [
+				{
+					type: 'g9_mock',
+					title: 'G9 Mock Exam',
+					target: 'G9',
+					date: '2026-09-07',
+					classPeriods: [8]
+				},
+				{ type: 'exam', title: 'Exam 1', target: 'G9', date: '2026-10-05' },
+				{
+					type: 'reminder',
+					reminderKind: 'task',
+					title: 'Mock survey',
+					target: 'G9',
+					date: '2026-09-07',
+					endDate: '2026-09-07'
+				}
+			],
+			semesterStart: '2026-08-31',
+			semesterEnd: null,
+			term: 'S1',
+			fromDate: '2026-09-07',
+			toDate: '2026-09-07'
+		});
+		const p3 = rows.find((row) => row.period === 3);
+		const p8 = rows.find((row) => row.period === 8);
+		expect(p3).toMatchObject({
+			status: 'g9_mock',
+			cause: 'G9 Mock Exam',
+			count: null,
+			dues: []
+		});
+		expect(p8).toMatchObject({
+			status: 'teaching',
+			cause: null,
+			dues: [{ title: 'Mock survey' }]
+		});
+		expect(p8?.count).not.toBeNull();
+	});
+
+	it('lets a surviving mock period qualify for oral_exam ahead of an exam', () => {
+		const rows = buildTeacherDayRows({
+			meetings: g9Meetings,
+			events: [
+				{
+					type: 'g9_mock',
+					title: 'G9 Mock Exam',
+					target: 'G9',
+					date: '2026-09-21',
+					classPeriods: [8]
+				},
+				{ type: 'exam', title: 'Exam 1', target: 'G9', date: '2026-09-28' }
+			],
+			semesterStart: '2026-08-31',
+			semesterEnd: null,
+			term: 'S1',
+			fromDate: '2026-09-21',
+			toDate: '2026-09-21'
+		});
+		expect(rows.find((row) => row.period === 3)).toMatchObject({
+			status: 'g9_mock',
+			count: null
+		});
+		expect(rows.find((row) => row.period === 8)).toMatchObject({
+			status: 'oral_exam',
+			badges: ['oral ahead of Exam 1']
+		});
+	});
+
+	it('lets a day 2 mock win on overlap, greys partial-off periods, and teaches the rest', () => {
+		const tuesdayMeetings = [
+			{ classId: 'g9', type: 'G9' as const, cohortGrade: 9, day: 'Tuesday' as const, period: 2 },
+			{ classId: 'g9', type: 'G9' as const, cohortGrade: 9, day: 'Tuesday' as const, period: 3 },
+			{ classId: 'g9', type: 'G9' as const, cohortGrade: 9, day: 'Tuesday' as const, period: 5 },
+			{ classId: 'g9', type: 'G9' as const, cohortGrade: 9, day: 'Tuesday' as const, period: 6 }
+		];
+		const rows = buildTeacherDayRows({
+			meetings: tuesdayMeetings,
+			events: [
+				{
+					type: 'g9_mock',
+					title: 'G9 Mock Exam',
+					target: 'G9',
+					date: '2026-09-08',
+					classPeriods: [5, 6, 7, 8]
+				},
+				{
+					type: 'partial',
+					title: 'No class',
+					target: 'all',
+					date: '2026-09-08',
+					// P2 is cancelled by BOTH mock (P1-P4) and partial (off P1, P2, P5): mock wins.
+					classPeriods: [3, 4, 6, 7, 8],
+					note: 'Late start'
+				}
+			],
+			semesterStart: '2026-08-31',
+			semesterEnd: null,
+			term: 'S1',
+			fromDate: '2026-09-08',
+			toDate: '2026-09-08'
+		});
+		const byPeriod = new Map(rows.map((row) => [row.period, row]));
+		expect(byPeriod.get(2)).toMatchObject({ status: 'g9_mock', cause: 'G9 Mock Exam' });
+		expect(byPeriod.get(3)).toMatchObject({ status: 'g9_mock', cause: 'G9 Mock Exam' });
+		expect(byPeriod.get(5)).toMatchObject({
+			status: 'no_class',
+			cause: 'Late start',
+			outOfWindow: true
+		});
+		expect(byPeriod.get(6)).toMatchObject({ status: 'teaching', cause: 'Late start' });
+	});
+
+	it('treats legacy all-day g9_mock rows with no classPeriods as covering every period', () => {
+		for (const classPeriods of [undefined, [] as number[]]) {
+			const rows = buildTeacherDayRows({
+				meetings: g9Meetings,
+				events: [
+					{
+						type: 'g9_mock',
+						title: 'G9 Mock Exam',
+						target: 'G9',
+						date: '2026-09-07',
+						...(classPeriods === undefined ? {} : { classPeriods })
+					}
+				],
+				semesterStart: '2026-08-31',
+				semesterEnd: null,
+				term: 'S1',
+				fromDate: '2026-09-07',
+				toDate: '2026-09-07'
+			});
+			expect(rows).toHaveLength(2);
+			expect(rows.every((row) => row.status === 'g9_mock' && row.count === null)).toBe(true);
+		}
 	});
 });

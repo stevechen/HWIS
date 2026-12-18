@@ -4,22 +4,33 @@
 		formatPeriodRanges,
 		offPeriodsFromClassPeriods
 	} from '$convex/shared/esl_events';
+	import { ESL_PERIOD_NUMBERS } from '$convex/shared/esl_timetable';
 
 	/**
 	 * Reusable P1–P8 partial-day period picker.
 	 *
 	 * The admin selects the periods with NO class (highlighted amber); the bound
 	 * `periods` prop stays in the stored `classPeriods` representation (the
-	 * periods that still meet, 1–7).
+	 * periods that still meet, 1–7). When `selectedOffPeriods` is bound, the
+	 * picker reads and writes that list directly and `allowAllDay` lets all
+	 * eight periods be marked off.
 	 */
 	let {
 		periods = $bindable<number[]>([]),
 		warning = $bindable(false),
+		selectedOffPeriods = $bindable<number[] | undefined>(undefined),
+		allowAllDay = false,
+		selectedLabel = 'Off',
+		emptyHint,
 		gapClass = 'gap-1.5',
 		disabled = false
 	}: {
 		periods?: number[];
 		warning?: boolean;
+		selectedOffPeriods?: number[] | undefined;
+		allowAllDay?: boolean;
+		selectedLabel?: string;
+		emptyHint?: string;
 		gapClass?: string;
 		disabled?: boolean;
 	} = $props();
@@ -27,17 +38,32 @@
 	const MORNING = [1, 2, 3, 4] as const;
 	const AFTERNOON = [5, 6, 7, 8] as const;
 
-	const offPeriods = $derived(offPeriodsFromClassPeriods(periods));
+	const offPeriods = $derived.by(() => {
+		const selected = selectedOffPeriods;
+		return selected !== undefined
+			? ESL_PERIOD_NUMBERS.filter((p) => selected.includes(p))
+			: offPeriodsFromClassPeriods(periods);
+	});
+	const activeClassPeriods = $derived(ESL_PERIOD_NUMBERS.filter((p) => !offPeriods.includes(p)));
 	const offSummary = $derived(formatPeriodRanges(offPeriods));
-	const classSummary = $derived(formatPeriodRanges(periods));
+	const classSummary = $derived(
+		selectedOffPeriods !== undefined
+			? formatPeriodRanges(activeClassPeriods)
+			: formatPeriodRanges(periods)
+	);
 
 	function applyOffPeriods(nextOff: number[]) {
-		if (nextOff.length >= 8) {
+		const sorted = ESL_PERIOD_NUMBERS.filter((p) => nextOff.includes(p));
+		if (!allowAllDay && sorted.length >= 8) {
 			warning = true;
 			return;
 		}
-		periods = classPeriodsFromOffPeriods(nextOff);
 		warning = false;
+		if (selectedOffPeriods !== undefined) {
+			selectedOffPeriods = sorted;
+		} else {
+			periods = classPeriodsFromOffPeriods(sorted);
+		}
 	}
 
 	function toggleGroup(group: readonly number[]) {
@@ -60,6 +86,7 @@
 	}
 
 	function isGroupActive(group: readonly number[]): boolean {
+		if (allowAllDay) return group.every((p) => offPeriods.includes(p));
 		return offPeriods.length === group.length && group.every((p) => offPeriods.includes(p));
 	}
 </script>
@@ -128,11 +155,21 @@
 			<span class="font-medium text-red-600 dark:text-red-400" role="alert">
 				For all 8 periods, use All day instead.
 			</span>
+		{:else if offPeriods.length === ESL_PERIOD_NUMBERS.length && allowAllDay}
+			<span class="font-medium text-amber-700 dark:text-amber-400"
+				>{selectedLabel}: All day (P1–P8)</span
+			>
 		{:else if offPeriods.length > 0}
-			<span class="font-medium text-amber-700 dark:text-amber-400">Off: {offSummary}</span>
+			<span class="font-medium text-amber-700 dark:text-amber-400"
+				>{selectedLabel}: {offSummary}</span
+			>
 			<span class="text-muted-foreground"> · Class: {classSummary}</span>
+		{:else if allowAllDay}
+			<span class="font-medium text-red-600 dark:text-red-400" role="alert"
+				>{emptyHint ?? 'Select at least 1 period'}</span
+			>
 		{:else}
-			<span class="text-muted-foreground">Select 1–7 periods with no class</span>
+			<span class="text-muted-foreground">{emptyHint ?? 'Select 1–7 periods with no class'}</span>
 		{/if}
 	</div>
 </div>

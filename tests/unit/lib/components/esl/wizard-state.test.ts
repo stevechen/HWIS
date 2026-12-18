@@ -223,6 +223,94 @@ describe('wizardState', () => {
 			expect(storage.getItem(WIZARD_STORAGE_KEY)).toBeNull();
 		});
 
+		it('round-trips per-day G9 mock periods with the mock pair', () => {
+			const storage = new MemoryStorage();
+			const state = createInitialWizardState(OCTOBER_SEED);
+			state.step4.pairs.mock1 = ['2026-10-12', '2026-10-13'];
+			state.step4.mockPeriods = { mock1: [[8], [5, 6, 7, 8]] };
+
+			writeWizardState(storage, state);
+
+			const restored = readWizardState(storage, OCTOBER_SEED);
+			expect(restored.resumed).toBe(true);
+			expect(restored.state.step4.pairs.mock1).toEqual(['2026-10-12', '2026-10-13']);
+			expect(restored.state.step4.mockPeriods).toEqual({ mock1: [[8], [5, 6, 7, 8]] });
+			expect(restored.state).toEqual(state);
+		});
+
+		it('sanitizes per-day G9 mock periods and omits the field when none survive', () => {
+			const storage = new MemoryStorage();
+			storage.setItem(
+				WIZARD_STORAGE_KEY,
+				JSON.stringify({
+					version: WIZARD_STATE_VERSION,
+					state: {
+						step4: {
+							pairs: {
+								mock1: ['2026-10-12', '2026-10-13'],
+								mock2: null,
+								mock3: ['2026-10-19', '2026-10-20']
+							},
+							mockPeriods: {
+								// Valid periods dedupe, filter and sort; invalid periods drop.
+								mock1: [
+									[8, 8, 3, 99, 0],
+									[5, 6, 7, 8]
+								],
+								// Valid shape but the mock is unplaced -> omitted.
+								mock2: [[1], [2, 3]],
+								// Wrong tuple shape -> omitted.
+								mock3: [[1], [2], [3]]
+							}
+						}
+					}
+				})
+			);
+			const parsed = readWizardState(storage, OCTOBER_SEED);
+			expect(parsed.state.step4.mockPeriods).toEqual({
+				mock1: [
+					[3, 8],
+					[5, 6, 7, 8]
+				]
+			});
+
+			storage.setItem(
+				WIZARD_STORAGE_KEY,
+				JSON.stringify({
+					version: WIZARD_STATE_VERSION,
+					state: {
+						step4: {
+							pairs: { mock1: ['2026-10-12', '2026-10-13'] },
+							mockPeriods: { mock1: [[1, '9'], [2]] }
+						}
+					}
+				})
+			);
+			const empty = readWizardState(storage, OCTOBER_SEED);
+			expect('mockPeriods' in empty.state.step4).toBe(false);
+
+			storage.setItem(
+				WIZARD_STORAGE_KEY,
+				JSON.stringify({
+					version: WIZARD_STATE_VERSION,
+					state: {
+						step4: {
+							pairs: { mock1: ['2026-10-12', '2026-10-13'] },
+							// All 8 surviving periods (0 mock periods) is invalid and must drop.
+							mockPeriods: {
+								mock1: [
+									[1, 2, 3, 4, 5, 6, 7, 8],
+									[5, 6, 7, 8]
+								]
+							}
+						}
+					}
+				})
+			);
+			const rejectedAllEight = readWizardState(storage, OCTOBER_SEED);
+			expect('mockPeriods' in rejectedAllEight.state.step4).toBe(false);
+		});
+
 		it('preserves valid step5 loadedEventIds and deletedEventIds and drops invalid entries', () => {
 			const storage = new MemoryStorage();
 			storage.setItem(

@@ -4,6 +4,7 @@ import {
 	ESL_EVENT_TYPES,
 	ESL_EVENT_TYPE_LABELS,
 	ESL_EXAM_TITLES,
+	ESL_G9_MOCK_DEFAULT_CLASS_PERIODS,
 	ESL_LOCKED_REMINDER_TARGETS,
 	ESL_RANGED_EVENT_TYPES,
 	ESL_REMINDER_KINDS,
@@ -15,6 +16,7 @@ import {
 	assertValidEslEvent,
 	assertValidEslTarget,
 	assertValidEslTitle,
+	classPeriodsFromMockPeriods,
 	classPeriodsFromOffPeriods,
 	defaultTargetForEventType,
 	describeEslEventError,
@@ -22,8 +24,13 @@ import {
 	eslTargetsOverlap,
 	eventReachesClass,
 	findEventExclusivityError,
+	formatCompactPeriodRanges,
+	formatMockBarPeriods,
+	formatMockTooltipPeriods,
 	formatPeriodRanges,
 	g9MockDates,
+	g9MockDefaultClassPeriods,
+	g9MockOffPeriods,
 	isEslEventType,
 	isEslReminderKind,
 	isProtectedSeedEvent,
@@ -466,5 +473,88 @@ describe('esl wizard write rules (#217)', () => {
 		expect(formatPeriodRanges([1, 5, 6, 7, 8])).toBe('P1, P5–P8');
 		expect(formatPeriodRanges([2, 3, 4])).toBe('P2–P4');
 		expect(formatPeriodRanges([5])).toBe('P5');
+	});
+});
+
+describe('esl G9 mock per-period selection', () => {
+	it('exposes fresh default day class periods and converts to off periods', () => {
+		expect(ESL_G9_MOCK_DEFAULT_CLASS_PERIODS).toEqual([[8], [5, 6, 7, 8]]);
+		expect(g9MockDefaultClassPeriods()).toEqual([[8], [5, 6, 7, 8]]);
+		const fresh = g9MockDefaultClassPeriods();
+		fresh[0].push(2);
+		expect(g9MockDefaultClassPeriods()).toEqual([[8], [5, 6, 7, 8]]);
+
+		expect(g9MockOffPeriods(undefined)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+		expect(g9MockOffPeriods([])).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+		expect(g9MockOffPeriods([8])).toEqual([1, 2, 3, 4, 5, 6, 7]);
+		expect(g9MockOffPeriods([5, 6, 7, 8])).toEqual([1, 2, 3, 4]);
+		expect(g9MockOffPeriods([1, 2, 3, 4, 5, 6, 7, 8])).toEqual([]);
+	});
+
+	it('converts picked mock periods to sorted surviving class periods', () => {
+		expect(classPeriodsFromMockPeriods([])).toBeNull();
+		expect(classPeriodsFromMockPeriods([9])).toBeNull();
+		expect(classPeriodsFromMockPeriods([8, 8])).toEqual([1, 2, 3, 4, 5, 6, 7]);
+		expect(classPeriodsFromMockPeriods([7, 2])).toEqual([1, 3, 4, 5, 6, 8]);
+		expect(classPeriodsFromMockPeriods([1, 2, 3, 4, 5, 6, 7, 8])).toEqual([]);
+	});
+
+	it('formats compact period ranges and mock bar/tooltip labels', () => {
+		expect(formatCompactPeriodRanges([])).toBe('');
+		expect(formatCompactPeriodRanges([3])).toBe('P3');
+		expect(formatCompactPeriodRanges([1, 2, 3])).toBe('P1–3');
+		expect(formatCompactPeriodRanges([5, 6, 7, 8])).toBe('P5–8');
+		expect(formatCompactPeriodRanges([1, 5, 6, 7, 8])).toBe('P1, P5–8');
+		expect(formatCompactPeriodRanges([1, 2, 3, 4, 5, 6, 7, 8])).toBe('P1–8');
+
+		expect(formatMockBarPeriods()).toBe('All day');
+		expect(formatMockBarPeriods(ESL_G9_MOCK_DEFAULT_CLASS_PERIODS)).toBe('P1–7 / P1–4');
+		expect(formatMockBarPeriods([[], [5, 6, 7, 8]])).toBe('All / P1–4');
+		expect(formatMockBarPeriods([[], []])).toBe('All day');
+
+		expect(formatMockTooltipPeriods()).toBe('Day 1: All day · Day 2: All day');
+		expect(formatMockTooltipPeriods(ESL_G9_MOCK_DEFAULT_CLASS_PERIODS)).toBe(
+			'Day 1: P1–P7 · Day 2: P1–P4'
+		);
+		expect(formatMockTooltipPeriods([[8], []])).toBe('Day 1: P1–P7 · Day 2: All day');
+	});
+
+	it('validates g9_mock classPeriods as 0..7 surviving periods', () => {
+		expect(assertValidEslEvent({ type: 'g9_mock', date: '2025-09-05' })).toBeNull();
+		expect(
+			assertValidEslEvent({ type: 'g9_mock', date: '2025-09-05', classPeriods: [] })
+		).toBeNull();
+		expect(
+			assertValidEslEvent({ type: 'g9_mock', date: '2025-09-05', classPeriods: [8] })
+		).toBeNull();
+		expect(
+			assertValidEslEvent({
+				type: 'g9_mock',
+				date: '2025-09-05',
+				classPeriods: [5, 6, 7, 8]
+			})
+		).toBeNull();
+		expect(
+			assertValidEslEvent({
+				type: 'g9_mock',
+				date: '2025-09-05',
+				classPeriods: [1, 2, 3, 4, 5, 6, 7, 8]
+			})
+		).toEqual({ kind: 'badPeriodCount', count: 8, type: 'g9_mock' });
+		expect(assertValidEslEvent({ type: 'g9_mock', date: '2025-09-05', classPeriods: [9] })).toEqual(
+			{ kind: 'badPeriod', period: 9 }
+		);
+
+		const allDayMock = assertValidEslEvent({
+			type: 'g9_mock',
+			date: '2025-09-05',
+			classPeriods: [1, 2, 3, 4, 5, 6, 7, 8]
+		});
+		expect(allDayMock && describeEslEventError(allDayMock)).toBe(
+			'A G9 mock day must cover at least 1 period.'
+		);
+		expect(describeEslEventError({ kind: 'periodsNotAllowed', type: 'no_class' })).toMatch(
+			/partial/i
+		);
 	});
 });

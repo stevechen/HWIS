@@ -7,17 +7,24 @@
 	import {
 		ESL_EVENT_TARGETS,
 		G8_FIELD_TRIP_DEFAULT_DAYS,
+		classPeriodsFromMockPeriods,
 		eslTargetLabel,
 		eslTargetShortLabel,
 		eslTargetsOverlap,
+		formatMockBarPeriods,
+		formatMockTooltipPeriods,
 		formatPeriodRanges,
 		g8FieldTripDates,
 		g8FieldTripRange,
 		g9MockDates,
+		g9MockDefaultClassPeriods,
+		g9MockOffPeriods,
 		isNoteHiddenForEventType,
 		offPeriodsFromClassPeriods,
 		type EslEventTarget
 	} from '$convex/shared/esl_events';
+	import { weekdayOfDate } from '$convex/shared/esl_dates';
+	import { ESL_PERIOD_NUMBERS } from '$convex/shared/esl_timetable';
 	import type { ReconcileSummary } from '$convex/esl/wizards';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { Button } from '$lib/components/ui/button';
@@ -62,6 +69,7 @@
 	import { formatPreviewDateRange, formatShortDate } from './wizard-blocks';
 	import {
 		clearWizardState,
+		type G9MockSlot,
 		type WizardEventEdit,
 		type WizardMode,
 		type WizardState
@@ -514,8 +522,50 @@
 	let editClassPeriods = $state<number[]>([]);
 	let editPeriodWarning = $state(false);
 	let editPopoverError = $state<string | null>(null);
+	let editMockDay1Off = $state<number[]>([]);
+	let editMockDay2Off = $state<number[]>([]);
+	let editMockPendingPlacement = $state<{
+		slot: G9MockSlot;
+		prevDeletedIds: string[] | undefined;
+	} | null>(null);
 	let saveStatus: 'idle' | 'saving' | 'success' | 'error' = $state('idle');
 	let saveError = $state<string | null>(null);
+
+	const editingMockSlot = $derived(editingEvent ? g9MockSlotByKey(editingEvent.key) : null);
+	const editMockDay2Date = $derived(
+		/^\d{4}-\d{2}-\d{2}$/.test(editDate) ? addDays(editDate, 1) : ''
+	);
+	const editMockDateValidation = $derived.by(
+		():
+			| {
+					ok: true;
+					dates: string[];
+			  }
+			| {
+					ok: false;
+					reason: string;
+			  }
+			| null => {
+			if (editingEvent === null || editingMockSlot === null) return null;
+			if (!/^\d{4}-\d{2}-\d{2}$/.test(editDate)) {
+				return { ok: false, reason: 'invalid date' };
+			}
+			return evaluateStep5Placement({
+				eventKey: editingEvent.key,
+				date: editDate,
+				wizardState,
+				unifiedEvents
+			});
+		}
+	);
+	const editMockDateError = $derived(
+		editMockDateValidation === null || editMockDateValidation.ok
+			? null
+			: `Choose a valid Day 1 weekday (${editMockDateValidation.reason}).`
+	);
+	const editMockPeriodsMissing = $derived(
+		editingMockSlot !== null && (editMockDay1Off.length === 0 || editMockDay2Off.length === 0)
+	);
 
 	const existingPartialsOnCustomDate = $derived(
 		customDate === ''
@@ -652,8 +702,6 @@
 		});
 	}
 
-	type G9MockSlot = 'mock1' | 'mock2' | 'mock3';
-
 	function optionalSchoolEventByKey(eventKey: string): OptionalSchoolEvent | undefined {
 		return ALL_OPTIONAL_SCHOOL_EVENTS.find((item) => item.eventKey === eventKey);
 	}
@@ -732,6 +780,10 @@
 		const title = eventTitle(eventKey);
 		update((draft) => {
 			draft.step4.pairs[slot] = null;
+			if (draft.step4.mockPeriods !== undefined) {
+				delete draft.step4.mockPeriods[slot];
+				if (Object.keys(draft.step4.mockPeriods).length === 0) delete draft.step4.mockPeriods;
+			}
 			draft.step5.eventEdits = draft.step5.eventEdits.filter((edit) => edit.eventKey !== eventKey);
 			markLoadedIdsDeleted(draft, [eventKey]);
 		});
@@ -962,6 +1014,7 @@
 			}
 			if (!id || isWeekend(date) || unavailableDates.has(date)) return false;
 			const dates = g9MockDates(date);
+			const wasUnplaced = wizardState.step4.pairs[id] === null;
 			if (
 				dates.length !== 2 ||
 				dates.some((d) => isWeekend(d) || unavailableDates.has(d) || d > endDate)
@@ -984,6 +1037,12 @@
 			}
 			update((draft) => {
 				draft.step4.pairs[id] = dates;
+				if (wasUnplaced) {
+					draft.step4.mockPeriods = {
+						...draft.step4.mockPeriods,
+						[id]: g9MockDefaultClassPeriods()
+					};
+				}
 				draft.step5.eventEdits = draft.step5.eventEdits.filter(
 					(edit) => edit.eventKey !== eventKey
 				);
@@ -1136,9 +1195,23 @@
 	function openCalendarEdit(date: string) {
 		if (armedEventKey !== null) {
 			const title = eventTitle(armedEventKey);
+			const armedKey = armedEventKey;
+			const mockSlot = g9MockSlotByKey(armedKey);
+			const wasUnplacedMock = mockSlot !== null && wizardState.step4.pairs[mockSlot] === null;
+			const prevDeletedIds = wizardState.step5.deletedEventIds
+				? [...wizardState.step5.deletedEventIds]
+				: undefined;
 			if (placeSelectedEvent(date)) {
 				selectionNotice = `${title} dates set to ${formatShortDate(date)}.`;
 				disarmEvent(false);
+				if (wasUnplacedMock && mockSlot !== null) {
+					const placedRow = buildPreviewRows(wizardState).find(
+						(candidate) => candidate.key === armedKey
+					);
+					if (placedRow !== undefined) {
+						openEditPopover(placedRow, { slot: mockSlot, prevDeletedIds });
+					}
+				}
 			} else {
 				selectionNotice = `That date does not fit ${title}. Choose another date.`;
 			}
@@ -1161,10 +1234,27 @@
 		openEditPopover(event);
 	}
 
-	function openEditPopover(event: PreviewRow) {
+	function formatMockDayHeading(dayNumber: 1 | 2, date: string): string {
+		const weekday = /^\d{4}-\d{2}-\d{2}$/.test(date) ? weekdayOfDate(date) : null;
+		if (weekday === null) return `Day ${dayNumber}`;
+		return `Day ${dayNumber} · ${weekday.slice(0, 3)}, ${formatShortDate(date)}`;
+	}
+
+	function toggleMockDayAllDay(day: 1 | 2) {
+		const current = day === 1 ? editMockDay1Off : editMockDay2Off;
+		const next = current.length === ESL_PERIOD_NUMBERS.length ? [] : [...ESL_PERIOD_NUMBERS];
+		if (day === 1) editMockDay1Off = next;
+		else editMockDay2Off = next;
+	}
+
+	function openEditPopover(
+		event: PreviewRow,
+		pendingPlacement: { slot: G9MockSlot; prevDeletedIds: string[] | undefined } | null = null
+	) {
 		if (!event.editable) return;
 		disarmEvent(false);
 		editingEvent = event;
+		editMockPendingPlacement = pendingPlacement;
 		editDate = event.date;
 		editPrevDate = event.date;
 		editEndDate = event.endDate ?? (event.key === 'step4:pairs:g8FieldTrip' ? event.date : '');
@@ -1173,16 +1263,83 @@
 		editClassPeriods = event.classPeriods ? [...event.classPeriods] : [];
 		editPeriodWarning = false;
 		editPopoverError = null;
+		const mockSlot = g9MockSlotByKey(event.key);
+		if (mockSlot !== null) {
+			editMockDay1Off = g9MockOffPeriods(event.dayClassPeriods?.[0]);
+			editMockDay2Off = g9MockOffPeriods(event.dayClassPeriods?.[1]);
+		} else {
+			editMockDay1Off = [];
+			editMockDay2Off = [];
+		}
 	}
 
 	function closeEditPopover() {
 		editingEvent = null;
+		editMockPendingPlacement = null;
 		editPopoverError = null;
 	}
+
+	function cancelEditPopover() {
+		const pending = editMockPendingPlacement;
+		if (pending !== null) {
+			const { slot, prevDeletedIds } = pending;
+			update((draft) => {
+				draft.step4.pairs[slot] = null;
+				if (draft.step4.mockPeriods !== undefined) {
+					delete draft.step4.mockPeriods[slot];
+					if (Object.keys(draft.step4.mockPeriods).length === 0) delete draft.step4.mockPeriods;
+				}
+				draft.step5.eventEdits = draft.step5.eventEdits.filter(
+					(edit) => edit.eventKey !== `step4:pairs:${slot}`
+				);
+				if (prevDeletedIds === undefined) {
+					delete draft.step5.deletedEventIds;
+				} else {
+					draft.step5.deletedEventIds = [...prevDeletedIds];
+				}
+			});
+			selectionNotice = '';
+		}
+		closeEditPopover();
+	}
+
+	$effect(() => {
+		if (editingEvent === null) return;
+		const onKeydown = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape') return;
+			event.preventDefault();
+			cancelEditPopover();
+		};
+		window.addEventListener('keydown', onKeydown);
+		return () => window.removeEventListener('keydown', onKeydown);
+	});
 
 	function saveEdit() {
 		const key = editingEvent?.key;
 		if (key === undefined) return;
+		if (editingMockSlot !== null) {
+			if (editMockDateValidation === null || !editMockDateValidation.ok) {
+				editPopoverError = editMockDateError;
+				return;
+			}
+			const d1 = classPeriodsFromMockPeriods(editMockDay1Off);
+			const d2 = classPeriodsFromMockPeriods(editMockDay2Off);
+			if (d1 === null || d2 === null) {
+				editPopoverError = 'Select at least 1 mock period for both days.';
+				return;
+			}
+			update((draft) => {
+				draft.step4.pairs[editingMockSlot] = editMockDateValidation.dates;
+				draft.step4.mockPeriods = {
+					...draft.step4.mockPeriods,
+					[editingMockSlot]: [d1, d2]
+				};
+				draft.step5.eventEdits = draft.step5.eventEdits.filter((e) => e.eventKey !== key);
+			});
+			editMockPendingPlacement = null;
+			closeEditPopover();
+			return;
+		}
 		if (editPartialConflict !== null) {
 			editPopoverError = editPartialConflict;
 			return;
@@ -1956,7 +2113,9 @@
 											: 'mr-1 rounded-r'} {isHighlighted
 											? 'z-10 ring-2 ring-emerald-400 ring-offset-1'
 											: 'hover:brightness-105'}"
-										title={`${bar.event.title} (${formatPreviewDateRange(bar.event.date, bar.event.endDate)}) · ${targetDisplayLabel(bar.event.target)}`}
+										title={bar.event.type === 'g9_mock'
+											? `${bar.event.title} (${formatPreviewDateRange(bar.event.date, bar.event.endDate)}) · ${formatMockTooltipPeriods(bar.event.dayClassPeriods)}`
+											: `${bar.event.title} (${formatPreviewDateRange(bar.event.date, bar.event.endDate)}) · ${targetDisplayLabel(bar.event.target)}`}
 									>
 										{#if bar.continuesLeft}
 											<CornerDownRight class="size-2.5 shrink-0 opacity-85" aria-hidden="true" />
@@ -1964,7 +2123,9 @@
 										<span class="truncate">{bar.event.title}</span>
 										{#if bar.colSpan >= 2 && !bar.continuesLeft}
 											<span class="ml-auto shrink-0 text-[9px] opacity-80">
-												{targetDisplayLabel(bar.event.target)}
+												{bar.event.type === 'g9_mock'
+													? formatMockBarPeriods(bar.event.dayClassPeriods)
+													: targetDisplayLabel(bar.event.target)}
 											</span>
 										{/if}
 									</button>
@@ -2317,7 +2478,9 @@
 			aria-label="Edit event"
 			data-testid="wizard.step-5-edit-popover"
 		>
-			<div class="bg-card w-full max-w-md space-y-3 rounded-xl border p-5 shadow-2xl">
+			<div
+				class="bg-card max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-xl border p-5 shadow-2xl"
+			>
 				<div class="flex items-start justify-between gap-2">
 					<div class="space-y-1">
 						<div class="flex items-center gap-2">
@@ -2332,7 +2495,7 @@
 					<button
 						type="button"
 						class="text-muted-foreground hover:text-foreground rounded p-1"
-						onclick={closeEditPopover}
+						onclick={cancelEditPopover}
 						aria-label="Close"
 					>
 						<X class="size-4" />
@@ -2344,7 +2507,17 @@
 					<Button
 						size="sm"
 						variant="outline"
-						onclick={(e) => editingEvent && armEvent(editingEvent.key, e)}
+						onclick={(e) => {
+							if (editingEvent === null) return;
+							const pending = editMockPendingPlacement;
+							const key = editingEvent.key;
+							if (pending !== null) {
+								cancelEditPopover();
+								armEvent(key, e);
+							} else {
+								armEvent(key, e);
+							}
+						}}
 						aria-label={`Set or move dates for ${editingEvent.title}`}
 					>
 						<Move class="mr-1.5 size-3.5" />
@@ -2365,7 +2538,7 @@
 							Add group on date
 						</Button>
 					{/if}
-					{#if canDeleteEvent(editingEvent)}
+					{#if canDeleteEvent(editingEvent) && editMockPendingPlacement === null}
 						<Button
 							size="sm"
 							variant="outline"
@@ -2380,19 +2553,39 @@
 					{/if}
 				</div>
 
-				<div>
-					<label for="edit-event-date" class="text-muted-foreground mb-1 block text-xs font-medium"
-						>Date</label
-					>
-					<input
-						id="edit-event-date"
-						type="date"
-						bind:value={editDate}
-						oninput={handleEditDateInput}
-						class="border-border bg-background w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
-					/>
-				</div>
-				{#if editingEvent.endDate || editingEvent.type === 'reminder' || editingEvent.key === 'step4:pairs:g8FieldTrip'}
+				{#if editingMockSlot !== null}
+					<div>
+						<label
+							for="edit-event-date"
+							class="text-muted-foreground mb-1 block text-xs font-medium">Day 1</label
+						>
+						<input
+							id="edit-event-date"
+							type="date"
+							bind:value={editDate}
+							oninput={handleEditDateInput}
+							class="border-border bg-background w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+						/>
+						<p class="text-muted-foreground mt-1 text-xs">
+							Day 2: {editMockDay2Date ? formatShortDate(editMockDay2Date) : '—'}
+						</p>
+					</div>
+				{:else}
+					<div>
+						<label
+							for="edit-event-date"
+							class="text-muted-foreground mb-1 block text-xs font-medium">Date</label
+						>
+						<input
+							id="edit-event-date"
+							type="date"
+							bind:value={editDate}
+							oninput={handleEditDateInput}
+							class="border-border bg-background w-full rounded border px-2 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+						/>
+					</div>
+				{/if}
+				{#if editingMockSlot === null && (editingEvent.endDate || editingEvent.type === 'reminder' || editingEvent.key === 'step4:pairs:g8FieldTrip')}
 					<div>
 						<label
 							for="edit-event-end-date"
@@ -2421,9 +2614,9 @@
 							placeholder="Optional detail"></textarea>
 					</div>
 				{/if}
-				{#if editPopoverError || editPartialConflict}
+				{#if editMockDateError || editPartialConflict || editPopoverError}
 					<p class="text-destructive text-xs" role="alert">
-						{editPartialConflict ?? editPopoverError}
+						{editMockDateError ?? editPartialConflict ?? editPopoverError}
 					</p>
 				{/if}
 				{#if editingEvent.customId !== undefined}
@@ -2443,6 +2636,68 @@
 						</select>
 					</div>
 				{/if}
+				{#if editingMockSlot !== null}
+					<div class="space-y-2">
+						<div
+							data-testid="wizard.step-5-mock-day-1"
+							class="border-border bg-background space-y-1.5 rounded-lg border p-2.5"
+						>
+							<div class="flex items-center justify-between gap-2">
+								<span class="text-foreground text-xs font-semibold">
+									{formatMockDayHeading(1, editDate)}
+								</span>
+								<button
+									type="button"
+									data-testid="wizard.step-5-mock-day-1-all-day"
+									aria-pressed={editMockDay1Off.length === ESL_PERIOD_NUMBERS.length}
+									onclick={() => toggleMockDayAllDay(1)}
+									class="rounded border px-2 py-0.5 text-[11px] font-medium transition-colors {editMockDay1Off.length ===
+									ESL_PERIOD_NUMBERS.length
+										? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-600'
+										: 'border-border bg-card text-foreground hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'}"
+								>
+									All day
+								</button>
+							</div>
+							<PeriodPicker
+								bind:selectedOffPeriods={editMockDay1Off}
+								allowAllDay
+								selectedLabel="Mock"
+								emptyHint="Select at least 1 mock period"
+								gapClass="gap-1"
+							/>
+						</div>
+						<div
+							data-testid="wizard.step-5-mock-day-2"
+							class="border-border bg-background space-y-1.5 rounded-lg border p-2.5"
+						>
+							<div class="flex items-center justify-between gap-2">
+								<span class="text-foreground text-xs font-semibold">
+									{formatMockDayHeading(2, editMockDay2Date)}
+								</span>
+								<button
+									type="button"
+									data-testid="wizard.step-5-mock-day-2-all-day"
+									aria-pressed={editMockDay2Off.length === ESL_PERIOD_NUMBERS.length}
+									onclick={() => toggleMockDayAllDay(2)}
+									class="rounded border px-2 py-0.5 text-[11px] font-medium transition-colors {editMockDay2Off.length ===
+									ESL_PERIOD_NUMBERS.length
+										? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-600'
+										: 'border-border bg-card text-foreground hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'}"
+								>
+									All day
+								</button>
+							</div>
+							<PeriodPicker
+								bind:selectedOffPeriods={editMockDay2Off}
+								allowAllDay
+								selectedLabel="Mock"
+								emptyHint="Select at least 1 mock period"
+								gapClass="gap-1"
+							/>
+						</div>
+					</div>
+				{/if}
 				{#if editingEvent.type === 'partial' && editingEvent.key !== 'step1:startDate' && editingEvent.key !== 'step4:singles:bbq'}
 					<div>
 						<span class="text-muted-foreground mb-1 block text-xs font-medium"
@@ -2456,10 +2711,12 @@
 					</div>
 				{/if}
 				<div class="flex justify-end gap-2 pt-1">
-					<Button variant="outline" size="sm" onclick={closeEditPopover}>Cancel</Button>
+					<Button variant="outline" size="sm" onclick={cancelEditPopover}>Cancel</Button>
 					<Button
 						size="sm"
-						disabled={editPartialConflict !== null ||
+						disabled={editMockDateError !== null ||
+							editMockPeriodsMissing ||
+							editPartialConflict !== null ||
 							(editingEvent.type === 'partial' &&
 								editingEvent.key !== 'step1:startDate' &&
 								editingEvent.key !== 'step4:singles:bbq' &&

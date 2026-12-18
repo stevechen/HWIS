@@ -1615,6 +1615,11 @@ describe('Step 5 Panel (delete placed events)', () => {
 		await page.getByTestId('wizard.step-5-dock').getByRole('button', { name: 'G9 Mock 1' }).click();
 		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
 		expect(state.step5.deletedEventIds).toBeUndefined();
+		// Placing an unplaced mock auto-opens the per-day periods dialog; confirm it.
+		await page
+			.getByTestId('wizard.step-5-edit-popover')
+			.getByRole('button', { name: 'Save changes' })
+			.click();
 
 		// Delete G9 Mock 1 and custom-1 again, then save -> both sent in deleteEventIds
 		await calendar.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
@@ -1658,5 +1663,232 @@ describe('Step 5 Panel (delete placed events)', () => {
 		await expect.element(page.getByTestId('wizard.step-5-edit-summary')).toBeInTheDocument();
 		const dryArgs = actionMock.mock.calls[0]?.[1] as Record<string, unknown>;
 		expect('deleteEventIds' in dryArgs).toBe(false);
+	});
+});
+
+describe('Step 5 Panel (G9 mock per-day periods)', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	function g9State(overrides?: (state: WizardState) => void): WizardState {
+		const state = structuredClone(initialMockState);
+		overrides?.(state);
+		return state;
+	}
+
+	async function renderReactiveState(
+		initial: WizardState,
+		extraProps: { mode?: 'create' | 'edit'; markSaved?: () => void } = {}
+	) {
+		const holder: {
+			rerender?: (props: {
+				state: WizardState;
+				update: typeof update;
+				mode?: 'create' | 'edit';
+				markSaved?: () => void;
+			}) => Promise<void>;
+		} = {};
+		function update(mutate: (draft: WizardState) => void) {
+			mutate(initial);
+			void holder.rerender?.({ state: { ...initial }, update, ...extraProps });
+		}
+		const rendered = await render(Step5Panel, { state: initial, update, ...extraProps });
+		holder.rerender = rendered.rerender;
+		return rendered;
+	}
+
+	it('auto-opens the per-day periods dialog when placing an unplaced G9 mock', async () => {
+		const state = g9State();
+		await renderReactiveState(state);
+
+		const dock = page.getByTestId('wizard.step-5-dock');
+		await dock.getByRole('button', { name: 'G9 Mock 2' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
+
+		expect(state.step4.pairs.mock2).toEqual(['2026-10-14', '2026-10-15']);
+		expect(state.step4.mockPeriods).toEqual({ mock2: [[8], [5, 6, 7, 8]] });
+
+		const popover = page.getByTestId('wizard.step-5-edit-popover');
+		await expect.element(popover).toBeInTheDocument();
+		await expect
+			.element(popover.getByLabelText('Day 1', { exact: true }))
+			.toHaveValue('2026-10-14');
+		await expect.element(popover.getByText(/^Day 2:/)).toBeInTheDocument();
+		await expect.element(popover.getByLabelText(/End date/)).not.toBeInTheDocument();
+		await expect.element(popover.getByTestId('wizard.step-5-edit-delete')).not.toBeInTheDocument();
+
+		const day1 = popover.getByTestId('wizard.step-5-mock-day-1');
+		const day2 = popover.getByTestId('wizard.step-5-mock-day-2');
+		await expect.element(day1).toMatchTextContent('Day 1 · Wed, 10/14');
+		await expect.element(day1).toMatchTextContent('Mock: P1–P7');
+		await expect.element(day1).toMatchTextContent('Class: P8');
+		await expect
+			.element(day1.getByRole('button', { name: 'Period 7 no class' }))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(day1.getByRole('button', { name: 'Period 8 no class' }))
+			.toHaveAttribute('aria-pressed', 'false');
+		await expect.element(day2).toMatchTextContent('Day 2 · Thu, 10/15');
+		await expect.element(day2).toMatchTextContent('Mock: P1–P4');
+		await expect.element(day2).toMatchTextContent('Class: P5–P8');
+		await expect
+			.element(day2.getByRole('button', { name: 'Period 4 no class' }))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(day2.getByRole('button', { name: 'Period 5 no class' }))
+			.toHaveAttribute('aria-pressed', 'false');
+	});
+
+	it('reverts a freshly placed mock on Cancel or Escape and restores edit-mode deletions', async () => {
+		const state = g9State((draft) => {
+			draft.semesterId = 'sem_s1';
+			draft.step5.loadedEventIds = { 'step4:pairs:mock1': ['evt_mock1_a', 'evt_mock1_b'] };
+		});
+		await renderReactiveState(state, { mode: 'edit', markSaved: vi.fn() });
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		const dock = page.getByTestId('wizard.step-5-dock');
+		const popover = page.getByTestId('wizard.step-5-edit-popover');
+
+		await calendar.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
+		await page.getByTestId('wizard.step-5-edit-delete').click();
+		expect(state.step4.pairs.mock1).toBeNull();
+		expect(state.step5.deletedEventIds).toEqual(['evt_mock1_a', 'evt_mock1_b']);
+
+		// Escape on the pending-placement dialog reverts the mock and deletions.
+		await dock.getByRole('button', { name: 'G9 Mock 1' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
+		await expect.element(popover).toBeInTheDocument();
+		await expect.element(popover.getByTestId('wizard.step-5-edit-delete')).not.toBeInTheDocument();
+		expect(state.step4.pairs.mock1).toEqual(['2026-10-14', '2026-10-15']);
+		expect(state.step5.deletedEventIds).toBeUndefined();
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+		await expect.element(popover).not.toBeInTheDocument();
+		expect(state.step4.pairs.mock1).toBeNull();
+		expect(state.step4.mockPeriods).toBeUndefined();
+		expect(state.step5.deletedEventIds).toEqual(['evt_mock1_a', 'evt_mock1_b']);
+		await expect.element(dock).toMatchTextContent('Needs placement');
+
+		// Cancel does the same.
+		await dock.getByRole('button', { name: 'G9 Mock 1' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
+		await expect.element(popover).toBeInTheDocument();
+		await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
+		await expect.element(popover).not.toBeInTheDocument();
+		expect(state.step4.pairs.mock1).toBeNull();
+		expect(state.step4.mockPeriods).toBeUndefined();
+		expect(state.step5.deletedEventIds).toEqual(['evt_mock1_a', 'evt_mock1_b']);
+		await expect.element(dock).toMatchTextContent('Needs placement');
+	});
+
+	it('toggles All day on a mock day, saves [[],[5,6,7,8]], and labels the spanning bar', async () => {
+		const state = g9State((draft) => {
+			draft.step4.mockPeriods = { mock1: [[8], [5, 6, 7, 8]] };
+		});
+		await renderReactiveState(state);
+		await page.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
+
+		const popover = page.getByTestId('wizard.step-5-edit-popover');
+		const day1 = popover.getByTestId('wizard.step-5-mock-day-1');
+		const day2 = popover.getByTestId('wizard.step-5-mock-day-2');
+		const allDay1 = day1.getByTestId('wizard.step-5-mock-day-1-all-day');
+		const allDay2 = day2.getByTestId('wizard.step-5-mock-day-2-all-day');
+		await expect.element(allDay1).toHaveAttribute('aria-pressed', 'false');
+		await expect.element(allDay2).toHaveAttribute('aria-pressed', 'false');
+
+		await allDay1.click();
+		await expect.element(allDay1).toHaveAttribute('aria-pressed', 'true');
+		await expect.element(day1).toMatchTextContent('Mock: All day (P1–P8)');
+		await popover.getByRole('button', { name: 'Save changes' }).click();
+		await expect.element(popover).not.toBeInTheDocument();
+		expect(state.step4.mockPeriods).toEqual({ mock1: [[], [5, 6, 7, 8]] });
+
+		const bar = page
+			.getByTestId('wizard.step-5-calendar')
+			.getByRole('button', { name: 'Edit G9 Mock 1' });
+		await expect.element(bar).toMatchTextContent('All / P1–4');
+		expect(bar.element().getAttribute('title')).toBe(
+			'G9 Mock 1 (10/12–10/13) · Day 1: All day · Day 2: P1–P4'
+		);
+	});
+
+	it('disables Save changes and shows a hint when either mock day clears all periods', async () => {
+		const state = g9State((draft) => {
+			draft.step4.mockPeriods = { mock1: [[8], [5, 6, 7, 8]] };
+		});
+		await renderReactiveState(state);
+		await page.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
+
+		const popover = page.getByTestId('wizard.step-5-edit-popover');
+		const save = popover.getByRole('button', { name: 'Save changes' });
+		const day1 = popover.getByTestId('wizard.step-5-mock-day-1');
+		const day2 = popover.getByTestId('wizard.step-5-mock-day-2');
+
+		for (const p of [1, 2, 3, 4]) {
+			await day2.getByRole('button', { name: `Period ${p} no class` }).click();
+		}
+		await expect.element(day2).toMatchTextContent('Select at least 1 mock period');
+		await expect.element(save).toBeDisabled();
+
+		for (const p of [1, 2, 3, 4]) {
+			await day2.getByRole('button', { name: `Period ${p} no class` }).click();
+		}
+		await expect.element(save).not.toBeDisabled();
+		for (const p of [1, 2, 3, 4, 5, 6, 7]) {
+			await day1.getByRole('button', { name: `Period ${p} no class` }).click();
+		}
+		await expect.element(day1).toMatchTextContent('Select at least 1 mock period');
+		await expect.element(save).toBeDisabled();
+	});
+
+	it('shows an inline reason and disables Save for invalid mock Day 1 dates', async () => {
+		const state = g9State((draft) => {
+			draft.step4.pairs.mock2 = ['2026-10-26', '2026-10-27'];
+		});
+		await renderReactiveState(state);
+		await page.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
+
+		const popover = page.getByTestId('wizard.step-5-edit-popover');
+		const input = popover.getByLabelText('Day 1', { exact: true });
+		const save = popover.getByRole('button', { name: 'Save changes' });
+		const alert = popover.getByRole('alert');
+
+		for (const [date, reason] of [
+			['2026-10-17', 'weekend'],
+			['2026-10-09', 'off day'],
+			['2026-11-02', 'exam day'],
+			['2026-10-26', 'breaks mock order']
+		] as const) {
+			await input.fill(date);
+			await expect.element(alert).toHaveTextContent(`Choose a valid Day 1 weekday (${reason}).`);
+			await expect.element(save).toBeDisabled();
+		}
+
+		await input.fill('2026-10-14');
+		await expect.element(alert).not.toBeInTheDocument();
+		await expect.element(save).not.toBeDisabled();
+	});
+
+	it('moves an already-placed mock on the calendar, keeping its periods and keeping the dialog closed', async () => {
+		const state = g9State((draft) => {
+			draft.step4.pairs.mock2 = ['2026-10-26', '2026-10-27'];
+			draft.step4.mockPeriods = { mock1: [[8], [5, 6, 7, 8]] };
+		});
+		await renderReactiveState(state);
+
+		await page.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
+		const popover = page.getByTestId('wizard.step-5-edit-popover');
+		await expect.element(popover).toBeInTheDocument();
+		await popover.getByRole('button', { name: 'Set or move dates for G9 Mock 1' }).click();
+		await expect.element(popover).not.toBeInTheDocument();
+
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
+		expect(state.step4.pairs.mock1).toEqual(['2026-10-14', '2026-10-15']);
+		expect(state.step4.mockPeriods).toEqual({ mock1: [[8], [5, 6, 7, 8]] });
+		await expect.element(popover).not.toBeInTheDocument();
+		const bar = page
+			.getByTestId('wizard.step-5-calendar')
+			.getByRole('button', { name: 'Edit G9 Mock 1' });
+		await expect.element(bar).toMatchTextContent('P1–7 / P1–4');
 	});
 });

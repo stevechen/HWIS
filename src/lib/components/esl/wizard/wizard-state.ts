@@ -20,8 +20,12 @@ import {
 } from './wizard-dates';
 import { isEslEventTarget, type EslEventTarget } from '$convex/shared/esl_events';
 import { isEslRoomLimit } from '$convex/shared/esl_rooms';
+import { ESL_PERIOD_NUMBERS } from '$convex/shared/esl_timetable';
 
 export type WizardStepNumber = 1 | 2 | 3 | 4 | 5;
+
+/** The three placed G9 mock slots (two consecutive days each). */
+export type G9MockSlot = 'mock1' | 'mock2' | 'mock3';
 
 /**
  * What the shell is hosting: `create` walks a new semester with sequential
@@ -136,6 +140,8 @@ export interface WizardStep4State {
 	annivOn?: boolean;
 	bbqOn?: boolean;
 	g8FieldTripOn?: boolean;
+	/** Optional per-day surviving G9 mock class periods (day 1, day 2), omitted when unset. */
+	mockPeriods?: Partial<Record<G9MockSlot, [number[], number[]]>>;
 	/**
 	 * Named extra no-school days (folded from the seed #229): spring-break
 	 * ranges (expanded per calendar day at save), ad-hoc days off, and
@@ -567,7 +573,45 @@ function parseStep4(raw: unknown, seeded: WizardStep4State, term: Term | null): 
 				return [{ id: typeof e.id === 'string' ? e.id : `extra-${Date.now()}`, name, start, end }];
 			})
 		: seeded.extras;
-	return { singles, pairs, ranges, sportsOn, annivOn, bbqOn, g8FieldTripOn, extras };
+	const mockPeriods = parseMockPeriods(raw.mockPeriods, pairs);
+	return {
+		singles,
+		pairs,
+		ranges,
+		sportsOn,
+		annivOn,
+		bbqOn,
+		g8FieldTripOn,
+		extras,
+		...(mockPeriods === undefined ? {} : { mockPeriods })
+	};
+}
+
+function parseMockPeriods(
+	raw: unknown,
+	pairs: WizardStep4State['pairs']
+): WizardStep4State['mockPeriods'] {
+	if (!isRecord(raw)) return undefined;
+	const parsed: Partial<Record<G9MockSlot, [number[], number[]]>> = {};
+	for (const slot of ['mock1', 'mock2', 'mock3'] as const) {
+		if (pairs[slot] === null) continue;
+		const entry = raw[slot];
+		if (!Array.isArray(entry) || entry.length !== 2) continue;
+		const day1 = parseMockDayPeriods(entry[0]);
+		const day2 = parseMockDayPeriods(entry[1]);
+		if (day1 === null || day2 === null) continue;
+		parsed[slot] = [day1, day2];
+	}
+	return Object.keys(parsed).length > 0 ? parsed : undefined;
+}
+
+function parseMockDayPeriods(value: unknown): number[] | null {
+	if (!Array.isArray(value) || !value.every((p): p is number => typeof p === 'number')) {
+		return null;
+	}
+	const unique = ESL_PERIOD_NUMBERS.filter((period) => value.includes(period));
+	if (unique.length >= ESL_PERIOD_NUMBERS.length) return null;
+	return unique;
 }
 
 function parseDateArray(value: unknown): string[] | null {

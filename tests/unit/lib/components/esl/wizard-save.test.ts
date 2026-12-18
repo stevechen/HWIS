@@ -311,6 +311,49 @@ describe('buildSavePayload', () => {
 	});
 });
 
+describe('G9 mock per-day periods', () => {
+	it('forwards dayClassPeriods onto the mock preview row', () => {
+		const state = s1State();
+		state.step4.mockPeriods = { mock1: [[8], [5, 6, 7, 8]] };
+
+		const row = buildPreviewRows(state).find((candidate) => candidate.key === 'step4:pairs:mock1');
+		expect(row).toMatchObject({
+			type: 'g9_mock',
+			dayClassPeriods: [[8], [5, 6, 7, 8]]
+		});
+	});
+
+	it('keeps dayClassPeriods when a mock date edit shifts the pair', () => {
+		const state = s1State();
+		state.step4.mockPeriods = { mock1: [[8], [5, 6, 7, 8]] };
+		state.step5.eventEdits = [{ eventKey: 'step4:pairs:mock1', date: '2026-10-15' }];
+
+		const row = buildPreviewRows(state).find((candidate) => candidate.key === 'step4:pairs:mock1');
+		expect(row).toMatchObject({
+			date: '2026-10-15',
+			endDate: '2026-10-16',
+			dayClassPeriods: [[8], [5, 6, 7, 8]]
+		});
+	});
+
+	it('includes mockPeriods on the save payload only for placed mocks with periods', () => {
+		const state = s1State();
+		state.step4.mockPeriods = {
+			mock1: [[8], [5, 6, 7, 8]],
+			// mock2 is unplaced, so its periods do not belong on the payload.
+			mock2: [[], [5, 6, 7, 8]]
+		};
+
+		const payload = buildSavePayload(state);
+		expect(payload.mockPeriods).toEqual({ mock1: [[8], [5, 6, 7, 8]] });
+	});
+
+	it('omits mockPeriods when no placed mock has per-day periods', () => {
+		const payload = buildSavePayload(s1State());
+		expect('mockPeriods' in payload).toBe(false);
+	});
+});
+
 describe('buildSavePayload #290 classPeriods', () => {
 	it('carries edit classPeriods into customs payload', () => {
 		const state = s1State();

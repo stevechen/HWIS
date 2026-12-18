@@ -253,13 +253,43 @@ export function classPeriodsFromOffPeriods(offPeriods: readonly number[]): numbe
 	return ESL_PERIOD_NUMBERS.filter((p) => !unique.includes(p));
 }
 
+/** The default day 1 / day 2 surviving class periods of a G9 mock. */
+export const ESL_G9_MOCK_DEFAULT_CLASS_PERIODS: readonly [readonly number[], readonly number[]] = [
+	[8],
+	[5, 6, 7, 8]
+];
+
+/** Fresh mutable copy of the default G9 mock day 1 / day 2 class periods. */
+export function g9MockDefaultClassPeriods(): [number[], number[]] {
+	return [[...ESL_G9_MOCK_DEFAULT_CLASS_PERIODS[0]], [...ESL_G9_MOCK_DEFAULT_CLASS_PERIODS[1]]];
+}
+
 /**
- * Format a set of period numbers compactly with en-dash ranges, e.g.
- * `[1, 2, 3]` → `P1–P3`, `[1, 5, 6, 7, 8]` → `P1, P5–P8`.
+ * The periods a G9 mock day does not teach: absent/empty `classPeriods` means
+ * all eight periods are mocked, otherwise everything outside `classPeriods`.
  */
-export function formatPeriodRanges(periods: readonly number[]): string {
+export function g9MockOffPeriods(classPeriods: readonly number[] | undefined): number[] {
+	if (!classPeriods || classPeriods.length === 0) return [...ESL_PERIOD_NUMBERS];
+	return ESL_PERIOD_NUMBERS.filter((p) => !classPeriods.includes(p));
+}
+
+/**
+ * Convert picked mocked periods to the stored surviving `classPeriods`.
+ * Returns `null` when nothing valid was picked (draft).
+ */
+export function classPeriodsFromMockPeriods(mockPeriods: readonly number[]): number[] | null {
+	const unique = ESL_PERIOD_NUMBERS.filter((p) => mockPeriods.includes(p));
+	if (unique.length === 0) return null;
+	return ESL_PERIOD_NUMBERS.filter((p) => !unique.includes(p));
+}
+
+function formatPeriodRuns(periods: readonly number[], repeatPrefix: boolean): string {
 	const sorted = ESL_PERIOD_NUMBERS.filter((p) => periods.includes(p));
 	if (sorted.length === 0) return '';
+	const formatSpan = (start: number, end: number) => {
+		if (start === end) return `P${start}`;
+		return repeatPrefix ? `P${start}–P${end}` : `P${start}–${end}`;
+	};
 	const parts: string[] = [];
 	let start = sorted[0];
 	let end = sorted[0];
@@ -268,13 +298,54 @@ export function formatPeriodRanges(periods: readonly number[]): string {
 		if (p === end + 1) {
 			end = p;
 		} else {
-			parts.push(start === end ? `P${start}` : `P${start}–P${end}`);
+			parts.push(formatSpan(start, end));
 			start = p;
 			end = p;
 		}
 	}
-	parts.push(start === end ? `P${start}` : `P${start}–P${end}`);
+	parts.push(formatSpan(start, end));
 	return parts.join(', ');
+}
+
+/**
+ * Format a set of period numbers compactly with en-dash ranges, omitting the
+ * second `P`: `[1, 2, 3]` → `P1–3`, `[1, 5, 6, 7, 8]` → `P1, P5–8`.
+ */
+export function formatCompactPeriodRanges(periods: readonly number[]): string {
+	return formatPeriodRuns(periods, false);
+}
+
+/** Compact bar label for a G9 mock's two days, e.g. `P1–7 / P1–4`. */
+export function formatMockBarPeriods(
+	dayClassPeriods?: readonly [readonly number[], readonly number[]]
+): string {
+	const off1 = g9MockOffPeriods(dayClassPeriods?.[0]);
+	const off2 = g9MockOffPeriods(dayClassPeriods?.[1]);
+	if (off1.length === ESL_PERIOD_NUMBERS.length && off2.length === ESL_PERIOD_NUMBERS.length) {
+		return 'All day';
+	}
+	const fmt = (off: readonly number[]) =>
+		off.length === ESL_PERIOD_NUMBERS.length ? 'All' : formatCompactPeriodRanges(off);
+	return `${fmt(off1)} / ${fmt(off2)}`;
+}
+
+/** Tooltip label naming each G9 mock day's off periods. */
+export function formatMockTooltipPeriods(
+	dayClassPeriods?: readonly [readonly number[], readonly number[]]
+): string {
+	const fmt = (classPeriods: readonly number[] | undefined) => {
+		const off = g9MockOffPeriods(classPeriods);
+		return off.length === ESL_PERIOD_NUMBERS.length ? 'All day' : formatPeriodRanges(off);
+	};
+	return `Day 1: ${fmt(dayClassPeriods?.[0])} · Day 2: ${fmt(dayClassPeriods?.[1])}`;
+}
+
+/**
+ * Format a set of period numbers compactly with en-dash ranges, e.g.
+ * `[1, 2, 3]` → `P1–P3`, `[1, 5, 6, 7, 8]` → `P1, P5–P8`.
+ */
+export function formatPeriodRanges(periods: readonly number[]): string {
+	return formatPeriodRuns(periods, true);
 }
 
 /** Whether a string names one of the seven event targets. */
@@ -397,7 +468,7 @@ export type EslEventValidationError =
 	| { kind: 'rangeOrder'; date: string; endDate: string }
 	| { kind: 'badPeriod'; period: number }
 	| { kind: 'periodsNotAllowed'; type: EslEventType }
-	| { kind: 'badPeriodCount'; count: number }
+	| { kind: 'badPeriodCount'; count: number; type?: EslEventType }
 	| { kind: 'emptyTitle'; type: EslEventType; reminderKind?: EslReminderKind }
 	| { kind: 'lockedTitle'; type: EslEventType; expected: readonly string[] }
 	| {
@@ -481,7 +552,9 @@ export function assertValidEslEvent(input: {
 
 	const bounds = input.classPeriods ?? [];
 	if (bounds.length > 0) {
-		if (input.type !== 'partial') return { kind: 'periodsNotAllowed', type: input.type };
+		if (input.type !== 'partial' && input.type !== 'g9_mock') {
+			return { kind: 'periodsNotAllowed', type: input.type };
+		}
 		for (const period of bounds) {
 			if (!isEslPeriod(period)) {
 				return { kind: 'badPeriod', period };
@@ -493,6 +566,13 @@ export function assertValidEslEvent(input: {
 	if (input.type === 'partial' && input.classPeriods !== undefined) {
 		if (input.classPeriods.length < 1 || input.classPeriods.length > 7) {
 			return { kind: 'badPeriodCount', count: input.classPeriods.length };
+		}
+	}
+	// A G9 mock must cover at least one period: all 8 surviving teaching
+	// periods leaves no mocked period at all.
+	if (input.type === 'g9_mock' && input.classPeriods !== undefined) {
+		if (new Set(input.classPeriods).size >= ESL_PERIOD_NUMBERS.length) {
+			return { kind: 'badPeriodCount', count: input.classPeriods.length, type: 'g9_mock' };
 		}
 	}
 
@@ -513,9 +593,11 @@ export function describeEslEventError(error: EslEventValidationError): string {
 		case 'badPeriod':
 			return `Period ${error.period} is not one of the school's periods (P1-P${ESL_PERIOD_NUMBERS.length}).`;
 		case 'badPeriodCount':
-			return `A partial day picks between 1 and 7 periods (got ${error.count}).`;
+			return error.type === 'g9_mock'
+				? 'A G9 mock day must cover at least 1 period.'
+				: `A partial day picks between 1 and 7 periods (got ${error.count}).`;
 		case 'periodsNotAllowed':
-			return `Only a partial day picks its periods — ${error.type} always covers the whole day.`;
+			return `Only partial days and G9 mocks pick periods — ${error.type} always covers the whole day.`;
 		case 'emptyTitle':
 			return error.reminderKind === 'quiz'
 				? 'A quiz needs its own title — the banner always shows it (e.g. Unit 1 Quiz Due).'

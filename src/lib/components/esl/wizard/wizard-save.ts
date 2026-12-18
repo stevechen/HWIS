@@ -54,6 +54,7 @@ export interface PreviewRow {
 	examGroup?: string;
 	customId?: string;
 	classPeriods?: number[];
+	dayClassPeriods?: [number[], number[]];
 }
 
 export type SaveExamRange = WizardSavePayload['exams'][number];
@@ -73,6 +74,7 @@ interface RowDescriptor {
 	examGroup?: string;
 	customId?: string;
 	classPeriods?: number[];
+	dayClassPeriods?: [number[], number[]];
 }
 
 function dayDiffDays(from: string, to: string): number {
@@ -212,6 +214,9 @@ function schoolDescriptors(state: WizardState): RowDescriptor[] {
 	pairIds.forEach((id, i) => {
 		const dates = s4.pairs[id];
 		if (dates === null || dates.length === 0) return;
+		const mockPeriods = s4.mockPeriods?.[id];
+		const dayClassPeriods: [number[], number[]] | undefined =
+			mockPeriods === undefined ? undefined : [[...mockPeriods[0]], [...mockPeriods[1]]];
 		rows.push({
 			key: `step4:pairs:${id}`,
 			type: 'g9_mock',
@@ -219,7 +224,8 @@ function schoolDescriptors(state: WizardState): RowDescriptor[] {
 			dates: [...dates],
 			target: 'G9',
 			source: 'step4',
-			editable: true
+			editable: true,
+			...(dayClassPeriods === undefined ? {} : { dayClassPeriods })
 		});
 	});
 	return rows;
@@ -442,7 +448,8 @@ export function buildPreviewRows(state: WizardState): PreviewRow[] {
 		editable: row.editable,
 		...(row.examGroup === undefined ? {} : { examGroup: row.examGroup }),
 		...(row.customId === undefined ? {} : { customId: row.customId }),
-		...(row.classPeriods === undefined ? {} : { classPeriods: row.classPeriods })
+		...(row.classPeriods === undefined ? {} : { classPeriods: row.classPeriods }),
+		...(row.dayClassPeriods === undefined ? {} : { dayClassPeriods: row.dayClassPeriods })
 	}));
 }
 
@@ -475,6 +482,14 @@ export function buildSavePayload(state: WizardState, e2eTag?: string): SavePaylo
 		const row = byKey.get(`step4:ranges:${id}`);
 		return row && row.dates.length > 0 ? [...row.dates] : null;
 	};
+
+	const mockPeriods: NonNullable<SavePayload['mockPeriods']> = {};
+	for (const slot of ['mock1', 'mock2', 'mock3'] as const) {
+		if (pair(slot) === null) continue;
+		const dayClassPeriods = byKey.get(`step4:pairs:${slot}`)?.dayClassPeriods;
+		if (dayClassPeriods === undefined) continue;
+		mockPeriods[slot] = [[...dayClassPeriods[0]], [...dayClassPeriods[1]]];
+	}
 
 	const rangeIds = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'] as const;
 	const ranges: SavePayload['ranges'] = {
@@ -586,6 +601,7 @@ export function buildSavePayload(state: WizardState, e2eTag?: string): SavePaylo
 			mock3: pair('mock3'),
 			g8FieldTrip: state.step1.term === 'S2' ? pair('g8FieldTrip') : null
 		},
+		...(Object.keys(mockPeriods).length > 0 ? { mockPeriods } : {}),
 		ranges,
 		extras,
 		customs,

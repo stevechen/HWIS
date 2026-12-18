@@ -151,19 +151,16 @@ export function eslTeachingPeriods(args: {
 			event.date === args.date && eventReachesClass(event.target, args.type, args.cohortGrade)
 	);
 	// Exclusive events kill the whole day — no teaching periods.
-	if (
-		sameDay.some(
-			(e) =>
-				e.type === 'no_school' || e.type === 'exam' || e.type === 'no_class' || e.type === 'g9_mock'
-		)
-	)
+	if (sameDay.some((e) => e.type === 'no_school' || e.type === 'exam' || e.type === 'no_class'))
 		return [];
 	const partial = sameDay.find((e) => e.type === 'partial');
 	const inWindow = partial?.classPeriods ?? [];
+	const mocks = sameDay.filter((e) => e.type === 'g9_mock');
 	return args.meetings
 		.filter((m) => m.classId === args.classId && m.day === weekday)
 		.map((m) => m.period)
-		.filter((p) => inWindow.length === 0 || inWindow.includes(p));
+		.filter((p) => inWindow.length === 0 || inWindow.includes(p))
+		.filter((p) => mocks.every((mock) => (mock.classPeriods ?? []).includes(p)));
 }
 
 /**
@@ -302,11 +299,15 @@ function resolveEslDayStatus(args: {
 	if (off) return { status: 'off', cause: off.title, badges: [], outOfWindow: false };
 	const noClass = dayEvents.find((event) => event.type === 'no_class');
 	if (noClass) return { status: 'no_class', cause: noClass.title, badges: [], outOfWindow: false };
-	// A G9 mock day is exam-like: the mock replaces the lesson, so the day
-	// renders as its own chip rather than a teaching row (#224). It anchors
-	// nothing, so it never counts toward an exam.
-	const g9Mock = dayEvents.find((event) => event.type === 'g9_mock');
-	if (g9Mock) return { status: 'g9_mock', cause: g9Mock.title, badges: [], outOfWindow: false };
+	// A G9 mock day is exam-like: each mocked period renders as its own chip
+	// rather than a teaching row (#224). Surviving periods keep teaching. It
+	// anchors nothing, so it never counts toward an exam.
+	const cancelledByMock = dayEvents.find(
+		(event) => event.type === 'g9_mock' && !(event.classPeriods ?? []).includes(args.meeting.period)
+	);
+	if (cancelledByMock) {
+		return { status: 'g9_mock', cause: cancelledByMock.title, badges: [], outOfWindow: false };
+	}
 
 	const teachingPeriods = eslTeachingPeriods({
 		date: args.date,
@@ -320,7 +321,8 @@ function resolveEslDayStatus(args: {
 
 	// Oral-exam marking: conversation classes only (no CLIL), on the dates the
 	// per-class last-two-active-days rule marks ahead of each reached exam.
-	if (args.meeting.type !== 'CLIL') {
+	// Out-of-window periods never take the oral mark.
+	if (inTeachingWindow && args.meeting.type !== 'CLIL') {
 		const examTitle = args.oralDates.get(args.date);
 		if (examTitle !== undefined) {
 			const badges = [`oral ahead of ${examTitle}`];

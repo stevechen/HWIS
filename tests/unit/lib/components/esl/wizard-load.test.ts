@@ -129,6 +129,54 @@ describe('loadWizardState — recovery rules', () => {
 		});
 	});
 
+	it('loads per-day G9 mock classPeriods into step4.mockPeriods pairs', () => {
+		const rows = [
+			startRow(),
+			row({
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2026-10-12',
+				classPeriods: [8]
+			}),
+			row({
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2026-10-13',
+				classPeriods: [5, 6, 7, 8]
+			}),
+			// Mixed: day 1 is all day (no stored classPeriods), day 2 teaches P5–P8.
+			row({ type: 'g9_mock', title: 'G9 Mock Exam', target: 'G9', date: '2026-10-19' }),
+			row({
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2026-10-20',
+				classPeriods: [5, 6, 7, 8]
+			})
+		];
+		const loaded = loadWizardState(semesterSource(), rows);
+		expect(loaded.state.step4.pairs.mock1).toEqual(['2026-10-12', '2026-10-13']);
+		expect(loaded.state.step4.pairs.mock2).toEqual(['2026-10-19', '2026-10-20']);
+		expect(loaded.state.step4.mockPeriods).toEqual({
+			mock1: [[8], [5, 6, 7, 8]],
+			mock2: [[], [5, 6, 7, 8]]
+		});
+	});
+
+	it('omits mockPeriods when every mock day is all day', () => {
+		const rows = [
+			startRow(),
+			row({ type: 'g9_mock', title: 'G9 Mock Exam', target: 'G9', date: '2026-10-12' }),
+			row({ type: 'g9_mock', title: 'G9 Mock Exam', target: 'G9', date: '2026-10-13' })
+		];
+		const loaded = loadWizardState(semesterSource(), rows);
+		expect(loaded.state.step4.pairs.mock1).toEqual(['2026-10-12', '2026-10-13']);
+		expect(loaded.state.step4.mockPeriods).toBeUndefined();
+		expect('mockPeriods' in loaded.state.step4).toBe(false);
+	});
+
 	it('recovers variable-length S2 G8 Field Trip runs and leaves g8FieldTripOn false when absent', () => {
 		const withThreeDayTrip = loadWizardState(semesterSource('S2'), [
 			startRow('2027-02-15'),

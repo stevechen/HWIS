@@ -1096,6 +1096,86 @@ describe('esl/events wizard writes (#217)', () => {
 			endDate: '2025-10-15'
 		});
 	});
+
+	it('stores sorted unique classPeriods on G9 mocks and clears them back to all-day', async () => {
+		const { t, semesterId } = await seededSemester();
+		const created = await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'g9_mock',
+			title: 'G9 Mock Exam',
+			date: '2025-09-05',
+			classPeriods: [8, 6, 8]
+		});
+		if (!Array.isArray(created) || created.length !== 2) {
+			throw new Error(`expected 2 g9_mock rows, got ${JSON.stringify(created)}`);
+		}
+		const rows = await Promise.all(
+			created.map((eventId) => t.query(api.esl.events.get, { eventId }))
+		);
+		expect(rows.map((row) => row.classPeriods)).toEqual([
+			[6, 8],
+			[6, 8]
+		]);
+
+		await t.mutation(api.esl.events.update, {
+			eventId: created[0],
+			classPeriods: [7, 5]
+		});
+		expect((await t.query(api.esl.events.get, { eventId: created[0] })).classPeriods).toEqual([
+			5, 7
+		]);
+
+		await t.mutation(api.esl.events.update, { eventId: created[0], classPeriods: [] });
+		expect(
+			(await t.query(api.esl.events.get, { eventId: created[0] })).classPeriods
+		).toBeUndefined();
+
+		await t.mutation(api.esl.events.update, {
+			eventId: created[0],
+			classPeriods: [5, 6, 7, 8]
+		});
+		await t.mutation(api.esl.events.update, { eventId: created[0], clearPeriods: true });
+		expect(
+			(await t.query(api.esl.events.get, { eventId: created[0] })).classPeriods
+		).toBeUndefined();
+	});
+
+	it('refuses all eight surviving periods on a G9 mock create or update', async () => {
+		const { t, semesterId } = await seededSemester();
+		await expect(
+			t.mutation(api.esl.events.create, {
+				semesterId,
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				date: '2025-09-05',
+				classPeriods: [1, 2, 3, 4, 5, 6, 7, 8]
+			})
+		).rejects.toThrow(/at least 1 period/);
+
+		const created = await t.mutation(api.esl.events.create, {
+			semesterId,
+			type: 'g9_mock',
+			title: 'G9 Mock Exam',
+			date: '2025-09-05',
+			classPeriods: [8]
+		});
+		if (!Array.isArray(created) || created.length !== 2) {
+			throw new Error(`expected 2 g9_mock rows, got ${JSON.stringify(created)}`);
+		}
+		await expect(
+			t.mutation(api.esl.events.update, {
+				eventId: created[0],
+				classPeriods: [1, 2, 3, 4, 5, 6, 7, 8]
+			})
+		).rejects.toThrow(/at least 1 period/);
+
+		await expect(
+			t.mutation(api.esl.events.update, {
+				eventId: created[0],
+				classPeriods: [9]
+			})
+		).rejects.toThrow(/Period 9/);
+	});
 });
 
 describe('esl/events.remove', () => {

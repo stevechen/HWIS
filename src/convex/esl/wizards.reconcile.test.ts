@@ -956,3 +956,107 @@ describe('esl/wizards.updateSemester — loader-driven no-op', () => {
 		expect(after.filter((row) => row.note === 'Assembly')).toHaveLength(0);
 	});
 });
+
+describe('esl/wizards.updateSemester — G9 mock periods', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it('is a no-op when mockPeriods are unchanged', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const args = {
+			...saveArgs(),
+			mockPeriods: { mock1: [[8], [5, 6, 7, 8]] }
+		};
+		const saved = await t.mutation(api.esl.wizards.saveSemester, args);
+		const before = await snapshotRows(t, saved.semesterId);
+
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
+			...args,
+			semesterId: saved.semesterId
+		});
+		expect(summary).toMatchObject({ added: 0, changed: 0, removed: 0 });
+		expect(await snapshotRows(t, saved.semesterId)).toEqual(before);
+	});
+
+	it('patches mock classPeriods in place and clears them back to undefined', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const args = {
+			...saveArgs(),
+			mockPeriods: { mock1: [[8], [5, 6, 7, 8]] }
+		};
+		const saved = await t.mutation(api.esl.wizards.saveSemester, args);
+		const rowsBefore = await t.query(api.esl.events.listBySemester, {
+			semesterId: saved.semesterId
+		});
+		const mockRowsBefore = rowsBefore.filter(
+			(row) => row.type === 'g9_mock' && row.date < '2026-10-19'
+		);
+		expect(mockRowsBefore.map((row) => row.classPeriods)).toEqual([[8], [5, 6, 7, 8]]);
+		const mockIds = mockRowsBefore.map((row) => row._id).sort();
+
+		const swapped = await t.mutation(api.esl.wizards.updateSemester, {
+			...args,
+			semesterId: saved.semesterId,
+			mockPeriods: { mock1: [[5, 6, 7, 8], [8]] }
+		});
+		expect(swapped).toMatchObject({ added: 0, changed: 2, removed: 0 });
+		const rowsAfterSwap = await t.query(api.esl.events.listBySemester, {
+			semesterId: saved.semesterId
+		});
+		const mockRowsAfterSwap = rowsAfterSwap
+			.filter((row) => row.type === 'g9_mock' && row.date < '2026-10-19')
+			.sort((a, b) => a.date.localeCompare(b.date));
+		expect(mockRowsAfterSwap.map((row) => row._id).sort()).toEqual(mockIds);
+		expect(
+			mockRowsAfterSwap.map((row) => ({ date: row.date, classPeriods: row.classPeriods }))
+		).toEqual([
+			{ date: '2026-10-12', classPeriods: [5, 6, 7, 8] },
+			{ date: '2026-10-13', classPeriods: [8] }
+		]);
+
+		const cleared = await t.mutation(api.esl.wizards.updateSemester, {
+			...args,
+			semesterId: saved.semesterId,
+			mockPeriods: { mock1: [[], []] }
+		});
+		expect(cleared).toMatchObject({ added: 0, changed: 2, removed: 0 });
+		const rowsAfterClear = await t.query(api.esl.events.listBySemester, {
+			semesterId: saved.semesterId
+		});
+		const mockRowsAfterClear = rowsAfterClear.filter(
+			(row) => row.type === 'g9_mock' && row.date < '2026-10-19'
+		);
+		expect(mockRowsAfterClear).toHaveLength(2);
+		expect(mockRowsAfterClear.every((row) => row.classPeriods === undefined)).toBe(true);
+	});
+
+	it('shifts mock dates and periods together', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const base = {
+			...saveArgs(),
+			pairs: { mock1: ['2026-10-12', '2026-10-13'], mock2: null, mock3: null },
+			mockPeriods: { mock1: [[8], [5, 6, 7, 8]] }
+		};
+		const saved = await t.mutation(api.esl.wizards.saveSemester, base);
+
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
+			...base,
+			semesterId: saved.semesterId,
+			pairs: { mock1: ['2026-10-26', '2026-10-27'], mock2: null, mock3: null },
+			mockPeriods: { mock1: [[5, 6, 7, 8], [8]] }
+		});
+		expect(summary).toMatchObject({ added: 0, changed: 2, removed: 0 });
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId: saved.semesterId });
+		expect(
+			rows
+				.filter((row) => row.type === 'g9_mock')
+				.sort((a, b) => a.date.localeCompare(b.date))
+				.map((row) => ({ date: row.date, classPeriods: row.classPeriods }))
+		).toEqual([
+			{ date: '2026-10-26', classPeriods: [5, 6, 7, 8] },
+			{ date: '2026-10-27', classPeriods: [8] }
+		]);
+	});
+});

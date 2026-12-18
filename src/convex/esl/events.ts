@@ -16,6 +16,7 @@ import {
 	type EslReminderKind
 } from '../shared/esl_events';
 import { migrateLegacyEslEvent, migrateToReminderEslEvent } from '../shared/esl_legacy_migrations';
+import { ESL_PERIOD_NUMBERS } from '../shared/esl_timetable';
 import { eslEventTargetValidator } from './_validators';
 
 const typeValidator = v.union(
@@ -191,9 +192,20 @@ async function createExamGroup(
 async function createG9MockGroup(
 	ctx: MutationCtx,
 	semesterId: Doc<'esl_semesters'>['_id'],
-	args: { title: string; target: EslEventTarget; startDate: string; e2eTag?: string }
+	args: {
+		title: string;
+		target: EslEventTarget;
+		startDate: string;
+		classPeriods?: number[];
+		e2eTag?: string;
+	}
 ): Promise<Id<'esl_events'>[]> {
 	const dates = g9MockDates(args.startDate);
+	const rawPeriods = args.classPeriods ?? [];
+	const classPeriods =
+		rawPeriods.length === 0
+			? undefined
+			: ESL_PERIOD_NUMBERS.filter((period) => rawPeriods.includes(period));
 	for (const date of dates) {
 		await assertExclusive(ctx, { semesterId, type: 'g9_mock', date });
 	}
@@ -207,6 +219,7 @@ async function createG9MockGroup(
 				title: args.title,
 				target: args.target,
 				date,
+				...(classPeriods === undefined ? {} : { classPeriods }),
 				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
 			})
 		);
@@ -284,6 +297,7 @@ export const create = mutation({
 				title,
 				target,
 				startDate: args.date,
+				...(args.classPeriods === undefined ? {} : { classPeriods: args.classPeriods }),
 				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
 			});
 		}
@@ -378,10 +392,12 @@ export const update = mutation({
 		const isBanner = args.isBanner ?? event.isBanner;
 		const date = args.date ?? event.date;
 		const endDate = args.clearEndDate === true ? undefined : (args.endDate ?? event.endDate);
-		// A row retyped off `partial` drops its stale period list instead of
-		// keeping periods the new type no longer reads.
-		const classPeriods =
-			type !== 'partial' || args.clearPeriods === true
+		// A row retyped off `partial`/`g9_mock` drops its stale period list
+		// instead of keeping periods the new type no longer reads. A G9 mock
+		// with all periods surviving (or an empty list) is stored as an
+		// all-day mock, so the field is cleared.
+		const rawClassPeriods =
+			(type !== 'partial' && type !== 'g9_mock') || args.clearPeriods === true
 				? undefined
 				: (args.classPeriods ?? event.classPeriods);
 
@@ -391,10 +407,21 @@ export const update = mutation({
 			target: args.target ?? event.target,
 			date,
 			endDate,
-			...(classPeriods === undefined ? {} : { classPeriods }),
+			...(rawClassPeriods === undefined ? {} : { classPeriods: rawClassPeriods }),
 			...(reminderKind === undefined ? {} : { reminderKind }),
 			...(type === 'reminder' && isBanner !== undefined ? { isBanner } : {})
 		});
+
+		let classPeriods: number[] | undefined;
+		if (type === 'g9_mock') {
+			const periods = rawClassPeriods ?? [];
+			classPeriods =
+				periods.length === 0
+					? undefined
+					: ESL_PERIOD_NUMBERS.filter((period) => periods.includes(period));
+		} else {
+			classPeriods = rawClassPeriods;
+		}
 
 		await assertExclusive(ctx, {
 			semesterId: event.semesterId,

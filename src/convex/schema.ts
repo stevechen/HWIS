@@ -603,10 +603,12 @@ export default defineSchema({
 		/** Free-form note, e.g. BBQ logistics or collection reminders. */
 		note: v.optional(v.string()),
 		/**
-		 * Partial-day periods that still have class (#293): a first day
-		 * schooled from P3 carries `[3…8]`, a BBQ ending at P4 `[1…4]`.
-		 * Partials only; absent or empty means the day teaches its normal
-		 * meetings. Each number validated 1–8.
+		 * Periods that still have class on a `partial` day (#293) and on a
+		 * `g9_mock` day: a first day schooled from P3 carries `[3…8]`, a BBQ
+		 * ending at P4 `[1…4]`, and a G9 mock day teaches only the periods
+		 * listed (the rest are mocked). Absent or empty means the whole day:
+		 * partial teaches its normal meetings while a G9 mock covers all
+		 * periods. Each number validated 1–8.
 		 */
 		classPeriods: v.optional(v.array(v.number())),
 		/**

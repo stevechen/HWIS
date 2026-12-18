@@ -571,4 +571,38 @@ describe('esl/wizards.saveSemester', () => {
 			})
 		).rejects.toThrow(/overlaps/i);
 	});
+
+	it('saves per-day G9 mock classPeriods and omits them for all-day mocks', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+
+		const args = {
+			...(await saveArgs()),
+			mockPeriods: {
+				mock1: [[8], [5, 6, 7, 8]]
+			}
+		};
+		const result = await t.mutation(api.esl.wizards.saveSemester, args);
+		const rows = await t.query(api.esl.events.listBySemester, {
+			semesterId: result.semesterId
+		});
+		const mocks = rows
+			.filter((row) => row.type === 'g9_mock')
+			.map((row) => ({ date: row.date, classPeriods: row.classPeriods }))
+			.sort((a, b) => a.date.localeCompare(b.date));
+		expect(mocks).toEqual([
+			{ date: '2026-10-12', classPeriods: [8] },
+			{ date: '2026-10-13', classPeriods: [5, 6, 7, 8] },
+			{ date: '2026-10-19', classPeriods: undefined },
+			{ date: '2026-10-20', classPeriods: undefined }
+		]);
+
+		await expect(
+			t.mutation(api.esl.wizards.saveSemester, {
+				...(await saveArgs()),
+				year: '2027-2028',
+				mockPeriods: { mock1: [[8]] }
+			})
+		).rejects.toThrow(/mock day/i);
+	});
 });
