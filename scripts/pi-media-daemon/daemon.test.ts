@@ -1263,6 +1263,58 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 		expect(health.lastAppliedDesiredState).toBe('on');
 	});
 
+	it('catches up a crossed schedule transition when a schedule edit syncs slightly after the boundary', async () => {
+		const cacheDir = await makeTempDir();
+		let currentNow = tp('2026-12-18', '07:56');
+		const mock = createMockCec({ power: 'on' });
+		let manifestBody: unknown = {
+			updatedAt: 1,
+			files: [],
+			power: makePowerConfig({ globalEnabled: false, scheduleUpdatedAt: 0 })
+		};
+		const { stub } = createFetchStub(() => ({ body: manifestBody }));
+		const daemon = await createMediaDaemon({
+			cacheDir,
+			manifestUrl: 'https://hwis.convex.site/api/display/manifest',
+			displayToken: 'tv-display-token',
+			allowedOrigin: 'https://hwis.vercel.app',
+			port: 0,
+			getDriveAccessToken: async () => 'drive-token',
+			fetchImpl: stub,
+			cecController: mock,
+			now: () => currentNow
+		});
+		handles.push(daemon);
+		await daemon.syncOnce();
+		await daemon.tickPowerSchedule();
+
+		// Local tick advances slightly past 07:58 while the daemon still has the old disabled config.
+		currentNow = tp('2026-12-18', '07:58') + 5_000;
+		const beforeSync = await daemon.tickPowerSchedule();
+		expect(beforeSync.transitioned).toBe(false);
+		expect(mock.calls).toEqual([]);
+
+		// Admin saved an 07:58 Friday off window at 07:57; the daemon fetches it at 07:58:10.
+		const editedAt = tp('2026-12-18', '07:57');
+		const friDays = cloneWeeklyPowerSchedule(DEFAULT_WEEKLY_POWER_SCHEDULE);
+		friDays.fri = { enabled: true, onTime: '07:30', offTime: '07:58' };
+		currentNow = tp('2026-12-18', '07:58') + 10_000;
+		manifestBody = {
+			updatedAt: 2,
+			files: [],
+			power: makePowerConfig({
+				globalEnabled: true,
+				globalDays: friDays,
+				scheduleUpdatedAt: editedAt
+			})
+		};
+		await daemon.syncOnce();
+
+		const catchUp = await daemon.tickPowerSchedule();
+		expect(catchUp).toMatchObject({ transitioned: true, desiredState: 'off', ok: true });
+		expect(mock.calls).toEqual(['off']);
+	});
+
 	it('persists power state across restarts, dedupes commands after restart, and reconciles on boot', async () => {
 		const cacheDir = await makeTempDir();
 		const t0 = tp('2026-12-14', '09:00');
@@ -1646,6 +1698,30 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 			statusOutput = 'pwr-state: in-transition-standby-to-on\n';
 			const transitionStatus = await controller.queryPowerStatus();
 			expect(transitionStatus).toMatchObject({ ok: true, power: 'on', cecAvailable: true });
+			statusOutput = 'REPORT_POWER_STATUS (0x90):\n        pwr-state: to-on (0x02)\n';
+			expect(await controller.queryPowerStatus()).toMatchObject({
+				ok: true,
+				power: 'on',
+				cecAvailable: true
+			});
+			statusOutput = 'REPORT_POWER_STATUS (0x90):\n        pwr-state: to-standby (0x03)\n';
+			expect(await controller.queryPowerStatus()).toMatchObject({
+				ok: true,
+				power: 'standby',
+				cecAvailable: true
+			});
+			statusOutput = 'REPORT_POWER_STATUS (0x90):\n        pwr-state: on (0x00)\n';
+			expect(await controller.queryPowerStatus()).toMatchObject({
+				ok: true,
+				power: 'on',
+				cecAvailable: true
+			});
+			statusOutput = 'REPORT_POWER_STATUS (0x90):\n        pwr-state: standby (0x01)\n';
+			expect(await controller.queryPowerStatus()).toMatchObject({
+				ok: true,
+				power: 'standby',
+				cecAvailable: true
+			});
 		});
 
 		it('still succeeds via cec-ctl when Active Source cannot be sent after Image View On', async () => {
@@ -1664,10 +1740,11 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 		});
 
 		it('falls back to cec-client with stdin payloads when cec-ctl is unavailable', async () => {
+			let powOutput = 'power status: on\n';
 			const exec = makeExec(({ file, input }) => {
 				if (file === 'cec-ctl') throw new Error('cec-ctl: not found');
 				if (file === 'cec-client') {
-					if (input === 'pow 0\n') return { stdout: 'power status: on\n', stderr: '' };
+					if (input === 'pow 0\n') return { stdout: powOutput, stderr: '' };
 					return { stdout: '', stderr: '' };
 				}
 				throw new Error(`Unexpected binary ${file}`);
@@ -1700,6 +1777,22 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 			expect(
 				exec.calls.some((call) => call.file === 'cec-client' && call.input === 'pow 0\n')
 			).toBe(true);
+
+			powOutput = 'power status: in transition from standby to on\n';
+			expect(await controller.queryPowerStatus()).toMatchObject({
+				ok: true,
+				power: 'on',
+				cecAvailable: true,
+				adapter: 'cec-client'
+			});
+
+			powOutput = 'power status: in transition from on to standby\n';
+			expect(await controller.queryPowerStatus()).toMatchObject({
+				ok: true,
+				power: 'standby',
+				cecAvailable: true,
+				adapter: 'cec-client'
+			});
 		});
 
 		it('reports unavailable CEC gracefully when neither cec-ctl nor cec-client works', async () => {
@@ -1795,7 +1888,8 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 			for (const failureOutput of [
 				'Adapter is unconfigured, please configure it first.\n',
 				'Tx, Not Acknowledged\n',
-				'Physical Address           : f.f.f.f\n'
+				'Physical Address           : f.f.f.f\n',
+				'Tx, OK, Rx, Timeout\n'
 			]) {
 				const exec = makeExec(({ file, args }) => {
 					if (file === 'cec-client') throw new Error('cec-client: not found');
@@ -1822,6 +1916,40 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 				const offRes = await controller.turnOff();
 				expect(offRes.ok).toBe(false);
 				expect(offRes.error).toBeTruthy();
+			}
+		});
+
+		it('does not invoke cec-client when cec-ctl fails with a TV bus error (NACK, timeout, or FEATURE_ABORT)', async () => {
+			for (const busOutput of [
+				'Tx, Not Acknowledged\n',
+				'Tx, OK, Rx, Timeout\n',
+				'Received from TV (0): FEATURE_ABORT (0x00)\n'
+			]) {
+				const exec = makeExec(({ file, args }) => {
+					if (file === 'cec-client') {
+						throw new Error('cec-client must not be called on cec-ctl bus errors');
+					}
+					if (args.includes('--playback')) return { stdout: '', stderr: '' };
+					return { stdout: busOutput, stderr: '' };
+				});
+				const controller = createSystemCecController({
+					cecDevice: '/dev/cec0',
+					execFileImpl: exec.impl
+				});
+
+				const statusRes = await controller.queryPowerStatus();
+				expect(statusRes).toMatchObject({ ok: false, power: 'unknown', cecAvailable: false });
+				expect(statusRes.error).toBeTruthy();
+
+				const onRes = await controller.turnOn();
+				expect(onRes.ok).toBe(false);
+				expect(onRes.error).toBeTruthy();
+
+				const offRes = await controller.turnOff();
+				expect(offRes.ok).toBe(false);
+				expect(offRes.error).toBeTruthy();
+
+				expect(exec.calls.some((call) => call.file === 'cec-client')).toBe(false);
 			}
 		});
 	});

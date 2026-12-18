@@ -66,16 +66,38 @@
 		displayToken && sessionQuery.data?.valid ? { displayToken } : 'skip'
 	);
 
-	// Stable identity for "the playlist data a display should be showing". Any playlist
-	// save, schedule change, or completed Drive media sync changes this key so the local
-	// daemon is asked to sync new files without needing a browser refresh.
+	const powerScheduleSyncKey = $derived.by(() => {
+		const power = powerQuery.data;
+		if (!power) return '';
+		const overrides = power.overrides
+			.map(
+				(o) =>
+					`${o.id}:${o.startDate}:${o.endDate}:${o.kind}:${o.onTime ?? ''}:${o.offTime ?? ''}:${o.targetScope}`
+			)
+			.join(',');
+		return JSON.stringify({
+			mode: power.scheduleMode,
+			globalEnabled: power.globalEnabled,
+			scheduleUpdatedAt: power.scheduleUpdatedAt,
+			globalDays: power.globalDays,
+			customDays: power.customDays,
+			overrides
+		});
+	});
+
+	// Stable identity for "the playlist + power schedule data a display should run".
+	// Any playlist save, schedule/power change, or completed Drive media sync changes
+	// this key so the local daemon immediately syncs without waiting for its 2-min poll.
 	const displaySyncKey = $derived.by(() => {
 		const data = playlistQuery.data;
-		if (!data) return '';
-		const schedules = data.schedules
-			.map((s) => `${s.id}:${s.playlistId}:${s.startAt}:${s.endAt}`)
-			.join(',');
-		return `${data.playlistId ?? ''}:${data.updatedAt}:${data.driveLastSyncedAt ?? 0}:${schedules}`;
+		const powerKey = powerScheduleSyncKey;
+		if (!data && !powerKey) return '';
+		const playlistPart = data
+			? `${data.playlistId ?? ''}:${data.updatedAt}:${data.driveLastSyncedAt ?? 0}:${data.schedules
+					.map((s) => `${s.id}:${s.playlistId}:${s.startAt}:${s.endAt}`)
+					.join(',')}`
+			: '';
+		return powerKey ? `${playlistPart}|${powerKey}` : playlistPart;
 	});
 
 	// Allow local loopback override via ?mediaBase= (for tests/dev); restrict to http/https + loopback/same-origin

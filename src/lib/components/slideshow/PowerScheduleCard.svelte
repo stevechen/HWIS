@@ -73,7 +73,11 @@
 				enabled: globalEnabled,
 				days: validated
 			});
-			onFeedback({ success: 'Saved Global Default TV power schedule.' });
+			onFeedback({
+				success: globalEnabled
+					? 'Saved and enabled Global Default TV power schedule.'
+					: 'Saved Global Default TV power schedule (currently disabled — check Enable to activate).'
+			});
 		} catch (err) {
 			onFeedback({
 				error:
@@ -257,9 +261,16 @@
 	<!-- Global Default TV Power Schedule -->
 	<Card.Root data-testid="admin-slideshow.power-schedule-card">
 		<Card.Header>
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<CalendarClock class="text-primary size-5" />
 				<Card.Title>Global Default TV Power Schedule</Card.Title>
+				{#if powerState.globalSchedule.enabled}
+					<Badge class="border-transparent bg-emerald-600 text-white">Enabled</Badge>
+				{:else}
+					<Badge variant="secondary" class="border-transparent bg-amber-100 text-amber-900">
+						Disabled
+					</Badge>
+				{/if}
 			</div>
 			<Card.Description>
 				All times use <strong>Asia/Taipei</strong>. Displays set to Inherit Global Default follow
@@ -277,6 +288,16 @@
 				/>
 				<span>Enable Global Power Schedule (Asia/Taipei)</span>
 			</label>
+
+			{#if !globalEnabled}
+				<p
+					class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+					data-testid="admin-slideshow.global-power-disabled-note"
+				>
+					Global schedule is currently disabled. Check the box above and click Save Global Schedule
+					so displays set to Inherit Global Default turn on and off automatically.
+				</p>
+			{/if}
 
 			<WeeklyPowerScheduleEditor
 				days={globalDays}

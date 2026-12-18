@@ -561,11 +561,19 @@ describe('/admin/slideshow Displays & Power tab (#321)', () => {
 			})
 		);
 
+		await expect.element(page.getByText('Disabled', { exact: true })).toBeVisible();
+		await expect
+			.element(page.getByTestId('admin-slideshow.global-power-disabled-note'))
+			.toBeVisible();
+
 		const enable = page.getByRole('checkbox', {
 			name: 'Enable Global Power Schedule (Asia/Taipei)'
 		});
 		await expect.element(enable).not.toBeChecked();
 		await enable.click();
+		await expect
+			.element(page.getByTestId('admin-slideshow.global-power-disabled-note'))
+			.not.toBeInTheDocument();
 
 		await page.getByLabelText('Monday on time').fill('06:00');
 		await page.getByLabelText('Monday off time').fill('14:00');

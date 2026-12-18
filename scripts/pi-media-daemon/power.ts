@@ -137,21 +137,28 @@ function extractCecCtlOutputError(output: string): string | null {
 	if (/tx,\s*(?:not acknowledged|max retries|error|arbitration lost)/i.test(output)) {
 		return 'TV did not acknowledge HDMI-CEC command (check TV CEC setting or HDMI port)';
 	}
-	if (/timed out waiting for reply/i.test(output)) {
+	if (/(?:timed out waiting for reply|rx,\s*timeout)/i.test(output)) {
 		return 'Timed out waiting for HDMI-CEC reply from TV';
+	}
+	if (/feature_abort/i.test(output)) {
+		return 'TV rejected HDMI-CEC command (FEATURE_ABORT)';
 	}
 	return null;
 }
 
 function parsePowerStatusOutput(output: string): ReportedPowerState {
 	const normalized = output.toLowerCase();
-	const stateMatch = /(?:pwr-state|power\s+status)\s*[:=]\s*([a-z-]+)/.exec(normalized);
+	const stateMatch = /(?:pwr-state|power\s+status)\s*[:=]\s*([^\r\n]+)/.exec(normalized);
 	if (stateMatch) {
-		const raw = stateMatch[1];
-		if (raw === 'on') return 'on';
-		if (raw === 'standby') return 'standby';
-		if (raw.startsWith('in-transition-standby-to-on')) return 'on';
-		if (raw.startsWith('in-transition-to-standby')) return 'standby';
+		const raw = stateMatch[1].trim();
+		if (/^on(?:\b|\s|\()/.test(raw)) return 'on';
+		if (/^standby(?:\b|\s|\()/.test(raw)) return 'standby';
+		if (/^(?:to-on|in[- ]transition(?:[- ]from)?[- ]standby[- ]to[- ]on)\b/.test(raw)) {
+			return 'on';
+		}
+		if (/^(?:to-standby|in[- ]transition(?:[- ]from[- ]on)?[- ]to[- ]standby)\b/.test(raw)) {
+			return 'standby';
+		}
 		return 'unknown';
 	}
 	if (/\bstandby\b/.test(normalized)) return 'standby';
@@ -214,6 +221,22 @@ export function createSystemCecController(
 		return first;
 	}
 
+	type CecCtlAttempt<T> = { result: T; busError: boolean };
+
+	function isCecCtlUnavailableError(err: unknown): boolean {
+		if (
+			typeof err === 'object' &&
+			err !== null &&
+			'code' in err &&
+			(err as { code?: unknown }).code === 'ENOENT'
+		) {
+			return true;
+		}
+		return /not found|enoent|no such file|permission denied|eacces|failed to open/i.test(
+			errorMessage(err)
+		);
+	}
+
 	async function runCecClient(input: string) {
 		return exec('cec-client', ['-s', '-d', '1'], {
 			input,
@@ -221,15 +244,18 @@ export function createSystemCecController(
 		});
 	}
 
-	async function cecCtlTurnOn(device: string): Promise<CecCommandResult> {
+	async function cecCtlTurnOn(device: string): Promise<CecCtlAttempt<CecCommandResult>> {
 		try {
 			const res = await runCecCtlCommand(device, ['--to', '0', '--image-view-on']);
 			const outputErr = extractCecCtlOutputError(`${res.stdout}\n${res.stderr}`);
 			if (outputErr) {
-				return { ok: false, adapter: 'cec-ctl', error: outputErr };
+				return { result: { ok: false, adapter: 'cec-ctl', error: outputErr }, busError: true };
 			}
 		} catch (err) {
-			return { ok: false, adapter: 'cec-ctl', error: errorMessage(err) };
+			return {
+				result: { ok: false, adapter: 'cec-ctl', error: errorMessage(err) },
+				busError: !isCecCtlUnavailableError(err)
+			};
 		}
 		// Broadcast Active Source so the TV switches to this HDMI input; failure
 		// is non-fatal because Image View On already woke the display.
@@ -242,45 +268,57 @@ export function createSystemCecController(
 		} catch {
 			// Best-effort
 		}
-		return { ok: true, adapter: 'cec-ctl' };
+		return { result: { ok: true, adapter: 'cec-ctl' }, busError: false };
 	}
 
-	async function cecCtlTurnOff(device: string): Promise<CecCommandResult> {
+	async function cecCtlTurnOff(device: string): Promise<CecCtlAttempt<CecCommandResult>> {
 		try {
 			const res = await runCecCtlCommand(device, ['--to', '0', '--standby']);
 			const outputErr = extractCecCtlOutputError(`${res.stdout}\n${res.stderr}`);
 			if (outputErr) {
-				return { ok: false, adapter: 'cec-ctl', error: outputErr };
+				return { result: { ok: false, adapter: 'cec-ctl', error: outputErr }, busError: true };
 			}
-			return { ok: true, adapter: 'cec-ctl' };
+			return { result: { ok: true, adapter: 'cec-ctl' }, busError: false };
 		} catch (err) {
-			return { ok: false, adapter: 'cec-ctl', error: errorMessage(err) };
+			return {
+				result: { ok: false, adapter: 'cec-ctl', error: errorMessage(err) },
+				busError: !isCecCtlUnavailableError(err)
+			};
 		}
 	}
 
-	async function cecCtlQueryPowerStatus(device: string): Promise<CecStatusResult> {
+	async function cecCtlQueryPowerStatus(device: string): Promise<CecCtlAttempt<CecStatusResult>> {
 		try {
 			const result = await runCecCtlCommand(device, ['--to', '0', '--give-device-power-status']);
 			const combined = `${result.stdout}\n${result.stderr}`;
 			const outputErr = extractCecCtlOutputError(combined);
 			if (outputErr) {
 				return {
+					result: {
+						ok: false,
+						power: 'unknown',
+						cecAvailable: false,
+						adapter: 'cec-ctl',
+						error: outputErr
+					},
+					busError: true
+				};
+			}
+			const power = parsePowerStatusOutput(combined);
+			return {
+				result: { ok: true, power, cecAvailable: true, adapter: 'cec-ctl' },
+				busError: false
+			};
+		} catch (err) {
+			return {
+				result: {
 					ok: false,
 					power: 'unknown',
 					cecAvailable: false,
 					adapter: 'cec-ctl',
-					error: outputErr
-				};
-			}
-			const power = parsePowerStatusOutput(combined);
-			return { ok: true, power, cecAvailable: true, adapter: 'cec-ctl' };
-		} catch (err) {
-			return {
-				ok: false,
-				power: 'unknown',
-				cecAvailable: false,
-				adapter: 'cec-ctl',
-				error: errorMessage(err)
+					error: errorMessage(err)
+				},
+				busError: !isCecCtlUnavailableError(err)
 			};
 		}
 	}
@@ -325,20 +363,27 @@ export function createSystemCecController(
 	}
 
 	async function withCecFallback<T extends { ok: boolean; error?: string }>(
-		runCtl: (device: string) => Promise<T>,
+		runCtl: (device: string) => Promise<CecCtlAttempt<T>>,
 		runClient: () => Promise<T>,
 		makeUnavailable: (error: string) => T
 	): Promise<T> {
 		const devices = resolveCecDevices(options.cecDevice);
 		const errors: string[] = [];
+		let sawBusError = false;
 		if (devices.length > 0) {
 			for (const device of devices) {
-				const ctl = await runCtl(device);
-				if (ctl.ok) return ctl;
-				errors.push(`cec-ctl (${device}): ${ctl.error ?? 'failed'}`);
+				const attempt = await runCtl(device);
+				if (attempt.result.ok) return attempt.result;
+				sawBusError = sawBusError || attempt.busError;
+				errors.push(`cec-ctl (${device}): ${attempt.result.error ?? 'failed'}`);
 			}
 		} else {
 			errors.push('no /dev/cec adapter found');
+		}
+		// Never run cec-client after a cec-ctl TV/bus error: cec-client clears
+		// /dev/cec* logical addresses on exit, leaving subsequent cec-ctl calls unconfigured.
+		if (sawBusError) {
+			return makeUnavailable(`HDMI-CEC unavailable (${errors.join('; ')})`);
 		}
 		const client = await runClient();
 		if (client.ok) return client;
@@ -645,10 +690,12 @@ export function createPowerManager(options: PowerManagerOptions): PowerManager {
 		if (command.action === 'on') {
 			res = await options.cecController.turnOn();
 			state.lastAppliedDesiredState = 'on';
+			state.lastTickMs = nowMs;
 			applyCommandResultToRuntime('on', res);
 		} else if (command.action === 'off') {
 			res = await options.cecController.turnOff();
 			state.lastAppliedDesiredState = 'off';
+			state.lastTickMs = nowMs;
 			applyCommandResultToRuntime('off', res);
 		} else {
 			const status = await options.cecController.queryPowerStatus();
@@ -665,16 +712,47 @@ export function createPowerManager(options: PowerManagerOptions): PowerManager {
 		state.lastExecutedCommandId = command.commandId;
 		state.lastCommandStatus = res.ok ? 'succeeded' : 'failed';
 		state.lastCommandError = res.ok ? null : (res.error ?? 'CEC command failed');
+		console.log(
+			`[hwis-media-daemon] Power command ${command.action} (${command.commandId}) -> ${state.lastCommandStatus}`
+		);
 		await persistState();
 		await postStatusReport();
 		return { deduped: false, executed: true, status: state.lastCommandStatus };
+	}
+
+	function powerScheduleSignature(config: DisplayPowerConfigPayload | null): string {
+		if (!config) return '';
+		return JSON.stringify({
+			scheduleMode: config.scheduleMode,
+			globalEnabled: config.globalEnabled,
+			scheduleUpdatedAt: config.scheduleUpdatedAt,
+			globalDays: config.globalDays,
+			customDays: config.customDays,
+			overrides: config.overrides
+		});
 	}
 
 	async function applyManifestPowerUnlocked(
 		power: DisplayPowerConfigPayload | undefined
 	): Promise<PowerCommandExecutionResult> {
 		await loadStateIfNeeded();
-		state.config = power ?? null;
+		const prevConfig = state.config;
+		const prevSig = powerScheduleSignature(prevConfig);
+		const nextConfig = power ?? null;
+		state.config = nextConfig;
+		// If a schedule edit was saved before the daemon synced and local ticks already
+		// moved past `scheduleUpdatedAt`, roll `lastTickMs` back just before the edit so
+		// the next tick catches any newly crossed transition.
+		if (
+			prevSig !== '' &&
+			nextConfig &&
+			powerScheduleSignature(nextConfig) !== prevSig &&
+			nextConfig.scheduleUpdatedAt > (prevConfig?.scheduleUpdatedAt ?? 0) &&
+			state.lastTickMs !== null &&
+			state.lastTickMs >= nextConfig.scheduleUpdatedAt
+		) {
+			state.lastTickMs = Math.max(0, nextConfig.scheduleUpdatedAt - 1);
+		}
 		await persistState();
 		if (power?.lastCommand && power.lastCommand.commandId !== state.lastExecutedCommandId) {
 			return executeCommandUnlocked(power.lastCommand);
@@ -690,6 +768,7 @@ export function createPowerManager(options: PowerManagerOptions): PowerManager {
 		state.lastAppliedDesiredState = target;
 		state.lastTickMs = nowMs;
 		applyCommandResultToRuntime(target, res);
+		console.log(`[hwis-media-daemon] Power schedule transition -> ${target} (cecOk=${res.ok})`);
 		await persistState();
 		await postStatusReport();
 		return { ok: res.ok };

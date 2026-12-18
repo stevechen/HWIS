@@ -659,4 +659,108 @@ describe('/display/slideshow live power forwarding and blanking (#320)', () => {
 			fetchSpy.mockRestore();
 		}
 	});
+
+	it('triggers POST /sync immediately when power schedules or overrides change, but not for manual commands', async () => {
+		window.localStorage.setItem(DISPLAY_TOKEN_STORAGE_KEY, 'valid-token-xyz');
+		mockMutation.mockResolvedValue({ updated: true, lastSeenAt: Date.now() });
+
+		const initialPower = makePowerPayload({ scheduleMode: 'inherit', globalEnabled: false });
+		const powerState = new SvelteMap<string, DisplayPowerConfigPayload>();
+		powerState.set('data', initialPower);
+		const playlist = makePlaylist();
+
+		mockUseQuery.mockImplementation((fn: unknown, argsFn: () => unknown) => ({
+			get data() {
+				if (argsFn() === 'skip') return undefined;
+				const name = fnName(fn);
+				if (name === 'displays:getSession') {
+					return { valid: true, displayId: 'disp-1', name: 'Main Lobby TV' };
+				}
+				if (name === 'slideshow:getForDisplay') {
+					return playlist;
+				}
+				if (name === 'displayPower:getForDisplay') {
+					return powerState.get('data');
+				}
+				return undefined;
+			},
+			isLoading: false,
+			error: undefined
+		}));
+
+		const fetchCalls: FetchRecord[] = [];
+		const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+			fetchCalls.push({ url: requestUrl(input), init });
+			return Promise.resolve(
+				new Response(JSON.stringify({ ok: true, downloaded: 0 }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				})
+			);
+		});
+
+		try {
+			render(SlideshowPage);
+
+			const syncCalls = () => fetchCalls.filter((call) => call.url.endsWith('/sync'));
+			const commandCalls = () => fetchCalls.filter((call) => call.url.endsWith('/power/command'));
+
+			await vi.waitFor(() => expect(syncCalls()).toHaveLength(1));
+
+			// A manual On/Off/Refresh command must forward to /power/command without triggering /sync.
+			const now = Date.now();
+			powerState.set('data', {
+				...initialPower,
+				lastCommand: {
+					commandId: 'cmd-manual-only',
+					action: 'off',
+					issuedAt: now,
+					expiresAt: now + 60_000
+				}
+			});
+			await vi.waitFor(() => expect(commandCalls()).toHaveLength(1));
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(syncCalls()).toHaveLength(1);
+
+			// Enabling the global schedule triggers an immediate /sync.
+			powerState.set('data', {
+				...initialPower,
+				globalEnabled: true,
+				scheduleUpdatedAt: now + 100
+			});
+			await vi.waitFor(() => expect(syncCalls()).toHaveLength(2));
+
+			// Updating weekly hours triggers an immediate /sync.
+			const editedDays = cloneWeeklyPowerSchedule(initialPower.globalDays);
+			editedDays.mon = { enabled: true, onTime: '07:30', offTime: '16:30' };
+			powerState.set('data', {
+				...initialPower,
+				globalEnabled: true,
+				globalDays: editedDays,
+				scheduleUpdatedAt: now + 200
+			});
+			await vi.waitFor(() => expect(syncCalls()).toHaveLength(3));
+
+			// Adding a date override triggers an immediate /sync.
+			powerState.set('data', {
+				...initialPower,
+				globalEnabled: true,
+				globalDays: editedDays,
+				overrides: [
+					{
+						id: 'ov-1',
+						startDate: '2026-12-25',
+						endDate: '2026-12-25',
+						kind: 'off',
+						targetScope: 'all',
+						displayIds: []
+					}
+				],
+				scheduleUpdatedAt: now + 300
+			});
+			await vi.waitFor(() => expect(syncCalls()).toHaveLength(4));
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
 });
