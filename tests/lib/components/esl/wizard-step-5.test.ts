@@ -1259,7 +1259,7 @@ describe('Step 5 Panel (S2 G8 Field Trip)', () => {
 		await renderReactive(s2);
 
 		await page.getByRole('button', { name: 'Edit G8 Field Trip' }).click();
-		await page.getByRole('button', { name: 'Cancel G8 Field Trip for this semester' }).click();
+		await page.getByRole('button', { name: 'Delete G8 Field Trip' }).click();
 		expect(s2.step4.g8FieldTripOn).toBe(false);
 		expect(s2.step4.pairs.g8FieldTrip).toBeNull();
 		await expect
@@ -1334,5 +1334,329 @@ describe('Step 5 Panel (S2 G8 Field Trip)', () => {
 		// Clicking Cancel in the armed status banner disarms and hides the cursor label
 		await page.getByRole('status').getByRole('button', { name: 'Cancel' }).click();
 		await expect.element(cursorLabel).not.toBeInTheDocument();
+	});
+});
+
+describe('Step 5 Panel (delete placed events)', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		Object.assign(mockState, structuredClone(initialMockState));
+	});
+
+	async function renderReactiveState(
+		initial: WizardState,
+		extraProps: { mode?: 'create' | 'edit'; markSaved?: () => void } = {}
+	) {
+		const holder: {
+			rerender?: (props: {
+				state: WizardState;
+				update: typeof update;
+				mode?: 'create' | 'edit';
+				markSaved?: () => void;
+			}) => Promise<void>;
+		} = {};
+		function update(mutate: (draft: WizardState) => void) {
+			mutate(initial);
+			void holder.rerender?.({ state: { ...initial }, update, ...extraProps });
+		}
+		const rendered = await render(Step5Panel, { state: initial, update, ...extraProps });
+		holder.rerender = rendered.rerender;
+		return rendered;
+	}
+
+	function fullyPlacedS1(): WizardState {
+		const state = structuredClone(initialMockState);
+		state.step4.pairs.mock2 = ['2026-10-26', '2026-10-27'];
+		state.step4.ranges = {
+			q1: ['2026-09-14', '2026-09-16', '2026-09-18'],
+			q2: ['2026-09-28', '2026-09-30', '2026-10-02'],
+			q3: ['2026-10-19', '2026-10-21', '2026-10-23'],
+			q4: ['2026-10-26', '2026-10-28', '2026-10-30'],
+			q5: ['2026-11-16', '2026-11-18', '2026-11-20'],
+			q6: ['2027-01-11', '2027-01-13', '2027-01-15'],
+			pd1: ['2026-09-14', '2026-09-18'],
+			pd2: ['2026-10-19', '2026-10-23'],
+			pd3: ['2026-11-23', '2026-11-27'],
+			rd1: ['2026-09-21', '2026-09-25'],
+			rd2: ['2026-10-26', '2026-10-30'],
+			rd3: ['2026-11-30', '2026-12-04'],
+			pcheck: ['2026-12-28', '2026-12-31'],
+			wcheck: ['2027-01-04', '2027-01-08']
+		};
+		return state;
+	}
+
+	it('deletes G9 Mock 1 back to Needs placement, switches Save to draft, and allows re-placing', async () => {
+		const state = fullyPlacedS1();
+		await renderReactiveState(state);
+
+		await expect.element(page.getByTestId('wizard.step-5-save')).toHaveTextContent('Save semester');
+		await page.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
+
+		const popover = page.getByTestId('wizard.step-5-edit-popover');
+		await expect.element(popover).toBeInTheDocument();
+		const deleteBtn = popover.getByTestId('wizard.step-5-edit-delete');
+		await expect.element(deleteBtn).toHaveTextContent('Delete');
+		await expect.element(deleteBtn).toHaveAttribute('aria-label', 'Delete G9 Mock 1');
+		await deleteBtn.click();
+
+		await expect.element(popover).not.toBeInTheDocument();
+		expect(state.step4.pairs.mock1).toBeNull();
+		await expect
+			.element(
+				page.getByTestId('wizard.step-5-calendar').getByRole('button', { name: 'Edit G9 Mock 1' })
+			)
+			.not.toBeInTheDocument();
+		const dock = page.getByTestId('wizard.step-5-dock');
+		await expect.element(dock).toMatchTextContent('Needs placement');
+		await expect.element(dock.getByRole('button', { name: 'G9 Mock 1' })).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('wizard.step-5-save'))
+			.toHaveTextContent('Save semester draft');
+
+		// Re-place G9 Mock 1 from the dock
+		await dock.getByRole('button', { name: 'G9 Mock 1' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
+		expect(state.step4.pairs.mock1).toEqual(['2026-10-14', '2026-10-15']);
+		await expect
+			.element(
+				page.getByTestId('wizard.step-5-calendar').getByRole('button', { name: 'Edit G9 Mock 1' })
+			)
+			.toBeInTheDocument();
+		await expect.element(page.getByTestId('wizard.step-5-save')).toHaveTextContent('Save semester');
+	});
+
+	it('deletes legacy G9 Mock 3 without adding a G9 Mock 3 placeholder to the dock', async () => {
+		const state = fullyPlacedS1();
+		state.step4.pairs.mock3 = ['2026-11-23', '2026-11-24'];
+		await renderReactiveState(state);
+
+		await page.getByRole('button', { name: 'Edit G9 Mock 3' }).click();
+		await page.getByTestId('wizard.step-5-edit-delete').click();
+
+		expect(state.step4.pairs.mock3).toBeNull();
+		await expect
+			.element(
+				page.getByTestId('wizard.step-5-calendar').getByRole('button', { name: 'Edit G9 Mock 3' })
+			)
+			.not.toBeInTheDocument();
+		const dock = page.getByTestId('wizard.step-5-dock');
+		await expect.element(dock.getByRole('button', { name: 'G9 Mock 3' })).not.toBeInTheDocument();
+		await expect.element(dock).toMatchTextContent('G9 Mock 3 removed from calendar.');
+	});
+
+	it('deletes Anniversary (plus Anniversary makeup), BBQ, Sports Day, and Custom events via Delete button', async () => {
+		const state = fullyPlacedS1();
+		state.step4.annivOn = true;
+		state.step4.singles.anniv = '2026-09-02';
+		state.step4.singles.makeup = '2026-09-03';
+		state.step4.bbqOn = true;
+		state.step4.singles.bbq = '2026-09-25';
+		state.step5.customEvents = [
+			{
+				id: 'custom-1',
+				type: 'meeting',
+				date: '2026-09-09',
+				target: 'G7',
+				subType: 'partial',
+				note: 'G7 Photos',
+				classPeriods: [1, 2]
+			},
+			{
+				id: 'custom-2',
+				type: 'meeting',
+				date: '2026-09-10',
+				target: 'all',
+				subType: 'no_class',
+				note: 'Assembly'
+			},
+			{
+				id: 'custom-3',
+				type: 'meeting',
+				date: '2026-09-11',
+				target: 'CLIL',
+				subType: 'task',
+				note: 'Collect slips'
+			},
+			{
+				id: 'custom-4',
+				type: 'banner',
+				target: 'all',
+				startDate: '2026-12-14',
+				endDate: '2026-12-18',
+				bannerText: 'Spirit Week'
+			}
+		];
+		await renderReactiveState(state);
+
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+
+		// Anniversary removes both Anniversary and Anniversary makeup and unchecks School Anniversary
+		await calendar.getByRole('button', { name: 'Edit Anniversary', exact: true }).click();
+		await page.getByTestId('wizard.step-5-edit-delete').click();
+		expect(state.step4.annivOn).toBe(false);
+		expect(state.step4.singles.anniv).toBeNull();
+		expect(state.step4.singles.makeup).toBeNull();
+		await expect
+			.element(calendar.getByRole('button', { name: 'Edit Anniversary makeup', exact: true }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('checkbox', { name: 'School Anniversary happens this semester' }))
+			.not.toBeChecked();
+
+		// BBQ
+		await calendar.getByRole('button', { name: 'Edit BBQ', exact: true }).click();
+		await page.getByTestId('wizard.step-5-edit-delete').click();
+		expect(state.step4.bbqOn).toBe(false);
+		expect(state.step4.singles.bbq).toBeNull();
+		await expect
+			.element(page.getByRole('checkbox', { name: 'BBQ happens this semester' }))
+			.not.toBeChecked();
+
+		// Sports Day
+		await calendar.getByRole('button', { name: 'Edit Sports Day', exact: true }).click();
+		await page.getByTestId('wizard.step-5-edit-delete').click();
+		expect(state.step4.sportsOn).toBe(false);
+		expect(state.step4.singles.sports).toBeNull();
+		await expect
+			.element(page.getByRole('checkbox', { name: 'Sports Day happens this semester' }))
+			.not.toBeChecked();
+
+		// Custom events (partial, no_class, task, banner)
+		for (const editName of [
+			'Edit Partial day',
+			'Edit No class',
+			'Edit Collect slips',
+			'Edit Spirit Week'
+		]) {
+			await calendar.getByRole('button', { name: editName, exact: true }).click();
+			const delBtn = page.getByTestId('wizard.step-5-edit-delete');
+			await expect.element(delBtn).toHaveTextContent('Delete');
+			await delBtn.click();
+		}
+		expect(state.step5.customEvents).toEqual([]);
+	});
+
+	it('does not show Delete button for non-deletable events', async () => {
+		const state = fullyPlacedS1();
+		state.step4.annivOn = true;
+		state.step4.singles.anniv = '2026-09-02';
+		state.step4.singles.makeup = '2026-09-03';
+		state.step4.singles.grad = '2027-01-15';
+		state.step4.extras = [
+			{ id: 'extra-1', name: 'Winter Break', start: '2026-12-21', end: '2026-12-22' }
+		];
+		await renderReactiveState(state);
+
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+		const nonDeletableLabels = [
+			'Edit Exam 1',
+			'Edit Quiz 1',
+			'Edit Passport Due 1',
+			'Edit Passport Check',
+			'Edit Anniversary makeup',
+			'Edit Graduation',
+			'Edit 🎉 Winter Break'
+		];
+
+		for (const editName of nonDeletableLabels) {
+			await calendar.getByRole('button', { name: editName, exact: true }).click();
+			const popover = page.getByTestId('wizard.step-5-edit-popover');
+			await expect.element(popover).toBeInTheDocument();
+			await expect
+				.element(popover.getByTestId('wizard.step-5-edit-delete'))
+				.not.toBeInTheDocument();
+			await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
+		}
+	});
+
+	it('tracks deletedEventIds in edit mode for updateSemester and clears them when re-placed', async () => {
+		const state = fullyPlacedS1();
+		state.semesterId = 'sem_s1';
+		state.step5.customEvents = [
+			{
+				id: 'custom-1',
+				type: 'meeting',
+				date: '2026-09-09',
+				target: 'all',
+				subType: 'no_class',
+				note: 'Assembly'
+			}
+		];
+		state.step5.loadedEventIds = {
+			'step4:pairs:mock1': ['evt_mock1_a', 'evt_mock1_b'],
+			'custom:custom-1': ['evt_custom_1']
+		};
+
+		const summary = {
+			added: 0,
+			changed: 0,
+			removed: 3,
+			startDateChanged: false,
+			dryRun: true,
+			addedEvents: [],
+			changedEvents: [],
+			removedEvents: [
+				{ eventId: 'evt_mock1_a', title: 'G9 Mock Exam', date: '2026-10-12' },
+				{ eventId: 'evt_mock1_b', title: 'G9 Mock Exam', date: '2026-10-13' },
+				{ eventId: 'evt_custom_1', title: 'No class', date: '2026-09-09' }
+			]
+		};
+		actionMock.mockResolvedValue(summary);
+
+		await renderReactiveState(state, { mode: 'edit', markSaved: vi.fn() });
+		const calendar = page.getByTestId('wizard.step-5-calendar');
+
+		// Delete G9 Mock 1 then re-place it -> deletedEventIds clears
+		await calendar.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
+		await page.getByTestId('wizard.step-5-edit-delete').click();
+		expect(state.step5.deletedEventIds).toEqual(['evt_mock1_a', 'evt_mock1_b']);
+
+		await page.getByTestId('wizard.step-5-dock').getByRole('button', { name: 'G9 Mock 1' }).click();
+		await page.getByTestId('wizard.step-5-calendar.date-2026-10-14').click();
+		expect(state.step5.deletedEventIds).toBeUndefined();
+
+		// Delete G9 Mock 1 and custom-1 again, then save -> both sent in deleteEventIds
+		await calendar.getByRole('button', { name: 'Edit G9 Mock 1' }).click();
+		await page.getByTestId('wizard.step-5-edit-delete').click();
+		await calendar.getByRole('button', { name: 'Edit No class' }).click();
+		await page.getByTestId('wizard.step-5-edit-delete').click();
+
+		await page.getByRole('button', { name: 'Save changes' }).click();
+		await expect.element(page.getByTestId('wizard.step-5-edit-summary')).toBeInTheDocument();
+		expect(actionMock.mock.calls[0]?.[1]).toMatchObject({
+			semesterId: 'sem_s1',
+			dryRun: true,
+			deleteEventIds: ['evt_mock1_a', 'evt_mock1_b', 'evt_custom_1']
+		});
+
+		await page.getByTestId('wizard.step-5-apply').click();
+		await vi.waitFor(() => expect(actionMock).toHaveBeenCalledTimes(2));
+		expect(actionMock.mock.calls[1]?.[1]).toMatchObject({
+			semesterId: 'sem_s1',
+			dryRun: false,
+			deleteEventIds: ['evt_mock1_a', 'evt_mock1_b', 'evt_custom_1']
+		});
+	});
+
+	it('omits deleteEventIds in edit mode when no loaded events were deleted', async () => {
+		const state = fullyPlacedS1();
+		state.semesterId = 'sem_s1';
+		actionMock.mockResolvedValue({
+			added: 0,
+			changed: 0,
+			removed: 0,
+			startDateChanged: false,
+			dryRun: true,
+			addedEvents: [],
+			changedEvents: [],
+			removedEvents: []
+		});
+
+		await renderReactiveState(state, { mode: 'edit', markSaved: vi.fn() });
+		await page.getByRole('button', { name: 'Save changes' }).click();
+		await expect.element(page.getByTestId('wizard.step-5-edit-summary')).toBeInTheDocument();
+		const dryArgs = actionMock.mock.calls[0]?.[1] as Record<string, unknown>;
+		expect('deleteEventIds' in dryArgs).toBe(false);
 	});
 });

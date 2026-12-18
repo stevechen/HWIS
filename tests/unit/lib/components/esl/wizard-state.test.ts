@@ -222,5 +222,33 @@ describe('wizardState', () => {
 
 			expect(storage.getItem(WIZARD_STORAGE_KEY)).toBeNull();
 		});
+
+		it('preserves valid step5 loadedEventIds and deletedEventIds and drops invalid entries', () => {
+			const storage = new MemoryStorage();
+			storage.setItem(
+				WIZARD_STORAGE_KEY,
+				JSON.stringify({
+					version: WIZARD_STATE_VERSION,
+					state: {
+						step5: {
+							customEvents: [],
+							eventEdits: [],
+							loadedEventIds: {
+								'step4:pairs:mock1': ['evt-1', '', 42, 'evt-2'],
+								'custom:custom-1': 'not-an-array',
+								'step4:singles:sports': []
+							},
+							deletedEventIds: ['evt-1', '', null, 'evt-3']
+						}
+					}
+				})
+			);
+
+			const restored = readWizardState(storage, OCTOBER_SEED);
+			expect(restored.state.step5.loadedEventIds).toEqual({
+				'step4:pairs:mock1': ['evt-1', 'evt-2']
+			});
+			expect(restored.state.step5.deletedEventIds).toEqual(['evt-1', 'evt-3']);
+		});
 	});
 });

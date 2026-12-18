@@ -191,6 +191,10 @@ export interface WizardEventEdit {
 export interface WizardStep5State {
 	customEvents: WizardCustomEvent[];
 	eventEdits: WizardEventEdit[];
+	/** Edit mode: loaded DB row IDs keyed by preview event key (for explicit delete). */
+	loadedEventIds?: Record<string, string[]>;
+	/** Edit mode: DB row IDs explicitly marked for deletion on save. */
+	deletedEventIds?: string[];
 }
 
 export interface WizardState {
@@ -473,7 +477,26 @@ function parseStep5(raw: unknown, seeded: WizardStep5State): WizardStep5State {
 				];
 			})
 		: seeded.eventEdits;
-	return { customEvents, eventEdits };
+	let loadedEventIds: Record<string, string[]> | undefined;
+	if (isRecord(raw.loadedEventIds)) {
+		const parsed: Record<string, string[]> = {};
+		for (const [key, value] of Object.entries(raw.loadedEventIds)) {
+			if (!Array.isArray(value)) continue;
+			const ids = value.filter((id): id is string => typeof id === 'string' && id !== '');
+			if (ids.length > 0) parsed[key] = ids;
+		}
+		if (Object.keys(parsed).length > 0) loadedEventIds = parsed;
+	}
+	const rawDeleted = Array.isArray(raw.deletedEventIds)
+		? raw.deletedEventIds.filter((id): id is string => typeof id === 'string' && id !== '')
+		: [];
+	const deletedEventIds = rawDeleted.length > 0 ? rawDeleted : undefined;
+	return {
+		customEvents,
+		eventEdits,
+		...(loadedEventIds === undefined ? {} : { loadedEventIds }),
+		...(deletedEventIds === undefined ? {} : { deletedEventIds })
+	};
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -50,6 +50,7 @@ export interface WizardSemesterSource {
  * `esl_events` row, so callers can pass query results straight through.
  */
 export interface WizardEventSource {
+	_id?: string;
 	id?: string;
 	type: EslEventType;
 	title: string;
@@ -151,6 +152,15 @@ export function loadWizardState(
 		used.add(row);
 	};
 
+	const loadedEventIds: Record<string, string[]> = {};
+	const recordLoadedIds = (eventKey: string, sourceRows: readonly WizardEventSource[]): void => {
+		const ids = sourceRows.flatMap((row) => {
+			const id = row._id ?? row.id;
+			return id ? [id] : [];
+		});
+		if (ids.length > 0) loadedEventIds[eventKey] = ids;
+	};
+
 	const examRows = rows.filter((row) => row.type === 'exam');
 	const offRows = rows.filter((row) => row.type === 'no_school');
 	const noClassRows = rows.filter((row) => row.type === 'no_class');
@@ -212,6 +222,9 @@ export function loadWizardState(
 		if (hits[0] === undefined) return;
 		singles[slot] = hits[0].date;
 		for (const hit of hits) use(hit);
+		if (slot !== 'grad') {
+			recordLoadedIds(`step4:singles:${slot}`, hits);
+		}
 	};
 	takeFirst(noClassRows, (r) => r.note === ESL_LOCKED_NOTES.anniversary, 'anniv');
 	takeFirst(offRows, (r) => r.note === ESL_LOCKED_NOTES.anniversaryMakeup, 'makeup');
@@ -239,6 +252,11 @@ export function loadWizardState(
 		const firstRun = contiguousRuns(g8FieldTripRows.map((row) => row.date))[0];
 		if (firstRun !== undefined && firstRun.length > 0) {
 			pairs.g8FieldTrip = firstRun;
+			const firstRunDates = new Set(firstRun);
+			recordLoadedIds(
+				'step4:pairs:g8FieldTrip',
+				g8FieldTripRows.filter((row) => firstRunDates.has(row.date))
+			);
 		}
 	}
 	const g8FieldTripOn = pairs.g8FieldTrip !== null;
@@ -253,6 +271,7 @@ export function loadWizardState(
 			use(second);
 			if (slot !== undefined) {
 				pairs[slot] = [first.date, second.date];
+				recordLoadedIds(`step4:pairs:${slot}`, [first, second]);
 				mockIndex += 1;
 			}
 			i += 2;
@@ -362,6 +381,7 @@ export function loadWizardState(
 		use(row);
 		if (isInvalidCustomLeftover(row)) continue;
 		const id = `custom-${++customIndex}`;
+		recordLoadedIds(`custom:${id}`, [row]);
 		const target = isLoaderTarget(row.target) && row.target !== 'all' ? { target: row.target } : {};
 		if (row.type === 'reminder') {
 			if (row.endDate !== undefined) {
@@ -415,7 +435,11 @@ export function loadWizardState(
 		step2: { endDate: derivedEndDate, offDays, holidaysImported: false },
 		step3: { exams },
 		step4: { singles, pairs, ranges, sportsOn, g8FieldTripOn, extras },
-		step5: { customEvents: customs, eventEdits: [] }
+		step5: {
+			customEvents: customs,
+			eventEdits: [],
+			...(Object.keys(loadedEventIds).length > 0 ? { loadedEventIds } : {})
+		}
 	};
 	return { state };
 }

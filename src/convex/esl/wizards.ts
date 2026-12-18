@@ -590,11 +590,11 @@ function customWrite(custom: WizardSaveCustom): EventWrite {
  *
  * Ambiguity is resolved toward preservation. Off days, G9 mock pairs, and
  * passport/recording reminders are shape-identical to checklist-draft and
- * import rows, so leftovers of those shapes survive a save even when the
- * wizard no longer names them (a deleted off day or mock pair lingers
- * until someone removes it by hand). Quiz rows (`Quiz N` titles — drafts
- * read `Unit N Quiz Due`), the locked single-note strings, and the check
- * reminders are unambiguously wizard-owned and do get removed.
+ * import rows, so leftovers of those shapes survive a save unless explicitly
+ * named in `deleteEventIds` (a deleted off day or mock pair lingers until
+ * explicitly deleted in the wizard or removed by hand). Quiz rows (`Quiz N`
+ * titles — drafts read `Unit N Quiz Due`), the locked single-note strings,
+ * and the check reminders are unambiguously wizard-owned and do get removed.
  *
  * Exams and the graduation row are protected (`isProtectedSeedEvent`): a
  * payload that drops one refuses with the same error `events.remove`
@@ -853,8 +853,10 @@ function desiredToNewRow(row: DesiredRow, e2eTag: string | undefined): NewEventR
 function planReconcile(
 	existing: Doc<'esl_events'>[],
 	payload: WizardSavePayload,
-	e2eTag: string | undefined
+	e2eTag: string | undefined,
+	deleteEventIds?: readonly Id<'esl_events'>[]
 ): ReconcilePlan {
+	const explicitDeleteIds = new Set<Id<'esl_events'>>(deleteEventIds ?? []);
 	const desired = buildWizardWrites(payload);
 	for (const row of desired) {
 		validateEslEventWrite({
@@ -885,6 +887,7 @@ function planReconcile(
 	const offDates = new Set(desiredOffDates);
 	for (const row of existing) {
 		if (row.type !== 'no_school') continue;
+		if (explicitDeleteIds.has(row._id)) continue;
 		// An 'Anniversary makeup' row the payload no longer names is a
 		// wizard leftover headed for deletion — its date frees up.
 		if (row.note === ESL_LOCKED_NOTES.anniversaryMakeup && !desiredOffDates.has(row.date)) continue;
@@ -917,6 +920,7 @@ function planReconcile(
 	const matched = new Set<Id<'esl_events'>>();
 	const byKey = new Map<string, Doc<'esl_events'>[]>();
 	for (const row of existing) {
+		if (explicitDeleteIds.has(row._id)) continue;
 		const pool = byKey.get(rowKey(row)) ?? [];
 		pool.push(row);
 		byKey.set(rowKey(row), pool);
@@ -938,7 +942,10 @@ function planReconcile(
 	const patches: ReconcilePlan['patches'] = [];
 	for (const row of unmatchedDesired) {
 		const candidates = existing.filter(
-			(candidate) => !matched.has(candidate._id) && matchesFamily(row.family, row, candidate)
+			(candidate) =>
+				!matched.has(candidate._id) &&
+				!explicitDeleteIds.has(candidate._id) &&
+				matchesFamily(row.family, row, candidate)
 		);
 		const match = [...candidates].sort((a, b) => {
 			const distance =
@@ -963,8 +970,8 @@ function planReconcile(
 	}
 
 	// Leftovers — rows no desired row claims. Protected rows refuse the
-	// save (same gate `events.remove` runs); unambiguous wizard shapes are
-	// removed; everything else survives.
+	// save (same gate `events.remove` runs); unambiguous wizard shapes and
+	// rows explicitly named in `deleteEventIds` are removed; everything else survives.
 	const deletes: ReconcilePlan['deletes'] = [];
 	for (const row of existing) {
 		if (matched.has(row._id)) continue;
@@ -973,7 +980,7 @@ function planReconcile(
 				`${row.title} is protected against deletion — exams and the ceremony anchor the semester. Move it instead.`
 			);
 		}
-		if (isWizardLeftover(row)) {
+		if (isWizardLeftover(row) || explicitDeleteIds.has(row._id)) {
 			deletes.push({ id: row._id, title: row.title, date: row.date });
 		}
 	}
@@ -1018,7 +1025,8 @@ function summarize(
 
 /**
  * Update an existing semester from the edit wizard: same payload shape as
- * `saveSemester` plus `semesterId`, reconciled in one atomic transaction.
+ * `saveSemester` plus `semesterId` and optional `deleteEventIds` (rows the
+ * admin explicitly deleted in Step 5), reconciled in one atomic transaction.
  * Pass `dryRun: true` for the change summary the confirm step shows — it
  * validates and reports without writing.
  */
@@ -1027,7 +1035,8 @@ export const updateSemester = mutation({
 		...semesterPayloadArgs,
 		semesterId: v.id('esl_semesters'),
 		e2eTag: v.optional(v.string()),
-		dryRun: v.optional(v.boolean())
+		dryRun: v.optional(v.boolean()),
+		deleteEventIds: v.optional(v.array(v.id('esl_events')))
 	},
 	handler: async (ctx, args): Promise<ReconcileSummary> => {
 		await requireEslAdmin(ctx);
@@ -1047,7 +1056,7 @@ export const updateSemester = mutation({
 			.query('esl_events')
 			.withIndex('by_semester', (q) => q.eq('semesterId', args.semesterId))
 			.collect();
-		const plan = planReconcile(existing, args, args.e2eTag);
+		const plan = planReconcile(existing, args, args.e2eTag, args.deleteEventIds);
 		const startDateChanged = semester.startDate !== args.startDate;
 
 		if (args.dryRun === true) {

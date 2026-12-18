@@ -652,8 +652,47 @@
 		});
 	}
 
+	type G9MockSlot = 'mock1' | 'mock2' | 'mock3';
+
 	function optionalSchoolEventByKey(eventKey: string): OptionalSchoolEvent | undefined {
 		return ALL_OPTIONAL_SCHOOL_EVENTS.find((item) => item.eventKey === eventKey);
+	}
+
+	function g9MockSlotByKey(eventKey: string): G9MockSlot | null {
+		if (eventKey === 'step4:pairs:mock1') return 'mock1';
+		if (eventKey === 'step4:pairs:mock2') return 'mock2';
+		if (eventKey === 'step4:pairs:mock3') return 'mock3';
+		return null;
+	}
+
+	function canDeleteEvent(event: PreviewRow): boolean {
+		return (
+			optionalSchoolEventByKey(event.key) !== undefined ||
+			g9MockSlotByKey(event.key) !== null ||
+			event.customId !== undefined
+		);
+	}
+
+	function markLoadedIdsDeleted(draft: WizardState, eventKeys: readonly string[]): void {
+		const loaded = draft.step5.loadedEventIds;
+		if (loaded === undefined) return;
+		const toAdd = eventKeys.flatMap((key) => loaded[key] ?? []);
+		if (toAdd.length === 0) return;
+		draft.step5.deletedEventIds = [...new Set([...(draft.step5.deletedEventIds ?? []), ...toAdd])];
+	}
+
+	function unmarkLoadedIdsDeleted(draft: WizardState, eventKeys: readonly string[]): void {
+		const current = draft.step5.deletedEventIds;
+		const loaded = draft.step5.loadedEventIds;
+		if (current === undefined || current.length === 0 || loaded === undefined) return;
+		const toRestore = new Set(eventKeys.flatMap((key) => loaded[key] ?? []));
+		if (toRestore.size === 0) return;
+		const remaining = current.filter((id) => !toRestore.has(id));
+		if (remaining.length === 0) {
+			delete draft.step5.deletedEventIds;
+		} else {
+			draft.step5.deletedEventIds = remaining;
+		}
 	}
 
 	function cancelSchoolEvent(item: OptionalSchoolEvent) {
@@ -664,6 +703,7 @@
 				draft.step5.eventEdits = draft.step5.eventEdits.filter(
 					(edit) => edit.eventKey !== item.eventKey
 				);
+				markLoadedIdsDeleted(draft, [item.eventKey]);
 				return;
 			}
 			draft.step4[item.key] = false;
@@ -674,20 +714,30 @@
 					(edit) =>
 						edit.eventKey !== 'step4:singles:anniv' && edit.eventKey !== 'step4:singles:makeup'
 				);
+				markLoadedIdsDeleted(draft, ['step4:singles:anniv', 'step4:singles:makeup']);
 				return;
 			}
 			draft.step5.eventEdits = draft.step5.eventEdits.filter(
 				(edit) => edit.eventKey !== item.eventKey
 			);
+			markLoadedIdsDeleted(draft, [item.eventKey]);
 		});
 		if (armedEventKey === item.eventKey) disarmEvent(false);
 		if (editingEvent?.key === item.eventKey) closeEditPopover();
 		selectionNotice = `${item.label} cancelled for this semester.`;
 	}
 
-	function cancelSchoolEventByKey(eventKey: string) {
-		const item = optionalSchoolEventByKey(eventKey);
-		if (item !== undefined) cancelSchoolEvent(item);
+	function deleteG9Mock(slot: G9MockSlot) {
+		const eventKey = `step4:pairs:${slot}`;
+		const title = eventTitle(eventKey);
+		update((draft) => {
+			draft.step4.pairs[slot] = null;
+			draft.step5.eventEdits = draft.step5.eventEdits.filter((edit) => edit.eventKey !== eventKey);
+			markLoadedIdsDeleted(draft, [eventKey]);
+		});
+		if (armedEventKey === eventKey) disarmEvent(false);
+		if (editingEvent?.key === eventKey) closeEditPopover();
+		selectionNotice = `${title} removed from calendar.`;
 	}
 
 	function validG8FieldTripRange(start: string, end: string): string[] | null {
@@ -885,6 +935,12 @@
 					}
 					draft.step4.singles.makeup = next <= (endDate ?? next) ? next : null;
 				}
+				unmarkLoadedIdsDeleted(
+					draft,
+					id === 'anniv' && draft.step4.singles.makeup !== null
+						? ['step4:singles:anniv', 'step4:singles:makeup']
+						: [eventKey]
+				);
 			});
 			return true;
 		}
@@ -900,6 +956,7 @@
 					draft.step5.eventEdits = draft.step5.eventEdits.filter(
 						(edit) => edit.eventKey !== 'step4:pairs:g8FieldTrip'
 					);
+					unmarkLoadedIdsDeleted(draft, ['step4:pairs:g8FieldTrip']);
 				});
 				return true;
 			}
@@ -927,6 +984,10 @@
 			}
 			update((draft) => {
 				draft.step4.pairs[id] = dates;
+				draft.step5.eventEdits = draft.step5.eventEdits.filter(
+					(edit) => edit.eventKey !== eventKey
+				);
+				unmarkLoadedIdsDeleted(draft, [eventKey]);
 			});
 			return true;
 		}
@@ -1174,13 +1235,32 @@
 	}
 
 	function removeCustomEvent(customId: string) {
+		const eventKey = `custom:${customId}`;
+		const title = eventTitle(eventKey);
 		update((draft) => {
 			draft.step5.customEvents = draft.step5.customEvents.filter((c) => c.id !== customId);
-			draft.step5.eventEdits = draft.step5.eventEdits.filter(
-				(e) => !e.eventKey.startsWith(`custom:${customId}`)
-			);
+			draft.step5.eventEdits = draft.step5.eventEdits.filter((e) => e.eventKey !== eventKey);
+			markLoadedIdsDeleted(draft, [eventKey]);
 		});
+		if (armedEventKey === eventKey) disarmEvent(false);
 		if (editingEvent?.customId === customId) closeEditPopover();
+		selectionNotice = `${title} deleted.`;
+	}
+
+	function deleteEvent(event: PreviewRow) {
+		const optional = optionalSchoolEventByKey(event.key);
+		if (optional !== undefined) {
+			cancelSchoolEvent(optional);
+			return;
+		}
+		const mockSlot = g9MockSlotByKey(event.key);
+		if (mockSlot !== null) {
+			deleteG9Mock(mockSlot);
+			return;
+		}
+		if (event.customId !== undefined) {
+			removeCustomEvent(event.customId);
+		}
 	}
 
 	let savedSemesterId = $state<string | null>(null);
@@ -1225,11 +1305,19 @@
 
 	type EditActionPayload = ReturnType<typeof buildSavePayload> & {
 		semesterId: Id<'esl_semesters'>;
+		deleteEventIds?: Id<'esl_events'>[];
 	};
 
 	function editPayload(semesterId: Id<'esl_semesters'>): EditActionPayload {
 		const payload = buildSavePayload(wizardState, e2eTagFromUrl());
-		return { ...payload, semesterId };
+		const deletedIds = wizardState.step5.deletedEventIds;
+		return {
+			...payload,
+			semesterId,
+			...(deletedIds !== undefined && deletedIds.length > 0
+				? { deleteEventIds: deletedIds as Id<'esl_events'>[] }
+				: {})
+		};
 	}
 
 	function loadedSemesterId(): Id<'esl_semesters'> | null {
@@ -2277,27 +2365,17 @@
 							Add group on date
 						</Button>
 					{/if}
-					{#if optionalSchoolEventByKey(editingEvent.key) !== undefined}
+					{#if canDeleteEvent(editingEvent)}
 						<Button
 							size="sm"
 							variant="outline"
 							class="text-destructive ml-auto"
-							aria-label={`Cancel ${editingEvent.title} for this semester`}
-							onclick={() => editingEvent && cancelSchoolEventByKey(editingEvent.key)}
+							data-testid="wizard.step-5-edit-delete"
+							aria-label={`Delete ${editingEvent.title}`}
+							onclick={() => editingEvent && deleteEvent(editingEvent)}
 						>
 							<Trash2 class="mr-1.5 size-3.5" />
-							Cancel for semester
-						</Button>
-					{:else if editingEvent.customId !== undefined}
-						<Button
-							size="sm"
-							variant="outline"
-							class="text-destructive ml-auto"
-							aria-label={`Remove custom event ${editingEvent.title}`}
-							onclick={() => editingEvent?.customId && removeCustomEvent(editingEvent.customId)}
-						>
-							<Trash2 class="mr-1.5 size-3.5" />
-							Remove
+							Delete
 						</Button>
 					{/if}
 				</div>

@@ -721,4 +721,238 @@ describe('esl/wizards.updateSemester — loader-driven no-op', () => {
 		});
 		expect(afterCancel.filter((row) => row.note === 'G8 Field Trip')).toHaveLength(0);
 	});
+
+	it('deletes G9 Mock 1 via deleteEventIds on dry-run and apply while preserving G9 Mock 2', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const semesterId = await saveSemester(t);
+
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId });
+		const mock1Rows = rows.filter(
+			(row) => row.type === 'g9_mock' && (row.date === '2026-10-12' || row.date === '2026-10-13')
+		);
+		const mock2Rows = rows.filter(
+			(row) => row.type === 'g9_mock' && (row.date === '2026-10-19' || row.date === '2026-10-20')
+		);
+		expect(mock1Rows).toHaveLength(2);
+		expect(mock2Rows).toHaveLength(2);
+		const deleteEventIds = mock1Rows.map((row) => row._id);
+		const nextArgs = {
+			...saveArgs(),
+			semesterId,
+			pairs: { ...saveArgs().pairs, mock1: null },
+			deleteEventIds
+		};
+
+		const before = await snapshotRows(t, semesterId);
+		const drySummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...nextArgs,
+			dryRun: true
+		});
+		expect(drySummary).toMatchObject({ added: 0, changed: 0, removed: 2, dryRun: true });
+		expect(drySummary.removedEvents.map((row) => row.date).sort()).toEqual([
+			'2026-10-12',
+			'2026-10-13'
+		]);
+		expect(drySummary.removedEvents.every((row) => row.title === 'G9 Mock Exam')).toBe(true);
+		expect(await snapshotRows(t, semesterId)).toEqual(before);
+
+		const applySummary = await t.mutation(api.esl.wizards.updateSemester, nextArgs);
+		expect(applySummary).toMatchObject({ added: 0, changed: 0, removed: 2, dryRun: false });
+
+		const after = await t.query(api.esl.events.listBySemester, { semesterId });
+		const remainingMocks = after.filter((row) => row.type === 'g9_mock');
+		expect(remainingMocks.map((row) => row._id).sort()).toEqual(
+			mock2Rows.map((row) => row._id).sort()
+		);
+		expect(remainingMocks.map((row) => row.date).sort()).toEqual(['2026-10-19', '2026-10-20']);
+	});
+
+	it('deletes G9 Mock 1 via deleteEventIds while moving G9 Mock 2 onto its former dates', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const semesterId = await saveSemester(t);
+
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId });
+		const mock1Ids = rows
+			.filter(
+				(row) => row.type === 'g9_mock' && (row.date === '2026-10-12' || row.date === '2026-10-13')
+			)
+			.map((row) => row._id);
+		const mock2Ids = rows
+			.filter(
+				(row) => row.type === 'g9_mock' && (row.date === '2026-10-19' || row.date === '2026-10-20')
+			)
+			.map((row) => row._id);
+
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
+			...saveArgs(),
+			semesterId,
+			pairs: {
+				mock1: null,
+				mock2: ['2026-10-12', '2026-10-13'],
+				mock3: null
+			},
+			deleteEventIds: mock1Ids
+		});
+
+		expect(summary).toMatchObject({ added: 0, changed: 2, removed: 2 });
+		const after = await t.query(api.esl.events.listBySemester, { semesterId });
+		const remainingMocks = after.filter((row) => row.type === 'g9_mock');
+		expect(remainingMocks.map((row) => row._id).sort()).toEqual(mock2Ids.sort());
+		expect(remainingMocks.map((row) => row.date).sort()).toEqual(['2026-10-12', '2026-10-13']);
+	});
+
+	it('deletes loaded custom no_class, task, and banner rows via deleteEventIds while preserving checklist drafts', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const customs = [
+			{
+				id: 'custom-1',
+				type: 'meeting' as const,
+				date: '2026-10-14',
+				target: 'all' as const,
+				subType: 'no_class' as const,
+				note: 'Assembly'
+			},
+			{
+				id: 'custom-2',
+				type: 'meeting' as const,
+				date: '2026-10-15',
+				target: 'CLIL' as const,
+				subType: 'task' as const,
+				note: 'Speech slips'
+			},
+			{
+				id: 'custom-3',
+				type: 'banner' as const,
+				startDate: '2026-10-26',
+				endDate: '2026-10-28',
+				target: 'all' as const,
+				bannerText: 'Book fair'
+			}
+		];
+		const { semesterId } = await t.mutation(api.esl.wizards.saveSemester, {
+			...saveArgs(),
+			customs
+		});
+		await insertForeignRows(t, semesterId);
+
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId });
+		const assembly = rows.find((row) => row.type === 'no_class' && row.note === 'Assembly');
+		const slips = rows.find((row) => row.reminderKind === 'task' && row.title === 'Speech slips');
+		const bookFair = rows.find((row) => row.reminderKind === 'task' && row.title === 'Book fair');
+		expect(assembly).toBeDefined();
+		expect(slips).toBeDefined();
+		expect(bookFair).toBeDefined();
+		const deleteEventIds = [assembly!._id, slips!._id, bookFair!._id];
+
+		const beforeForeign = rows.filter((row) => !deleteEventIds.includes(row._id));
+		const drySummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...saveArgs(),
+			semesterId,
+			customs: [],
+			deleteEventIds,
+			dryRun: true
+		});
+		expect(drySummary).toMatchObject({ added: 0, changed: 0, removed: 3, dryRun: true });
+
+		const applySummary = await t.mutation(api.esl.wizards.updateSemester, {
+			...saveArgs(),
+			semesterId,
+			customs: [],
+			deleteEventIds
+		});
+		expect(applySummary).toMatchObject({ added: 0, changed: 0, removed: 3, dryRun: false });
+
+		const after = await t.query(api.esl.events.listBySemester, { semesterId });
+		expect(after).toEqual(beforeForeign);
+		expect(after.find((row) => row.title === 'Unit 1')).toBeDefined();
+		expect(after.find((row) => row.title === 'Unit 1 Quiz Due')).toBeDefined();
+		expect(after.find((row) => row.note === "New Year's Day")).toBeDefined();
+	});
+
+	it('refuses deleteEventIds for protected Exam or Graduation rows and writes nothing', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const { semesterId } = await t.mutation(api.esl.wizards.saveSemester, {
+			...saveArgs(),
+			singles: { ...SINGLES, grad: '2027-01-29' }
+		});
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId });
+		const exam1Row = rows.find((row) => row.type === 'exam' && row.title === 'Exam 1');
+		const gradRow = rows.find((row) => row.type === 'no_class' && row.note === 'Graduation');
+		expect(exam1Row).toBeDefined();
+		expect(gradRow).toBeDefined();
+		const before = await snapshotRows(t, semesterId);
+
+		await expect(
+			t.mutation(api.esl.wizards.updateSemester, {
+				...saveArgs(),
+				singles: { ...SINGLES, grad: '2027-01-29' },
+				semesterId,
+				deleteEventIds: [exam1Row!._id]
+			})
+		).rejects.toThrow(/protected/i);
+		expect(await snapshotRows(t, semesterId)).toEqual(before);
+
+		await expect(
+			t.mutation(api.esl.wizards.updateSemester, {
+				...saveArgs(),
+				singles: { ...SINGLES, grad: '2027-01-29' },
+				semesterId,
+				deleteEventIds: [gradRow!._id]
+			})
+		).rejects.toThrow(/protected/i);
+		expect(await snapshotRows(t, semesterId)).toEqual(before);
+	});
+
+	it('round-trips loadWizardState → delete G9 Mock 1 and custom no_class using loadedEventIds → updateSemester', async () => {
+		const t = await convexTest(schema, modules);
+		await seedEslStaff(t, { authId: 'esl-admin', eslRole: 'admin' });
+		const { semesterId } = await t.mutation(api.esl.wizards.saveSemester, {
+			...saveArgs(),
+			customs: [
+				{
+					id: 'custom-1',
+					type: 'meeting',
+					date: '2026-10-14',
+					target: 'all',
+					subType: 'no_class',
+					note: 'Assembly'
+				}
+			]
+		});
+		const rows = await t.query(api.esl.events.listBySemester, { semesterId });
+		const loaded = loadWizardState(
+			{
+				id: semesterId,
+				year: YEAR,
+				term: 'S1',
+				startDate: '2026-08-31',
+				eslRoomLimit: 'D'
+			},
+			rows
+		);
+
+		const mock1Ids = loaded.state.step5.loadedEventIds?.['step4:pairs:mock1'] ?? [];
+		const custom1Ids = loaded.state.step5.loadedEventIds?.['custom:custom-1'] ?? [];
+		expect(mock1Ids).toHaveLength(2);
+		expect(custom1Ids).toHaveLength(1);
+
+		loaded.state.step4.pairs.mock1 = null;
+		loaded.state.step5.customEvents = [];
+		const deleteEventIds = [...mock1Ids, ...custom1Ids] as Id<'esl_events'>[];
+
+		const summary = await t.mutation(api.esl.wizards.updateSemester, {
+			...buildSavePayload(loaded.state),
+			semesterId,
+			deleteEventIds
+		});
+		expect(summary).toMatchObject({ added: 0, changed: 0, removed: 3 });
+
+		const after = await t.query(api.esl.events.listBySemester, { semesterId });
+		expect(after.filter((row) => row.type === 'g9_mock')).toHaveLength(2);
+		expect(after.filter((row) => row.note === 'Assembly')).toHaveLength(0);
+	});
 });

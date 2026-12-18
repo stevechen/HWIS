@@ -288,6 +288,186 @@ describe('loadWizardState — recovery rules', () => {
 			}
 		]);
 	});
+
+	it('records loadedEventIds using _id with id fallback only for deletable loaded events', () => {
+		const rows: WizardEventSource[] = [
+			startRow(),
+			row({
+				_id: 'convex-off-1',
+				type: 'no_school',
+				title: 'Off',
+				date: '2026-10-09',
+				note: 'National Day'
+			}),
+			row({ _id: 'convex-exam-1', type: 'exam', title: 'Exam 1', date: '2026-11-02' }),
+			row({ _id: 'convex-exam-2', type: 'exam', title: 'Exam 1', date: '2026-11-03' }),
+			row({
+				_id: 'convex-q1',
+				type: 'reminder',
+				reminderKind: 'quiz',
+				title: 'Quiz 1',
+				target: 'CLIL',
+				date: '2026-09-28',
+				endDate: '2026-10-02'
+			}),
+			row({
+				_id: 'convex-anniv',
+				type: 'no_class',
+				title: 'No class',
+				date: '2026-11-12',
+				note: ESL_LOCKED_NOTES.anniversary
+			}),
+			row({
+				id: 'fallback-makeup',
+				type: 'no_school',
+				title: 'Off',
+				date: '2026-11-13',
+				note: ESL_LOCKED_NOTES.anniversaryMakeup
+			}),
+			row({
+				_id: 'convex-sports',
+				type: 'no_class',
+				title: 'No class',
+				date: '2026-10-07',
+				note: ESL_LOCKED_NOTES.sportsDay
+			}),
+			row({
+				_id: 'convex-bbq',
+				type: 'partial',
+				title: 'Partial day',
+				date: '2026-09-25',
+				classPeriods: [1, 2, 3, 4],
+				note: ESL_LOCKED_NOTES.bbq
+			}),
+			row({
+				_id: 'convex-grad',
+				type: 'no_class',
+				title: 'No class',
+				target: 'G9',
+				date: '2027-06-11',
+				note: ESL_LOCKED_NOTES.graduation
+			}),
+			row({
+				_id: 'convex-trip-1',
+				type: 'no_class',
+				title: 'No class',
+				target: 'G8',
+				date: '2027-04-14',
+				note: ESL_LOCKED_NOTES.g8FieldTrip
+			}),
+			row({
+				_id: 'convex-trip-2',
+				type: 'no_class',
+				title: 'No class',
+				target: 'G8',
+				date: '2027-04-15',
+				note: ESL_LOCKED_NOTES.g8FieldTrip
+			}),
+			row({
+				_id: 'convex-mock1-a',
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2027-03-10'
+			}),
+			row({
+				_id: 'convex-mock1-b',
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2027-03-11'
+			}),
+			row({
+				id: 'fallback-mock2-a',
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2027-04-20'
+			}),
+			row({
+				id: 'fallback-mock2-b',
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2027-04-21'
+			}),
+			row({
+				_id: 'convex-mock3-a',
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2027-05-11'
+			}),
+			row({
+				_id: 'convex-mock3-b',
+				type: 'g9_mock',
+				title: 'G9 Mock Exam',
+				target: 'G9',
+				date: '2027-05-12'
+			}),
+			row({
+				_id: 'convex-custom-noclass',
+				type: 'no_class',
+				title: 'No class',
+				date: '2027-03-03',
+				note: 'Assembly'
+			}),
+			row({
+				_id: 'convex-custom-partial',
+				type: 'partial',
+				title: 'Partial day',
+				target: 'G7',
+				date: '2027-03-17',
+				classPeriods: [1, 2],
+				note: 'Rehearsal'
+			}),
+			row({
+				_id: 'convex-custom-task',
+				type: 'reminder',
+				reminderKind: 'task',
+				title: 'Collect slips',
+				date: '2027-03-24',
+				note: 'Collect slips'
+			}),
+			row({
+				id: 'fallback-custom-banner',
+				type: 'reminder',
+				reminderKind: 'task',
+				title: 'Book fair',
+				date: '2027-04-05',
+				endDate: '2027-04-09',
+				note: 'Book fair'
+			}),
+			row({
+				_id: 'draft-unit-1',
+				type: 'reminder',
+				reminderKind: 'task',
+				title: 'Unit 1',
+				date: '2027-03-01',
+				endDate: '2027-03-05'
+			})
+		];
+
+		const loaded = loadWizardState(semesterSource('S2'), rows);
+		expect(loaded.state.step5.loadedEventIds).toEqual({
+			'step4:singles:anniv': ['convex-anniv'],
+			'step4:singles:makeup': ['fallback-makeup'],
+			'step4:singles:sports': ['convex-sports'],
+			'step4:singles:bbq': ['convex-bbq'],
+			'step4:pairs:g8FieldTrip': ['convex-trip-1', 'convex-trip-2'],
+			'step4:pairs:mock1': ['convex-mock1-a', 'convex-mock1-b'],
+			'step4:pairs:mock2': ['fallback-mock2-a', 'fallback-mock2-b'],
+			'step4:pairs:mock3': ['convex-mock3-a', 'convex-mock3-b'],
+			'custom:custom-1': ['convex-custom-noclass'],
+			'custom:custom-2': ['convex-custom-partial'],
+			'custom:custom-3': ['convex-custom-task'],
+			'custom:custom-4': ['fallback-custom-banner']
+		});
+		expect(loaded.state.step5.loadedEventIds).not.toHaveProperty('step4:singles:grad');
+		expect(loaded.state.step5.loadedEventIds).not.toHaveProperty('step3:exams:Exam 1');
+		expect(loaded.state.step5.loadedEventIds).not.toHaveProperty('step4:ranges:q1');
+		expect(loaded.state.step5.loadedEventIds).not.toHaveProperty('step2:offDays:0');
+	});
 });
 
 describe('loadWizardState — checklist drafts', () => {
