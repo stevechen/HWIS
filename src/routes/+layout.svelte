@@ -183,6 +183,8 @@
 		if (path === '/evaluations') return 'My Evaluations';
 		if (path === '/evaluations/new') return 'New Evaluation';
 		if (path.startsWith('/evaluations/student')) return 'My Evaluation';
+		if (path === '/esl/games') return 'ESL Review Games';
+		if (path.startsWith('/esl/games/sets/')) return 'Question Set Editor';
 		return 'HWIS';
 	});
 
@@ -190,6 +192,9 @@
 	const isDisplayPage = $derived(
 		($page.url.pathname as string).startsWith('/leaderboard') ||
 			($page.url.pathname as string).startsWith('/display')
+	);
+	const isFullscreenGamePage = $derived(
+		($page.url.pathname as string).startsWith('/esl/games/play/')
 	);
 
 	function handleBack() {
@@ -239,7 +244,7 @@
 				</div>
 			</div>
 		{/if}
-		{#if $page.url.pathname !== '/login' && $page.url.pathname !== '/privacy' && $page.url.pathname !== '/terms' && !shouldShowModal && !isDisplayPage}
+		{#if $page.url.pathname !== '/login' && $page.url.pathname !== '/privacy' && $page.url.pathname !== '/terms' && !shouldShowModal && !isDisplayPage && !isFullscreenGamePage}
 			{@const houseColor = $headerHouseBadge
 				? houseColors[$headerHouseBadge.house]?.text || ''
 				: ''}

@@ -42,7 +42,10 @@ const ESL_TARGET_TABLES = new Set([
 	'esl_students',
 	'teacher_notes',
 	'esl_seating_charts',
-	'esl_seating_rules'
+	'esl_seating_rules',
+	'game_sets',
+	'game_questions',
+	'game_media_refs'
 ]);
 
 // AuthIds created by the test seeding mutations (dataFactory, testE2E, etc.).
@@ -665,6 +668,75 @@ async function deleteEslByTag(teardown: TeardownContext) {
 		await ctx.db.delete(semester._id);
 	}
 	if (semesters.length > 0) bump(teardown, 'esl_semesters', semesters.length);
+
+	await deleteGamesByTag(teardown);
+}
+
+/**
+ * Deletes tagged Review Games records (questions, sets, and media refs) and
+ * sweeps any `_storage` blobs left with zero remaining references.
+ */
+async function deleteGamesByTag(teardown: TeardownContext) {
+	const { ctx, e2eTag } = teardown;
+	const candidateStorageIds = new Set<Id<'_storage'>>();
+
+	const sets = await ctx.db
+		.query('game_sets')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect();
+
+	const questionIds = new Set<Id<'game_questions'>>();
+	for (const q of await ctx.db
+		.query('game_questions')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		questionIds.add(q._id);
+	}
+	for (const set of sets) {
+		for (const q of await ctx.db
+			.query('game_questions')
+			.withIndex('by_setId_order', (q) => q.eq('setId', set._id))
+			.collect()) {
+			questionIds.add(q._id);
+		}
+	}
+
+	const refIds = new Set<Id<'game_media_refs'>>();
+	for (const ref of await ctx.db
+		.query('game_media_refs')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		refIds.add(ref._id);
+		candidateStorageIds.add(ref.storageId);
+	}
+	for (const questionId of questionIds) {
+		for (const ref of await ctx.db
+			.query('game_media_refs')
+			.withIndex('by_ref', (q) => q.eq('refKind', 'question').eq('refId', questionId))
+			.collect()) {
+			refIds.add(ref._id);
+			candidateStorageIds.add(ref.storageId);
+		}
+	}
+
+	for (const id of refIds) await ctx.db.delete(id);
+	if (refIds.size > 0) bump(teardown, 'game_media_refs', refIds.size);
+
+	for (const id of questionIds) await ctx.db.delete(id);
+	if (questionIds.size > 0) bump(teardown, 'game_questions', questionIds.size);
+
+	for (const set of sets) await ctx.db.delete(set._id);
+	if (sets.length > 0) bump(teardown, 'game_sets', sets.length);
+
+	for (const storageId of candidateStorageIds) {
+		const remaining = await ctx.db
+			.query('game_media_refs')
+			.withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+			.first();
+		if (!remaining) {
+			await ctx.storage.delete(storageId);
+		}
+	}
 }
 
 /**
@@ -829,6 +901,52 @@ async function deleteEslSweep(teardown: TeardownContext) {
 		await ctx.db.delete(semester._id);
 	}
 	if (semesters.length > 0) bump(teardown, 'esl_semesters', semesters.length);
+
+	await deleteGamesSweep(teardown);
+}
+
+async function deleteGamesSweep(teardown: TeardownContext) {
+	const { ctx } = teardown;
+	const candidateStorageIds = new Set<Id<'_storage'>>();
+
+	const refs = await ctx.db
+		.query('game_media_refs')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const ref of refs) {
+		candidateStorageIds.add(ref.storageId);
+		await ctx.db.delete(ref._id);
+	}
+	if (refs.length > 0) bump(teardown, 'game_media_refs', refs.length);
+
+	const questions = await ctx.db
+		.query('game_questions')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const q of questions) {
+		if (q.imageStorageId) candidateStorageIds.add(q.imageStorageId);
+		await ctx.db.delete(q._id);
+	}
+	if (questions.length > 0) bump(teardown, 'game_questions', questions.length);
+
+	const sets = await ctx.db
+		.query('game_sets')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const set of sets) {
+		await ctx.db.delete(set._id);
+	}
+	if (sets.length > 0) bump(teardown, 'game_sets', sets.length);
+
+	for (const storageId of candidateStorageIds) {
+		const remaining = await ctx.db
+			.query('game_media_refs')
+			.withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+			.first();
+		if (!remaining) {
+			await ctx.storage.delete(storageId);
+		}
+	}
 }
 
 /**
@@ -1146,7 +1264,10 @@ export const verifyCleanTeardown = query({
 			'teacher_notes',
 			'esl_class_meetings',
 			'esl_students',
-			'esl_teacher_availability'
+			'esl_teacher_availability',
+			'game_sets',
+			'game_questions',
+			'game_media_refs'
 		] as const;
 		for (const table of tables) {
 			const docs = await ctx.db.query(table).collect();

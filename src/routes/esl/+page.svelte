@@ -40,6 +40,14 @@
 				</Card.Header>
 			</Card.Root>
 		</a>
+		<a href="/esl/games" data-testid="esl-dashboard.games" class="block">
+			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
+				<Card.Header>
+					<Card.Title class="text-lg">Games</Card.Title>
+					<Card.Description>Shared question bank and Brawl Arena review games.</Card.Description>
+				</Card.Header>
+			</Card.Root>
+		</a>
 		{#if session.isEslAdmin}
 			<a href="/esl/admin" data-testid="esl-dashboard.admin" class="block">
 				<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">

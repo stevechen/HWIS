@@ -1,0 +1,166 @@
+import { v } from 'convex/values';
+
+export const GAME_GRADE_VALUES = ['G7', 'G8', 'G9', 'G10'] as const;
+export const GAME_TRACK_VALUES = ['CLIL', 'Comm', 'G9', 'H10', 'General'] as const;
+export const GAME_VISIBILITY_VALUES = ['private', 'shared'] as const;
+export const GAME_QUESTION_KIND_VALUES = ['multiple_choice', 'open_prompt'] as const;
+
+export type GameGrade = (typeof GAME_GRADE_VALUES)[number];
+export type GameTrack = (typeof GAME_TRACK_VALUES)[number];
+export type GameVisibility = (typeof GAME_VISIBILITY_VALUES)[number];
+export type GameQuestionKind = (typeof GAME_QUESTION_KIND_VALUES)[number];
+
+export const gameGradeValidator = v.union(
+	v.literal('G7'),
+	v.literal('G8'),
+	v.literal('G9'),
+	v.literal('G10')
+);
+
+export const gameTrackValidator = v.union(
+	v.literal('CLIL'),
+	v.literal('Comm'),
+	v.literal('G9'),
+	v.literal('H10'),
+	v.literal('General')
+);
+
+export const gameVisibilityValidator = v.union(v.literal('private'), v.literal('shared'));
+
+export const gameQuestionKindValidator = v.union(
+	v.literal('multiple_choice'),
+	v.literal('open_prompt')
+);
+
+export const MAX_SET_TITLE_LENGTH = 120;
+export const MAX_SET_DESCRIPTION_LENGTH = 500;
+export const MAX_SET_UNIT_LENGTH = 40;
+export const MAX_SET_TAGS = 10;
+export const MAX_TAG_LENGTH = 32;
+export const MAX_PROMPT_LENGTH = 500;
+export const MAX_OPTION_LENGTH = 200;
+export const MAX_MODEL_ANSWER_LENGTH = 500;
+export const MIN_MC_OPTIONS = 2;
+export const MAX_MC_OPTIONS = 4;
+
+export function normalizeSetMetadata(input: {
+	title: string;
+	description?: string;
+	unit?: string;
+	tags?: string[];
+}) {
+	const title = input.title.trim();
+	if (title.length === 0) throw new Error('Question set title is required.');
+	if (title.length > MAX_SET_TITLE_LENGTH) {
+		throw new Error(`Title must be at most ${MAX_SET_TITLE_LENGTH} characters.`);
+	}
+
+	const rawDescription = input.description?.trim();
+	const description = rawDescription && rawDescription.length > 0 ? rawDescription : undefined;
+	if (description && description.length > MAX_SET_DESCRIPTION_LENGTH) {
+		throw new Error(`Description must be at most ${MAX_SET_DESCRIPTION_LENGTH} characters.`);
+	}
+
+	const rawUnit = input.unit?.trim();
+	const unit = rawUnit && rawUnit.length > 0 ? rawUnit : undefined;
+	if (unit && unit.length > MAX_SET_UNIT_LENGTH) {
+		throw new Error(`Unit must be at most ${MAX_SET_UNIT_LENGTH} characters.`);
+	}
+
+	const seen = new Set<string>();
+	const tags: string[] = [];
+	for (const rawTag of input.tags ?? []) {
+		const cleaned = rawTag.trim().toLowerCase();
+		if (!cleaned || seen.has(cleaned)) continue;
+		if (cleaned.length > MAX_TAG_LENGTH) {
+			throw new Error(`Tag "${cleaned}" must be at most ${MAX_TAG_LENGTH} characters.`);
+		}
+		seen.add(cleaned);
+		tags.push(cleaned);
+	}
+	if (tags.length > MAX_SET_TAGS) {
+		throw new Error(`A question set can have at most ${MAX_SET_TAGS} tags.`);
+	}
+
+	return { title, description, unit, tags };
+}
+
+export type ValidatedQuestionPayload =
+	| {
+			kind: 'multiple_choice';
+			prompt: string;
+			options: string[];
+			correctIndices: number[];
+			keepOptionOrder: boolean;
+			modelAnswer?: undefined;
+	  }
+	| {
+			kind: 'open_prompt';
+			prompt: string;
+			options?: undefined;
+			correctIndices?: undefined;
+			keepOptionOrder?: undefined;
+			modelAnswer: string;
+	  };
+
+export function validateQuestionPayload(input: {
+	kind: GameQuestionKind;
+	prompt: string;
+	options?: string[];
+	correctIndices?: number[];
+	keepOptionOrder?: boolean;
+	modelAnswer?: string;
+}): ValidatedQuestionPayload {
+	const prompt = input.prompt.trim();
+	if (prompt.length === 0) throw new Error('Question prompt is required.');
+	if (prompt.length > MAX_PROMPT_LENGTH) {
+		throw new Error(`Question prompt must be at most ${MAX_PROMPT_LENGTH} characters.`);
+	}
+
+	if (input.kind === 'multiple_choice') {
+		const rawOptions = input.options ?? [];
+		if (rawOptions.length < MIN_MC_OPTIONS || rawOptions.length > MAX_MC_OPTIONS) {
+			throw new Error(
+				`Multiple choice questions must have ${MIN_MC_OPTIONS}–${MAX_MC_OPTIONS} options.`
+			);
+		}
+		const options = rawOptions.map((opt) => opt.trim());
+		for (let i = 0; i < options.length; i += 1) {
+			if (options[i].length === 0) {
+				throw new Error(`Option ${i + 1} cannot be empty.`);
+			}
+			if (options[i].length > MAX_OPTION_LENGTH) {
+				throw new Error(`Option ${i + 1} must be at most ${MAX_OPTION_LENGTH} characters.`);
+			}
+		}
+		const uniqueCorrect = [...new Set(input.correctIndices ?? [])].sort((a, b) => a - b);
+		if (uniqueCorrect.length === 0) {
+			throw new Error('Select at least one correct answer.');
+		}
+		for (const idx of uniqueCorrect) {
+			if (!Number.isInteger(idx) || idx < 0 || idx >= options.length) {
+				throw new Error(`Correct answer index ${idx} is out of range.`);
+			}
+		}
+		return {
+			kind: 'multiple_choice',
+			prompt,
+			options,
+			correctIndices: uniqueCorrect,
+			keepOptionOrder: Boolean(input.keepOptionOrder)
+		};
+	}
+
+	const modelAnswer = (input.modelAnswer ?? '').trim();
+	if (modelAnswer.length === 0) {
+		throw new Error('Model answer is required for open prompt questions.');
+	}
+	if (modelAnswer.length > MAX_MODEL_ANSWER_LENGTH) {
+		throw new Error(`Model answer must be at most ${MAX_MODEL_ANSWER_LENGTH} characters.`);
+	}
+	return {
+		kind: 'open_prompt',
+		prompt,
+		modelAnswer
+	};
+}

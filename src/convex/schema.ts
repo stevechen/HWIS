@@ -1111,5 +1111,68 @@ export default defineSchema({
 		lastCommandError: v.optional(v.string()),
 		lastCommandAt: v.optional(v.number()),
 		reportedAt: v.number()
-	}).index('by_displayId', ['displayId'])
+	}).index('by_displayId', ['displayId']),
+
+	// ---------------------------------------------------------------------
+	// Review Games module (department-ready; ESL-only in v1, ADR-0034)
+	// ---------------------------------------------------------------------
+	// Explicitly excluded from ESL_SNAPSHOT_TABLES so ESL roster/schedule
+	// restores never wipe teacher-authored games.
+
+	game_sets: defineTable({
+		department: departmentValidator,
+		ownerId: v.id('users'),
+		title: v.string(),
+		description: v.optional(v.string()),
+		visibility: v.union(v.literal('private'), v.literal('shared')),
+		grade: v.optional(v.union(v.literal('G7'), v.literal('G8'), v.literal('G9'), v.literal('G10'))),
+		track: v.optional(
+			v.union(
+				v.literal('CLIL'),
+				v.literal('Comm'),
+				v.literal('G9'),
+				v.literal('H10'),
+				v.literal('General')
+			)
+		),
+		unit: v.optional(v.string()),
+		tags: v.array(v.string()),
+		questionCount: v.number(),
+		forkedFromSetId: v.optional(v.id('game_sets')),
+		forkedFromAuthorName: v.optional(v.string()),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_department_owner', ['department', 'ownerId'])
+		.index('by_department_visibility', ['department', 'visibility'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	game_questions: defineTable({
+		setId: v.id('game_sets'),
+		department: departmentValidator,
+		order: v.number(),
+		kind: v.union(v.literal('multiple_choice'), v.literal('open_prompt')),
+		prompt: v.string(),
+		options: v.optional(v.array(v.string())),
+		correctIndices: v.optional(v.array(v.number())),
+		keepOptionOrder: v.optional(v.boolean()),
+		modelAnswer: v.optional(v.string()),
+		imageStorageId: v.optional(v.id('_storage')),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_setId_order', ['setId', 'order'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	game_media_refs: defineTable({
+		storageId: v.id('_storage'),
+		refKind: v.union(v.literal('question'), v.literal('session')),
+		refId: v.string(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_storageId', ['storageId'])
+		.index('by_ref', ['refKind', 'refId'])
+		.index('by_e2eTag', ['e2eTag'])
 });
