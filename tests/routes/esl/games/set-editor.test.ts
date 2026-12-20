@@ -5,6 +5,11 @@ import { createConvexQueryRouter, queryResult } from '../../../mocks/convex';
 
 const mockUseQuery = vi.fn();
 const mockMutation = vi.fn().mockResolvedValue('q_new');
+const mockQuery = vi.fn().mockResolvedValue({
+	version: 1,
+	set: { title: 'Unit 2 Verbs', tags: ['grammar'] },
+	questions: []
+});
 const mockGoto = vi.fn();
 
 vi.mock('$app/state', () => ({
@@ -19,7 +24,7 @@ vi.mock('convex-svelte', () => ({
 	useQuery: (...args: unknown[]) => mockUseQuery(...args),
 	useConvexClient: vi.fn(() => ({
 		mutation: (...args: unknown[]) => mockMutation(...args),
-		query: vi.fn()
+		query: (...args: unknown[]) => mockQuery(...args)
 	}))
 }));
 
@@ -129,6 +134,55 @@ describe('Question Set Editor page', () => {
 					keepOptionOrder: true
 				})
 			);
+		});
+	});
+
+	it('previews pasted CSV rows, shows skipped errors, and submits bulk import', async () => {
+		render(SetEditorPage);
+
+		await page.getByTestId('set-editor.bulk-import').click();
+		await page
+			.getByTestId('bulk-import.textarea')
+			.fill(
+				[
+					'Question,A,B,C,Correct',
+					'Synonym for big?,tiny,large,slow,B',
+					'Invalid row,yes,no,,Z'
+				].join('\n')
+			);
+
+		await expect
+			.element(page.getByTestId('bulk-import.format'))
+			.toHaveTextContent('Multiple Choice Table');
+		await expect
+			.element(page.getByTestId('bulk-import.preview').getByText('Synonym for big?'))
+			.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('bulk-import.errors').getByText('Row 3'))
+			.toBeInTheDocument();
+
+		await page.getByTestId('bulk-import.confirm').click();
+		await vi.waitFor(() => {
+			expect(mockMutation).toHaveBeenCalledWith(expect.anything(), {
+				setId: 'set_1',
+				questions: [
+					{
+						kind: 'multiple_choice',
+						prompt: 'Synonym for big?',
+						options: ['tiny', 'large', 'slow'],
+						correctIndices: [1]
+					}
+				]
+			});
+		});
+	});
+
+	it('triggers JSON export query from the editor header', async () => {
+		render(SetEditorPage);
+
+		await page.getByTestId('set-editor.export-json').click();
+		await vi.waitFor(() => {
+			expect(mockQuery).toHaveBeenCalledWith(expect.anything(), { setId: 'set_1' });
 		});
 	});
 });

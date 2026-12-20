@@ -4,11 +4,22 @@
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
-	import { ArrowLeft, Copy, Globe, Lock, MessageSquare, ListChecks } from '@lucide/svelte';
+	import {
+		ArrowLeft,
+		Copy,
+		Download,
+		FileSpreadsheet,
+		Globe,
+		Lock,
+		MessageSquare,
+		ListChecks
+	} from '@lucide/svelte';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
 	import { uploadQuestionImage } from '$lib/games/image-upload';
 	import QuestionCardEditor from '$lib/components/games/QuestionCardEditor.svelte';
+	import BulkImportDialog from '$lib/components/games/BulkImportDialog.svelte';
+	import type { ImportedQuestionInput } from '$convex/shared/games/import_export';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
@@ -34,6 +45,8 @@
 	let metaTags = $state('');
 	let metaSaving = $state(false);
 	let metaSaved = $state(false);
+	let importDialogOpen = $state(false);
+	let exporting = $state(false);
 	let actionError = $state('');
 	let initializedSetId = $state('');
 
@@ -175,6 +188,40 @@
 	async function handleUploadImage(file: File): Promise<Id<'_storage'>> {
 		return await uploadQuestionImage(client, file);
 	}
+
+	async function handleBulkImport(imported: ImportedQuestionInput[]) {
+		if (!loadedSet) return;
+		await client.mutation(api.games.questions.bulkImportQuestions, {
+			setId: loadedSet._id,
+			questions: imported
+		});
+	}
+
+	async function handleExportJson() {
+		if (!loadedSet) return;
+		exporting = true;
+		actionError = '';
+		try {
+			const payload = await client.query(api.games.sets.exportSetJson, { setId: loadedSet._id });
+			const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement('a');
+			const slug = loadedSet.title
+				.toLowerCase()
+				.replace(/[^a-z0-9]+/g, '-')
+				.replace(/^-|-$/g, '');
+			link.href = url;
+			link.download = `${slug || 'question-set'}.json`;
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			URL.revokeObjectURL(url);
+		} catch (err) {
+			actionError = err instanceof Error ? err.message : 'Failed to export question set.';
+		} finally {
+			exporting = false;
+		}
+	}
 </script>
 
 <div class="mx-auto w-full max-w-4xl p-6 sm:p-8">
@@ -202,6 +249,16 @@
 				<Button variant="outline" size="sm" onclick={duplicateCurrentSet}>
 					<Copy class="size-3.5" />
 					<span>Remix Copy</span>
+				</Button>
+				<Button
+					variant="outline"
+					size="sm"
+					testId="set-editor.export-json"
+					disabled={exporting}
+					onclick={handleExportJson}
+				>
+					<Download class="size-3.5" />
+					<span>{exporting ? 'Exporting...' : 'Export JSON'}</span>
 				</Button>
 			</div>
 		{/if}
@@ -314,6 +371,15 @@
 					<Button
 						size="sm"
 						variant="outline"
+						testId="set-editor.bulk-import"
+						onclick={() => (importDialogOpen = true)}
+					>
+						<FileSpreadsheet class="size-4" />
+						<span>Bulk Import</span>
+					</Button>
+					<Button
+						size="sm"
+						variant="outline"
 						testId="set-editor.add-mc"
 						onclick={() => addQuestion('multiple_choice')}
 					>
@@ -361,3 +427,5 @@
 		{/if}
 	{/if}
 </div>
+
+<BulkImportDialog bind:open={importDialogOpen} onImport={handleBulkImport} />

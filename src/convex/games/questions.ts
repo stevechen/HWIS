@@ -8,6 +8,7 @@ import {
 	requireGameAccess
 } from './_auth';
 import { gameQuestionKindValidator, validateQuestionPayload } from './_validators';
+import { MAX_BULK_IMPORT_ROWS } from '../shared/games/import_export';
 
 export const createQuestion = mutation({
 	args: {
@@ -191,5 +192,78 @@ export const reorderQuestions = mutation({
 		}
 		await ctx.db.patch(set._id, { updatedAt: Date.now() });
 		return { count: args.orderedQuestionIds.length };
+	}
+});
+
+export const bulkImportQuestions = mutation({
+	args: {
+		setId: v.id('game_sets'),
+		questions: v.array(
+			v.object({
+				kind: gameQuestionKindValidator,
+				prompt: v.string(),
+				options: v.optional(v.array(v.string())),
+				correctIndices: v.optional(v.array(v.number())),
+				keepOptionOrder: v.optional(v.boolean()),
+				modelAnswer: v.optional(v.string())
+			})
+		)
+	},
+	handler: async (ctx, args) => {
+		const access = await requireGameAccess(ctx);
+		const set = await assertCanEditSet(ctx, access, args.setId);
+
+		if (args.questions.length === 0) {
+			throw new Error('No questions provided to import.');
+		}
+		if (args.questions.length > MAX_BULK_IMPORT_ROWS) {
+			throw new Error(`Cannot import more than ${MAX_BULK_IMPORT_ROWS} questions at once.`);
+		}
+
+		const validated = args.questions.map((item, idx) => {
+			try {
+				return validateQuestionPayload(item);
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : 'Invalid question.';
+				throw new Error(`Question ${idx + 1}: ${msg}`);
+			}
+		});
+
+		const existing = await ctx.db
+			.query('game_questions')
+			.withIndex('by_setId_order', (q) => q.eq('setId', set._id))
+			.collect();
+		const baseOrder = existing.length;
+		const now = Date.now();
+
+		for (let i = 0; i < validated.length; i += 1) {
+			const item = validated[i];
+			await ctx.db.insert('game_questions', {
+				setId: set._id,
+				department: access.department,
+				order: baseOrder + i,
+				kind: item.kind,
+				prompt: item.prompt,
+				...(item.kind === 'multiple_choice'
+					? {
+							options: item.options,
+							correctIndices: item.correctIndices,
+							keepOptionOrder: item.keepOptionOrder
+						}
+					: {
+							modelAnswer: item.modelAnswer
+						}),
+				createdAt: now,
+				updatedAt: now,
+				...(set.e2eTag ? { e2eTag: set.e2eTag } : {})
+			});
+		}
+
+		const questionCount = baseOrder + validated.length;
+		await ctx.db.patch(set._id, {
+			questionCount,
+			updatedAt: now
+		});
+		return { importedCount: validated.length, questionCount };
 	}
 });

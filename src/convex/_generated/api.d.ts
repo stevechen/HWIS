@@ -85,6 +85,7 @@ import type * as shared_esl_timetable from "../shared/esl_timetable.js";
 import type * as shared_evaluation_read_model from "../shared/evaluation_read_model.js";
 import type * as shared_evaluation_utils from "../shared/evaluation_utils.js";
 import type * as shared_evaluation_week from "../shared/evaluation_week.js";
+import type * as shared_games_import_export from "../shared/games/import_export.js";
 import type * as shared_houses from "../shared/houses.js";
 import type * as shared_migration_plan from "../shared/migration_plan.js";
 import type * as shared_recentActions from "../shared/recentActions.js";
@@ -190,6 +191,7 @@ declare const fullApi: ApiFromModules<{
   "shared/evaluation_read_model": typeof shared_evaluation_read_model;
   "shared/evaluation_utils": typeof shared_evaluation_utils;
   "shared/evaluation_week": typeof shared_evaluation_week;
+  "shared/games/import_export": typeof shared_games_import_export;
   "shared/houses": typeof shared_houses;
   "shared/migration_plan": typeof shared_migration_plan;
   "shared/recentActions": typeof shared_recentActions;

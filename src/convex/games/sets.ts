@@ -2,6 +2,7 @@ import { mutation, query, type QueryCtx } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
 import { displayStaffName } from '../shared/staff_name';
+import { serializeSetExportJson, type ImportedQuestionInput } from '../shared/games/import_export';
 import {
 	assertCanEditSet,
 	assertCanReadSet,
@@ -328,5 +329,47 @@ export const deleteSet = mutation({
 		}
 		await ctx.db.delete(set._id);
 		return { deletedQuestions: questions.length };
+	}
+});
+
+export const exportSetJson = query({
+	args: {
+		setId: v.id('game_sets')
+	},
+	handler: async (ctx, args) => {
+		const access = await requireGameAccess(ctx);
+		const set = await assertCanReadSet(ctx, access, args.setId);
+		const rows = await ctx.db
+			.query('game_questions')
+			.withIndex('by_setId_order', (q) => q.eq('setId', set._id))
+			.collect();
+
+		const questions: ImportedQuestionInput[] = rows.map((q) =>
+			q.kind === 'multiple_choice'
+				? {
+						kind: 'multiple_choice',
+						prompt: q.prompt,
+						options: q.options ?? [],
+						correctIndices: q.correctIndices ?? [],
+						...(q.keepOptionOrder !== undefined ? { keepOptionOrder: q.keepOptionOrder } : {})
+					}
+				: {
+						kind: 'open_prompt',
+						prompt: q.prompt,
+						modelAnswer: q.modelAnswer ?? ''
+					}
+		);
+
+		return serializeSetExportJson(
+			{
+				title: set.title,
+				...(set.description !== undefined ? { description: set.description } : {}),
+				...(set.grade !== undefined ? { grade: set.grade } : {}),
+				...(set.track !== undefined ? { track: set.track } : {}),
+				...(set.unit !== undefined ? { unit: set.unit } : {}),
+				tags: set.tags
+			},
+			questions
+		);
 	}
 });

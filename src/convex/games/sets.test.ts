@@ -285,4 +285,72 @@ describe('Review Games question sets & access control', () => {
 		expect(afterRestore.set.title).toBe('Survives Restore');
 		expect(afterRestore.questions).toHaveLength(1);
 	});
+
+	it('bulk-imports validated questions, enforces edit authz + 200-row cap, and exports JSON v1', async () => {
+		const { t } = await setupWorld();
+		const setId = await t.mutation(api.games.sets.createSet, {
+			title: 'Bulk Test Set',
+			visibility: 'shared',
+			grade: 'G8',
+			tags: ['bulk']
+		});
+
+		// Teacher B cannot bulk-import into Teacher A's shared set
+		mockAuthUser({ authId: 'esl-teacher-b' });
+		await expect(
+			t.mutation(api.games.questions.bulkImportQuestions, {
+				setId,
+				questions: [{ kind: 'open_prompt', prompt: 'Hi?', modelAnswer: 'Hello' }]
+			})
+		).rejects.toThrow();
+
+		// Teacher A bulk-imports MC + Open Prompt
+		mockAuthUser({ authId: 'esl-teacher-a' });
+		const res = await t.mutation(api.games.questions.bulkImportQuestions, {
+			setId,
+			questions: [
+				{
+					kind: 'multiple_choice',
+					prompt: 'Choose vowels',
+					options: ['A', 'B', 'E'],
+					correctIndices: [0, 2],
+					keepOptionOrder: true
+				},
+				{ kind: 'open_prompt', prompt: 'Opposite of tall?', modelAnswer: 'short' }
+			]
+		});
+		expect(res).toEqual({ importedCount: 2, questionCount: 2 });
+
+		// Server re-validates rows
+		await expect(
+			t.mutation(api.games.questions.bulkImportQuestions, {
+				setId,
+				questions: [
+					{
+						kind: 'multiple_choice',
+						prompt: 'Broken row',
+						options: ['Only one'],
+						correctIndices: [0]
+					}
+				]
+			})
+		).rejects.toThrow('Question 1');
+
+		// Caps batch at 200
+		const tooMany = Array.from({ length: 201 }, (_, i) => ({
+			kind: 'open_prompt' as const,
+			prompt: `Q${i}`,
+			modelAnswer: `A${i}`
+		}));
+		await expect(
+			t.mutation(api.games.questions.bulkImportQuestions, { setId, questions: tooMany })
+		).rejects.toThrow('200');
+
+		// Teacher B can export readable shared set as JSON v1
+		mockAuthUser({ authId: 'esl-teacher-b' });
+		const exported = await t.query(api.games.sets.exportSetJson, { setId });
+		expect(exported.version).toBe(1);
+		expect(exported.set.title).toBe('Bulk Test Set');
+		expect(exported.questions).toHaveLength(2);
+	});
 });
