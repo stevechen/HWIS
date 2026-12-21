@@ -70,6 +70,7 @@
 
 	let prefilled = $state(false);
 	let loadedPresetId = $state<Id<'game_presets'> | undefined>(undefined);
+	let droppedPresetSets = $state(0);
 
 	$effect(() => {
 		if (prefilled) return;
@@ -83,6 +84,8 @@
 				loadedPresetId = preset._id;
 				sessionTitle = preset.title;
 				templateId = preset.templateId;
+				const missingSets = preset.sets.filter((s) => s.missing);
+				droppedPresetSets = missingSets.length;
 				selectedSetIds = preset.sets.filter((s) => !s.missing).map((s) => s._id);
 				boardSize = preset.config.boardSize;
 				tileLabelMode = preset.config.tileLabelMode;
@@ -226,6 +229,16 @@
 	</p>
 
 	<form class="mt-6 space-y-6" onsubmit={handleLaunch}>
+		{#if droppedPresetSets > 0}
+			<div
+				role="alert"
+				data-testid="launch.missing-sets-warning"
+				class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-900 dark:text-amber-200"
+			>
+				{droppedPresetSets} saved question set{droppedPresetSets === 1 ? ' was' : 's were'} deleted or
+				unshared and could not be loaded.
+			</div>
+		{/if}
 		<!-- Template Registry Picker -->
 		<Card.Root>
 			<Card.Header>

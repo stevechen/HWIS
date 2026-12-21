@@ -12,7 +12,8 @@
 		Globe,
 		Lock,
 		MessageSquare,
-		ListChecks
+		ListChecks,
+		Play
 	} from '@lucide/svelte';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
@@ -189,6 +190,10 @@
 		return await uploadQuestionImage(client, file);
 	}
 
+	async function handleDiscardUpload(storageId: Id<'_storage'>): Promise<void> {
+		await client.mutation(api.games.media.discardUnusedUpload, { storageId });
+	}
+
 	async function handleBulkImport(imported: ImportedQuestionInput[]) {
 		if (!loadedSet) return;
 		await client.mutation(api.games.questions.bulkImportQuestions, {
@@ -249,6 +254,14 @@
 				<Button variant="outline" size="sm" onclick={duplicateCurrentSet}>
 					<Copy class="size-3.5" />
 					<span>Remix Copy</span>
+				</Button>
+				<Button
+					size="sm"
+					testId="set-editor.play-set"
+					href={`/esl/games/launch?setId=${loadedSet._id}`}
+				>
+					<Play class="size-3.5" />
+					<span>Play This Set</span>
 				</Button>
 				<Button
 					variant="outline"
@@ -421,6 +434,7 @@
 						onDelete={handleDeleteQuestion}
 						onMove={handleMoveQuestion}
 						onUploadImage={handleUploadImage}
+						onDiscardUpload={handleDiscardUpload}
 					/>
 				{/each}
 			</div>

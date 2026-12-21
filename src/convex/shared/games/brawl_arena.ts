@@ -219,7 +219,7 @@ function buildMinesweeperCells(rng: Rng): MinesweeperCell[] {
 		{ value: -10, kind: 'bomb' },
 		{ value: -25, kind: 'bomb' }
 	];
-	const labels = generateTileLabels(16, 'grid').map((_, idx) => {
+	const labels = Array.from({ length: 16 }, (_, idx) => {
 		const row = 'ABCD'[Math.floor(idx / 4)];
 		const col = (idx % 4) + 1;
 		return `${row}${col}`;
@@ -580,6 +580,33 @@ export type BrawlMiniGameStepAction =
 	| { kind: 'skip_swap' }
 	| { kind: 'continue' };
 
+function finalizeMiniGameOutcome(
+	state: BrawlArenaState,
+	tileIndex: number,
+	nextMiniGame: BrawlMiniGameState,
+	undoDescription: string,
+	effect: RewardEffect
+): BrawlArenaState {
+	const undoStack = pushUndoFrame(state, undoDescription);
+	const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
+	const applied = applyRewardEffect(state, state.activeTeamIndex, effect);
+	return {
+		...state,
+		teams: applied.teams,
+		tiles,
+		undoStack,
+		phase: {
+			kind: 'minigame',
+			tileIndex,
+			miniGame: nextMiniGame,
+			awaitingSwap: applied.awaitingSwap,
+			outcomeLabel: applied.outcomeLabel,
+			outcomeDelta: applied.outcomeDelta
+		},
+		lastBanner: `${state.teams[state.activeTeamIndex].name}: ${applied.outcomeLabel}`
+	};
+}
+
 export function playMiniGameStep(
 	state: BrawlArenaState,
 	action: BrawlMiniGameStepAction,
@@ -650,24 +677,13 @@ export function playMiniGameStep(
 		const effect = miniGame.boxes[action.boxIndex];
 		if (!effect) throw new Error('Invalid mystery box index.');
 
-		const undoStack = pushUndoFrame(state, `Tile ${tile.label} Mystery Box (${effect.label})`);
-		const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
-		const applied = applyRewardEffect(state, state.activeTeamIndex, effect);
-		return {
-			...state,
-			teams: applied.teams,
-			tiles,
-			undoStack,
-			phase: {
-				kind: 'minigame',
-				tileIndex,
-				miniGame: { ...miniGame, pickedIndex: action.boxIndex },
-				awaitingSwap: applied.awaitingSwap,
-				outcomeLabel: applied.outcomeLabel,
-				outcomeDelta: applied.outcomeDelta
-			},
-			lastBanner: `${state.teams[state.activeTeamIndex].name}: ${applied.outcomeLabel}`
-		};
+		return finalizeMiniGameOutcome(
+			state,
+			tileIndex,
+			{ ...miniGame, pickedIndex: action.boxIndex },
+			`Tile ${tile.label} Mystery Box (${effect.label})`,
+			effect
+		);
 	}
 
 	if (action.kind === 'spin_wheel') {
@@ -675,24 +691,13 @@ export function playMiniGameStep(
 		if (miniGame.spun) throw new Error('The wheel has already been spun.');
 		const targetIndex = Math.floor(rng() * miniGame.wedges.length);
 		const effect = miniGame.wedges[targetIndex];
-		const undoStack = pushUndoFrame(state, `Tile ${tile.label} Spin (${effect.label})`);
-		const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
-		const applied = applyRewardEffect(state, state.activeTeamIndex, effect);
-		return {
-			...state,
-			teams: applied.teams,
-			tiles,
-			undoStack,
-			phase: {
-				kind: 'minigame',
-				tileIndex,
-				miniGame: { ...miniGame, targetIndex, spun: true },
-				awaitingSwap: applied.awaitingSwap,
-				outcomeLabel: applied.outcomeLabel,
-				outcomeDelta: applied.outcomeDelta
-			},
-			lastBanner: `${state.teams[state.activeTeamIndex].name}: ${applied.outcomeLabel}`
-		};
+		return finalizeMiniGameOutcome(
+			state,
+			tileIndex,
+			{ ...miniGame, targetIndex, spun: true },
+			`Tile ${tile.label} Spin (${effect.label})`,
+			effect
+		);
 	}
 
 	if (action.kind === 'pick_mine_cell') {

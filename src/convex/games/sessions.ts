@@ -18,7 +18,6 @@ import { filterCompatibleQuestions, getGameTemplate } from '../shared/games/regi
 import {
 	applyTeacherOverride,
 	computePodiumStandings,
-	createBrawlArenaState,
 	judgeOpenAnswer,
 	MAX_TEAMS,
 	MIN_TEAMS,
@@ -64,15 +63,24 @@ async function collectSnapshotsFromSets(
 	access: GameAccess,
 	setIds: readonly Id<'game_sets'>[],
 	requireAllReadable: boolean
-): Promise<{ snapshots: QuestionSnapshot[]; storageIds: Id<'_storage'>[] }> {
+): Promise<{
+	snapshots: QuestionSnapshot[];
+	storageIds: Id<'_storage'>[];
+	firstSetTitle?: string;
+	firstE2eTag?: string;
+}> {
 	const snapshots: QuestionSnapshot[] = [];
 	const storageIds: Id<'_storage'>[] = [];
+	let firstSetTitle: string | undefined;
+	let firstE2eTag: string | undefined;
 
 	for (const setId of setIds) {
 		const set = requireAllReadable
 			? await assertCanReadSet(ctx, access, setId)
 			: await ctx.db.get(setId);
 		if (!set || !canReadSet(access, set)) continue;
+		if (firstSetTitle === undefined) firstSetTitle = set.title;
+		if (firstE2eTag === undefined && set.e2eTag) firstE2eTag = set.e2eTag;
 
 		const rows = await ctx.db
 			.query('game_questions')
@@ -94,7 +102,25 @@ async function collectSnapshotsFromSets(
 		}
 	}
 
-	return { snapshots, storageIds };
+	return { snapshots, storageIds, firstSetTitle, firstE2eTag };
+}
+
+async function attachUsedSessionMediaRefs(
+	ctx: MutationCtx,
+	state: BrawlArenaState,
+	candidateStorageIds: readonly Id<'_storage'>[],
+	sessionId: Id<'game_sessions'>,
+	e2eTag?: string
+): Promise<void> {
+	const usedStorageIds = new Set(
+		state.tiles
+			.map((t) => t.question.imageStorageId)
+			.filter((id): id is string => typeof id === 'string')
+	);
+	const typedUsed = candidateStorageIds.filter((id) => usedStorageIds.has(id));
+	if (typedUsed.length > 0) {
+		await attachMediaRefs(ctx, typedUsed, 'session', sessionId, e2eTag);
+	}
 }
 
 export const listMySessions = query({
@@ -204,7 +230,7 @@ export const launchSession = mutation({
 		const configError = template.validateConfig(args.config);
 		if (configError) throw new Error(configError);
 
-		const { snapshots, storageIds } = await collectSnapshotsFromSets(
+		const { snapshots, storageIds, firstSetTitle, firstE2eTag } = await collectSnapshotsFromSets(
 			ctx,
 			access,
 			uniqueSetIds,
@@ -221,9 +247,9 @@ export const launchSession = mutation({
 			if (eslClass) classLabel = eslClass.name;
 		}
 
-		const firstSet = await ctx.db.get(uniqueSetIds[0]);
-		const title = (args.title?.trim() || firstSet?.title || 'Review Game').slice(0, 120);
-		const initialState = createBrawlArenaState(compatible, sanitizedTeams, args.config);
+		const title = (args.title?.trim() || firstSetTitle || 'Review Game').slice(0, 120);
+		const e2eTag = args.e2eTag ?? firstE2eTag;
+		const initialState = template.createInitialState(compatible, sanitizedTeams, args.config);
 		const now = Date.now();
 
 		const sessionId = await ctx.db.insert('game_sessions', {
@@ -240,18 +266,10 @@ export const launchSession = mutation({
 			state: initialState,
 			createdAt: now,
 			updatedAt: now,
-			...(args.e2eTag ? { e2eTag: args.e2eTag } : {})
+			...(e2eTag ? { e2eTag } : {})
 		});
 
-		const usedStorageIds = new Set(
-			initialState.tiles
-				.map((t) => t.question.imageStorageId)
-				.filter((id): id is string => typeof id === 'string')
-		);
-		const typedUsedStorageIds = storageIds.filter((id) => usedStorageIds.has(id));
-		if (typedUsedStorageIds.length > 0) {
-			await attachMediaRefs(ctx, typedUsedStorageIds, 'session', sessionId, args.e2eTag);
-		}
+		await attachUsedSessionMediaRefs(ctx, initialState, storageIds, sessionId, e2eTag);
 
 		return sessionId;
 	}
@@ -391,7 +409,7 @@ export const playAgain = mutation({
 						...(t.question.correctIndices ? { correctIndices: [...t.question.correctIndices] } : {})
 					}));
 
-		const nextState = createBrawlArenaState(
+		const nextState = template.createInitialState(
 			questionPool,
 			session.state.teams.map((t) => ({
 				id: t.id,
@@ -404,15 +422,13 @@ export const playAgain = mutation({
 
 		if (liveCompatible.length > 0) {
 			await releaseMediaRefsAndSweep(ctx, 'session', session._id);
-			const usedStorageIds = new Set(
-				nextState.tiles
-					.map((t) => t.question.imageStorageId)
-					.filter((id): id is string => typeof id === 'string')
+			await attachUsedSessionMediaRefs(
+				ctx,
+				nextState,
+				live.storageIds,
+				session._id,
+				session.e2eTag
 			);
-			const typedUsed = live.storageIds.filter((id) => usedStorageIds.has(id));
-			if (typedUsed.length > 0) {
-				await attachMediaRefs(ctx, typedUsed, 'session', session._id, session.e2eTag);
-			}
 		}
 
 		await patchSessionState(ctx, session._id, nextState);

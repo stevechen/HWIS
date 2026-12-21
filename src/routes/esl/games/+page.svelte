@@ -71,6 +71,7 @@
 
 	const sessions = $derived(sessionsQuery.data ?? []);
 	const activeSessions = $derived(sessions.filter((s) => s.status === 'active'));
+	const finishedSessions = $derived(sessions.filter((s) => s.status === 'finished'));
 	const presets = $derived(presetsQuery.data ?? []);
 
 	const displayedSets = $derived(
@@ -266,6 +267,45 @@
 		</section>
 	{/if}
 
+	{#if finishedSessions.length > 0}
+		<details
+			data-testid="esl-games.finished-sessions"
+			class="border-border bg-card mt-4 rounded-xl border p-3"
+		>
+			<summary class="text-muted-foreground cursor-pointer text-xs font-semibold">
+				Recent Finished Games ({finishedSessions.length})
+			</summary>
+			<div class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+				{#each finishedSessions as session (session._id)}
+					<div class="flex items-center justify-between gap-2 rounded-lg border p-2.5 text-xs">
+						<div class="min-w-0">
+							<p class="truncate font-semibold">{session.title}</p>
+							<p class="text-muted-foreground">
+								Winner: {session.leaderName ?? '—'} ({session.leaderScore} pts)
+								{#if session.classLabel}
+									· {session.classLabel}{/if}
+							</p>
+						</div>
+						<div class="flex shrink-0 items-center gap-1">
+							<Button size="sm" variant="outline" href={`/esl/games/play/${session._id}`}>
+								View
+							</Button>
+							<Button
+								size="icon-sm"
+								variant="ghost"
+								class="text-destructive"
+								aria-label={`Delete session ${session.title}`}
+								onclick={() => handleDeleteSession(session._id)}
+							>
+								<Trash2 class="size-3.5" />
+							</Button>
+						</div>
+					</div>
+				{/each}
+			</div>
+		</details>
+	{/if}
+
 	{#if actionError}
 		<div
 			role="alert"
@@ -398,7 +438,9 @@
 							<div class="mt-2 flex flex-wrap gap-1.5">
 								<Badge variant="outline">{preset.totalQuestions} questions</Badge>
 								{#if preset.missingCount > 0}
-									<Badge variant="destructive">{preset.missingCount} unavailable set</Badge>
+									<Badge variant="destructive">
+										{preset.missingCount} unavailable set{preset.missingCount === 1 ? '' : 's'}
+									</Badge>
 								{/if}
 							</div>
 						</Card.Header>

@@ -128,9 +128,30 @@ describe('Review Games import/export parser', () => {
 		const roundTrip = parseSetExportJson(JSON.stringify(exported));
 		expect(roundTrip.errors).toEqual([]);
 		expect(roundTrip.valid).toEqual(exported.questions);
+		expect(roundTrip.data?.set.grade).toBe('G8');
+		expect(roundTrip.data?.set.track).toBe('Comm');
 
 		const badVersion = parseSetExportJson(JSON.stringify({ version: 2, questions: [] }));
 		expect(badVersion.errors).toHaveLength(1);
 		expect(badVersion.errors[0].message).toContain('Unsupported export version');
+	});
+
+	it('keeps column indices aligned when an intermediate option cell is blank', () => {
+		const csv = [
+			'Question,A,B,C,D,Correct',
+			'Which is yellow?,Apple,,Banana,Pear,3',
+			'Points at blank?,Apple,,Banana,Pear,2'
+		].join('\n');
+		const result = parseDelimitedText(csv);
+		expect(result.valid).toEqual([
+			{
+				kind: 'multiple_choice',
+				prompt: 'Which is yellow?',
+				options: ['Apple', 'Banana', 'Pear'],
+				correctIndices: [1]
+			}
+		]);
+		expect(result.errors).toHaveLength(1);
+		expect(result.errors[0].message).toContain('empty option');
 	});
 });

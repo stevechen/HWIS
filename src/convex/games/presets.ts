@@ -70,13 +70,16 @@ export const createPreset = mutation({
 		if (uniqueSetIds.length === 0) {
 			throw new Error('Select at least one question set.');
 		}
+		let firstE2eTag: string | undefined;
 		for (const setId of uniqueSetIds) {
-			await assertCanReadSet(ctx, access, setId);
+			const set = await assertCanReadSet(ctx, access, setId);
+			if (firstE2eTag === undefined && set.e2eTag) firstE2eTag = set.e2eTag;
 		}
 		const template = getGameTemplate(args.templateId);
 		const configError = template.validateConfig(args.config);
 		if (configError) throw new Error(configError);
 
+		const e2eTag = args.e2eTag ?? firstE2eTag;
 		const now = Date.now();
 		return await ctx.db.insert('game_presets', {
 			department: access.department,
@@ -87,7 +90,7 @@ export const createPreset = mutation({
 			config: args.config,
 			createdAt: now,
 			updatedAt: now,
-			...(args.e2eTag ? { e2eTag: args.e2eTag } : {})
+			...(e2eTag ? { e2eTag } : {})
 		});
 	}
 });

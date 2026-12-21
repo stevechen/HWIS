@@ -28,7 +28,8 @@
 		onSave,
 		onDelete,
 		onMove,
-		onUploadImage
+		onUploadImage,
+		onDiscardUpload
 	}: {
 		question: EditableQuestion;
 		index: number;
@@ -48,6 +49,7 @@
 		onDelete: (questionId: Id<'game_questions'>) => Promise<void>;
 		onMove: (index: number, direction: -1 | 1) => Promise<void>;
 		onUploadImage: (file: File) => Promise<Id<'_storage'>>;
+		onDiscardUpload?: (storageId: Id<'_storage'>) => Promise<void>;
 	} = $props();
 
 	let kind = $state<'multiple_choice' | 'open_prompt'>('multiple_choice');
@@ -108,18 +110,23 @@
 		uploading = true;
 		try {
 			const storageId = await onUploadImage(file);
-			imageStorageId = storageId;
-			clearImage = false;
-			await onSave({
-				questionId: question._id,
-				kind,
-				prompt,
-				...(kind === 'multiple_choice'
-					? { options, correctIndices, keepOptionOrder }
-					: { modelAnswer }),
-				imageStorageId: storageId
-			});
-			flashSaved();
+			try {
+				await onSave({
+					questionId: question._id,
+					kind,
+					prompt,
+					...(kind === 'multiple_choice'
+						? { options, correctIndices, keepOptionOrder }
+						: { modelAnswer }),
+					imageStorageId: storageId
+				});
+				imageStorageId = storageId;
+				clearImage = false;
+				flashSaved();
+			} catch (saveErr) {
+				await onDiscardUpload?.(storageId).catch(() => {});
+				throw saveErr;
+			}
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Image upload failed.';
 		} finally {

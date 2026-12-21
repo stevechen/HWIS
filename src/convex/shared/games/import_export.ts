@@ -232,6 +232,58 @@ function parseBoolFlag(raw: string): boolean {
 	return /^(true|yes|1|y)$/i.test(raw.trim());
 }
 
+function parseMcOptionRow(
+	rawOptions: readonly string[],
+	rawCorrect: string,
+	keepOptionOrder?: boolean
+): { question: ImportedQuestionInput } | { error: string } {
+	const parsed = parseCorrectIndices(rawCorrect, rawOptions.length);
+	if ('error' in parsed) return parsed;
+
+	const options: string[] = [];
+	const oldToNew = new Map<number, number>();
+	for (let i = 0; i < rawOptions.length; i += 1) {
+		const trimmed = rawOptions[i].trim();
+		if (trimmed.length === 0) continue;
+		oldToNew.set(i, options.length);
+		options.push(trimmed);
+	}
+
+	const remappedCorrect: number[] = [];
+	for (const oldIdx of parsed) {
+		const mapped = oldToNew.get(oldIdx);
+		if (mapped === undefined) {
+			return { error: `Correct answer ${oldIdx + 1} points to an empty option.` };
+		}
+		remappedCorrect.push(mapped);
+	}
+
+	return {
+		question: {
+			kind: 'multiple_choice',
+			prompt: '',
+			options,
+			correctIndices: remappedCorrect.sort((a, b) => a - b),
+			...(keepOptionOrder !== undefined ? { keepOptionOrder } : {})
+		}
+	};
+}
+
+function recordValidatedRow(
+	rowNumber: number,
+	candidate: ImportedQuestionInput,
+	valid: ImportedQuestionInput[],
+	errors: ImportRowError[]
+): boolean {
+	const err = validateImportedQuestion(candidate);
+	if (err) {
+		errors.push({ rowNumber, message: err });
+		return false;
+	}
+	valid.push(candidate);
+	return true;
+}
+
 /**
  * Parses 2D spreadsheet rows (from `xlsx` `sheet_to_json({ header: 1 })` or CSV/TSV)
  * into validated Review Games questions with row-level error reporting.
@@ -251,27 +303,13 @@ export function parseSpreadsheetRows(
 			// Kahoot template ships numbered placeholder rows (e.g. [2], [3] with empty prompt & options).
 			if (!prompt && isRowEffectivelyEmpty(row, header.promptCol)) continue;
 
-			const options = header.optionCols.map((col) => cellToString(row[col])).filter(Boolean);
-			const parsedCorrect = parseCorrectIndices(
-				cellToString(row[header.correctCol]),
-				options.length
-			);
-			if ('error' in parsedCorrect) {
-				errors.push({ rowNumber: r + 1, message: parsedCorrect.error });
+			const rawOptions = header.optionCols.map((col) => cellToString(row[col]));
+			const mc = parseMcOptionRow(rawOptions, cellToString(row[header.correctCol]));
+			if ('error' in mc) {
+				errors.push({ rowNumber: r + 1, message: mc.error });
 				continue;
 			}
-			const candidate: ImportedQuestionInput = {
-				kind: 'multiple_choice',
-				prompt,
-				options,
-				correctIndices: parsedCorrect
-			};
-			const err = validateImportedQuestion(candidate);
-			if (err) {
-				errors.push({ rowNumber: r + 1, message: err });
-			} else {
-				valid.push(candidate);
-			}
+			recordValidatedRow(r + 1, { ...mc.question, prompt }, valid, errors);
 		}
 		return { detectedFormat: 'kahoot', valid, errors };
 	}
@@ -292,45 +330,26 @@ export function parseSpreadsheetRows(
 					header.modelAnswerCol !== -1
 						? cellToString(row[header.modelAnswerCol])
 						: cellToString(row[header.correctCol]);
-				const candidate: ImportedQuestionInput = {
-					kind: 'open_prompt',
-					prompt,
-					modelAnswer
-				};
-				const err = validateImportedQuestion(candidate);
-				if (err) {
-					errors.push({ rowNumber: r + 1, message: err });
-				} else {
+				if (
+					recordValidatedRow(r + 1, { kind: 'open_prompt', prompt, modelAnswer }, valid, errors)
+				) {
 					hasOpen = true;
-					valid.push(candidate);
 				}
 				continue;
 			}
 
-			const options = header.optionCols.map((col) => cellToString(row[col])).filter(Boolean);
-			const parsedCorrect = parseCorrectIndices(
-				cellToString(row[header.correctCol]),
-				options.length
-			);
-			if ('error' in parsedCorrect) {
-				errors.push({ rowNumber: r + 1, message: parsedCorrect.error });
+			const rawOptions = header.optionCols.map((col) => cellToString(row[col]));
+			const keepOrder =
+				header.keepOrderCol !== -1
+					? parseBoolFlag(cellToString(row[header.keepOrderCol]))
+					: undefined;
+			const mc = parseMcOptionRow(rawOptions, cellToString(row[header.correctCol]), keepOrder);
+			if ('error' in mc) {
+				errors.push({ rowNumber: r + 1, message: mc.error });
 				continue;
 			}
-			const candidate: ImportedQuestionInput = {
-				kind: 'multiple_choice',
-				prompt,
-				options,
-				correctIndices: parsedCorrect,
-				...(header.keepOrderCol !== -1
-					? { keepOptionOrder: parseBoolFlag(cellToString(row[header.keepOrderCol])) }
-					: {})
-			};
-			const err = validateImportedQuestion(candidate);
-			if (err) {
-				errors.push({ rowNumber: r + 1, message: err });
-			} else {
+			if (recordValidatedRow(r + 1, { ...mc.question, prompt }, valid, errors)) {
 				hasMc = true;
-				valid.push(candidate);
 			}
 		}
 		return {
@@ -344,17 +363,16 @@ export function parseSpreadsheetRows(
 		for (let r = header.headerRowIndex + 1; r < rows.length; r += 1) {
 			const row = rows[r] ?? [];
 			if (isRowEffectivelyEmpty(row)) continue;
-			const candidate: ImportedQuestionInput = {
-				kind: 'open_prompt',
-				prompt: cellToString(row[header.promptCol]),
-				modelAnswer: cellToString(row[header.modelAnswerCol])
-			};
-			const err = validateImportedQuestion(candidate);
-			if (err) {
-				errors.push({ rowNumber: r + 1, message: err });
-			} else {
-				valid.push(candidate);
-			}
+			recordValidatedRow(
+				r + 1,
+				{
+					kind: 'open_prompt',
+					prompt: cellToString(row[header.promptCol]),
+					modelAnswer: cellToString(row[header.modelAnswerCol])
+				},
+				valid,
+				errors
+			);
 		}
 		return { detectedFormat: 'open_table', valid, errors };
 	}
@@ -371,38 +389,26 @@ export function parseSpreadsheetRows(
 		const cols = trimmed.slice(0, lastNonEmpty + 1);
 
 		if (cols.length === 2) {
-			const candidate: ImportedQuestionInput = {
-				kind: 'open_prompt',
-				prompt: cols[0],
-				modelAnswer: cols[1]
-			};
-			const err = validateImportedQuestion(candidate);
-			if (err) {
-				errors.push({ rowNumber: r + 1, message: err });
-			} else {
+			if (
+				recordValidatedRow(
+					r + 1,
+					{ kind: 'open_prompt', prompt: cols[0], modelAnswer: cols[1] },
+					valid,
+					errors
+				)
+			) {
 				hasOpen = true;
-				valid.push(candidate);
 			}
 		} else if (cols.length >= 4 && cols.length <= 6) {
 			const prompt = cols[0];
-			const options = cols.slice(1, cols.length - 1).filter(Boolean);
-			const parsedCorrect = parseCorrectIndices(cols[cols.length - 1], options.length);
-			if ('error' in parsedCorrect) {
-				errors.push({ rowNumber: r + 1, message: parsedCorrect.error });
+			const rawOptions = cols.slice(1, cols.length - 1);
+			const mc = parseMcOptionRow(rawOptions, cols[cols.length - 1]);
+			if ('error' in mc) {
+				errors.push({ rowNumber: r + 1, message: mc.error });
 				continue;
 			}
-			const candidate: ImportedQuestionInput = {
-				kind: 'multiple_choice',
-				prompt,
-				options,
-				correctIndices: parsedCorrect
-			};
-			const err = validateImportedQuestion(candidate);
-			if (err) {
-				errors.push({ rowNumber: r + 1, message: err });
-			} else {
+			if (recordValidatedRow(r + 1, { ...mc.question, prompt }, valid, errors)) {
 				hasMc = true;
-				valid.push(candidate);
 			}
 		} else {
 			errors.push({
@@ -585,11 +591,26 @@ export function parseSetExportJson(raw: string): {
 		typeof record.set === 'object' && record.set !== null
 			? (record.set as Record<string, unknown>)
 			: {};
+	const validGrades = new Set(['G7', 'G8', 'G9', 'G10']);
+	const validTracks = new Set(['CLIL', 'Comm', 'G9', 'H10', 'General']);
+	const grade =
+		typeof setObj.grade === 'string' && validGrades.has(setObj.grade)
+			? (setObj.grade as ExportedQuestionSetV1['set']['grade'])
+			: undefined;
+	const track =
+		typeof setObj.track === 'string' && validTracks.has(setObj.track)
+			? (setObj.track as ExportedQuestionSetV1['set']['track'])
+			: undefined;
+	const unit =
+		typeof setObj.unit === 'string' && setObj.unit.trim() ? setObj.unit.trim() : undefined;
 	const data = serializeSetExportJson(
 		{
 			title:
 				typeof setObj.title === 'string' && setObj.title.trim() ? setObj.title : 'Imported Set',
 			...(typeof setObj.description === 'string' ? { description: setObj.description } : {}),
+			...(grade !== undefined ? { grade } : {}),
+			...(track !== undefined ? { track } : {}),
+			...(unit !== undefined ? { unit } : {}),
 			tags: Array.isArray(setObj.tags) ? setObj.tags.map(cellToString).filter(Boolean) : []
 		},
 		valid

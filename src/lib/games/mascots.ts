@@ -32,7 +32,7 @@ export const ARCADE_MASCOTS: readonly ArcadeMascot[] = [
 	{ id: 'tank', name: 'Tank', color: '#64748b', accent: '#cbd5e1', shape: 'shield' },
 	{ id: 'koi', name: 'Koi', color: '#06b6d4', accent: '#cffafe', shape: 'wave' },
 	{ id: 'jinx', name: 'Jinx', color: '#d946ef', accent: '#f5d0fe', shape: 'gem' },
-	{ id: 'bolt', name: 'Rocket', color: '#f97316', accent: '#ffedd5', shape: 'rocket' },
+	{ id: 'rocket', name: 'Rocket', color: '#f97316', accent: '#ffedd5', shape: 'rocket' },
 	{ id: 'milo', name: 'Milo', color: '#84cc16', accent: '#ecfccb', shape: 'paw' },
 	{ id: 'echo', name: 'Echo', color: '#6366f1', accent: '#c7d2fe', shape: 'comet' },
 	{ id: 'zest', name: 'Zest', color: '#eab308', accent: '#fef9c3', shape: 'sun' }

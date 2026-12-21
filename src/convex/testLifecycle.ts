@@ -674,6 +674,21 @@ async function deleteEslByTag(teardown: TeardownContext) {
 	await deleteGamesByTag(teardown);
 }
 
+async function sweepUnreferencedGameMedia(
+	ctx: MutationCtx,
+	candidateStorageIds: ReadonlySet<Id<'_storage'>>
+) {
+	for (const storageId of candidateStorageIds) {
+		const remaining = await ctx.db
+			.query('game_media_refs')
+			.withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+			.first();
+		if (!remaining) {
+			await ctx.storage.delete(storageId);
+		}
+	}
+}
+
 /**
  * Deletes tagged Review Games records (questions, sets, and media refs) and
  * sweeps any `_storage` blobs left with zero remaining references.
@@ -755,15 +770,7 @@ async function deleteGamesByTag(teardown: TeardownContext) {
 	for (const set of sets) await ctx.db.delete(set._id);
 	if (sets.length > 0) bump(teardown, 'game_sets', sets.length);
 
-	for (const storageId of candidateStorageIds) {
-		const remaining = await ctx.db
-			.query('game_media_refs')
-			.withIndex('by_storageId', (q) => q.eq('storageId', storageId))
-			.first();
-		if (!remaining) {
-			await ctx.storage.delete(storageId);
-		}
-	}
+	await sweepUnreferencedGameMedia(ctx, candidateStorageIds);
 }
 
 /**
@@ -983,15 +990,7 @@ async function deleteGamesSweep(teardown: TeardownContext) {
 	}
 	if (sets.length > 0) bump(teardown, 'game_sets', sets.length);
 
-	for (const storageId of candidateStorageIds) {
-		const remaining = await ctx.db
-			.query('game_media_refs')
-			.withIndex('by_storageId', (q) => q.eq('storageId', storageId))
-			.first();
-		if (!remaining) {
-			await ctx.storage.delete(storageId);
-		}
-	}
+	await sweepUnreferencedGameMedia(ctx, candidateStorageIds);
 }
 
 /**

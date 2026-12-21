@@ -4,7 +4,11 @@ import { departmentValidator } from './shared/departments';
 import {
 	brawlArenaConfigValidator,
 	brawlArenaStateValidator,
-	gameTemplateIdValidator
+	gameGradeValidator,
+	gameQuestionKindValidator,
+	gameTemplateIdValidator,
+	gameTrackValidator,
+	gameVisibilityValidator
 } from './games/_validators';
 
 export default defineSchema({
@@ -1129,17 +1133,9 @@ export default defineSchema({
 		ownerId: v.id('users'),
 		title: v.string(),
 		description: v.optional(v.string()),
-		visibility: v.union(v.literal('private'), v.literal('shared')),
-		grade: v.optional(v.union(v.literal('G7'), v.literal('G8'), v.literal('G9'), v.literal('G10'))),
-		track: v.optional(
-			v.union(
-				v.literal('CLIL'),
-				v.literal('Comm'),
-				v.literal('G9'),
-				v.literal('H10'),
-				v.literal('General')
-			)
-		),
+		visibility: gameVisibilityValidator,
+		grade: v.optional(gameGradeValidator),
+		track: v.optional(gameTrackValidator),
 		unit: v.optional(v.string()),
 		tags: v.array(v.string()),
 		questionCount: v.number(),
@@ -1157,7 +1153,7 @@ export default defineSchema({
 		setId: v.id('game_sets'),
 		department: departmentValidator,
 		order: v.number(),
-		kind: v.union(v.literal('multiple_choice'), v.literal('open_prompt')),
+		kind: gameQuestionKindValidator,
 		prompt: v.string(),
 		options: v.optional(v.array(v.string())),
 		correctIndices: v.optional(v.array(v.number())),

@@ -71,15 +71,23 @@
 		try {
 			if (!document.fullscreenElement) {
 				await document.documentElement.requestFullscreen();
-				isFullscreen = true;
 			} else {
 				await document.exitFullscreen();
-				isFullscreen = false;
 			}
 		} catch {
 			// Fullscreen unavailable in headless browsers or restricted frames.
 		}
 	}
+
+	$effect(() => {
+		if (typeof document === 'undefined') return;
+		const sync = () => {
+			isFullscreen = Boolean(document.fullscreenElement);
+		};
+		sync();
+		document.addEventListener('fullscreenchange', sync);
+		return () => document.removeEventListener('fullscreenchange', sync);
+	});
 
 	// Play celebratory victory jingle once when entering podium phase.
 	let playedVictory = $state(false);
