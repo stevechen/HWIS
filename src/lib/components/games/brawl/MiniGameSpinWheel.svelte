@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SpinWheelState } from '$convex/shared/games/types';
 	import { playSfx } from '$lib/games/audio';
+	import { BRAWL_ASSETS, getRewardSpriteUrl } from '$lib/games/brawl-assets';
 
 	let {
 		miniGame,
@@ -60,12 +61,12 @@
 		return `M150,150 L${x0},${y0} A${r},${r} 0 0,1 ${x1},${y1} Z`;
 	}
 
-	function labelPos(index: number, total: number) {
+	function wedgePos(index: number, total: number, radius: number) {
 		const angle = (Math.PI * 2) / total;
 		const mid = -Math.PI / 2 + (index + 0.5) * angle;
 		return {
-			x: 150 + 92 * Math.cos(mid),
-			y: 150 + 92 * Math.sin(mid),
+			x: 150 + radius * Math.cos(mid),
+			y: 150 + radius * Math.sin(mid),
 			deg: (mid * 180) / Math.PI + 90
 		};
 	}
@@ -88,32 +89,49 @@
 
 		<svg
 			viewBox="0 0 300 300"
-			class="size-72 sm:size-80"
+			class="size-72 drop-shadow-2xl sm:size-80"
 			style={`transform: rotate(${rotationDeg}deg); transition: transform 2.4s cubic-bezier(0.16, 1, 0.3, 1);`}
 		>
+			<circle cx="150" cy="150" r="146" fill="#0f172a" stroke="#fde047" stroke-width="6" />
 			{#each miniGame.wedges as wedge, idx (idx)}
-				{@const pos = labelPos(idx, wedgeCount)}
+				{@const textPos = wedgePos(idx, wedgeCount, 66)}
+				{@const iconPos = wedgePos(idx, wedgeCount, 102)}
 				<path
 					d={slicePath(idx, wedgeCount)}
 					fill={SLICE_COLORS[idx % SLICE_COLORS.length]}
 					stroke="#0f172a"
 					stroke-width="3"
 				/>
+				<image
+					href={getRewardSpriteUrl(wedge)}
+					x={iconPos.x - 15}
+					y={iconPos.y - 15}
+					width="30"
+					height="30"
+					preserveAspectRatio="xMidYMid meet"
+					transform={`rotate(${iconPos.deg}, ${iconPos.x}, ${iconPos.y})`}
+				/>
 				<text
-					x={pos.x}
-					y={pos.y}
+					x={textPos.x}
+					y={textPos.y}
 					fill="#ffffff"
-					font-size="14"
+					font-size="11.5"
 					font-weight="900"
 					text-anchor="middle"
 					dominant-baseline="middle"
-					transform={`rotate(${pos.deg}, ${pos.x}, ${pos.y})`}
+					transform={`rotate(${textPos.deg}, ${textPos.x}, ${textPos.y})`}
 				>
 					{wedge.label}
 				</text>
 			{/each}
-			<circle cx="150" cy="150" r="24" fill="#0f172a" stroke="#fde047" stroke-width="5" />
+			<circle cx="150" cy="150" r="28" fill="#0f172a" stroke="#fde047" stroke-width="5" />
 		</svg>
+		<img
+			src={BRAWL_ASSETS.brand.logo}
+			alt=""
+			aria-hidden="true"
+			class="pointer-events-none absolute top-1/2 left-1/2 size-12 -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow"
+		/>
 	</div>
 
 	{#if !miniGame.spun}

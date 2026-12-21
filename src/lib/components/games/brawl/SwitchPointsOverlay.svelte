@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { TeamState } from '$convex/shared/games/types';
+	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 	import MascotAvatar from '$lib/components/games/MascotAvatar.svelte';
 	import { ArrowLeftRight } from '@lucide/svelte';
 
@@ -23,6 +24,12 @@
 	class="mx-auto flex max-w-2xl flex-col items-center gap-5 rounded-3xl border-4 border-purple-400 bg-purple-950/90 p-6 text-center shadow-2xl"
 >
 	<div class="flex items-center gap-3 text-purple-200">
+		<img
+			src={BRAWL_ASSETS.sprites.boxPurple}
+			alt=""
+			aria-hidden="true"
+			class="size-16 object-contain drop-shadow-lg"
+		/>
 		<ArrowLeftRight class="size-8" />
 		<h3 class="text-3xl font-black tracking-tight text-white">SWITCH POINTS!</h3>
 	</div>

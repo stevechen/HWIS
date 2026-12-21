@@ -17,7 +17,7 @@
 
 <div
 	data-testid="brawl.scoreboard"
-	class="border-t-2 border-slate-700/80 bg-slate-900/95 px-4 py-3 backdrop-blur"
+	class="border-t-2 border-slate-700/80 bg-slate-950/88 px-4 py-3 backdrop-blur-md"
 >
 	<div
 		class="mx-auto grid max-w-7xl gap-2.5"
@@ -38,7 +38,7 @@
 					aria-pressed={isActive}
 					onclick={() => onSelectTeam(idx)}
 				>
-					<MascotAvatar mascotId={team.mascotId} class="size-10 shrink-0" />
+					<MascotAvatar mascotId={team.mascotId} class="size-12 shrink-0" />
 					<div class="min-w-0">
 						<div class="flex items-center gap-1.5">
 							<span class="truncate text-sm font-extrabold text-white">{team.name}</span>

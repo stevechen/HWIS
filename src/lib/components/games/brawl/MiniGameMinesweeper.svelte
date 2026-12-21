@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { MinesweeperState } from '$convex/shared/games/types';
-	import { Bomb, Gem, Trophy } from '@lucide/svelte';
+	import { BRAWL_ASSETS, getMinesweeperSpriteUrl } from '$lib/games/brawl-assets';
 
 	let {
 		miniGame,
@@ -15,8 +15,12 @@
 
 <div data-testid="minigame.minesweeper" class="space-y-4 text-center">
 	<div>
-		<h2 class="text-3xl font-black text-emerald-300 sm:text-4xl">4×4 MINESWEEPER</h2>
-		<p class="mt-1 text-slate-300">
+		<h2
+			class="text-3xl font-black text-emerald-300 drop-shadow-[0_3px_6px_rgba(0,0,0,0.85)] sm:text-4xl"
+		>
+			4×4 MINESWEEPER
+		</h2>
+		<p class="mt-1 font-semibold text-slate-200 drop-shadow">
 			{#if miniGame.completed}
 				All 4 cells opened! Total: {miniGame.totalDelta >= 0
 					? `+${miniGame.totalDelta}`
@@ -39,27 +43,46 @@
 				disabled={isPicked || miniGame.completed}
 				data-testid={`mine-cell-${cell.label}`}
 				onclick={() => onPickCell(idx)}
-				class="flex aspect-square flex-col items-center justify-center rounded-2xl border-4 border-slate-950 font-black transition-all {showFace
+				class="relative flex aspect-square flex-col items-center justify-center overflow-hidden rounded-2xl border-4 border-slate-950 font-black transition-all {showFace
 					? isPicked
 						? cell.kind === 'bomb'
-							? 'bg-rose-600 text-white shadow-lg'
+							? 'bg-rose-700/90 text-white shadow-lg'
 							: cell.kind === 'trophy'
-								? 'bg-amber-400 text-slate-950 shadow-lg'
-								: 'bg-emerald-500 text-white shadow-lg'
-						: 'bg-slate-800/60 text-slate-400 opacity-50'
-					: 'cursor-pointer bg-slate-700 text-white shadow-[0_5px_0_#0f172a] hover:-translate-y-0.5 hover:bg-slate-600'}"
+								? 'bg-amber-400/95 text-slate-950 shadow-lg'
+								: 'bg-emerald-600/90 text-white shadow-lg'
+						: 'bg-slate-900/75 text-slate-300 opacity-55 backdrop-blur-xs'
+					: 'cursor-pointer bg-slate-900/65 text-white shadow-[0_5px_0_#0f172a] backdrop-blur-xs hover:-translate-y-0.5 hover:bg-slate-800/75'}"
 			>
 				{#if showFace}
-					{#if cell.kind === 'trophy'}
-						<Trophy class="size-7 sm:size-8" />
-					{:else if cell.kind === 'bomb'}
-						<Bomb class="size-7 sm:size-8" />
-					{:else}
-						<Gem class="size-6 sm:size-7" />
+					{#if isPicked && cell.kind === 'bomb'}
+						<img
+							src={BRAWL_ASSETS.sprites.explosionGreen}
+							alt=""
+							aria-hidden="true"
+							class="pointer-events-none absolute inset-0 size-full scale-110 object-contain opacity-70"
+						/>
 					{/if}
-					<span class="text-sm sm:text-base">{cell.value > 0 ? `+${cell.value}` : cell.value}</span>
+					<img
+						src={getMinesweeperSpriteUrl(cell)}
+						alt=""
+						aria-hidden="true"
+						class="relative z-10 size-11 object-contain drop-shadow sm:size-14"
+					/>
+					<span class="relative z-10 text-sm sm:text-base"
+						>{cell.value > 0 ? `+${cell.value}` : cell.value}</span
+					>
 				{:else}
-					<span class="text-lg sm:text-xl">{cell.label}</span>
+					<img
+						src={BRAWL_ASSETS.sprites.safeClosed}
+						alt=""
+						aria-hidden="true"
+						class="size-12 object-contain drop-shadow sm:size-16"
+					/>
+					<span
+						class="absolute rounded-md bg-slate-950/85 px-1.5 py-0.5 text-sm font-black text-amber-300 sm:text-base"
+					>
+						{cell.label}
+					</span>
 				{/if}
 			</button>
 		{/each}

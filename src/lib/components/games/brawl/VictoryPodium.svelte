@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { PodiumStanding } from '$convex/shared/games/types';
+	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 	import MascotAvatar from '$lib/components/games/MascotAvatar.svelte';
-	import { RotateCcw, Trophy, ArrowLeft } from '@lucide/svelte';
+	import { RotateCcw, ArrowLeft } from '@lucide/svelte';
 
 	let {
 		standings,
@@ -28,21 +29,36 @@
 	class="mx-auto flex h-full w-full max-w-4xl flex-col items-center justify-center gap-6 p-6 text-center"
 >
 	<div class="flex flex-col items-center gap-2">
-		<Trophy class="size-14 animate-bounce text-amber-300" />
-		<h2 class="text-4xl font-black tracking-tight text-white sm:text-5xl">VICTORY PODIUM!</h2>
+		<img
+			src={BRAWL_ASSETS.brand.wordmark}
+			alt=""
+			aria-hidden="true"
+			class="h-10 object-contain drop-shadow"
+		/>
+		<img
+			src={BRAWL_ASSETS.sprites.trophy}
+			alt=""
+			aria-hidden="true"
+			class="size-24 animate-bounce object-contain drop-shadow-xl"
+		/>
+		<h2
+			class="text-4xl font-black tracking-tight text-white drop-shadow-[0_4px_8px_rgba(0,0,0,0.85)] sm:text-5xl"
+		>
+			VICTORY PODIUM!
+		</h2>
 	</div>
 
 	<div class="grid w-full gap-4 sm:grid-cols-3">
 		{#each topThree as entry (entry.team.id)}
 			<div
-				class="flex flex-col items-center gap-3 rounded-3xl border-4 p-6 shadow-xl {RANK_STYLE[
+				class="flex flex-col items-center gap-3 rounded-3xl border-4 p-6 shadow-xl backdrop-blur-md {RANK_STYLE[
 					entry.rank
 				] ?? 'border-slate-600 bg-slate-800/60'}"
 			>
 				<span class="rounded-full bg-slate-950 px-3 py-0.5 text-sm font-black text-amber-300">
 					#{entry.rank}
 				</span>
-				<MascotAvatar mascotId={entry.team.mascotId} class="size-20" />
+				<MascotAvatar mascotId={entry.team.mascotId} class="size-24" />
 				<div class="text-xl font-black text-white">{entry.team.name}</div>
 				<div class="font-mono text-3xl font-black text-amber-300">{entry.team.score} pts</div>
 			</div>

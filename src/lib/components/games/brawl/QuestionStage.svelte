@@ -115,7 +115,7 @@
 	</div>
 
 	<div
-		class="rounded-3xl border-4 border-slate-950 bg-slate-800/95 p-6 text-center shadow-2xl sm:p-8"
+		class="rounded-3xl border-4 border-amber-400/70 bg-slate-900/88 p-6 text-center shadow-2xl backdrop-blur-md sm:p-8"
 	>
 		<h2 class="text-2xl leading-tight font-black text-white sm:text-4xl">
 			{tile.question.prompt}

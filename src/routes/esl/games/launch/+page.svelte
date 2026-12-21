@@ -21,6 +21,7 @@
 		isPresetBookTag
 	} from '$convex/shared/games/curriculum';
 	import { listGameTemplates } from '$lib/games/templates';
+	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 	import { ARCADE_MASCOTS, DEFAULT_TEAM_NAMES } from '$lib/games/mascots';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
@@ -253,11 +254,33 @@
 				{#each templates as tpl (tpl.id)}
 					<button
 						type="button"
-						class="rounded-lg border p-4 text-left transition-all {templateId === tpl.id
+						class="overflow-hidden rounded-lg border p-4 text-left transition-all {templateId ===
+						tpl.id
 							? 'border-emerald-600 bg-emerald-500/10 ring-1 ring-emerald-600'
 							: 'border-border hover:border-primary/40'}"
 						onclick={() => (templateId = tpl.id)}
 					>
+						{#if tpl.id === 'brawl_arena'}
+							<div class="relative mb-3 h-24 w-full overflow-hidden rounded-md bg-slate-950">
+								<img
+									src={BRAWL_ASSETS.backgrounds.board}
+									alt=""
+									aria-hidden="true"
+									class="size-full object-cover"
+								/>
+								<div
+									aria-hidden="true"
+									class="absolute inset-0 flex items-center justify-center bg-slate-950/35"
+								>
+									<img
+										src={BRAWL_ASSETS.brand.wordmark}
+										alt=""
+										aria-hidden="true"
+										class="h-12 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.85)]"
+									/>
+								</div>
+							</div>
+						{/if}
 						<div class="font-semibold">{tpl.name}</div>
 						<p class="text-muted-foreground mt-1 text-xs">{tpl.description}</p>
 					</button>
@@ -452,7 +475,7 @@
 				{#each teams as team, idx (team.id)}
 					<div class="space-y-2 rounded-lg border p-3">
 						<div class="flex items-center gap-2.5">
-							<MascotAvatar mascotId={team.mascotId} class="size-10 shrink-0" />
+							<MascotAvatar mascotId={team.mascotId} class="size-12 shrink-0" />
 							<Input aria-label={`Team ${idx + 1} name`} bind:value={teams[idx].name} />
 						</div>
 						<select

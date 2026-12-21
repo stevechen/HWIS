@@ -6,6 +6,7 @@
 	} from '$convex/shared/games/brawl_arena';
 	import { computePodiumStandings } from '$convex/shared/games/brawl_arena';
 	import { loadAudioSettings, playSfx, saveAudioSettings } from '$lib/games/audio';
+	import { BRAWL_ASSETS, getQuestionBackgroundUrl } from '$lib/games/brawl-assets';
 	import { ArrowLeft, Flag, Maximize, Minimize, Undo2, Volume2, VolumeX } from '@lucide/svelte';
 	import BoardGrid from './BoardGrid.svelte';
 	import QuestionStage from './QuestionStage.svelte';
@@ -60,6 +61,16 @@
 
 	const tilesRemaining = $derived(gameState.tiles.filter((t) => !t.used).length);
 	const standings = $derived(computePodiumStandings(gameState.teams));
+	const stageBackground = $derived.by(() => {
+		if (gameState.phase.kind === 'board') return BRAWL_ASSETS.backgrounds.board;
+		if (gameState.phase.kind === 'question') {
+			return getQuestionBackgroundUrl(gameState.phase.tileIndex);
+		}
+		if (gameState.phase.kind === 'minigame') {
+			return BRAWL_ASSETS.backgrounds.miniGames[gameState.phase.miniGame.kind];
+		}
+		return BRAWL_ASSETS.backgrounds.podium;
+	});
 
 	function updateAudio(next: { muted: boolean; volume: number }) {
 		audio = next;
@@ -103,8 +114,21 @@
 
 <div
 	data-testid="brawl.arena"
-	class="flex min-h-screen flex-col bg-gradient-to-b from-slate-900 via-indigo-950 to-slate-950 text-white"
+	class="relative isolate flex min-h-screen flex-col overflow-x-hidden bg-slate-950 text-white"
 >
+	<img
+		src={stageBackground}
+		alt=""
+		aria-hidden="true"
+		data-testid="brawl.stage-bg"
+		class="pointer-events-none fixed inset-0 -z-20 size-full object-cover"
+	/>
+	<div
+		aria-hidden="true"
+		class="pointer-events-none fixed inset-0 -z-10 {gameState.phase.kind === 'board'
+			? 'bg-slate-950/40'
+			: 'bg-slate-950/60'}"
+	></div>
 	<!-- Compact Arcade Top HUD -->
 	<header
 		class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-slate-950/80 px-4 py-2.5 backdrop-blur"
@@ -118,6 +142,12 @@
 			>
 				<ArrowLeft class="size-4" />
 			</button>
+			<img
+				src={BRAWL_ASSETS.brand.logo}
+				alt=""
+				aria-hidden="true"
+				class="size-8 shrink-0 object-contain drop-shadow"
+			/>
 			<div class="min-w-0">
 				<h1 class="truncate text-base font-black text-amber-300">{title}</h1>
 				<p class="text-xs text-slate-300">

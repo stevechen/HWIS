@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { BrawlTile } from '$convex/shared/games/types';
+	import { getTileBadgeUrl } from '$lib/games/brawl-assets';
 	import { Check } from '@lucide/svelte';
 
 	let {
@@ -38,14 +39,26 @@
 				data-testid={`brawl.tile-${tile.label}`}
 				aria-label={tile.used ? `Tile ${tile.label} used` : `Open tile ${tile.label}`}
 				onclick={() => onSelectTile(idx)}
-				class="group relative flex aspect-4/3 items-center justify-center rounded-2xl border-4 font-black tracking-tight transition-all duration-150 {tile.used
-					? 'cursor-not-allowed border-slate-700 bg-slate-800/50 text-slate-600'
-					: 'cursor-pointer border-slate-950 bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-600 text-white shadow-[0_6px_0_#0f172a] hover:-translate-y-1 hover:brightness-110 active:translate-y-0.5 active:shadow-[0_2px_0_#0f172a]'}"
+				class="group relative flex aspect-4/3 items-center justify-center overflow-hidden rounded-2xl border-4 font-black tracking-tight transition-all duration-150 {tile.used
+					? 'cursor-not-allowed border-slate-700/80 bg-slate-900/45 text-slate-500 backdrop-blur-[1px]'
+					: 'cursor-pointer border-slate-950 bg-slate-900/55 text-white shadow-[0_6px_0_#0f172a] backdrop-blur-[2px] hover:-translate-y-1 hover:bg-slate-800/65 hover:brightness-110 active:translate-y-0.5 active:shadow-[0_2px_0_#0f172a]'}"
 			>
+				<img
+					src={getTileBadgeUrl(idx)}
+					alt=""
+					aria-hidden="true"
+					class="size-16 object-contain drop-shadow-[0_4px_4px_rgba(0,0,0,0.65)] transition-transform duration-150 sm:size-20 {tile.used
+						? 'opacity-25 grayscale'
+						: 'group-hover:scale-105'}"
+				/>
 				{#if tile.used}
-					<Check class="size-10 text-slate-600 sm:size-12" />
+					<span class="absolute inset-0 flex items-center justify-center">
+						<Check class="size-10 text-emerald-300/80 drop-shadow sm:size-12" />
+					</span>
 				{:else}
-					<span class="text-3xl drop-shadow-[0_3px_0_rgba(15,23,42,0.75)] sm:text-5xl">
+					<span
+						class="absolute inset-0 flex items-center justify-center text-3xl font-black text-white drop-shadow-[0_3px_0_rgba(15,23,42,0.95)] [text-shadow:0_2px_6px_rgba(0,0,0,0.9)] sm:text-5xl"
+					>
 						{tile.label}
 					</span>
 				{/if}

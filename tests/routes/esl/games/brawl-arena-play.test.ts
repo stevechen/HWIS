@@ -2,6 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import BrawlArenaPlay from '$lib/components/games/brawl/BrawlArenaPlay.svelte';
+import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 import type { BrawlArenaConfig, BrawlArenaState } from '$convex/shared/games/types';
 
 const CONFIG: BrawlArenaConfig = {
@@ -84,6 +85,14 @@ describe('Brawl Arena Play stage', () => {
 				...cb
 			}
 		});
+
+		await expect
+			.element(page.getByTestId('brawl.stage-bg'))
+			.toHaveAttribute('src', BRAWL_ASSETS.backgrounds.board);
+
+		const teamAvatarImg = page.getByTestId('brawl.team-0').element().querySelector('img');
+		expect(teamAvatarImg).not.toBeNull();
+		expect(teamAvatarImg?.getAttribute('src')).toBe(BRAWL_ASSETS.mascots.blaze);
 
 		await page.getByTestId('brawl.tile-1').click();
 		expect(cb.onSelectTile).toHaveBeenCalledWith(0);
@@ -183,6 +192,9 @@ describe('Brawl Arena Play stage', () => {
 		});
 
 		await expect.element(page.getByTestId('brawl.podium')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('brawl.stage-bg'))
+			.toHaveAttribute('src', BRAWL_ASSETS.backgrounds.podium);
 		await page.getByTestId('brawl.play-again').click();
 		expect(cb.onPlayAgain).toHaveBeenCalledTimes(1);
 	});
