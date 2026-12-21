@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
 	applyTeacherOverride,
 	assignMiniGamesToTiles,
+	AVAILABLE_BRAWL_MINI_GAMES,
 	computePodiumStandings,
 	createBrawlArenaState,
+	createMiniGameState,
 	DEFAULT_BRAWL_CONFIG,
 	generateTileLabels,
 	judgeOpenAnswer,
@@ -15,7 +17,7 @@ import {
 	shuffleQuestionOptions,
 	submitMcAnswer
 } from './brawl_arena';
-import type { BrawlArenaConfig, QuestionSnapshot, TeamSetup } from './types';
+import type { BrawlArenaConfig, BrawlArenaState, QuestionSnapshot, TeamSetup } from './types';
 
 function makeRng(sequence: number[]) {
 	let idx = 0;
@@ -209,5 +211,105 @@ describe('Brawl Arena core engine', () => {
 			[1, 't3', 80],
 			[2, 't2', 20]
 		]);
+	});
+
+	it('enables all 8 mini-games with balanced assignment and accurate rules', () => {
+		expect(AVAILABLE_BRAWL_MINI_GAMES).toHaveLength(8);
+		const assigned = assignMiniGamesToTiles(8, AVAILABLE_BRAWL_MINI_GAMES, () => 0.4);
+		expect(new Set(assigned).size).toBe(8);
+
+		const makeMgState = (
+			miniGameId: (typeof AVAILABLE_BRAWL_MINI_GAMES)[number],
+			chaos = true
+		): BrawlArenaState => {
+			const base = createBrawlArenaState(
+				QUESTIONS,
+				TEAMS,
+				{ ...DEFAULT_BRAWL_CONFIG, boardSize: 2, chaosEnabled: chaos },
+				() => 0.5
+			);
+			return {
+				...base,
+				phase: {
+					kind: 'minigame' as const,
+					tileIndex: 0,
+					miniGame: createMiniGameState(miniGameId, chaos, () => 0.5),
+					awaitingSwap: false
+				}
+			};
+		};
+
+		// Minesweeper: 4 picks summed
+		let ms = makeMgState('minesweeper');
+		let expectedSum = 0;
+		if (ms.phase.kind === 'minigame' && ms.phase.miniGame.kind === 'minesweeper') {
+			expectedSum = ms.phase.miniGame.cells.slice(0, 4).reduce((s, c) => s + c.value, 0);
+		}
+		for (let i = 0; i < 4; i += 1) {
+			ms = playMiniGameStep(ms, { kind: 'pick_mine_cell', cellIndex: i });
+		}
+		expect(ms.teams[0].score).toBe(Math.max(0, expectedSum));
+
+		// Soccer Shot: beat goalie vs saved
+		let sc = makeMgState('soccer_shot');
+		if (sc.phase.kind === 'minigame' && sc.phase.miniGame.kind === 'soccer_shot') {
+			const winningDir = (sc.phase.miniGame.goalieDive + 1) % 3;
+			sc = playMiniGameStep(sc, { kind: 'kick_soccer', directionIndex: winningDir });
+			expect(sc.teams[0].score).toBe(100);
+		}
+
+		// Bounty Posters: 3 picks summed
+		let bp = makeMgState('bounty_posters');
+		let expectedBounty = 0;
+		if (bp.phase.kind === 'minigame' && bp.phase.miniGame.kind === 'bounty_posters') {
+			expectedBounty =
+				bp.phase.miniGame.values[0] + bp.phase.miniGame.values[1] + bp.phase.miniGame.values[2];
+		}
+		bp = playMiniGameStep(bp, { kind: 'pick_bounty', posterIndex: 0 });
+		bp = playMiniGameStep(bp, { kind: 'pick_bounty', posterIndex: 1 });
+		bp = playMiniGameStep(bp, { kind: 'pick_bounty', posterIndex: 2 });
+		expect(bp.teams[0].score).toBe(expectedBounty);
+
+		// Fishing: Chaos OFF replaces Switch Points with Golden Fish +75
+		const fishNoChaos = makeMgState('fishing', false);
+		if (fishNoChaos.phase.kind === 'minigame' && fishNoChaos.phase.miniGame.kind === 'fishing') {
+			expect(fishNoChaos.phase.miniGame.spots.some((s) => s.kind === 'switch_points')).toBe(false);
+			expect(
+				fishNoChaos.phase.miniGame.spots.some((s) => s.kind === 'points' && s.delta === 75)
+			).toBe(true);
+		}
+
+		// Basketball: 2 of 3 shots make +100
+		const bb = makeMgState('basketball_shot');
+		if (bb.phase.kind === 'minigame' && bb.phase.miniGame.kind === 'basketball_shot') {
+			expect(bb.phase.miniGame.shots.filter((s) => s.made)).toHaveLength(2);
+			const makeIdx = bb.phase.miniGame.shots.findIndex((s) => s.made);
+			const afterShot = playMiniGameStep(bb, { kind: 'shoot_basketball', shotIndex: makeIdx });
+			expect(afterShot.teams[0].score).toBe(100);
+		}
+
+		// Stepping Stones: 3 safe = +100, trap = Wipeout (0)
+		let stones = makeMgState('stepping_stones');
+		if (stones.phase.kind === 'minigame' && stones.phase.miniGame.kind === 'stepping_stones') {
+			const traps = new Set(stones.phase.miniGame.trapIndices);
+			const safe = [0, 1, 2, 3, 4, 5, 6].filter((i) => !traps.has(i));
+			stones = playMiniGameStep(stones, { kind: 'step_stone', stoneIndex: safe[0] });
+			stones = playMiniGameStep(stones, { kind: 'step_stone', stoneIndex: safe[1] });
+			stones = playMiniGameStep(stones, { kind: 'step_stone', stoneIndex: safe[2] });
+			expect(stones.teams[0].score).toBe(100);
+
+			const failBase = makeMgState('stepping_stones');
+			if (
+				failBase.phase.kind === 'minigame' &&
+				failBase.phase.miniGame.kind === 'stepping_stones'
+			) {
+				const trapIdx = failBase.phase.miniGame.trapIndices[0];
+				const wiped = playMiniGameStep(failBase, { kind: 'step_stone', stoneIndex: trapIdx });
+				expect(wiped.teams[0].score).toBe(0);
+				if (wiped.phase.kind === 'minigame' && wiped.phase.miniGame.kind === 'stepping_stones') {
+					expect(wiped.phase.miniGame.status).toBe('failed');
+				}
+			}
+		}
 	});
 });

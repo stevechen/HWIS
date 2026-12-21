@@ -1,25 +1,23 @@
-import type {
-	BrawlArenaConfig,
-	BrawlArenaState,
-	BrawlMiniGameId,
-	BrawlMiniGameState,
-	BrawlTile,
-	BrawlUndoFrame,
-	PodiumStanding,
-	QuestionSnapshot,
-	RewardEffect,
-	TeamSetup,
-	TeamState
+import {
+	ALL_BRAWL_MINI_GAME_IDS,
+	type BrawlArenaConfig,
+	type BrawlArenaState,
+	type BrawlMiniGameId,
+	type BrawlMiniGameState,
+	type BrawlTile,
+	type BrawlUndoFrame,
+	type MinesweeperCell,
+	type PodiumStanding,
+	type QuestionSnapshot,
+	type RewardEffect,
+	type TeamSetup,
+	type TeamState
 } from './types';
 
 /**
- * Mini-games currently playable in Brawl Arena.
- * Expanded from 2 → all 8 in Ticket 4 (#326).
+ * All 8 playable Brawl Arena mini-games (Ticket 4 #326).
  */
-export const AVAILABLE_BRAWL_MINI_GAMES: readonly BrawlMiniGameId[] = [
-	'mystery_boxes',
-	'spin_wheel'
-] as const;
+export const AVAILABLE_BRAWL_MINI_GAMES: readonly BrawlMiniGameId[] = ALL_BRAWL_MINI_GAME_IDS;
 
 export const MAX_UNDO_FRAMES = 15;
 export const MIN_TEAMS = 2;
@@ -210,24 +208,114 @@ function buildSpinWheelWedges(chaosEnabled: boolean): RewardEffect[] {
 	];
 }
 
+function buildMinesweeperCells(rng: Rng): MinesweeperCell[] {
+	const deck: Array<Omit<MinesweeperCell, 'label'>> = [
+		{ value: 100, kind: 'trophy' },
+		...Array.from({ length: 5 }, () => ({ value: 10, kind: 'purple_gem' as const })),
+		...Array.from({ length: 5 }, () => ({ value: 5, kind: 'green_gem' as const })),
+		{ value: -5, kind: 'bomb' },
+		{ value: -5, kind: 'bomb' },
+		{ value: -10, kind: 'bomb' },
+		{ value: -10, kind: 'bomb' },
+		{ value: -25, kind: 'bomb' }
+	];
+	const labels = generateTileLabels(16, 'grid').map((_, idx) => {
+		const row = 'ABCD'[Math.floor(idx / 4)];
+		const col = (idx % 4) + 1;
+		return `${row}${col}`;
+	});
+	return shuffle(deck, rng).map((cell, idx) => ({
+		...cell,
+		label: labels[idx]
+	}));
+}
+
+function buildFishingSpots(chaosEnabled: boolean, rng: Rng): RewardEffect[] {
+	const deck: RewardEffect[] = [
+		{ kind: 'points', delta: 50, label: 'Fish +50!' },
+		{ kind: 'points', delta: 50, label: 'Fish +50!' },
+		{ kind: 'all_teams', delta: 10, label: 'Yellow Box: All +10!' },
+		{ kind: 'points', delta: -10, label: 'Mine -10' },
+		{ kind: 'points', delta: -25, label: 'Mine -25' },
+		{ kind: 'points', delta: -50, label: 'Big Mine -50' },
+		chaosEnabled
+			? { kind: 'switch_points', label: 'Purple Box: Switch!' }
+			: { kind: 'points', delta: 75, label: 'Golden Fish +75!' }
+	];
+	return shuffle(deck, rng);
+}
+
 export function createMiniGameState(
 	miniGameId: BrawlMiniGameId,
 	chaosEnabled: boolean,
 	rng: Rng = Math.random
 ): BrawlMiniGameState {
-	if (miniGameId === 'spin_wheel') {
-		return {
-			kind: 'spin_wheel',
-			wedges: buildSpinWheelWedges(chaosEnabled),
-			spun: false
-		};
+	switch (miniGameId) {
+		case 'spin_wheel':
+			return {
+				kind: 'spin_wheel',
+				wedges: buildSpinWheelWedges(chaosEnabled),
+				spun: false
+			};
+		case 'minesweeper':
+			return {
+				kind: 'minesweeper',
+				cells: buildMinesweeperCells(rng),
+				pickedIndices: [],
+				totalDelta: 0,
+				completed: false
+			};
+		case 'soccer_shot':
+			return {
+				kind: 'soccer_shot',
+				goalieDive: Math.floor(rng() * 3)
+			};
+		case 'bounty_posters':
+			return {
+				kind: 'bounty_posters',
+				values: shuffle([5, 15, 20, 25, 30, 35, 50], rng),
+				pickedIndices: [],
+				totalDelta: 0,
+				completed: false
+			};
+		case 'fishing':
+			return {
+				kind: 'fishing',
+				spots: buildFishingSpots(chaosEnabled, rng)
+			};
+		case 'basketball_shot':
+			return {
+				kind: 'basketball_shot',
+				shots: shuffle(
+					[
+						{ made: true, label: 'SWISH! +100 pts', delta: 100 },
+						{ made: true, label: 'SWISH! +100 pts', delta: 100 },
+						{ made: false, label: 'Rim Out! 0 pts', delta: 0 }
+					],
+					rng
+				)
+			};
+		case 'stepping_stones': {
+			const trapIndices = shuffle([0, 1, 2, 3, 4, 5, 6], rng)
+				.slice(0, 2)
+				.sort((a, b) => a - b);
+			return {
+				kind: 'stepping_stones',
+				trapIndices,
+				pickedIndices: [],
+				status: 'playing'
+			};
+		}
+		case 'mystery_boxes':
+		default: {
+			const pool = buildMysteryBoxPool(chaosEnabled);
+			const chosen = shuffle(pool, rng).slice(0, 3);
+			return {
+				kind: 'mystery_boxes',
+				boxes: chosen
+			};
+		}
 	}
-	const pool = buildMysteryBoxPool(chaosEnabled);
-	const chosen = shuffle(pool, rng).slice(0, 3);
-	return {
-		kind: 'mystery_boxes',
-		boxes: chosen
-	};
 }
 
 export function createBrawlArenaState(
@@ -482,6 +570,12 @@ export function resolveWrongAnswer(
 export type BrawlMiniGameStepAction =
 	| { kind: 'pick_box'; boxIndex: number }
 	| { kind: 'spin_wheel' }
+	| { kind: 'pick_mine_cell'; cellIndex: number }
+	| { kind: 'kick_soccer'; directionIndex: number }
+	| { kind: 'pick_bounty'; posterIndex: number }
+	| { kind: 'cast_line'; spotIndex: number }
+	| { kind: 'shoot_basketball'; shotIndex: number }
+	| { kind: 'step_stone'; stoneIndex: number }
 	| { kind: 'select_swap_target'; targetTeamIndex: number }
 	| { kind: 'skip_swap' }
 	| { kind: 'continue' };
@@ -598,6 +692,255 @@ export function playMiniGameStep(
 				outcomeDelta: applied.outcomeDelta
 			},
 			lastBanner: `${state.teams[state.activeTeamIndex].name}: ${applied.outcomeLabel}`
+		};
+	}
+
+	if (action.kind === 'pick_mine_cell') {
+		if (miniGame.kind !== 'minesweeper') throw new Error('Current mini-game is not Minesweeper.');
+		if (miniGame.completed) throw new Error('All 4 cells have already been picked.');
+		const cell = miniGame.cells[action.cellIndex];
+		if (!cell) throw new Error('Invalid cell index.');
+		if (miniGame.pickedIndices.includes(action.cellIndex)) {
+			throw new Error('That cell was already opened.');
+		}
+		const pickedIndices = [...miniGame.pickedIndices, action.cellIndex];
+		const totalDelta = miniGame.totalDelta + cell.value;
+		const completed = pickedIndices.length >= 4;
+		if (!completed) {
+			return {
+				...state,
+				phase: {
+					kind: 'minigame',
+					tileIndex,
+					miniGame: { ...miniGame, pickedIndices, totalDelta, completed: false },
+					awaitingSwap: false
+				}
+			};
+		}
+		const sign = totalDelta >= 0 ? `+${totalDelta}` : `${totalDelta}`;
+		const label = `Total: ${sign} pts`;
+		const undoStack = pushUndoFrame(state, `Tile ${tile.label} Minesweeper (${sign} pts)`);
+		const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
+		const applied = applyRewardEffect(state, state.activeTeamIndex, {
+			kind: 'points',
+			delta: totalDelta,
+			label
+		});
+		return {
+			...state,
+			teams: applied.teams,
+			tiles,
+			undoStack,
+			phase: {
+				kind: 'minigame',
+				tileIndex,
+				miniGame: { ...miniGame, pickedIndices, totalDelta, completed: true },
+				awaitingSwap: false,
+				outcomeLabel: applied.outcomeLabel,
+				outcomeDelta: applied.outcomeDelta
+			},
+			lastBanner: `${state.teams[state.activeTeamIndex].name}: ${label}`
+		};
+	}
+
+	if (action.kind === 'kick_soccer') {
+		if (miniGame.kind !== 'soccer_shot') throw new Error('Current mini-game is not Soccer Shot.');
+		if (miniGame.chosenIndex !== undefined) throw new Error('Shot already taken.');
+		if (action.directionIndex < 0 || action.directionIndex > 2) {
+			throw new Error('Choose Left, Center, or Right.');
+		}
+		const scored = action.directionIndex !== miniGame.goalieDive;
+		const effect: RewardEffect = scored
+			? { kind: 'points', delta: 100, label: 'GOAL! +100 pts' }
+			: { kind: 'points', delta: 0, label: 'Saved! 0 pts' };
+		const undoStack = pushUndoFrame(state, `Tile ${tile.label} Soccer Shot (${effect.label})`);
+		const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
+		const applied = applyRewardEffect(state, state.activeTeamIndex, effect);
+		return {
+			...state,
+			teams: applied.teams,
+			tiles,
+			undoStack,
+			phase: {
+				kind: 'minigame',
+				tileIndex,
+				miniGame: { ...miniGame, chosenIndex: action.directionIndex, scored },
+				awaitingSwap: false,
+				outcomeLabel: applied.outcomeLabel,
+				outcomeDelta: applied.outcomeDelta
+			},
+			lastBanner: `${state.teams[state.activeTeamIndex].name}: ${effect.label}`
+		};
+	}
+
+	if (action.kind === 'pick_bounty') {
+		if (miniGame.kind !== 'bounty_posters') {
+			throw new Error('Current mini-game is not Bounty Posters.');
+		}
+		if (miniGame.completed) throw new Error('All 3 posters have already been picked.');
+		const value = miniGame.values[action.posterIndex];
+		if (value === undefined) throw new Error('Invalid poster index.');
+		if (miniGame.pickedIndices.includes(action.posterIndex)) {
+			throw new Error('That poster was already picked.');
+		}
+		const pickedIndices = [...miniGame.pickedIndices, action.posterIndex];
+		const totalDelta = miniGame.totalDelta + value;
+		const completed = pickedIndices.length >= 3;
+		if (!completed) {
+			return {
+				...state,
+				phase: {
+					kind: 'minigame',
+					tileIndex,
+					miniGame: { ...miniGame, pickedIndices, totalDelta, completed: false },
+					awaitingSwap: false
+				}
+			};
+		}
+		const label = `Total Bounty: +${totalDelta} pts`;
+		const undoStack = pushUndoFrame(state, `Tile ${tile.label} Bounty (+${totalDelta} pts)`);
+		const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
+		const applied = applyRewardEffect(state, state.activeTeamIndex, {
+			kind: 'points',
+			delta: totalDelta,
+			label
+		});
+		return {
+			...state,
+			teams: applied.teams,
+			tiles,
+			undoStack,
+			phase: {
+				kind: 'minigame',
+				tileIndex,
+				miniGame: { ...miniGame, pickedIndices, totalDelta, completed: true },
+				awaitingSwap: false,
+				outcomeLabel: applied.outcomeLabel,
+				outcomeDelta: applied.outcomeDelta
+			},
+			lastBanner: `${state.teams[state.activeTeamIndex].name}: ${label}`
+		};
+	}
+
+	if (action.kind === 'cast_line') {
+		if (miniGame.kind !== 'fishing') throw new Error('Current mini-game is not Fishing.');
+		if (miniGame.pickedIndex !== undefined) throw new Error('Already cast the line.');
+		const effect = miniGame.spots[action.spotIndex];
+		if (!effect) throw new Error('Invalid fishing spot index.');
+		const undoStack = pushUndoFrame(state, `Tile ${tile.label} Fishing (${effect.label})`);
+		const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
+		const applied = applyRewardEffect(state, state.activeTeamIndex, effect);
+		return {
+			...state,
+			teams: applied.teams,
+			tiles,
+			undoStack,
+			phase: {
+				kind: 'minigame',
+				tileIndex,
+				miniGame: { ...miniGame, pickedIndex: action.spotIndex },
+				awaitingSwap: applied.awaitingSwap,
+				outcomeLabel: applied.outcomeLabel,
+				outcomeDelta: applied.outcomeDelta
+			},
+			lastBanner: `${state.teams[state.activeTeamIndex].name}: ${applied.outcomeLabel}`
+		};
+	}
+
+	if (action.kind === 'shoot_basketball') {
+		if (miniGame.kind !== 'basketball_shot') {
+			throw new Error('Current mini-game is not Basketball Shot.');
+		}
+		if (miniGame.pickedIndex !== undefined) throw new Error('Shot already taken.');
+		const shot = miniGame.shots[action.shotIndex];
+		if (!shot) throw new Error('Invalid shot index.');
+		const undoStack = pushUndoFrame(state, `Tile ${tile.label} Basketball (${shot.label})`);
+		const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
+		const applied = applyRewardEffect(state, state.activeTeamIndex, {
+			kind: 'points',
+			delta: shot.delta,
+			label: shot.label
+		});
+		return {
+			...state,
+			teams: applied.teams,
+			tiles,
+			undoStack,
+			phase: {
+				kind: 'minigame',
+				tileIndex,
+				miniGame: { ...miniGame, pickedIndex: action.shotIndex },
+				awaitingSwap: false,
+				outcomeLabel: applied.outcomeLabel,
+				outcomeDelta: applied.outcomeDelta
+			},
+			lastBanner: `${state.teams[state.activeTeamIndex].name}: ${shot.label}`
+		};
+	}
+
+	if (action.kind === 'step_stone') {
+		if (miniGame.kind !== 'stepping_stones') {
+			throw new Error('Current mini-game is not Stepping Stones.');
+		}
+		if (miniGame.status !== 'playing') throw new Error('Stepping Stones round is already over.');
+		if (action.stoneIndex < 0 || action.stoneIndex >= 7) {
+			throw new Error('Invalid stone index.');
+		}
+		if (miniGame.pickedIndices.includes(action.stoneIndex)) {
+			throw new Error('That stone was already stepped on.');
+		}
+		const pickedIndices = [...miniGame.pickedIndices, action.stoneIndex];
+		const hitTrap = miniGame.trapIndices.includes(action.stoneIndex);
+		if (hitTrap) {
+			const undoStack = pushUndoFrame(state, `Tile ${tile.label} Stepping Stones (Wipeout)`);
+			const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
+			return {
+				...state,
+				tiles,
+				undoStack,
+				phase: {
+					kind: 'minigame',
+					tileIndex,
+					miniGame: { ...miniGame, pickedIndices, status: 'failed' },
+					awaitingSwap: false,
+					outcomeLabel: 'BOOM! Trap stone! 0 pts',
+					outcomeDelta: 0
+				},
+				lastBanner: `${state.teams[state.activeTeamIndex].name} hit a trap stone!`
+			};
+		}
+		if (pickedIndices.length >= 3) {
+			const undoStack = pushUndoFrame(state, `Tile ${tile.label} Stepping Stones (+100 pts)`);
+			const tiles = state.tiles.map((t, idx) => (idx === tileIndex ? { ...t, used: true } : t));
+			const applied = applyRewardEffect(state, state.activeTeamIndex, {
+				kind: 'points',
+				delta: 100,
+				label: 'Safe Crossing! +100 pts'
+			});
+			return {
+				...state,
+				teams: applied.teams,
+				tiles,
+				undoStack,
+				phase: {
+					kind: 'minigame',
+					tileIndex,
+					miniGame: { ...miniGame, pickedIndices, status: 'cleared' },
+					awaitingSwap: false,
+					outcomeLabel: applied.outcomeLabel,
+					outcomeDelta: applied.outcomeDelta
+				},
+				lastBanner: `${state.teams[state.activeTeamIndex].name}: Safe Crossing! +100 pts`
+			};
+		}
+		return {
+			...state,
+			phase: {
+				kind: 'minigame',
+				tileIndex,
+				miniGame: { ...miniGame, pickedIndices, status: 'playing' },
+				awaitingSwap: false
+			}
 		};
 	}
 

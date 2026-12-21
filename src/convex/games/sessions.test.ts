@@ -179,4 +179,89 @@ describe('Review Games presets & live sessions', () => {
 		expect(list[0].tilesRemaining).toBe(1);
 		expect('state' in list[0]).toBe(false);
 	});
+
+	it('drives all 6 Ticket 4 mini-games cleanly through Convex mutations', async () => {
+		const { t, setA } = await setupSessionWorld();
+		const miniGameIds = [
+			'minesweeper',
+			'soccer_shot',
+			'bounty_posters',
+			'fishing',
+			'basketball_shot',
+			'stepping_stones'
+		] as const;
+
+		for (const mgId of miniGameIds) {
+			const sessionId = await t.mutation(api.games.sessions.launchSession, {
+				templateId: 'brawl_arena',
+				sourceSetIds: [setA],
+				config: {
+					templateId: 'brawl_arena',
+					boardSize: 1,
+					tileLabelMode: 'numbers',
+					enabledMiniGames: [mgId],
+					chaosEnabled: false,
+					defaultTeamCount: 2
+				},
+				teams: [
+					{ id: 't1', name: 'A', mascotId: 'blaze', color: '#ef4444' },
+					{ id: 't2', name: 'B', mascotId: 'nova', color: '#3b82f6' }
+				]
+			});
+			await t.mutation(api.games.sessions.selectTileMutation, { sessionId, tileIndex: 0 });
+			await t.mutation(api.games.sessions.submitMcAnswerMutation, { sessionId, optionIndex: 0 });
+
+			if (mgId === 'minesweeper') {
+				for (let i = 0; i < 4; i += 1) {
+					await t.mutation(api.games.sessions.playMiniGameStepMutation, {
+						sessionId,
+						action: { kind: 'pick_mine_cell', cellIndex: i }
+					});
+				}
+			} else if (mgId === 'soccer_shot') {
+				await t.mutation(api.games.sessions.playMiniGameStepMutation, {
+					sessionId,
+					action: { kind: 'kick_soccer', directionIndex: 1 }
+				});
+			} else if (mgId === 'bounty_posters') {
+				for (let i = 0; i < 3; i += 1) {
+					await t.mutation(api.games.sessions.playMiniGameStepMutation, {
+						sessionId,
+						action: { kind: 'pick_bounty', posterIndex: i }
+					});
+				}
+			} else if (mgId === 'fishing') {
+				await t.mutation(api.games.sessions.playMiniGameStepMutation, {
+					sessionId,
+					action: { kind: 'cast_line', spotIndex: 0 }
+				});
+			} else if (mgId === 'basketball_shot') {
+				await t.mutation(api.games.sessions.playMiniGameStepMutation, {
+					sessionId,
+					action: { kind: 'shoot_basketball', shotIndex: 0 }
+				});
+			} else if (mgId === 'stepping_stones') {
+				const sess = await t.query(api.games.sessions.getSession, { sessionId });
+				if (
+					sess.state.phase.kind === 'minigame' &&
+					sess.state.phase.miniGame.kind === 'stepping_stones'
+				) {
+					const traps = new Set(sess.state.phase.miniGame.trapIndices);
+					const safe = [0, 1, 2, 3, 4, 5, 6].filter((i) => !traps.has(i));
+					for (let i = 0; i < 3; i += 1) {
+						await t.mutation(api.games.sessions.playMiniGameStepMutation, {
+							sessionId,
+							action: { kind: 'step_stone', stoneIndex: safe[i] }
+						});
+					}
+				}
+			}
+
+			const done = await t.query(api.games.sessions.getSession, { sessionId });
+			expect(done.state.phase.kind).toBe('minigame');
+			if (done.state.phase.kind === 'minigame') {
+				expect(done.state.phase.outcomeLabel).toBeTruthy();
+			}
+		}
+	});
 });

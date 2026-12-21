@@ -113,6 +113,59 @@ export const brawlMiniGameStateValidator = v.union(
 		wedges: v.array(brawlRewardEffectValidator),
 		targetIndex: v.optional(v.number()),
 		spun: v.boolean()
+	}),
+	v.object({
+		kind: v.literal('minesweeper'),
+		cells: v.array(
+			v.object({
+				label: v.string(),
+				value: v.number(),
+				kind: v.union(
+					v.literal('trophy'),
+					v.literal('purple_gem'),
+					v.literal('green_gem'),
+					v.literal('bomb')
+				)
+			})
+		),
+		pickedIndices: v.array(v.number()),
+		totalDelta: v.number(),
+		completed: v.boolean()
+	}),
+	v.object({
+		kind: v.literal('soccer_shot'),
+		goalieDive: v.number(),
+		chosenIndex: v.optional(v.number()),
+		scored: v.optional(v.boolean())
+	}),
+	v.object({
+		kind: v.literal('bounty_posters'),
+		values: v.array(v.number()),
+		pickedIndices: v.array(v.number()),
+		totalDelta: v.number(),
+		completed: v.boolean()
+	}),
+	v.object({
+		kind: v.literal('fishing'),
+		spots: v.array(brawlRewardEffectValidator),
+		pickedIndex: v.optional(v.number())
+	}),
+	v.object({
+		kind: v.literal('basketball_shot'),
+		shots: v.array(
+			v.object({
+				made: v.boolean(),
+				label: v.string(),
+				delta: v.number()
+			})
+		),
+		pickedIndex: v.optional(v.number())
+	}),
+	v.object({
+		kind: v.literal('stepping_stones'),
+		trapIndices: v.array(v.number()),
+		pickedIndices: v.array(v.number()),
+		status: v.union(v.literal('playing'), v.literal('cleared'), v.literal('failed'))
 	})
 );
 

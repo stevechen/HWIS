@@ -115,7 +115,63 @@ export type SpinWheelState = {
 	spun: boolean;
 };
 
-export type BrawlMiniGameState = MysteryBoxesState | SpinWheelState;
+export type MinesweeperCell = {
+	label: string;
+	value: number;
+	kind: 'trophy' | 'purple_gem' | 'green_gem' | 'bomb';
+};
+
+export type MinesweeperState = {
+	kind: 'minesweeper';
+	cells: MinesweeperCell[];
+	pickedIndices: number[];
+	totalDelta: number;
+	completed: boolean;
+};
+
+export type SoccerShotState = {
+	kind: 'soccer_shot';
+	goalieDive: number;
+	chosenIndex?: number;
+	scored?: boolean;
+};
+
+export type BountyPostersState = {
+	kind: 'bounty_posters';
+	values: number[];
+	pickedIndices: number[];
+	totalDelta: number;
+	completed: boolean;
+};
+
+export type FishingState = {
+	kind: 'fishing';
+	spots: RewardEffect[];
+	pickedIndex?: number;
+};
+
+export type BasketballShotState = {
+	kind: 'basketball_shot';
+	shots: Array<{ made: boolean; label: string; delta: number }>;
+	pickedIndex?: number;
+};
+
+export type SteppingStonesState = {
+	kind: 'stepping_stones';
+	trapIndices: number[];
+	pickedIndices: number[];
+	status: 'playing' | 'cleared' | 'failed';
+};
+
+export type BrawlMiniGameState =
+	| MysteryBoxesState
+	| SpinWheelState
+	| MinesweeperState
+	| SoccerShotState
+	| BountyPostersState
+	| FishingState
+	| BasketballShotState
+	| SteppingStonesState;
 
 export type BrawlTile = {
 	label: string;

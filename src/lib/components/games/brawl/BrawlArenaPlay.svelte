@@ -13,6 +13,12 @@
 	import SwitchPointsOverlay from './SwitchPointsOverlay.svelte';
 	import MiniGameMysteryBoxes from './MiniGameMysteryBoxes.svelte';
 	import MiniGameSpinWheel from './MiniGameSpinWheel.svelte';
+	import MiniGameMinesweeper from './MiniGameMinesweeper.svelte';
+	import MiniGameSoccerShot from './MiniGameSoccerShot.svelte';
+	import MiniGameBountyPosters from './MiniGameBountyPosters.svelte';
+	import MiniGameFishing from './MiniGameFishing.svelte';
+	import MiniGameBasketballShot from './MiniGameBasketballShot.svelte';
+	import MiniGameSteppingStones from './MiniGameSteppingStones.svelte';
 	import VictoryPodium from './VictoryPodium.svelte';
 
 	let {
@@ -252,6 +258,69 @@
 					<MiniGameSpinWheel
 						miniGame={gameState.phase.miniGame}
 						onSpin={() => onMiniGameStep({ kind: 'spin_wheel' })}
+					/>
+				{:else if gameState.phase.miniGame.kind === 'minesweeper'}
+					<MiniGameMinesweeper
+						miniGame={gameState.phase.miniGame}
+						onPickCell={(cellIndex) => {
+							const cell =
+								gameState.phase.kind === 'minigame' &&
+								gameState.phase.miniGame.kind === 'minesweeper'
+									? gameState.phase.miniGame.cells[cellIndex]
+									: undefined;
+							playSfx(cell?.kind === 'bomb' ? 'mineBlast' : 'reward');
+							onMiniGameStep({ kind: 'pick_mine_cell', cellIndex });
+						}}
+					/>
+				{:else if gameState.phase.miniGame.kind === 'soccer_shot'}
+					<MiniGameSoccerShot
+						miniGame={gameState.phase.miniGame}
+						onKick={(directionIndex) => {
+							playSfx('kick');
+							onMiniGameStep({ kind: 'kick_soccer', directionIndex });
+						}}
+					/>
+				{:else if gameState.phase.miniGame.kind === 'bounty_posters'}
+					<MiniGameBountyPosters
+						miniGame={gameState.phase.miniGame}
+						onPickPoster={(posterIndex) => {
+							playSfx('posterFlip');
+							onMiniGameStep({ kind: 'pick_bounty', posterIndex });
+						}}
+					/>
+				{:else if gameState.phase.miniGame.kind === 'fishing'}
+					<MiniGameFishing
+						miniGame={gameState.phase.miniGame}
+						onCast={(spotIndex) => {
+							const spot =
+								gameState.phase.kind === 'minigame' && gameState.phase.miniGame.kind === 'fishing'
+									? gameState.phase.miniGame.spots[spotIndex]
+									: undefined;
+							if (spot?.kind === 'points' && spot.delta < 0) playSfx('bomb');
+							else if (spot?.kind === 'switch_points') playSfx('swap');
+							else playSfx('splash');
+							onMiniGameStep({ kind: 'cast_line', spotIndex });
+						}}
+					/>
+				{:else if gameState.phase.miniGame.kind === 'basketball_shot'}
+					<MiniGameBasketballShot
+						miniGame={gameState.phase.miniGame}
+						onShoot={(shotIndex) => {
+							playSfx('swish');
+							onMiniGameStep({ kind: 'shoot_basketball', shotIndex });
+						}}
+					/>
+				{:else if gameState.phase.miniGame.kind === 'stepping_stones'}
+					<MiniGameSteppingStones
+						miniGame={gameState.phase.miniGame}
+						onStep={(stoneIndex) => {
+							const isTrap =
+								gameState.phase.kind === 'minigame' &&
+								gameState.phase.miniGame.kind === 'stepping_stones' &&
+								gameState.phase.miniGame.trapIndices.includes(stoneIndex);
+							playSfx(isTrap ? 'mineBlast' : 'hop');
+							onMiniGameStep({ kind: 'step_stone', stoneIndex });
+						}}
 					/>
 				{/if}
 

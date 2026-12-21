@@ -327,6 +327,12 @@ export const resolveWrongAnswerMutation = mutation({
 const miniGameStepValidator = v.union(
 	v.object({ kind: v.literal('pick_box'), boxIndex: v.number() }),
 	v.object({ kind: v.literal('spin_wheel') }),
+	v.object({ kind: v.literal('pick_mine_cell'), cellIndex: v.number() }),
+	v.object({ kind: v.literal('kick_soccer'), directionIndex: v.number() }),
+	v.object({ kind: v.literal('pick_bounty'), posterIndex: v.number() }),
+	v.object({ kind: v.literal('cast_line'), spotIndex: v.number() }),
+	v.object({ kind: v.literal('shoot_basketball'), shotIndex: v.number() }),
+	v.object({ kind: v.literal('step_stone'), stoneIndex: v.number() }),
 	v.object({ kind: v.literal('select_swap_target'), targetTeamIndex: v.number() }),
 	v.object({ kind: v.literal('skip_swap') }),
 	v.object({ kind: v.literal('continue') })
