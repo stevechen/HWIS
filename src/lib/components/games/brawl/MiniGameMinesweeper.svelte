@@ -13,14 +13,19 @@
 	const picksLeft = $derived(Math.max(0, 4 - miniGame.pickedIndices.length));
 </script>
 
-<div data-testid="minigame.minesweeper" class="space-y-4 text-center">
-	<div>
+<div
+	data-testid="minigame.minesweeper"
+	class="flex h-full min-h-0 w-full flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
+>
+	<div class="shrink-0">
 		<h2
-			class="text-3xl font-black text-emerald-300 drop-shadow-[0_3px_6px_rgba(0,0,0,0.85)] sm:text-4xl"
+			class="text-[clamp(32px,5dvh,64px)] leading-none font-black text-emerald-300 drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)]"
 		>
 			4×4 MINESWEEPER
 		</h2>
-		<p class="mt-1 font-semibold text-slate-200 drop-shadow">
+		<p
+			class="mt-1 text-[clamp(22px,3.1dvh,36px)] font-bold text-slate-100 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]"
+		>
 			{#if miniGame.completed}
 				All 4 cells opened! Total: {miniGame.totalDelta >= 0
 					? `+${miniGame.totalDelta}`
@@ -34,57 +39,63 @@
 		</p>
 	</div>
 
-	<div class="mx-auto grid max-w-xl grid-cols-4 gap-2.5 sm:gap-3">
-		{#each miniGame.cells as cell, idx (cell.label)}
-			{@const isPicked = miniGame.pickedIndices.includes(idx)}
-			{@const showFace = isPicked || miniGame.completed}
-			<button
-				type="button"
-				disabled={isPicked || miniGame.completed}
-				data-testid={`mine-cell-${cell.label}`}
-				onclick={() => onPickCell(idx)}
-				class="relative flex aspect-square flex-col items-center justify-center overflow-hidden rounded-2xl border-4 border-slate-950 font-black transition-all {showFace
-					? isPicked
-						? cell.kind === 'bomb'
-							? 'bg-rose-700/90 text-white shadow-lg'
-							: cell.kind === 'trophy'
-								? 'bg-amber-400/95 text-slate-950 shadow-lg'
-								: 'bg-emerald-600/90 text-white shadow-lg'
-						: 'bg-slate-900/75 text-slate-300 opacity-55 backdrop-blur-xs'
-					: 'cursor-pointer bg-slate-900/65 text-white shadow-[0_5px_0_#0f172a] backdrop-blur-xs hover:-translate-y-0.5 hover:bg-slate-800/75'}"
-			>
-				{#if showFace}
-					{#if isPicked && cell.kind === 'bomb'}
+	<div class="flex min-h-0 w-full flex-1 items-center justify-center">
+		<div
+			class="grid h-full max-h-full w-full max-w-[min(94vw,116dvh)] grid-cols-4 grid-rows-4 gap-[clamp(8px,1.3dvh,18px)]"
+		>
+			{#each miniGame.cells as cell, idx (cell.label)}
+				{@const isPicked = miniGame.pickedIndices.includes(idx)}
+				{@const showFace = isPicked || miniGame.completed}
+				<button
+					type="button"
+					disabled={isPicked || miniGame.completed}
+					data-testid={`mine-cell-${cell.label}`}
+					onclick={() => onPickCell(idx)}
+					class="relative flex h-full min-h-0 w-full min-w-0 flex-col items-center justify-center overflow-hidden rounded-2xl border-4 border-slate-950 font-black transition-all {showFace
+						? isPicked
+							? cell.kind === 'bomb'
+								? 'bg-rose-700/90 text-white shadow-lg'
+								: cell.kind === 'trophy'
+									? 'bg-amber-400/95 text-slate-950 shadow-lg'
+									: 'bg-emerald-600/90 text-white shadow-lg'
+							: 'bg-slate-950/88 text-slate-100 backdrop-blur-xs'
+						: 'cursor-pointer bg-slate-900/65 text-white shadow-[0_5px_0_#0f172a] backdrop-blur-xs hover:-translate-y-0.5 hover:bg-slate-800/75'}"
+				>
+					{#if showFace}
+						{#if isPicked && cell.kind === 'bomb'}
+							<img
+								src={BRAWL_ASSETS.sprites.explosionGreen}
+								alt=""
+								aria-hidden="true"
+								class="pointer-events-none absolute inset-0 size-full scale-110 object-contain opacity-70"
+							/>
+						{/if}
 						<img
-							src={BRAWL_ASSETS.sprites.explosionGreen}
+							src={getMinesweeperSpriteUrl(cell)}
 							alt=""
 							aria-hidden="true"
-							class="pointer-events-none absolute inset-0 size-full scale-110 object-contain opacity-70"
+							class="relative z-10 size-[clamp(46px,8.5dvh,108px)] object-contain drop-shadow {!isPicked
+								? 'opacity-55'
+								: ''}"
 						/>
+						<span class="relative z-10 text-[clamp(22px,3.2dvh,40px)] leading-none font-black">
+							{cell.value > 0 ? `+${cell.value}` : cell.value}
+						</span>
+					{:else}
+						<img
+							src={BRAWL_ASSETS.sprites.safeClosed}
+							alt=""
+							aria-hidden="true"
+							class="size-[clamp(52px,9.5dvh,120px)] object-contain drop-shadow"
+						/>
+						<span
+							class="absolute rounded-lg bg-slate-950/90 px-3 py-0.5 text-[clamp(22px,3.2dvh,40px)] leading-none font-black text-amber-300"
+						>
+							{cell.label}
+						</span>
 					{/if}
-					<img
-						src={getMinesweeperSpriteUrl(cell)}
-						alt=""
-						aria-hidden="true"
-						class="relative z-10 size-11 object-contain drop-shadow sm:size-14"
-					/>
-					<span class="relative z-10 text-sm sm:text-base"
-						>{cell.value > 0 ? `+${cell.value}` : cell.value}</span
-					>
-				{:else}
-					<img
-						src={BRAWL_ASSETS.sprites.safeClosed}
-						alt=""
-						aria-hidden="true"
-						class="size-12 object-contain drop-shadow sm:size-16"
-					/>
-					<span
-						class="absolute rounded-md bg-slate-950/85 px-1.5 py-0.5 text-sm font-black text-amber-300 sm:text-base"
-					>
-						{cell.label}
-					</span>
-				{/if}
-			</button>
-		{/each}
+				</button>
+			{/each}
+		</div>
 	</div>
 </div>

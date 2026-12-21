@@ -114,7 +114,7 @@
 
 <div
 	data-testid="brawl.arena"
-	class="relative isolate flex min-h-screen flex-col overflow-x-hidden bg-slate-950 text-white"
+	class="relative isolate flex h-dvh w-screen flex-col overflow-hidden bg-slate-950 text-white"
 >
 	<img
 		src={stageBackground}
@@ -131,42 +131,54 @@
 	></div>
 	<!-- Compact Arcade Top HUD -->
 	<header
-		class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-slate-950/80 px-4 py-2.5 backdrop-blur"
+		class="flex shrink-0 items-center justify-between gap-3 border-b border-slate-700/80 bg-slate-950/88 px-[clamp(14px,1.8vw,28px)] py-[clamp(6px,0.9dvh,12px)] backdrop-blur-md"
 	>
-		<div class="flex min-w-0 items-center gap-3">
+		<div class="flex min-w-0 items-center gap-[clamp(8px,1vw,14px)]">
 			<button
 				type="button"
 				onclick={onExit}
 				aria-label="Exit to Games Hub"
-				class="flex size-9 cursor-pointer items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
+				class="flex size-[clamp(38px,4.8dvh,48px)] shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
 			>
-				<ArrowLeft class="size-4" />
+				<ArrowLeft class="size-[clamp(18px,2.2dvh,24px)]" />
 			</button>
 			<img
 				src={BRAWL_ASSETS.brand.logo}
 				alt=""
 				aria-hidden="true"
-				class="size-8 shrink-0 object-contain drop-shadow"
+				class="size-[clamp(32px,4.2dvh,44px)] shrink-0 object-contain drop-shadow"
 			/>
-			<div class="min-w-0">
-				<h1 class="truncate text-base font-black text-amber-300">{title}</h1>
-				<p class="text-xs text-slate-300">
-					{tilesRemaining}/{gameState.tiles.length} tiles left
-					{#if classLabel}
-						· {classLabel}{/if}
-				</p>
+			<div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0">
+				<h1 class="truncate text-[clamp(20px,2.4dvh,28px)] leading-tight font-black text-amber-300">
+					{title}
+				</h1>
+				<span
+					class="shrink-0 text-[clamp(18px,2.1dvh,24px)] leading-tight font-bold text-slate-200"
+				>
+					{tilesRemaining}/{gameState.tiles.length} tiles left{#if classLabel}
+						{' '}· {classLabel}{/if}
+				</span>
 			</div>
 		</div>
 
-		<div class="flex flex-wrap items-center gap-2">
+		{#if gameState.lastBanner}
+			<div
+				role="status"
+				class="hidden min-w-0 truncate rounded-xl border border-amber-300/45 bg-amber-400/20 px-4 py-1 text-[clamp(18px,2.2dvh,26px)] font-black tracking-wide text-amber-200 md:block"
+			>
+				{gameState.lastBanner}
+			</div>
+		{/if}
+
+		<div class="flex shrink-0 items-center gap-[clamp(6px,0.8vw,12px)]">
 			<button
 				type="button"
 				data-testid="brawl.undo"
 				disabled={gameState.undoStack.length === 0}
 				onclick={() => onOverride({ kind: 'undo' })}
-				class="flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+				class="flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-800 px-[clamp(12px,1.2vw,20px)] py-[clamp(6px,0.8dvh,10px)] text-[clamp(18px,2.1dvh,24px)] font-black text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
 			>
-				<Undo2 class="size-3.5" />
+				<Undo2 class="size-[clamp(18px,2.2dvh,24px)]" />
 				<span>Undo</span>
 			</button>
 			{#if gameState.phase.kind !== 'podium'}
@@ -174,9 +186,9 @@
 					type="button"
 					data-testid="brawl.finish-game"
 					onclick={() => onOverride({ kind: 'finish_game' })}
-					class="flex cursor-pointer items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-400"
+					class="flex cursor-pointer items-center gap-1.5 rounded-lg bg-amber-500 px-[clamp(12px,1.2vw,20px)] py-[clamp(6px,0.8dvh,10px)] text-[clamp(18px,2.1dvh,24px)] font-black text-slate-950 hover:bg-amber-400"
 				>
-					<Flag class="size-3.5" />
+					<Flag class="size-[clamp(18px,2.2dvh,24px)]" />
 					<span>Finish Game</span>
 				</button>
 			{/if}
@@ -186,12 +198,12 @@
 					type="button"
 					aria-label={audio.muted ? 'Unmute sound' : 'Mute sound'}
 					onclick={() => updateAudio({ ...audio, muted: !audio.muted })}
-					class="flex size-7 cursor-pointer items-center justify-center rounded hover:bg-slate-700"
+					class="flex size-[clamp(34px,4.2dvh,44px)] cursor-pointer items-center justify-center rounded hover:bg-slate-700"
 				>
 					{#if audio.muted}
-						<VolumeX class="size-4 text-rose-400" />
+						<VolumeX class="size-[clamp(18px,2.2dvh,24px)] text-rose-400" />
 					{:else}
-						<Volume2 class="size-4 text-emerald-400" />
+						<Volume2 class="size-[clamp(18px,2.2dvh,24px)] text-emerald-400" />
 					{/if}
 				</button>
 				<input
@@ -200,7 +212,7 @@
 					max="1"
 					step="0.05"
 					aria-label="Sound volume"
-					class="w-16 accent-amber-400"
+					class="w-[clamp(56px,5vw,84px)] accent-amber-400"
 					value={audio.muted ? 0 : audio.volume}
 					oninput={(e) => {
 						const v = Number((e.currentTarget as HTMLInputElement).value);
@@ -213,28 +225,19 @@
 				type="button"
 				aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
 				onclick={toggleFullscreen}
-				class="flex size-9 cursor-pointer items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
+				class="flex size-[clamp(38px,4.8dvh,48px)] cursor-pointer items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
 			>
 				{#if isFullscreen}
-					<Minimize class="size-4" />
+					<Minimize class="size-[clamp(18px,2.2dvh,24px)]" />
 				{:else}
-					<Maximize class="size-4" />
+					<Maximize class="size-[clamp(18px,2.2dvh,24px)]" />
 				{/if}
 			</button>
 		</div>
 	</header>
 
-	{#if gameState.lastBanner}
-		<div
-			role="status"
-			class="bg-amber-400/15 px-4 py-1 text-center text-xs font-bold tracking-wide text-amber-200"
-		>
-			{gameState.lastBanner}
-		</div>
-	{/if}
-
 	<!-- Main Stage -->
-	<main class="flex flex-1 flex-col justify-center overflow-y-auto">
+	<main class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
 		{#if gameState.phase.kind === 'board'}
 			<BoardGrid
 				tiles={gameState.tiles}
@@ -272,7 +275,9 @@
 				onSteal={(teamIndex) => onResolveWrong({ kind: 'steal', teamIndex })}
 			/>
 		{:else if gameState.phase.kind === 'minigame'}
-			<div class="mx-auto flex w-full max-w-5xl flex-col items-center gap-6 p-4 sm:p-6">
+			<div
+				class="flex h-full min-h-0 w-full flex-col items-center justify-between gap-[clamp(8px,1.4dvh,20px)] px-[clamp(16px,2.2vw,40px)] py-[clamp(10px,1.4dvh,22px)]"
+			>
 				{#if gameState.phase.miniGame.kind === 'mystery_boxes'}
 					<MiniGameMysteryBoxes
 						miniGame={gameState.phase.miniGame}
@@ -373,10 +378,12 @@
 						onSkip={() => onMiniGameStep({ kind: 'skip_swap' })}
 					/>
 				{:else if gameState.phase.outcomeLabel}
-					<div class="flex flex-col items-center gap-4">
+					<div
+						class="flex shrink-0 flex-wrap items-center justify-center gap-[clamp(14px,2vw,32px)]"
+					>
 						<div
 							data-testid="minigame.outcome"
-							class="rounded-2xl border-2 border-amber-300/60 bg-slate-900/90 px-6 py-3 text-2xl font-black text-amber-300"
+							class="rounded-2xl border-4 border-amber-300/80 bg-slate-900/95 px-[clamp(20px,2.6vw,44px)] py-[clamp(8px,1.2dvh,16px)] text-[clamp(24px,3.6dvh,48px)] font-black text-amber-300 shadow-xl"
 						>
 							{gameState.phase.outcomeLabel}
 						</div>
@@ -384,7 +391,7 @@
 							type="button"
 							data-testid="minigame.continue"
 							onclick={() => onMiniGameStep({ kind: 'continue' })}
-							class="cursor-pointer rounded-2xl border-4 border-slate-950 bg-emerald-500 px-8 py-3 text-lg font-black text-white shadow-[0_5px_0_#0f172a] hover:bg-emerald-400"
+							class="cursor-pointer rounded-2xl border-4 border-slate-950 bg-emerald-500 px-[clamp(24px,3vw,52px)] py-[clamp(10px,1.4dvh,18px)] text-[clamp(22px,3dvh,40px)] font-black text-white shadow-[0_5px_0_#0f172a] hover:bg-emerald-400"
 						>
 							Continue to Board
 						</button>

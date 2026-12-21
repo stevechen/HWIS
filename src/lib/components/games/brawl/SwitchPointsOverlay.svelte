@@ -20,48 +20,63 @@
 </script>
 
 <div
-	data-testid="brawl.switch-overlay"
-	class="mx-auto flex max-w-2xl flex-col items-center gap-5 rounded-3xl border-4 border-purple-400 bg-purple-950/90 p-6 text-center shadow-2xl"
+	class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-[clamp(16px,2.5vw,44px)] backdrop-blur-sm"
 >
-	<div class="flex items-center gap-3 text-purple-200">
-		<img
-			src={BRAWL_ASSETS.sprites.boxPurple}
-			alt=""
-			aria-hidden="true"
-			class="size-16 object-contain drop-shadow-lg"
-		/>
-		<ArrowLeftRight class="size-8" />
-		<h3 class="text-3xl font-black tracking-tight text-white">SWITCH POINTS!</h3>
-	</div>
-	<p class="text-base text-purple-100">
-		<strong>{activeTeam?.name}</strong> must swap scores ({activeTeam?.score} pts) with another team:
-	</p>
-
-	<div class="grid w-full gap-3 sm:grid-cols-2">
-		{#each teams as team, idx (team.id)}
-			{#if idx !== activeTeamIndex}
-				<button
-					type="button"
-					data-testid={`brawl.swap-target-${idx}`}
-					onclick={() => onSelectTarget(idx)}
-					class="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border-4 border-slate-950 bg-slate-800 p-4 text-left text-white transition-transform hover:-translate-y-0.5 hover:bg-purple-800"
-				>
-					<div class="flex items-center gap-3">
-						<MascotAvatar mascotId={team.mascotId} class="size-10" />
-						<span class="font-extrabold">{team.name}</span>
-					</div>
-					<span class="font-mono text-xl font-black text-amber-300">{team.score}</span>
-				</button>
-			{/if}
-		{/each}
-	</div>
-
-	<button
-		type="button"
-		data-testid="brawl.skip-swap"
-		onclick={onSkip}
-		class="cursor-pointer text-xs font-medium text-purple-300 underline-offset-4 hover:text-white hover:underline"
+	<div
+		data-testid="brawl.switch-overlay"
+		class="flex max-h-[90dvh] w-full max-w-[min(92vw,1240px)] flex-col items-center gap-[clamp(14px,2.2dvh,28px)] overflow-hidden rounded-3xl border-4 border-purple-400 bg-purple-950/95 p-[clamp(20px,3.2dvh,44px)] text-center shadow-2xl"
 	>
-		Skip Swap (teacher override)
-	</button>
+		<div class="flex items-center gap-[clamp(10px,1.5vw,20px)] text-purple-200">
+			<img
+				src={BRAWL_ASSETS.sprites.boxPurple}
+				alt=""
+				aria-hidden="true"
+				class="size-[clamp(56px,9dvh,104px)] object-contain drop-shadow-lg"
+			/>
+			<ArrowLeftRight class="size-[clamp(28px,4.5dvh,48px)]" />
+			<h3 class="text-[clamp(32px,5.2dvh,64px)] leading-none font-black tracking-tight text-white">
+				SWITCH POINTS!
+			</h3>
+		</div>
+		<p class="text-[clamp(22px,3.2dvh,38px)] text-purple-100">
+			<strong>{activeTeam?.name}</strong> must swap scores ({activeTeam?.score} pts) with another team:
+		</p>
+
+		<div class="grid w-full grid-cols-2 gap-[clamp(10px,1.6vw,24px)]">
+			{#each teams as team, idx (team.id)}
+				{#if idx !== activeTeamIndex}
+					<button
+						type="button"
+						data-testid={`brawl.swap-target-${idx}`}
+						onclick={() => onSelectTarget(idx)}
+						class="flex min-h-[clamp(76px,11dvh,132px)] cursor-pointer items-center justify-between gap-3 rounded-2xl border-4 border-slate-950 bg-slate-800 p-[clamp(12px,1.8vw,24px)] text-left text-white transition-transform hover:-translate-y-0.5 hover:bg-purple-800"
+					>
+						<div class="flex min-w-0 items-center gap-[clamp(10px,1.2vw,18px)]">
+							<MascotAvatar
+								mascotId={team.mascotId}
+								class="size-[clamp(48px,7dvh,84px)] shrink-0"
+							/>
+							<span class="truncate text-[clamp(24px,3.5dvh,44px)] font-extrabold">
+								{team.name}
+							</span>
+						</div>
+						<span
+							class="shrink-0 font-mono text-[clamp(30px,4.4dvh,56px)] font-black text-amber-300"
+						>
+							{team.score}
+						</span>
+					</button>
+				{/if}
+			{/each}
+		</div>
+
+		<button
+			type="button"
+			data-testid="brawl.skip-swap"
+			onclick={onSkip}
+			class="cursor-pointer rounded-xl px-4 py-1.5 text-[clamp(18px,2.3dvh,26px)] font-bold text-purple-200 underline-offset-4 hover:text-white hover:underline"
+		>
+			Skip Swap (teacher override)
+		</button>
+	</div>
 </div>
