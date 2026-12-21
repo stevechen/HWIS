@@ -185,6 +185,7 @@
 		if (path.startsWith('/evaluations/student')) return 'My Evaluation';
 		if (path === '/esl/games') return 'ESL Review Games';
 		if (path.startsWith('/esl/games/sets/')) return 'Question Set Editor';
+		if (path === '/esl/games/launch') return 'Launch Review Game';
 		return 'HWIS';
 	});
 

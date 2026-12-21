@@ -1,0 +1,487 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { SvelteMap } from 'svelte/reactivity';
+	import { useConvexClient } from 'convex-svelte';
+	import { api } from '$convex/_generated/api';
+	import type { Id } from '$convex/_generated/dataModel';
+	import {
+		AVAILABLE_BRAWL_MINI_GAMES,
+		MAX_TEAMS,
+		MIN_TEAMS
+	} from '$convex/shared/games/brawl_arena';
+	import {
+		BRAWL_MINI_GAME_META,
+		type BrawlMiniGameId,
+		type GameTemplateId
+	} from '$convex/shared/games/types';
+	import { listGameTemplates } from '$lib/games/templates';
+	import { ARCADE_MASCOTS, DEFAULT_TEAM_NAMES } from '$lib/games/mascots';
+	import { e2eTagFromUrl } from '$lib/e2e-tag';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
+	import MascotAvatar from '$lib/components/games/MascotAvatar.svelte';
+	import { ArrowLeft, Play, Plus, Trash2 } from '@lucide/svelte';
+	import { Button } from '$lib/components/ui/button';
+	import * as Card from '$lib/components/ui/card';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
+
+	const client = useConvexClient();
+	const templates = listGameTemplates();
+
+	const mySetsQuery = useEslQuery(api.games.sets.listMySets, () => ({}));
+	const librarySetsQuery = useEslQuery(api.games.sets.listLibrarySets, () => ({}));
+	const presetsQuery = useEslQuery(api.games.presets.listMyPresets, () => ({}));
+	const classesQuery = useEslQuery(api.esl.seating.listClassroomClasses, () => ({
+		scope: 'mine' as const,
+		includeArchived: false
+	}));
+
+	const allSets = $derived.by(() => {
+		const map = new SvelteMap<string, NonNullable<typeof mySetsQuery.data>[number]>();
+		for (const s of mySetsQuery.data ?? []) map.set(s._id, s);
+		for (const s of librarySetsQuery.data ?? []) map.set(s._id, s);
+		return [...map.values()];
+	});
+
+	let templateId = $state<GameTemplateId>('brawl_arena');
+	let sessionTitle = $state('');
+	let selectedSetIds = $state<Id<'game_sets'>[]>([]);
+	let boardSize = $state(16);
+	let tileLabelMode = $state<'numbers' | 'grid'>('numbers');
+	let chaosEnabled = $state(true);
+	let timerSec = $state<0 | 15 | 30 | 60>(0);
+	let enabledMiniGames = $state<BrawlMiniGameId[]>([...AVAILABLE_BRAWL_MINI_GAMES]);
+	let eslClassId = $state<string>('');
+	let saveAsPreset = $state(false);
+	let presetTitle = $state('');
+	let launching = $state(false);
+	let error = $state('');
+
+	let teams = $state(
+		Array.from({ length: 4 }, (_, idx) => ({
+			id: `team-${idx + 1}`,
+			name: DEFAULT_TEAM_NAMES[idx],
+			mascotId: ARCADE_MASCOTS[idx].id,
+			color: ARCADE_MASCOTS[idx].color
+		}))
+	);
+
+	let prefilled = $state(false);
+	let loadedPresetId = $state<Id<'game_presets'> | undefined>(undefined);
+
+	$effect(() => {
+		if (prefilled) return;
+		const paramSetId = page.url.searchParams.get('setId') as Id<'game_sets'> | null;
+		const paramPresetId = page.url.searchParams.get('presetId') as Id<'game_presets'> | null;
+
+		if (paramPresetId && presetsQuery.data) {
+			const preset = presetsQuery.data.find((p) => p._id === paramPresetId);
+			if (preset) {
+				prefilled = true;
+				loadedPresetId = preset._id;
+				sessionTitle = preset.title;
+				templateId = preset.templateId;
+				selectedSetIds = preset.sets.filter((s) => !s.missing).map((s) => s._id);
+				boardSize = preset.config.boardSize;
+				tileLabelMode = preset.config.tileLabelMode;
+				chaosEnabled = preset.config.chaosEnabled;
+				timerSec = preset.config.timerSec ?? 0;
+				enabledMiniGames = preset.config.enabledMiniGames.filter((id) =>
+					AVAILABLE_BRAWL_MINI_GAMES.includes(id)
+				);
+				if (enabledMiniGames.length === 0) enabledMiniGames = [...AVAILABLE_BRAWL_MINI_GAMES];
+				setTeamCount(preset.config.defaultTeamCount);
+			}
+			return;
+		}
+		if (paramSetId) {
+			prefilled = true;
+			selectedSetIds = [paramSetId];
+		}
+	});
+
+	const availableQuestions = $derived(
+		allSets
+			.filter((s) => selectedSetIds.includes(s._id))
+			.reduce((sum, s) => sum + s.questionCount, 0)
+	);
+
+	function toggleSet(setId: Id<'game_sets'>) {
+		if (selectedSetIds.includes(setId)) {
+			selectedSetIds = selectedSetIds.filter((id) => id !== setId);
+		} else {
+			selectedSetIds = [...selectedSetIds, setId];
+		}
+	}
+
+	function toggleMiniGame(id: BrawlMiniGameId) {
+		if (enabledMiniGames.includes(id)) {
+			if (enabledMiniGames.length > 1) {
+				enabledMiniGames = enabledMiniGames.filter((m) => m !== id);
+			}
+		} else {
+			enabledMiniGames = [...enabledMiniGames, id];
+		}
+	}
+
+	function setTeamCount(count: number) {
+		const clamped = Math.min(MAX_TEAMS, Math.max(MIN_TEAMS, count));
+		if (clamped > teams.length) {
+			const extra = Array.from({ length: clamped - teams.length }, (_, offset) => {
+				const idx = teams.length + offset;
+				const mascot = ARCADE_MASCOTS[idx % ARCADE_MASCOTS.length];
+				return {
+					id: `team-${idx + 1}`,
+					name: DEFAULT_TEAM_NAMES[idx % DEFAULT_TEAM_NAMES.length],
+					mascotId: mascot.id,
+					color: mascot.color
+				};
+			});
+			teams = [...teams, ...extra];
+		} else if (clamped < teams.length) {
+			teams = teams.slice(0, clamped);
+		}
+	}
+
+	function selectMascot(teamIdx: number, mascotId: string) {
+		const mascot = ARCADE_MASCOTS.find((m) => m.id === mascotId);
+		if (!mascot) return;
+		teams = teams.map((t, i) =>
+			i === teamIdx ? { ...t, mascotId: mascot.id, color: mascot.color } : t
+		);
+	}
+
+	async function handleLaunch(event: SubmitEvent) {
+		event.preventDefault();
+		error = '';
+		if (selectedSetIds.length === 0) {
+			error = 'Select at least one question set.';
+			return;
+		}
+		if (availableQuestions === 0) {
+			error = 'Selected sets have no questions yet.';
+			return;
+		}
+
+		launching = true;
+		try {
+			const e2eTag = e2eTagFromUrl();
+			const effectiveBoardSize = Math.min(Math.max(1, boardSize), availableQuestions);
+			const config = {
+				templateId: 'brawl_arena' as const,
+				boardSize: effectiveBoardSize,
+				tileLabelMode,
+				enabledMiniGames,
+				chaosEnabled,
+				...(timerSec > 0 ? { timerSec: timerSec as 15 | 30 | 60 } : {}),
+				defaultTeamCount: teams.length
+			};
+
+			let presetId = loadedPresetId;
+			if (saveAsPreset && presetTitle.trim()) {
+				presetId = await client.mutation(api.games.presets.createPreset, {
+					title: presetTitle.trim(),
+					templateId,
+					setIds: selectedSetIds,
+					config,
+					...(e2eTag ? { e2eTag } : {})
+				});
+			}
+
+			const sessionId = await client.mutation(api.games.sessions.launchSession, {
+				...(sessionTitle.trim() ? { title: sessionTitle.trim() } : {}),
+				templateId,
+				sourceSetIds: selectedSetIds,
+				...(presetId ? { presetId } : {}),
+				...(eslClassId ? { eslClassId: eslClassId as Id<'esl_classes'> } : {}),
+				config,
+				teams,
+				...(e2eTag ? { e2eTag } : {})
+			});
+
+			await goto(`/esl/games/play/${sessionId}`);
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Failed to launch game.';
+		} finally {
+			launching = false;
+		}
+	}
+</script>
+
+<div class="mx-auto w-full max-w-5xl p-6 sm:p-8">
+	<div class="mb-4">
+		<Button variant="ghost" size="sm" href="/esl/games">
+			<ArrowLeft class="size-4" />
+			<span>Back to Games</span>
+		</Button>
+	</div>
+
+	<h1 data-testid="launch.title" class="text-2xl font-bold text-emerald-900 dark:text-emerald-100">
+		Launch Review Game
+	</h1>
+	<p class="text-muted-foreground mt-1 text-sm">
+		Combine one or more question sets, customize teams, and start a full-screen projector session.
+	</p>
+
+	<form class="mt-6 space-y-6" onsubmit={handleLaunch}>
+		<!-- Template Registry Picker -->
+		<Card.Root>
+			<Card.Header>
+				<Card.Title class="text-base">1. Choose Game Template</Card.Title>
+			</Card.Header>
+			<Card.Content class="grid gap-3 sm:grid-cols-2">
+				{#each templates as tpl (tpl.id)}
+					<button
+						type="button"
+						class="rounded-lg border p-4 text-left transition-all {templateId === tpl.id
+							? 'border-emerald-600 bg-emerald-500/10 ring-1 ring-emerald-600'
+							: 'border-border hover:border-primary/40'}"
+						onclick={() => (templateId = tpl.id)}
+					>
+						<div class="font-semibold">{tpl.name}</div>
+						<p class="text-muted-foreground mt-1 text-xs">{tpl.description}</p>
+					</button>
+				{/each}
+			</Card.Content>
+		</Card.Root>
+
+		<!-- Multi-Set Selection -->
+		<Card.Root>
+			<Card.Header class="flex flex-row items-center justify-between gap-2">
+				<div>
+					<Card.Title class="text-base">2. Select Question Sets</Card.Title>
+					<Card.Description class="text-xs">
+						Mix multiple sets from My Sets and the ESL Library for unit or midterm reviews.
+					</Card.Description>
+				</div>
+				<Badge variant="outline" data-testid="launch.question-count">
+					{availableQuestions} compatible questions
+				</Badge>
+			</Card.Header>
+			<Card.Content>
+				{#if allSets.length === 0}
+					<p class="text-muted-foreground text-sm">
+						No question sets found. Create a set first in Review Games.
+					</p>
+				{:else}
+					<div class="grid gap-2 sm:grid-cols-2">
+						{#each allSets as set (set._id)}
+							{@const checked = selectedSetIds.includes(set._id)}
+							<label
+								class="flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors {checked
+									? 'border-emerald-600 bg-emerald-500/5'
+									: 'border-border hover:bg-muted/40'}"
+							>
+								<input
+									type="checkbox"
+									class="mt-0.5 size-4 rounded border accent-emerald-600"
+									{checked}
+									onchange={() => toggleSet(set._id)}
+								/>
+								<div class="min-w-0 flex-1">
+									<div class="flex items-center justify-between gap-2">
+										<span class="truncate text-sm font-medium">{set.title}</span>
+										<span class="text-muted-foreground shrink-0 text-xs">
+											{set.questionCount} Qs
+										</span>
+									</div>
+									<p class="text-muted-foreground text-xs">
+										By {set.authorName}
+										{#if set.grade}
+											· {set.grade}{/if}
+										{#if set.track}
+											· {set.track}{/if}
+									</p>
+								</div>
+							</label>
+						{/each}
+					</div>
+				{/if}
+			</Card.Content>
+		</Card.Root>
+
+		<!-- Brawl Arena Options -->
+		<Card.Root>
+			<Card.Header>
+				<Card.Title class="text-base">3. Game Settings</Card.Title>
+			</Card.Header>
+			<Card.Content class="space-y-4">
+				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+					<div class="space-y-1.5">
+						<Label for="launch-title">Session Name (optional)</Label>
+						<Input
+							id="launch-title"
+							placeholder="e.g. G8 Midterm Period 2"
+							bind:value={sessionTitle}
+						/>
+					</div>
+					<div class="space-y-1.5">
+						<Label for="launch-board-size">Board Size (tiles)</Label>
+						<Input id="launch-board-size" type="number" min={1} max={36} bind:value={boardSize} />
+					</div>
+					<div class="space-y-1.5">
+						<Label for="launch-labels">Tile Labels</Label>
+						<select
+							id="launch-labels"
+							class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+							bind:value={tileLabelMode}
+						>
+							<option value="numbers">Numbers (1, 2, 3…)</option>
+							<option value="grid">Grid (A1, A2, B1…)</option>
+						</select>
+					</div>
+					<div class="space-y-1.5">
+						<Label for="launch-timer">Question Timer</Label>
+						<select
+							id="launch-timer"
+							class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+							bind:value={timerSec}
+						>
+							<option value={0}>Off</option>
+							<option value={15}>15 seconds</option>
+							<option value={30}>30 seconds</option>
+							<option value={60}>60 seconds</option>
+						</select>
+					</div>
+				</div>
+
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div class="space-y-1.5">
+						<Label for="launch-class">ESL Class Label (optional)</Label>
+						<select
+							id="launch-class"
+							class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+							bind:value={eslClassId}
+						>
+							<option value="">No class label</option>
+							{#each classesQuery.data?.classes ?? [] as cls (cls._id)}
+								<option value={cls._id}>{cls.name}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="flex items-end pb-1">
+						<label class="flex cursor-pointer items-center gap-2 text-sm">
+							<input
+								type="checkbox"
+								class="size-4 rounded border accent-emerald-600"
+								bind:checked={chaosEnabled}
+							/>
+							<span>Enable Chaos Events (Switch Points &amp; Lose All)</span>
+						</label>
+					</div>
+				</div>
+
+				<div class="space-y-2">
+					<span class="text-sm font-medium">Reward Mini-Games</span>
+					<div class="grid gap-2 sm:grid-cols-2">
+						{#each AVAILABLE_BRAWL_MINI_GAMES as mgId (mgId)}
+							{@const meta = BRAWL_MINI_GAME_META[mgId]}
+							<label class="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm">
+								<input
+									type="checkbox"
+									class="mt-0.5 size-4 rounded border accent-emerald-600"
+									checked={enabledMiniGames.includes(mgId)}
+									onchange={() => toggleMiniGame(mgId)}
+								/>
+								<span>
+									<strong class="block text-sm">{meta.label}</strong>
+									<span class="text-muted-foreground text-xs">{meta.description}</span>
+								</span>
+							</label>
+						{/each}
+					</div>
+				</div>
+			</Card.Content>
+		</Card.Root>
+
+		<!-- Teams -->
+		<Card.Root>
+			<Card.Header class="flex flex-row items-center justify-between gap-2">
+				<div>
+					<Card.Title class="text-base">4. Customize Teams ({teams.length})</Card.Title>
+					<Card.Description class="text-xs">
+						Pick 2–6 standalone teams with custom names and arcade mascots.
+					</Card.Description>
+				</div>
+				<div class="flex items-center gap-2">
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={teams.length <= MIN_TEAMS}
+						onclick={() => setTeamCount(teams.length - 1)}
+					>
+						<Trash2 class="size-3.5" />
+						<span>Remove</span>
+					</Button>
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={teams.length >= MAX_TEAMS}
+						onclick={() => setTeamCount(teams.length + 1)}
+					>
+						<Plus class="size-3.5" />
+						<span>Add Team</span>
+					</Button>
+				</div>
+			</Card.Header>
+			<Card.Content class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+				{#each teams as team, idx (team.id)}
+					<div class="space-y-2 rounded-lg border p-3">
+						<div class="flex items-center gap-2.5">
+							<MascotAvatar mascotId={team.mascotId} class="size-10 shrink-0" />
+							<Input aria-label={`Team ${idx + 1} name`} bind:value={teams[idx].name} />
+						</div>
+						<select
+							aria-label={`Team ${idx + 1} mascot`}
+							class="border-input bg-background h-8 w-full rounded-md border px-2 text-xs"
+							value={team.mascotId}
+							onchange={(e) => selectMascot(idx, (e.currentTarget as HTMLSelectElement).value)}
+						>
+							{#each ARCADE_MASCOTS as m (m.id)}
+								<option value={m.id}>{m.name}</option>
+							{/each}
+						</select>
+					</div>
+				{/each}
+			</Card.Content>
+		</Card.Root>
+
+		<!-- Save as Reusable Preset -->
+		<Card.Root>
+			<Card.Content class="space-y-3 pt-6">
+				<label class="flex cursor-pointer items-center gap-2 text-sm font-medium">
+					<input
+						type="checkbox"
+						class="size-4 rounded border accent-emerald-600"
+						bind:checked={saveAsPreset}
+					/>
+					<span>Save this setup as a reusable Saved Game for future sections</span>
+				</label>
+				{#if saveAsPreset}
+					<Input
+						placeholder="Saved game name (e.g. G8 Unit 3 Brawl)"
+						aria-label="Saved game name"
+						bind:value={presetTitle}
+						required
+					/>
+				{/if}
+			</Card.Content>
+		</Card.Root>
+
+		{#if error}
+			<p role="alert" class="text-destructive text-sm">{error}</p>
+		{/if}
+
+		<div class="flex justify-end gap-3">
+			<Button type="button" variant="outline" href="/esl/games">Cancel</Button>
+			<Button type="submit" size="lg" testId="launch.submit" disabled={launching}>
+				<Play class="size-4" />
+				<span>{launching ? 'Launching...' : 'Start Brawl Arena'}</span>
+			</Button>
+		</div>
+	</form>
+</div>

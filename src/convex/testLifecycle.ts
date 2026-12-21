@@ -45,7 +45,9 @@ const ESL_TARGET_TABLES = new Set([
 	'esl_seating_rules',
 	'game_sets',
 	'game_questions',
-	'game_media_refs'
+	'game_media_refs',
+	'game_presets',
+	'game_sessions'
 ]);
 
 // AuthIds created by the test seeding mutations (dataFactory, testE2E, etc.).
@@ -685,6 +687,15 @@ async function deleteGamesByTag(teardown: TeardownContext) {
 		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
 		.collect();
 
+	const sessions = await ctx.db
+		.query('game_sessions')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect();
+	const presets = await ctx.db
+		.query('game_presets')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect();
+
 	const questionIds = new Set<Id<'game_questions'>>();
 	for (const q of await ctx.db
 		.query('game_questions')
@@ -719,8 +730,24 @@ async function deleteGamesByTag(teardown: TeardownContext) {
 		}
 	}
 
+	for (const session of sessions) {
+		for (const ref of await ctx.db
+			.query('game_media_refs')
+			.withIndex('by_ref', (q) => q.eq('refKind', 'session').eq('refId', session._id))
+			.collect()) {
+			refIds.add(ref._id);
+			candidateStorageIds.add(ref.storageId);
+		}
+	}
+
 	for (const id of refIds) await ctx.db.delete(id);
 	if (refIds.size > 0) bump(teardown, 'game_media_refs', refIds.size);
+
+	for (const session of sessions) await ctx.db.delete(session._id);
+	if (sessions.length > 0) bump(teardown, 'game_sessions', sessions.length);
+
+	for (const preset of presets) await ctx.db.delete(preset._id);
+	if (presets.length > 0) bump(teardown, 'game_presets', presets.length);
 
 	for (const id of questionIds) await ctx.db.delete(id);
 	if (questionIds.size > 0) bump(teardown, 'game_questions', questionIds.size);
@@ -928,6 +955,24 @@ async function deleteGamesSweep(teardown: TeardownContext) {
 		await ctx.db.delete(q._id);
 	}
 	if (questions.length > 0) bump(teardown, 'game_questions', questions.length);
+
+	const sessions = await ctx.db
+		.query('game_sessions')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const session of sessions) {
+		await ctx.db.delete(session._id);
+	}
+	if (sessions.length > 0) bump(teardown, 'game_sessions', sessions.length);
+
+	const presets = await ctx.db
+		.query('game_presets')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const preset of presets) {
+		await ctx.db.delete(preset._id);
+	}
+	if (presets.length > 0) bump(teardown, 'game_presets', presets.length);
 
 	const sets = await ctx.db
 		.query('game_sets')
@@ -1267,7 +1312,9 @@ export const verifyCleanTeardown = query({
 			'esl_teacher_availability',
 			'game_sets',
 			'game_questions',
-			'game_media_refs'
+			'game_media_refs',
+			'game_presets',
+			'game_sessions'
 		] as const;
 		for (const table of tables) {
 			const docs = await ctx.db.query(table).collect();

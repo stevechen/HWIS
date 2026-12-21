@@ -1,6 +1,11 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { departmentValidator } from './shared/departments';
+import {
+	brawlArenaConfigValidator,
+	brawlArenaStateValidator,
+	gameTemplateIdValidator
+} from './games/_validators';
 
 export default defineSchema({
 	users: defineTable({
@@ -1174,5 +1179,38 @@ export default defineSchema({
 	})
 		.index('by_storageId', ['storageId'])
 		.index('by_ref', ['refKind', 'refId'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	game_presets: defineTable({
+		department: departmentValidator,
+		ownerId: v.id('users'),
+		title: v.string(),
+		templateId: gameTemplateIdValidator,
+		setIds: v.array(v.id('game_sets')),
+		config: brawlArenaConfigValidator,
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_department_owner', ['department', 'ownerId'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	game_sessions: defineTable({
+		department: departmentValidator,
+		ownerId: v.id('users'),
+		presetId: v.optional(v.id('game_presets')),
+		sourceSetIds: v.array(v.id('game_sets')),
+		title: v.string(),
+		eslClassId: v.optional(v.id('esl_classes')),
+		classLabel: v.optional(v.string()),
+		templateId: gameTemplateIdValidator,
+		status: v.union(v.literal('active'), v.literal('finished')),
+		config: brawlArenaConfigValidator,
+		state: brawlArenaStateValidator,
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_department_owner_updatedAt', ['department', 'ownerId', 'updatedAt'])
 		.index('by_e2eTag', ['e2eTag'])
 });

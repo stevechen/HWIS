@@ -4,7 +4,18 @@
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import type { FunctionReturnType } from 'convex/server';
-	import { Copy, Globe, Lock, Pencil, Plus, Search, Trash2, Gamepad2 } from '@lucide/svelte';
+	import {
+		Bookmark,
+		Copy,
+		Globe,
+		Lock,
+		Pencil,
+		Play,
+		Plus,
+		Search,
+		Trash2,
+		Gamepad2
+	} from '@lucide/svelte';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
 	import { Button } from '$lib/components/ui/button';
@@ -20,7 +31,7 @@
 
 	const client = useConvexClient();
 
-	let activeTab = $state<'mine' | 'library'>('mine');
+	let activeTab = $state<'mine' | 'library' | 'saved'>('mine');
 	let search = $state('');
 	let gradeFilter = $state<GradeFilter>('');
 	let trackFilter = $state<TrackFilter>('');
@@ -54,6 +65,13 @@
 		...(trackFilter ? { track: trackFilter } : {}),
 		...(tagFilter.trim() ? { tag: tagFilter.trim() } : {})
 	}));
+
+	const sessionsQuery = useEslQuery(api.games.sessions.listMySessions, () => ({}));
+	const presetsQuery = useEslQuery(api.games.presets.listMyPresets, () => ({}));
+
+	const sessions = $derived(sessionsQuery.data ?? []);
+	const activeSessions = $derived(sessions.filter((s) => s.status === 'active'));
+	const presets = $derived(presetsQuery.data ?? []);
 
 	const displayedSets = $derived(
 		activeTab === 'mine' ? (mySetsQuery.data ?? []) : (librarySetsQuery.data ?? [])
@@ -136,6 +154,24 @@
 		}
 	}
 
+	async function handleDeleteSession(sessionId: Id<'game_sessions'>) {
+		actionError = '';
+		try {
+			await client.mutation(api.games.sessions.deleteSession, { sessionId });
+		} catch (err) {
+			actionError = err instanceof Error ? err.message : 'Failed to delete session.';
+		}
+	}
+
+	async function handleDeletePreset(presetId: Id<'game_presets'>) {
+		actionError = '';
+		try {
+			await client.mutation(api.games.presets.deletePreset, { presetId });
+		} catch (err) {
+			actionError = err instanceof Error ? err.message : 'Failed to delete saved game.';
+		}
+	}
+
 	async function confirmDelete() {
 		if (!pendingDelete) return;
 		deleting = true;
@@ -166,17 +202,69 @@
 			</p>
 		</div>
 
-		<Button
-			testId="esl-games.new-set"
-			onclick={() => {
-				resetCreateForm();
-				createDialogOpen = true;
-			}}
-		>
-			<Plus class="size-4" />
-			<span>New Question Set</span>
-		</Button>
+		<div class="flex flex-wrap items-center gap-2">
+			<Button variant="outline" href="/esl/games/launch" testId="esl-games.launch">
+				<Play class="size-4" />
+				<span>Launch Game</span>
+			</Button>
+			<Button
+				testId="esl-games.new-set"
+				onclick={() => {
+					resetCreateForm();
+					createDialogOpen = true;
+				}}
+			>
+				<Plus class="size-4" />
+				<span>New Question Set</span>
+			</Button>
+		</div>
 	</div>
+
+	{#if activeSessions.length > 0}
+		<section
+			aria-label="Active sessions"
+			data-testid="esl-games.active-sessions"
+			class="mt-6 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4"
+		>
+			<div class="mb-3 flex items-center justify-between">
+				<h2 class="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+					Resume Active Games ({activeSessions.length})
+				</h2>
+			</div>
+			<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+				{#each activeSessions as session (session._id)}
+					<div
+						class="bg-card flex items-center justify-between gap-3 rounded-lg border p-3 shadow-xs"
+					>
+						<div class="min-w-0">
+							<p class="truncate text-sm font-semibold">{session.title}</p>
+							<p class="text-muted-foreground text-xs">
+								{session.tilesRemaining}/{session.totalTiles} tiles left · {session.teamCount} teams
+								{#if session.classLabel}
+									· {session.classLabel}
+								{/if}
+							</p>
+						</div>
+						<div class="flex shrink-0 items-center gap-1">
+							<Button size="sm" href={`/esl/games/play/${session._id}`}>
+								<Play class="size-3.5" />
+								<span>Resume</span>
+							</Button>
+							<Button
+								size="icon-sm"
+								variant="ghost"
+								class="text-destructive"
+								aria-label={`Delete session ${session.title}`}
+								onclick={() => handleDeleteSession(session._id)}
+							>
+								<Trash2 class="size-3.5" />
+							</Button>
+						</div>
+					</div>
+				{/each}
+			</div>
+		</section>
+	{/if}
 
 	{#if actionError}
 		<div
@@ -217,59 +305,123 @@
 			>
 				ESL Library ({librarySetsQuery.data?.length ?? 0})
 			</button>
+			<button
+				type="button"
+				role="tab"
+				aria-selected={activeTab === 'saved'}
+				data-testid="esl-games.tab-saved"
+				class="rounded-md px-4 py-1.5 text-sm font-medium transition-colors {activeTab === 'saved'
+					? 'bg-background text-foreground shadow-xs'
+					: 'text-muted-foreground hover:text-foreground'}"
+				onclick={() => (activeTab = 'saved')}
+			>
+				Saved Games ({presets.length})
+			</button>
 		</div>
 
-		<div class="flex flex-wrap items-center gap-2">
-			<div class="relative">
-				<Search
-					class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
-				/>
+		{#if activeTab !== 'saved'}
+			<div class="flex flex-wrap items-center gap-2">
+				<div class="relative">
+					<Search
+						class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+					/>
+					<Input
+						type="search"
+						placeholder="Search sets..."
+						aria-label="Search question sets"
+						data-testid="esl-games.search"
+						class="w-48 pl-8 sm:w-56"
+						bind:value={search}
+					/>
+				</div>
+				<select
+					aria-label="Filter by grade"
+					data-testid="esl-games.filter-grade"
+					class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
+					bind:value={gradeFilter}
+				>
+					<option value="">All Grades</option>
+					<option value="G7">G7</option>
+					<option value="G8">G8</option>
+					<option value="G9">G9</option>
+					<option value="G10">G10</option>
+				</select>
+				<select
+					aria-label="Filter by track"
+					data-testid="esl-games.filter-track"
+					class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
+					bind:value={trackFilter}
+				>
+					<option value="">All Tracks</option>
+					<option value="CLIL">CLIL</option>
+					<option value="Comm">Comm</option>
+					<option value="G9">G9</option>
+					<option value="H10">H10</option>
+					<option value="General">General</option>
+				</select>
 				<Input
-					type="search"
-					placeholder="Search sets..."
-					aria-label="Search question sets"
-					data-testid="esl-games.search"
-					class="w-48 pl-8 sm:w-56"
-					bind:value={search}
+					type="text"
+					placeholder="Tag..."
+					aria-label="Filter by tag"
+					data-testid="esl-games.filter-tag"
+					class="w-28"
+					bind:value={tagFilter}
 				/>
 			</div>
-			<select
-				aria-label="Filter by grade"
-				data-testid="esl-games.filter-grade"
-				class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
-				bind:value={gradeFilter}
-			>
-				<option value="">All Grades</option>
-				<option value="G7">G7</option>
-				<option value="G8">G8</option>
-				<option value="G9">G9</option>
-				<option value="G10">G10</option>
-			</select>
-			<select
-				aria-label="Filter by track"
-				data-testid="esl-games.filter-track"
-				class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
-				bind:value={trackFilter}
-			>
-				<option value="">All Tracks</option>
-				<option value="CLIL">CLIL</option>
-				<option value="Comm">Comm</option>
-				<option value="G9">G9</option>
-				<option value="H10">H10</option>
-				<option value="General">General</option>
-			</select>
-			<Input
-				type="text"
-				placeholder="Tag..."
-				aria-label="Filter by tag"
-				data-testid="esl-games.filter-tag"
-				class="w-28"
-				bind:value={tagFilter}
-			/>
-		</div>
+		{/if}
 	</div>
 
-	{#if isLoading}
+	{#if activeTab === 'saved'}
+		{#if presetsQuery.isLoading}
+			<p class="text-muted-foreground mt-8 text-sm">Loading saved games...</p>
+		{:else if presets.length === 0}
+			<div
+				data-testid="esl-games.saved-empty"
+				class="border-border bg-card mt-8 flex flex-col items-center justify-center rounded-lg border border-dashed p-10 text-center"
+			>
+				<Bookmark class="text-muted-foreground size-8" />
+				<p class="mt-3 text-sm font-medium">No saved games yet.</p>
+				<p class="text-muted-foreground mt-1 text-xs">
+					Save a launch setup from the Launch Game screen to reuse it across multiple sections.
+				</p>
+			</div>
+		{:else}
+			<div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+				{#each presets as preset (preset._id)}
+					<Card.Root data-testid="esl-games.preset-card" class="flex flex-col justify-between">
+						<Card.Header class="pb-3">
+							<Card.Title class="text-base">{preset.title}</Card.Title>
+							<Card.Description class="text-xs">
+								Brawl Arena · {preset.config.boardSize} tiles · {preset.config.defaultTeamCount} teams
+								· {preset.config.chaosEnabled ? 'Chaos On' : 'Chaos Off'}
+							</Card.Description>
+							<div class="mt-2 flex flex-wrap gap-1.5">
+								<Badge variant="outline">{preset.totalQuestions} questions</Badge>
+								{#if preset.missingCount > 0}
+									<Badge variant="destructive">{preset.missingCount} unavailable set</Badge>
+								{/if}
+							</div>
+						</Card.Header>
+						<Card.Content class="flex items-center gap-2 pt-0">
+							<Button size="sm" href={`/esl/games/launch?presetId=${preset._id}`}>
+								<Play class="size-3.5" />
+								<span>Launch</span>
+							</Button>
+							<Button
+								size="icon-sm"
+								variant="ghost"
+								class="text-destructive ml-auto"
+								aria-label={`Delete saved game ${preset.title}`}
+								onclick={() => handleDeletePreset(preset._id)}
+							>
+								<Trash2 class="size-3.5" />
+							</Button>
+						</Card.Content>
+					</Card.Root>
+				{/each}
+			</div>
+		{/if}
+	{:else if isLoading}
 		<p data-testid="esl-games.loading" class="text-muted-foreground mt-8 text-sm">
 			Loading question sets...
 		</p>
@@ -346,6 +498,10 @@
 						</p>
 					</Card.Header>
 					<Card.Content class="flex flex-wrap items-center gap-2 pt-0">
+						<Button size="sm" href={`/esl/games/launch?setId=${set._id}`}>
+							<Play class="size-3.5" />
+							<span>Play</span>
+						</Button>
 						<Button variant="outline" size="sm" href={`/esl/games/sets/${set._id}`}>
 							<Pencil class="size-3.5" />
 							<span>{set.canEdit ? 'Edit' : 'View'}</span>

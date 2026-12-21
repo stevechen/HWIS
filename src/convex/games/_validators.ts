@@ -32,6 +32,135 @@ export const gameQuestionKindValidator = v.union(
 	v.literal('open_prompt')
 );
 
+export const gameTemplateIdValidator = v.literal('brawl_arena');
+
+export const brawlMiniGameIdValidator = v.union(
+	v.literal('mystery_boxes'),
+	v.literal('spin_wheel'),
+	v.literal('minesweeper'),
+	v.literal('soccer_shot'),
+	v.literal('bounty_posters'),
+	v.literal('fishing'),
+	v.literal('basketball_shot'),
+	v.literal('stepping_stones')
+);
+
+export const brawlRewardEffectValidator = v.union(
+	v.object({
+		kind: v.literal('points'),
+		delta: v.number(),
+		label: v.string()
+	}),
+	v.object({
+		kind: v.literal('all_teams'),
+		delta: v.number(),
+		label: v.string()
+	}),
+	v.object({
+		kind: v.literal('lose_all'),
+		label: v.string()
+	}),
+	v.object({
+		kind: v.literal('switch_points'),
+		label: v.string()
+	})
+);
+
+export const brawlArenaConfigValidator = v.object({
+	templateId: v.literal('brawl_arena'),
+	boardSize: v.number(),
+	tileLabelMode: v.union(v.literal('numbers'), v.literal('grid')),
+	enabledMiniGames: v.array(brawlMiniGameIdValidator),
+	chaosEnabled: v.boolean(),
+	timerSec: v.optional(v.union(v.literal(15), v.literal(30), v.literal(60))),
+	defaultTeamCount: v.number()
+});
+
+export const teamSetupValidator = v.object({
+	id: v.string(),
+	name: v.string(),
+	mascotId: v.string(),
+	color: v.string()
+});
+
+export const teamStateValidator = v.object({
+	id: v.string(),
+	name: v.string(),
+	mascotId: v.string(),
+	color: v.string(),
+	score: v.number()
+});
+
+export const questionSnapshotValidator = v.object({
+	sourceQuestionId: v.optional(v.string()),
+	kind: gameQuestionKindValidator,
+	prompt: v.string(),
+	options: v.optional(v.array(v.string())),
+	correctIndices: v.optional(v.array(v.number())),
+	keepOptionOrder: v.optional(v.boolean()),
+	modelAnswer: v.optional(v.string()),
+	imageStorageId: v.optional(v.string())
+});
+
+export const brawlMiniGameStateValidator = v.union(
+	v.object({
+		kind: v.literal('mystery_boxes'),
+		boxes: v.array(brawlRewardEffectValidator),
+		pickedIndex: v.optional(v.number())
+	}),
+	v.object({
+		kind: v.literal('spin_wheel'),
+		wedges: v.array(brawlRewardEffectValidator),
+		targetIndex: v.optional(v.number()),
+		spun: v.boolean()
+	})
+);
+
+export const brawlArenaStateValidator = v.object({
+	teams: v.array(teamStateValidator),
+	activeTeamIndex: v.number(),
+	phase: v.union(
+		v.object({ kind: v.literal('board') }),
+		v.object({
+			kind: v.literal('question'),
+			tileIndex: v.number(),
+			eliminatedOptionIndices: v.array(v.number()),
+			answerRevealed: v.boolean(),
+			pendingWrongChoice: v.boolean(),
+			attemptingTeamIndex: v.number(),
+			isStealAttempt: v.boolean(),
+			wrongFeedback: v.optional(v.string())
+		}),
+		v.object({
+			kind: v.literal('minigame'),
+			tileIndex: v.number(),
+			miniGame: brawlMiniGameStateValidator,
+			awaitingSwap: v.boolean(),
+			swapSkipped: v.optional(v.boolean()),
+			outcomeLabel: v.optional(v.string()),
+			outcomeDelta: v.optional(v.number())
+		}),
+		v.object({ kind: v.literal('podium') })
+	),
+	tiles: v.array(
+		v.object({
+			label: v.string(),
+			used: v.boolean(),
+			miniGameId: brawlMiniGameIdValidator,
+			question: questionSnapshotValidator
+		})
+	),
+	undoStack: v.array(
+		v.object({
+			teams: v.array(teamStateValidator),
+			activeTeamIndex: v.number(),
+			usedTileIndices: v.array(v.number()),
+			description: v.string()
+		})
+	),
+	lastBanner: v.optional(v.string())
+});
+
 export const MAX_SET_TITLE_LENGTH = 120;
 export const MAX_SET_DESCRIPTION_LENGTH = 500;
 export const MAX_SET_UNIT_LENGTH = 40;

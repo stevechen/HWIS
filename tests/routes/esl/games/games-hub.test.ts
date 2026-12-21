@@ -64,7 +64,44 @@ describe('ESL Games Hub page', () => {
 		mockUseQuery.mockImplementation(
 			createConvexQueryRouter({
 				'games/sets:listMySets': queryResult([mySet]),
-				'games/sets:listLibrarySets': queryResult([sharedSet])
+				'games/sets:listLibrarySets': queryResult([sharedSet]),
+				'games/sessions:listMySessions': queryResult([
+					{
+						_id: 'sess_1',
+						title: 'Period 2 Review',
+						templateId: 'brawl_arena',
+						classLabel: 'G8 Comm-1',
+						status: 'active',
+						totalTiles: 12,
+						tilesRemaining: 8,
+						teamCount: 4,
+						leaderName: 'Red Sharks',
+						leaderScore: 50,
+						createdAt: 1000,
+						updatedAt: 2000
+					}
+				]),
+				'games/presets:listMyPresets': queryResult([
+					{
+						_id: 'preset_1',
+						title: 'G8 Midterm Pack',
+						templateId: 'brawl_arena',
+						setIds: ['set_1'],
+						sets: [{ _id: 'set_1', title: 'G8 Unit 3 Weather', questionCount: 12, missing: false }],
+						totalQuestions: 12,
+						missingCount: 0,
+						config: {
+							templateId: 'brawl_arena',
+							boardSize: 12,
+							tileLabelMode: 'numbers',
+							enabledMiniGames: ['mystery_boxes', 'spin_wheel'],
+							chaosEnabled: true,
+							defaultTeamCount: 4
+						},
+						createdAt: 1000,
+						updatedAt: 2000
+					}
+				])
 			})
 		);
 	});
@@ -123,5 +160,15 @@ describe('ESL Games Hub page', () => {
 			expect(mockMutation).toHaveBeenCalledWith(expect.anything(), { setId: 'set_2' });
 			expect(mockGoto).toHaveBeenCalledWith('/esl/games/sets/set_new_1');
 		});
+	});
+
+	it('shows active sessions resume strip and Saved Games tab', async () => {
+		render(GamesHubPage);
+
+		await expect.element(page.getByTestId('esl-games.active-sessions')).toBeInTheDocument();
+		await expect.element(page.getByText('Period 2 Review')).toBeInTheDocument();
+
+		await page.getByTestId('esl-games.tab-saved').click();
+		await expect.element(page.getByText('G8 Midterm Pack')).toBeInTheDocument();
 	});
 });
