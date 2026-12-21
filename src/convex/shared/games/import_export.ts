@@ -40,6 +40,7 @@ export type ExportedQuestionSetV1 = {
 		grade?: 'G7' | 'G8' | 'G9' | 'G10';
 		track?: 'CLIL' | 'Comm' | 'G9' | 'H10' | 'General';
 		unit?: string;
+		units?: number[];
 		tags: string[];
 	};
 	questions: ImportedQuestionInput[];
@@ -495,6 +496,7 @@ export function serializeSetExportJson(
 			...(set.grade !== undefined ? { grade: set.grade } : {}),
 			...(set.track !== undefined ? { track: set.track } : {}),
 			...(set.unit !== undefined ? { unit: set.unit } : {}),
+			...(set.units !== undefined && set.units.length > 0 ? { units: [...set.units] } : {}),
 			tags: [...set.tags]
 		},
 		questions: questions.map((q) =>
@@ -603,6 +605,11 @@ export function parseSetExportJson(raw: string): {
 			: undefined;
 	const unit =
 		typeof setObj.unit === 'string' && setObj.unit.trim() ? setObj.unit.trim() : undefined;
+	const units = Array.isArray(setObj.units)
+		? [
+				...new Set(setObj.units.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 12))
+			].sort((a, b) => a - b)
+		: undefined;
 	const data = serializeSetExportJson(
 		{
 			title:
@@ -611,6 +618,7 @@ export function parseSetExportJson(raw: string): {
 			...(grade !== undefined ? { grade } : {}),
 			...(track !== undefined ? { track } : {}),
 			...(unit !== undefined ? { unit } : {}),
+			...(units !== undefined && units.length > 0 ? { units } : {}),
 			tags: Array.isArray(setObj.tags) ? setObj.tags.map(cellToString).filter(Boolean) : []
 		},
 		valid

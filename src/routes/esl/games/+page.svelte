@@ -18,6 +18,14 @@
 	} from '@lucide/svelte';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
+	import {
+		CURRICULUM_BOOK_GROUPS,
+		CURRICULUM_UNITS,
+		formatTagLabel,
+		formatUnitsSummary,
+		isPresetBookTag
+	} from '$convex/shared/games/curriculum';
+	import SetTagAndUnitPicker from '$lib/components/games/SetTagAndUnitPicker.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
@@ -26,24 +34,20 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 
 	type SetSummary = FunctionReturnType<typeof api.games.sets.listMySets>[number];
-	type GradeFilter = '' | 'G7' | 'G8' | 'G9' | 'G10';
-	type TrackFilter = '' | 'CLIL' | 'Comm' | 'G9' | 'H10' | 'General';
 
 	const client = useConvexClient();
 
 	let activeTab = $state<'mine' | 'library' | 'saved'>('mine');
 	let search = $state('');
-	let gradeFilter = $state<GradeFilter>('');
-	let trackFilter = $state<TrackFilter>('');
+	let bookFilter = $state('');
+	let unitFilter = $state<number | ''>('');
 	let tagFilter = $state('');
 
 	let createDialogOpen = $state(false);
 	let newTitle = $state('');
 	let newDescription = $state('');
-	let newGrade = $state<GradeFilter>('');
-	let newTrack = $state<TrackFilter>('');
-	let newUnit = $state('');
-	let newTags = $state('');
+	let newTags = $state<string[]>([]);
+	let newUnits = $state<number[]>([]);
 	let newVisibility = $state<'private' | 'shared'>('private');
 	let creating = $state(false);
 	let formError = $state('');
@@ -52,18 +56,18 @@
 	let deleting = $state(false);
 	let actionError = $state('');
 
+	const effectiveTagFilter = $derived(tagFilter.trim() || bookFilter);
+
 	const mySetsQuery = useEslQuery(api.games.sets.listMySets, () => ({
 		...(search.trim() ? { search: search.trim() } : {}),
-		...(gradeFilter ? { grade: gradeFilter } : {}),
-		...(trackFilter ? { track: trackFilter } : {}),
-		...(tagFilter.trim() ? { tag: tagFilter.trim() } : {})
+		...(effectiveTagFilter ? { tag: effectiveTagFilter } : {}),
+		...(unitFilter !== '' ? { unit: unitFilter } : {})
 	}));
 
 	const librarySetsQuery = useEslQuery(api.games.sets.listLibrarySets, () => ({
 		...(search.trim() ? { search: search.trim() } : {}),
-		...(gradeFilter ? { grade: gradeFilter } : {}),
-		...(trackFilter ? { track: trackFilter } : {}),
-		...(tagFilter.trim() ? { tag: tagFilter.trim() } : {})
+		...(effectiveTagFilter ? { tag: effectiveTagFilter } : {}),
+		...(unitFilter !== '' ? { unit: unitFilter } : {})
 	}));
 
 	const sessionsQuery = useEslQuery(api.games.sessions.listMySessions, () => ({}));
@@ -81,20 +85,11 @@
 		activeTab === 'mine' ? mySetsQuery.isLoading : librarySetsQuery.isLoading
 	);
 
-	function parseTags(raw: string): string[] {
-		return raw
-			.split(',')
-			.map((t) => t.trim().toLowerCase())
-			.filter(Boolean);
-	}
-
 	function resetCreateForm() {
 		newTitle = '';
 		newDescription = '';
-		newGrade = '';
-		newTrack = '';
-		newUnit = '';
-		newTags = '';
+		newTags = [];
+		newUnits = [];
 		newVisibility = 'private';
 		formError = '';
 	}
@@ -113,10 +108,8 @@
 				title: newTitle.trim(),
 				...(newDescription.trim() ? { description: newDescription.trim() } : {}),
 				visibility: newVisibility,
-				...(newGrade ? { grade: newGrade } : {}),
-				...(newTrack ? { track: newTrack } : {}),
-				...(newUnit.trim() ? { unit: newUnit.trim() } : {}),
-				tags: parseTags(newTags),
+				...(newUnits.length > 0 ? { units: newUnits } : {}),
+				tags: newTags,
 				...(e2eTag ? { e2eTag } : {})
 			});
 			createDialogOpen = false;
@@ -375,29 +368,30 @@
 					/>
 				</div>
 				<select
-					aria-label="Filter by grade"
-					data-testid="esl-games.filter-grade"
+					aria-label="Filter by book"
+					data-testid="esl-games.filter-book"
 					class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
-					bind:value={gradeFilter}
+					bind:value={bookFilter}
 				>
-					<option value="">All Grades</option>
-					<option value="G7">G7</option>
-					<option value="G8">G8</option>
-					<option value="G9">G9</option>
-					<option value="G10">G10</option>
+					<option value="">All Books</option>
+					{#each CURRICULUM_BOOK_GROUPS as group (group.label)}
+						<optgroup label={group.label}>
+							{#each group.books as book (book)}
+								<option value={book.toLowerCase()}>{book}</option>
+							{/each}
+						</optgroup>
+					{/each}
 				</select>
 				<select
-					aria-label="Filter by track"
-					data-testid="esl-games.filter-track"
+					aria-label="Filter by unit"
+					data-testid="esl-games.filter-unit"
 					class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
-					bind:value={trackFilter}
+					bind:value={unitFilter}
 				>
-					<option value="">All Tracks</option>
-					<option value="CLIL">CLIL</option>
-					<option value="Comm">Comm</option>
-					<option value="G9">G9</option>
-					<option value="H10">H10</option>
-					<option value="General">General</option>
+					<option value="">All Units</option>
+					{#each CURRICULUM_UNITS as unit (unit)}
+						<option value={unit}>Unit {unit}</option>
+					{/each}
 				</select>
 				<Input
 					type="text"
@@ -509,14 +503,8 @@
 								{set.questionCount}
 								{set.questionCount === 1 ? 'question' : 'questions'}
 							</Badge>
-							{#if set.grade}
-								<Badge variant="outline">{set.grade}</Badge>
-							{/if}
-							{#if set.track}
-								<Badge variant="outline">{set.track}</Badge>
-							{/if}
-							{#if set.unit}
-								<Badge variant="outline">{set.unit}</Badge>
+							{#if set.units.length > 0}
+								<Badge variant="outline">{formatUnitsSummary(set.units)}</Badge>
 							{/if}
 						</div>
 						{#if set.tags.length > 0}
@@ -524,10 +512,19 @@
 								{#each set.tags as tag (tag)}
 									<button
 										type="button"
-										class="bg-muted text-muted-foreground hover:text-foreground rounded px-1.5 py-0.5 text-[11px]"
-										onclick={() => (tagFilter = tag)}
+										class="rounded px-1.5 py-0.5 text-[11px] font-medium {isPresetBookTag(tag)
+											? 'bg-emerald-500/15 text-emerald-900 hover:bg-emerald-500/25 dark:text-emerald-200'
+											: 'bg-muted text-muted-foreground hover:text-foreground'}"
+										onclick={() => {
+											if (isPresetBookTag(tag)) {
+												bookFilter = tag;
+												tagFilter = '';
+											} else {
+												tagFilter = tag;
+											}
+										}}
 									>
-										#{tag}
+										{formatTagLabel(tag)}
 									</button>
 								{/each}
 							</div>
@@ -580,7 +577,7 @@
 </div>
 
 <Dialog.Root bind:open={createDialogOpen}>
-	<Dialog.Content class="sm:max-w-lg">
+	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
 		<Dialog.Header>
 			<Dialog.Title>New Question Set</Dialog.Title>
 			<Dialog.Description>
@@ -592,7 +589,7 @@
 				<Label for="new-set-title">Title</Label>
 				<Input
 					id="new-set-title"
-					placeholder="e.g. G8 Unit 3 Weather Vocab"
+					placeholder="e.g. Weather & Climate Review"
 					required
 					bind:value={newTitle}
 				/>
@@ -606,45 +603,7 @@
 					placeholder="Topics covered or teaching notes"
 					bind:value={newDescription}></textarea>
 			</div>
-			<div class="grid grid-cols-3 gap-3">
-				<div class="space-y-1.5">
-					<Label for="new-set-grade">Grade</Label>
-					<select
-						id="new-set-grade"
-						class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-						bind:value={newGrade}
-					>
-						<option value="">Any</option>
-						<option value="G7">G7</option>
-						<option value="G8">G8</option>
-						<option value="G9">G9</option>
-						<option value="G10">G10</option>
-					</select>
-				</div>
-				<div class="space-y-1.5">
-					<Label for="new-set-track">Track</Label>
-					<select
-						id="new-set-track"
-						class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-						bind:value={newTrack}
-					>
-						<option value="">Any</option>
-						<option value="CLIL">CLIL</option>
-						<option value="Comm">Comm</option>
-						<option value="G9">G9</option>
-						<option value="H10">H10</option>
-						<option value="General">General</option>
-					</select>
-				</div>
-				<div class="space-y-1.5">
-					<Label for="new-set-unit">Unit</Label>
-					<Input id="new-set-unit" placeholder="Unit 3" bind:value={newUnit} />
-				</div>
-			</div>
-			<div class="space-y-1.5">
-				<Label for="new-set-tags">Tags (comma-separated)</Label>
-				<Input id="new-set-tags" placeholder="vocab, grammar, midterm" bind:value={newTags} />
-			</div>
+			<SetTagAndUnitPicker bind:tags={newTags} bind:units={newUnits} />
 			<label class="flex cursor-pointer items-center gap-2 text-sm">
 				<input
 					type="checkbox"

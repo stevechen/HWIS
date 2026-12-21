@@ -77,10 +77,8 @@ describe('Review Games question sets & access control', () => {
 		const setId = await t.mutation(api.games.sets.createSet, {
 			title: 'G8 Unit 3 Vocab',
 			description: 'Weather and climate words',
-			grade: 'G8',
-			track: 'CLIL',
-			unit: 'Unit 3',
-			tags: ['Vocab', 'weather', 'vocab']
+			units: [3, 1, 3],
+			tags: ['Oxford Discover 4', 'weather', 'oxford discover 4']
 		});
 
 		await t.mutation(api.games.questions.createQuestion, {
@@ -106,18 +104,21 @@ describe('Review Games question sets & access control', () => {
 
 		// Teacher B discovers it via filters, reads it, cannot edit/delete, and remixes a private copy
 		mockAuthUser({ authId: 'esl-teacher-b' });
-		const byGrade = await t.query(api.games.sets.listLibrarySets, {
-			grade: 'G8',
-			track: 'CLIL',
-			tag: 'weather',
+		const byBookAndUnit = await t.query(api.games.sets.listLibrarySets, {
+			tag: 'oxford discover 4',
+			unit: 3,
 			search: 'climate'
 		});
-		expect(byGrade).toHaveLength(1);
-		expect(byGrade[0].tags).toEqual(['vocab', 'weather']);
-		expect(byGrade[0].canEdit).toBe(false);
-		expect(byGrade[0].authorName).toBe('Alice Teacher');
+		expect(byBookAndUnit).toHaveLength(1);
+		expect(byBookAndUnit[0].tags).toEqual(['oxford discover 4', 'weather']);
+		expect(byBookAndUnit[0].units).toEqual([1, 3]);
+		expect(byBookAndUnit[0].canEdit).toBe(false);
+		expect(byBookAndUnit[0].authorName).toBe('Alice Teacher');
 
-		expect(await t.query(api.games.sets.listLibrarySets, { grade: 'G7' })).toHaveLength(0);
+		expect(await t.query(api.games.sets.listLibrarySets, { unit: 9 })).toHaveLength(0);
+		await expect(
+			t.mutation(api.games.sets.createSet, { title: 'Bad Unit', units: [13] })
+		).rejects.toThrow('1 to 12');
 		await expect(t.mutation(api.games.sets.updateSet, { setId, title: 'Nope' })).rejects.toThrow();
 		await expect(t.mutation(api.games.sets.deleteSet, { setId })).rejects.toThrow();
 
@@ -125,6 +126,7 @@ describe('Review Games question sets & access control', () => {
 		const copy = await t.query(api.games.sets.getSetWithQuestions, { setId: copyId });
 		expect(copy.set.visibility).toBe('private');
 		expect(copy.set.canEdit).toBe(true);
+		expect(copy.set.units).toEqual([1, 3]);
 		expect(copy.set.forkedFromSetId).toBe(setId);
 		expect(copy.set.forkedFromAuthorName).toBe('Alice Teacher');
 		expect(copy.questions).toHaveLength(1);
@@ -291,8 +293,8 @@ describe('Review Games question sets & access control', () => {
 		const setId = await t.mutation(api.games.sets.createSet, {
 			title: 'Bulk Test Set',
 			visibility: 'shared',
-			grade: 'G8',
-			tags: ['bulk']
+			units: [2, 4],
+			tags: ['oxford discover 2', 'bulk']
 		});
 
 		// Teacher B cannot bulk-import into Teacher A's shared set

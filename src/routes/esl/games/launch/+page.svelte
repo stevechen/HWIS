@@ -15,6 +15,11 @@
 		type BrawlMiniGameId,
 		type GameTemplateId
 	} from '$convex/shared/games/types';
+	import {
+		formatTagLabel,
+		formatUnitsSummary,
+		isPresetBookTag
+	} from '$convex/shared/games/curriculum';
 	import { listGameTemplates } from '$lib/games/templates';
 	import { ARCADE_MASCOTS, DEFAULT_TEAM_NAMES } from '$lib/games/mascots';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
@@ -302,10 +307,12 @@
 									</div>
 									<p class="text-muted-foreground text-xs">
 										By {set.authorName}
-										{#if set.grade}
-											· {set.grade}{/if}
-										{#if set.track}
-											· {set.track}{/if}
+										{#if set.units.length > 0}
+											· {formatUnitsSummary(set.units)}
+										{/if}
+										{#each set.tags.filter(isPresetBookTag) as tag (tag)}
+											· {formatTagLabel(tag)}
+										{/each}
 									</p>
 								</div>
 							</label>

@@ -33,9 +33,12 @@ test.describe('ESL Review Games @esl', () => {
 		await expect(page.getByTestId('esl.nav.games')).toBeVisible();
 		await expect(page.getByTestId('esl-games.title')).toBeVisible();
 
-		// 1. Create a new Question Set
+		// 1. Create a new Question Set with a Curriculum Book tag pill + Units 1 & 2
 		await page.getByTestId('esl-games.new-set').click();
 		await page.getByLabel('Title').fill(setTitle);
+		await page.getByTestId('book-pill-oxford-discover-3').click();
+		await page.getByTestId('unit-checkbox-1').check();
+		await page.getByTestId('unit-checkbox-2').check();
 		await page.getByRole('button', { name: 'Create Set' }).click();
 		await expect(page).toHaveURL(/\/esl\/games\/sets\//);
 

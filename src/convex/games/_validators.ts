@@ -1,4 +1,5 @@
 import { v } from 'convex/values';
+import { normalizeUnits } from '../shared/games/curriculum';
 
 export const GAME_GRADE_VALUES = ['G7', 'G8', 'G9', 'G10'] as const;
 export const GAME_TRACK_VALUES = ['CLIL', 'Comm', 'G9', 'H10', 'General'] as const;
@@ -229,6 +230,7 @@ export function normalizeSetMetadata(input: {
 	title: string;
 	description?: string;
 	unit?: string;
+	units?: readonly number[];
 	tags?: string[];
 }) {
 	const title = input.title.trim();
@@ -249,6 +251,8 @@ export function normalizeSetMetadata(input: {
 		throw new Error(`Unit must be at most ${MAX_SET_UNIT_LENGTH} characters.`);
 	}
 
+	const units = normalizeUnits(input.units);
+
 	const seen = new Set<string>();
 	const tags: string[] = [];
 	for (const rawTag of input.tags ?? []) {
@@ -264,7 +268,7 @@ export function normalizeSetMetadata(input: {
 		throw new Error(`A question set can have at most ${MAX_SET_TAGS} tags.`);
 	}
 
-	return { title, description, unit, tags };
+	return { title, description, unit, units, tags };
 }
 
 export type ValidatedQuestionPayload =

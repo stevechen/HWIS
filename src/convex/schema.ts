@@ -1137,6 +1137,7 @@ export default defineSchema({
 		grade: v.optional(gameGradeValidator),
 		track: v.optional(gameTrackValidator),
 		unit: v.optional(v.string()),
+		units: v.optional(v.array(v.number())),
 		tags: v.array(v.string()),
 		questionCount: v.number(),
 		forkedFromSetId: v.optional(v.id('game_sets')),

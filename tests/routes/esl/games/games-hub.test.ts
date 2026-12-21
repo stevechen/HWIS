@@ -23,13 +23,11 @@ import GamesHubPage from '$src/routes/esl/games/+page.svelte';
 
 const mySet = {
 	_id: 'set_1',
-	title: 'G8 Unit 3 Weather',
+	title: 'Weather Review',
 	description: 'Storm and cloud vocab',
 	visibility: 'private' as const,
-	grade: 'G8' as const,
-	track: 'CLIL' as const,
-	unit: 'Unit 3',
-	tags: ['vocab', 'weather'],
+	units: [1, 2, 3],
+	tags: ['oxford discover 4', 'weather'],
 	questionCount: 12,
 	ownerId: 'u_1',
 	authorName: 'Alice Teacher',
@@ -41,13 +39,11 @@ const mySet = {
 
 const sharedSet = {
 	_id: 'set_2',
-	title: 'G7 Daily Routines',
+	title: 'Daily Routines',
 	description: 'Present simple practice',
 	visibility: 'shared' as const,
-	grade: 'G7' as const,
-	track: 'Comm' as const,
-	unit: 'Unit 1',
-	tags: ['grammar'],
+	units: [1],
+	tags: ['active intro', 'grammar'],
 	questionCount: 8,
 	ownerId: 'u_2',
 	authorName: 'Bob Teacher',
@@ -109,25 +105,36 @@ describe('ESL Games Hub page', () => {
 	it('switches between My Sets and ESL Library, hiding edit/delete on read-only shared sets', async () => {
 		render(GamesHubPage);
 
-		await expect.element(page.getByText('G8 Unit 3 Weather')).toBeInTheDocument();
+		await expect.element(page.getByText('Weather Review')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('esl-games.set-card').getByText('Oxford Discover 4'))
+			.toBeInTheDocument();
+		await expect.element(page.getByText('Units 1–3')).toBeInTheDocument();
 		await expect.element(page.getByRole('button', { name: 'Share' })).toBeInTheDocument();
 
 		await page.getByTestId('esl-games.tab-library').click();
 
-		await expect.element(page.getByText('G7 Daily Routines')).toBeInTheDocument();
+		await expect.element(page.getByText('Daily Routines')).toBeInTheDocument();
 		await expect.element(page.getByRole('link', { name: 'View' })).toBeInTheDocument();
 		await expect.element(page.getByRole('button', { name: 'Remix' })).toBeInTheDocument();
 		await expect
-			.element(page.getByRole('button', { name: 'Delete G7 Daily Routines' }))
+			.element(page.getByRole('button', { name: 'Delete Daily Routines' }))
 			.not.toBeInTheDocument();
 	});
 
-	it('creates a new question set and navigates to its editor', async () => {
+	it('creates a new question set using preset book tag pills and unit 1–12 checkboxes (no Grade/Track/Unit text fields)', async () => {
 		render(GamesHubPage);
 
 		await page.getByTestId('esl-games.new-set').click();
+		await expect.element(page.getByLabelText('Grade')).not.toBeInTheDocument();
+		await expect.element(page.getByLabelText('Track')).not.toBeInTheDocument();
+
 		await page.getByLabelText('Title').fill('G9 Midterm Review');
-		await page.getByLabelText('Tags (comma-separated)').fill('midterm, speaking');
+		await page.getByTestId('book-pill-oxford-discover-4').click();
+		await page.getByTestId('unit-checkbox-1').click();
+		await page.getByTestId('unit-checkbox-2').click();
+		await page.getByTestId('custom-tag-input').fill('midterm, speaking');
+		await page.getByRole('button', { name: 'Add' }).click();
 		await page.getByRole('button', { name: 'Create Set' }).click();
 
 		await vi.waitFor(() => {
@@ -136,7 +143,8 @@ describe('ESL Games Hub page', () => {
 				expect.objectContaining({
 					title: 'G9 Midterm Review',
 					visibility: 'private',
-					tags: ['midterm', 'speaking']
+					units: [1, 2],
+					tags: ['oxford discover 4', 'midterm', 'speaking']
 				})
 			);
 			expect(mockGoto).toHaveBeenCalledWith('/esl/games/sets/set_new_1');

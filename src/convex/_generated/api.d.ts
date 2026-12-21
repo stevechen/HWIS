@@ -88,6 +88,7 @@ import type * as shared_evaluation_read_model from "../shared/evaluation_read_mo
 import type * as shared_evaluation_utils from "../shared/evaluation_utils.js";
 import type * as shared_evaluation_week from "../shared/evaluation_week.js";
 import type * as shared_games_brawl_arena from "../shared/games/brawl_arena.js";
+import type * as shared_games_curriculum from "../shared/games/curriculum.js";
 import type * as shared_games_import_export from "../shared/games/import_export.js";
 import type * as shared_games_registry from "../shared/games/registry.js";
 import type * as shared_games_types from "../shared/games/types.js";
@@ -199,6 +200,7 @@ declare const fullApi: ApiFromModules<{
   "shared/evaluation_utils": typeof shared_evaluation_utils;
   "shared/evaluation_week": typeof shared_evaluation_week;
   "shared/games/brawl_arena": typeof shared_games_brawl_arena;
+  "shared/games/curriculum": typeof shared_games_curriculum;
   "shared/games/import_export": typeof shared_games_import_export;
   "shared/games/registry": typeof shared_games_registry;
   "shared/games/types": typeof shared_games_types;

@@ -3,6 +3,7 @@ import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
 import { displayStaffName } from '../shared/staff_name';
 import { serializeSetExportJson, type ImportedQuestionInput } from '../shared/games/import_export';
+import { formatUnitsSummary } from '../shared/games/curriculum';
 import {
 	assertCanEditSet,
 	assertCanReadSet,
@@ -21,14 +22,12 @@ import {
 
 type SetFilters = {
 	search?: string;
-	grade?: 'G7' | 'G8' | 'G9' | 'G10';
-	track?: 'CLIL' | 'Comm' | 'G9' | 'H10' | 'General';
 	tag?: string;
+	unit?: number;
 };
 
 function matchesSetFilters(set: Doc<'game_sets'>, filters: SetFilters): boolean {
-	if (filters.grade && set.grade !== filters.grade) return false;
-	if (filters.track && set.track !== filters.track) return false;
+	if (filters.unit !== undefined && !(set.units ?? []).includes(filters.unit)) return false;
 	if (filters.tag) {
 		const targetTag = filters.tag.trim().toLowerCase();
 		if (targetTag && !set.tags.includes(targetTag)) return false;
@@ -36,7 +35,14 @@ function matchesSetFilters(set: Doc<'game_sets'>, filters: SetFilters): boolean 
 	if (filters.search) {
 		const needle = filters.search.trim().toLowerCase();
 		if (needle) {
-			const haystacks = [set.title, set.description ?? '', set.unit ?? '', ...set.tags];
+			const unitTokens = (set.units ?? []).flatMap((u) => [`unit ${u}`, `u${u}`]);
+			const haystacks = [
+				set.title,
+				set.description ?? '',
+				formatUnitsSummary(set.units),
+				...unitTokens,
+				...set.tags
+			];
 			if (!haystacks.some((h) => h.toLowerCase().includes(needle))) return false;
 		}
 	}
@@ -62,9 +68,7 @@ function projectSetSummary(set: Doc<'game_sets'>, access: GameAccess, authorName
 		title: set.title,
 		description: set.description,
 		visibility: set.visibility,
-		grade: set.grade,
-		track: set.track,
-		unit: set.unit,
+		units: set.units ?? [],
 		tags: set.tags,
 		questionCount: set.questionCount,
 		ownerId: set.ownerId,
@@ -81,9 +85,8 @@ function projectSetSummary(set: Doc<'game_sets'>, access: GameAccess, authorName
 export const listMySets = query({
 	args: {
 		search: v.optional(v.string()),
-		grade: v.optional(gameGradeValidator),
-		track: v.optional(gameTrackValidator),
-		tag: v.optional(v.string())
+		tag: v.optional(v.string()),
+		unit: v.optional(v.number())
 	},
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
@@ -106,9 +109,8 @@ export const listMySets = query({
 export const listLibrarySets = query({
 	args: {
 		search: v.optional(v.string()),
-		grade: v.optional(gameGradeValidator),
-		track: v.optional(gameTrackValidator),
-		tag: v.optional(v.string())
+		tag: v.optional(v.string()),
+		unit: v.optional(v.number())
 	},
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
@@ -186,6 +188,7 @@ export const createSet = mutation({
 		grade: v.optional(gameGradeValidator),
 		track: v.optional(gameTrackValidator),
 		unit: v.optional(v.string()),
+		units: v.optional(v.array(v.number())),
 		tags: v.optional(v.array(v.string())),
 		e2eTag: v.optional(v.string())
 	},
@@ -202,6 +205,7 @@ export const createSet = mutation({
 			...(args.grade !== undefined ? { grade: args.grade } : {}),
 			...(args.track !== undefined ? { track: args.track } : {}),
 			...(meta.unit !== undefined ? { unit: meta.unit } : {}),
+			...(meta.units.length > 0 ? { units: meta.units } : {}),
 			tags: meta.tags,
 			questionCount: 0,
 			createdAt: now,
@@ -224,6 +228,7 @@ export const updateSet = mutation({
 		clearTrack: v.optional(v.boolean()),
 		unit: v.optional(v.string()),
 		clearUnit: v.optional(v.boolean()),
+		units: v.optional(v.array(v.number())),
 		tags: v.optional(v.array(v.string()))
 	},
 	handler: async (ctx, args) => {
@@ -234,6 +239,7 @@ export const updateSet = mutation({
 			title: args.title ?? existing.title,
 			description: args.clearDescription ? '' : (args.description ?? existing.description),
 			unit: args.clearUnit ? '' : (args.unit ?? existing.unit),
+			units: args.units ?? existing.units,
 			tags: args.tags ?? existing.tags
 		});
 
@@ -241,6 +247,7 @@ export const updateSet = mutation({
 			title: meta.title,
 			description: meta.description,
 			unit: meta.unit,
+			units: meta.units.length > 0 ? meta.units : undefined,
 			tags: meta.tags,
 			visibility: args.visibility ?? existing.visibility,
 			grade: args.clearGrade ? undefined : (args.grade ?? existing.grade),
@@ -277,6 +284,7 @@ export const duplicateSet = mutation({
 			...(source.grade !== undefined ? { grade: source.grade } : {}),
 			...(source.track !== undefined ? { track: source.track } : {}),
 			...(source.unit !== undefined ? { unit: source.unit } : {}),
+			...(source.units !== undefined ? { units: [...source.units] } : {}),
 			tags: [...source.tags],
 			questionCount: sourceQuestions.length,
 			forkedFromSetId: source._id,
@@ -367,6 +375,7 @@ export const exportSetJson = query({
 				...(set.grade !== undefined ? { grade: set.grade } : {}),
 				...(set.track !== undefined ? { track: set.track } : {}),
 				...(set.unit !== undefined ? { unit: set.unit } : {}),
+				...(set.units !== undefined ? { units: [...set.units] } : {}),
 				tags: set.tags
 			},
 			questions

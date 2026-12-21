@@ -20,6 +20,12 @@
 	import { uploadQuestionImage } from '$lib/games/image-upload';
 	import QuestionCardEditor from '$lib/components/games/QuestionCardEditor.svelte';
 	import BulkImportDialog from '$lib/components/games/BulkImportDialog.svelte';
+	import SetTagAndUnitPicker from '$lib/components/games/SetTagAndUnitPicker.svelte';
+	import {
+		formatTagLabel,
+		formatUnitsSummary,
+		isPresetBookTag
+	} from '$convex/shared/games/curriculum';
 	import type { ImportedQuestionInput } from '$convex/shared/games/import_export';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
@@ -40,10 +46,8 @@
 
 	let metaTitle = $state('');
 	let metaDescription = $state('');
-	let metaGrade = $state<'' | 'G7' | 'G8' | 'G9' | 'G10'>('');
-	let metaTrack = $state<'' | 'CLIL' | 'Comm' | 'G9' | 'H10' | 'General'>('');
-	let metaUnit = $state('');
-	let metaTags = $state('');
+	let metaTags = $state<string[]>([]);
+	let metaUnits = $state<number[]>([]);
 	let metaSaving = $state(false);
 	let metaSaved = $state(false);
 	let importDialogOpen = $state(false);
@@ -56,10 +60,8 @@
 			initializedSetId = loadedSet._id;
 			metaTitle = loadedSet.title;
 			metaDescription = loadedSet.description ?? '';
-			metaGrade = loadedSet.grade ?? '';
-			metaTrack = loadedSet.track ?? '';
-			metaUnit = loadedSet.unit ?? '';
-			metaTags = loadedSet.tags.join(', ');
+			metaTags = [...loadedSet.tags];
+			metaUnits = [...loadedSet.units];
 		}
 	});
 
@@ -74,14 +76,8 @@
 				title: metaTitle,
 				description: metaDescription,
 				clearDescription: metaDescription.trim().length === 0,
-				...(metaGrade ? { grade: metaGrade } : { clearGrade: true }),
-				...(metaTrack ? { track: metaTrack } : { clearTrack: true }),
-				unit: metaUnit,
-				clearUnit: metaUnit.trim().length === 0,
+				units: metaUnits,
 				tags: metaTags
-					.split(',')
-					.map((t) => t.trim().toLowerCase())
-					.filter(Boolean)
 			});
 			metaSaved = true;
 			setTimeout(() => (metaSaved = false), 1500);
@@ -312,45 +308,7 @@
 								class="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
 								bind:value={metaDescription}></textarea>
 						</div>
-						<div class="grid gap-3 sm:grid-cols-4">
-							<div class="space-y-1.5">
-								<Label for="set-grade">Grade</Label>
-								<select
-									id="set-grade"
-									class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-									bind:value={metaGrade}
-								>
-									<option value="">Any</option>
-									<option value="G7">G7</option>
-									<option value="G8">G8</option>
-									<option value="G9">G9</option>
-									<option value="G10">G10</option>
-								</select>
-							</div>
-							<div class="space-y-1.5">
-								<Label for="set-track">Track</Label>
-								<select
-									id="set-track"
-									class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-									bind:value={metaTrack}
-								>
-									<option value="">Any</option>
-									<option value="CLIL">CLIL</option>
-									<option value="Comm">Comm</option>
-									<option value="G9">G9</option>
-									<option value="H10">H10</option>
-									<option value="General">General</option>
-								</select>
-							</div>
-							<div class="space-y-1.5">
-								<Label for="set-unit">Unit</Label>
-								<Input id="set-unit" placeholder="Unit 3" bind:value={metaUnit} />
-							</div>
-							<div class="space-y-1.5">
-								<Label for="set-tags">Tags</Label>
-								<Input id="set-tags" placeholder="vocab, midterm" bind:value={metaTags} />
-							</div>
-						</div>
+						<SetTagAndUnitPicker bind:tags={metaTags} bind:units={metaUnits} />
 						<div class="flex items-center justify-between">
 							<span class="text-muted-foreground text-xs">
 								{loadedSet.questionCount}
@@ -366,6 +324,18 @@
 						<h1 class="text-2xl font-bold">{loadedSet.title}</h1>
 						{#if loadedSet.description}
 							<p class="text-muted-foreground mt-1 text-sm">{loadedSet.description}</p>
+						{/if}
+						{#if loadedSet.units.length > 0 || loadedSet.tags.length > 0}
+							<div class="mt-2 flex flex-wrap gap-1.5">
+								{#if loadedSet.units.length > 0}
+									<Badge variant="outline">{formatUnitsSummary(loadedSet.units)}</Badge>
+								{/if}
+								{#each loadedSet.tags as tag (tag)}
+									<Badge variant={isPresetBookTag(tag) ? 'default' : 'secondary'}>
+										{formatTagLabel(tag)}
+									</Badge>
+								{/each}
+							</div>
 						{/if}
 						<p class="text-muted-foreground mt-2 text-xs">
 							{loadedSet.questionCount}

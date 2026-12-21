@@ -112,7 +112,7 @@ describe('Review Games import/export parser', () => {
 
 	it('round-trips versioned JSON v1 exports and rejects invalid payloads', () => {
 		const exported = serializeSetExportJson(
-			{ title: 'Unit 5', grade: 'G8', track: 'Comm', tags: ['speaking'] },
+			{ title: 'Unit 5', units: [1, 5], tags: ['oxford discover 4', 'speaking'] },
 			[
 				{
 					kind: 'multiple_choice',
@@ -128,8 +128,8 @@ describe('Review Games import/export parser', () => {
 		const roundTrip = parseSetExportJson(JSON.stringify(exported));
 		expect(roundTrip.errors).toEqual([]);
 		expect(roundTrip.valid).toEqual(exported.questions);
-		expect(roundTrip.data?.set.grade).toBe('G8');
-		expect(roundTrip.data?.set.track).toBe('Comm');
+		expect(roundTrip.data?.set.units).toEqual([1, 5]);
+		expect(roundTrip.data?.set.tags).toEqual(['oxford discover 4', 'speaking']);
 
 		const badVersion = parseSetExportJson(JSON.stringify({ version: 2, questions: [] }));
 		expect(badVersion.errors).toHaveLength(1);
