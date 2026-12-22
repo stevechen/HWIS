@@ -26,6 +26,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import * as Popover from '$lib/components/ui/popover';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -33,7 +34,9 @@
 		AlertTriangle,
 		ArrowDown,
 		ArrowUp,
+		Check,
 		Copy,
+		Ellipsis,
 		ExternalLink,
 		Film,
 		Globe,
@@ -44,10 +47,18 @@
 		RefreshCw,
 		RotateCcw,
 		Save,
+		Search,
 		Star,
 		Trash2,
-		Trophy
+		Trophy,
+		X
 	} from '@lucide/svelte';
+	import DriveFolderBar from './DriveFolderBar.svelte';
+	import {
+		buildDriveFolderUrl,
+		formatPlaylistLoopSummary,
+		matchesLibrarySearch
+	} from './playlist-helpers';
 	import type {
 		AdminMediaItem,
 		AdminPlaylist,
@@ -56,6 +67,15 @@
 		BoardFlags,
 		BoardThumbnails
 	} from './types';
+
+	type DriveConfig = {
+		folderId: string | null;
+		lastSyncedAt: number | null;
+		serviceAccountEmail: string | null;
+		credentialsConfigured: boolean;
+	};
+
+	type LibraryFilter = 'all' | 'leaderboards' | 'urls' | 'drive';
 
 	type Props = {
 		playlists: readonly AdminPlaylist[];
@@ -66,6 +86,8 @@
 		isLoading: boolean;
 		mediaLoading: boolean;
 		urlsLoading?: boolean;
+		driveConfig?: DriveConfig | undefined;
+		driveLoading?: boolean;
 		onFeedback: (result: { error?: string; success?: string }) => void;
 	};
 
@@ -80,6 +102,8 @@
 		isLoading,
 		mediaLoading,
 		urlsLoading = false,
+		driveConfig = undefined,
+		driveLoading = false,
 		onFeedback
 	}: Props = $props();
 
@@ -99,6 +123,9 @@
 
 	let isSaving = $state(false);
 	let isBusyAction = $state(false);
+	let actionsMenuOpen = $state(false);
+	let libraryFilter = $state<LibraryFilter>('all');
+	let librarySearch = $state('');
 
 	// Confirmation dialog when switching playlists with unsaved edits
 	let pendingSwitchAction = $state<(() => void) | null>(null);
@@ -135,6 +162,8 @@
 
 	const currentSignature = $derived(computeSignature(draftName, draftSlides));
 	const isDirty = $derived(syncedPlaylistKey !== '' && currentSignature !== baselineSignature);
+	const loopSummary = $derived(formatPlaylistLoopSummary(draftSlides));
+	const driveFolderUrl = $derived(buildDriveFolderUrl(driveConfig?.folderId));
 
 	const selectedPlaylist = $derived<AdminPlaylist | null>(
 		selectedPlaylistId && selectedPlaylistId !== NEW_PLAYLIST_VALUE
@@ -213,6 +242,9 @@
 	});
 
 	const selectedKeySet = $derived(new Set(draftSlides.map((s) => slideUniqueKey(s))));
+	const selectedUrlSet = $derived(
+		new Set(draftSlides.filter((s) => s.kind === 'url' && s.url).map((s) => s.url!))
+	);
 
 	type AvailableLeaderboard = {
 		kind: 'leaderboard_houses' | 'leaderboard_classes';
@@ -221,41 +253,86 @@
 		thumbnailUrl: string | null;
 	};
 
-	const availableLeaderboards = $derived.by<AvailableLeaderboard[]>(() => {
-		const all: AvailableLeaderboard[] = [
-			{
-				kind: 'leaderboard_houses',
-				title: 'House Points',
-				enabled: boards.housesEnabled,
-				thumbnailUrl: boardThumbnails.houses
-			},
-			{
-				kind: 'leaderboard_classes',
-				title: 'Class Leaderboard',
-				enabled: boards.classesEnabled,
-				thumbnailUrl: boardThumbnails.classes
-			}
-		];
-		return all.filter((b) => !selectedKeySet.has(slideUniqueKey({ kind: b.kind })));
-	});
+	const allLeaderboards = $derived<AvailableLeaderboard[]>([
+		{
+			kind: 'leaderboard_houses',
+			title: 'House Points',
+			enabled: boards.housesEnabled,
+			thumbnailUrl: boardThumbnails.houses
+		},
+		{
+			kind: 'leaderboard_classes',
+			title: 'Class Leaderboard',
+			enabled: boards.classesEnabled,
+			thumbnailUrl: boardThumbnails.classes
+		}
+	]);
 
-	const availableMedia = $derived(
-		mediaItems.filter(
-			(item) =>
-				!selectedKeySet.has(slideUniqueKey({ kind: item.mediaKind, driveFileId: item.driveFileId }))
+	function isLeaderboardIncluded(board: AvailableLeaderboard): boolean {
+		return selectedKeySet.has(slideUniqueKey({ kind: board.kind }));
+	}
+
+	function isUrlIncluded(item: AdminUrlItem): boolean {
+		return (
+			selectedKeySet.has(slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url })) ||
+			selectedUrlSet.has(item.url)
+		);
+	}
+
+	function isMediaIncluded(item: AdminMediaItem): boolean {
+		return selectedKeySet.has(
+			slideUniqueKey({ kind: item.mediaKind, driveFileId: item.driveFileId })
+		);
+	}
+
+	const totalLibraryCount = $derived(allLeaderboards.length + urlItems.length + mediaItems.length);
+	const selectedBoardCount = $derived(
+		allLeaderboards.filter((board) => isLeaderboardIncluded(board)).length
+	);
+	const selectedUrlCount = $derived(urlItems.filter((item) => isUrlIncluded(item)).length);
+	const selectedMediaCount = $derived(mediaItems.filter((item) => isMediaIncluded(item)).length);
+
+	const filteredLeaderboards = $derived(
+		allLeaderboards.filter((board) =>
+			matchesLibrarySearch(librarySearch, [
+				board.title,
+				board.kind === 'leaderboard_houses' ? 'house points leaderboard' : 'class leaderboard'
+			])
 		)
 	);
 
-	const selectedUrlSet = $derived(
-		new Set(draftSlides.filter((s) => s.kind === 'url' && s.url).map((s) => s.url!))
+	const filteredUrls = $derived(
+		urlItems.filter((item) =>
+			matchesLibrarySearch(librarySearch, [
+				item.title,
+				item.url,
+				item.note,
+				extractUrlHostname(item.url)
+			])
+		)
 	);
 
-	const availableUrls = $derived(
-		urlItems.filter(
-			(item) =>
-				!selectedKeySet.has(slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url })) &&
-				!selectedUrlSet.has(item.url)
+	const filteredMedia = $derived(
+		mediaItems.filter((item) =>
+			matchesLibrarySearch(librarySearch, [item.name, item.mediaKind, item.mimeType])
 		)
+	);
+
+	const isSearching = $derived(librarySearch.trim().length > 0);
+	const showLeaderboardsSection = $derived(
+		(libraryFilter === 'all' || libraryFilter === 'leaderboards') &&
+			(!isSearching || filteredLeaderboards.length > 0)
+	);
+	const showUrlsSection = $derived(
+		(libraryFilter === 'all' || libraryFilter === 'urls') &&
+			(!isSearching || filteredUrls.length > 0)
+	);
+	const showDriveSection = $derived(
+		(libraryFilter === 'all' || libraryFilter === 'drive') &&
+			(!isSearching || filteredMedia.length > 0)
+	);
+	const hasNoSearchMatches = $derived(
+		isSearching && !showLeaderboardsSection && !showUrlsSection && !showDriveSection
 	);
 
 	function requestWithUnsavedGuard(action: () => void) {
@@ -363,6 +440,16 @@
 		];
 	}
 
+	function toggleMediaItem(item: AdminMediaItem) {
+		const key = slideUniqueKey({ kind: item.mediaKind, driveFileId: item.driveFileId });
+		const idx = draftSlides.findIndex((s) => slideUniqueKey(s) === key);
+		if (idx >= 0) {
+			uncheckSlide(idx);
+		} else {
+			checkMediaItem(item);
+		}
+	}
+
 	function checkUrlItem(item: AdminUrlItem) {
 		const key = slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url });
 		if (selectedKeySet.has(key) || selectedUrlSet.has(item.url)) return;
@@ -380,6 +467,18 @@
 		];
 	}
 
+	function toggleUrlItem(item: AdminUrlItem) {
+		const key = slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url });
+		const idx = draftSlides.findIndex(
+			(s) => slideUniqueKey(s) === key || (s.kind === 'url' && s.url === item.url)
+		);
+		if (idx >= 0) {
+			uncheckSlide(idx);
+		} else {
+			checkUrlItem(item);
+		}
+	}
+
 	function checkLeaderboard(board: AvailableLeaderboard) {
 		const key = slideUniqueKey({ kind: board.kind });
 		if (selectedKeySet.has(key)) return;
@@ -393,6 +492,16 @@
 				enabled: true
 			}
 		];
+	}
+
+	function toggleLeaderboard(board: AvailableLeaderboard) {
+		const key = slideUniqueKey({ kind: board.kind });
+		const idx = draftSlides.findIndex((s) => slideUniqueKey(s) === key);
+		if (idx >= 0) {
+			uncheckSlide(idx);
+		} else {
+			checkLeaderboard(board);
+		}
 	}
 
 	function uncheckSlide(index: number) {
@@ -511,6 +620,7 @@
 	}
 
 	function openSaveAsDialog() {
+		actionsMenuOpen = false;
 		saveAsName = `${draftName.trim() || 'Playlist'} (Copy)`;
 		saveAsDialogOpen = true;
 	}
@@ -546,6 +656,7 @@
 
 	async function handleDuplicatePlaylist() {
 		if (!selectedPlaylist) return;
+		actionsMenuOpen = false;
 		onFeedback({});
 		isBusyAction = true;
 		try {
@@ -568,6 +679,7 @@
 
 	async function handleSetGlobalDefault() {
 		if (!selectedPlaylist) return;
+		actionsMenuOpen = false;
 		onFeedback({});
 		isBusyAction = true;
 		try {
@@ -589,6 +701,7 @@
 
 	async function handleDeletePlaylist() {
 		if (!selectedPlaylist) return;
+		actionsMenuOpen = false;
 		onFeedback({});
 		isBusyAction = true;
 		try {
@@ -734,96 +847,68 @@
 			isBusyAction = false;
 		}
 	}
+
+	const filterOptions = $derived<Array<{ value: LibraryFilter; label: string; count: number }>>([
+		{ value: 'all', label: 'All', count: totalLibraryCount },
+		{ value: 'leaderboards', label: 'Leaderboards', count: allLeaderboards.length },
+		{ value: 'urls', label: 'Web URLs', count: urlItems.length },
+		{ value: 'drive', label: 'Drive Media', count: mediaItems.length }
+	]);
 </script>
 
-<div class="space-y-6" data-testid="admin-slideshow.playlists-tab">
-	<!-- Playlist Selector & Save Bar -->
+<div class="space-y-4" data-testid="admin-slideshow.playlists-tab">
+	{#if driveConfig !== undefined || driveLoading}
+		<DriveFolderBar {driveConfig} {driveLoading} {onFeedback} />
+	{/if}
+
+	<!-- Compact Playlist Toolbar -->
 	<Card.Root>
-		<Card.Header class="pb-4">
-			<div class="flex flex-wrap items-center justify-between gap-3">
-				<div>
-					<div class="flex items-center gap-2">
-						<Trophy class="text-primary size-5" />
-						<Card.Title>Playlist Editor</Card.Title>
-						{#if selectedPlaylist?.isDefault}
-							<Badge class="border-transparent bg-emerald-600 text-white">Global Default</Badge>
-						{:else if selectedPlaylistId === NEW_PLAYLIST_VALUE && playlists.length === 0}
-							<Badge class="border-transparent bg-emerald-600 text-white"
-								>Will be Global Default</Badge
-							>
-						{/if}
-						{#if isDirty}
-							<Badge variant="secondary" class="border-amber-300 bg-amber-100 text-amber-900">
-								Unsaved changes
-							</Badge>
-						{/if}
+		<Card.Content class="py-3.5">
+			<div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+				<div class="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+					<div class="space-y-1">
+						<Label for="playlist-selector" class="text-xs">Saved Playlists</Label>
+						<select
+							id="playlist-selector"
+							aria-label="Select playlist"
+							value={selectedPlaylistId ?? NEW_PLAYLIST_VALUE}
+							onchange={handleSelectPlaylistChange}
+							class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs"
+						>
+							{#each playlists as pl (pl._id)}
+								<option value={pl._id}>
+									{pl.name}{pl.isDefault ? ' (Global Default)' : ''} ({pl.slides.length})
+								</option>
+							{/each}
+							{#if selectedPlaylistId === NEW_PLAYLIST_VALUE || playlists.length === 0}
+								<option value={NEW_PLAYLIST_VALUE}>+ New Playlist (Unsaved)</option>
+							{/if}
+						</select>
 					</div>
-					<Card.Description>
-						Check media and leaderboards below, drag selected cards into playback order, then click
-						Save Playlist to push changes to TVs.
-					</Card.Description>
+
+					<div class="space-y-1">
+						<div class="flex items-center justify-between gap-2">
+							<Label for="playlist-name-input" class="text-xs">Playlist Name</Label>
+							{#if selectedPlaylist?.isDefault}
+								<Badge class="border-transparent bg-emerald-600 px-1.5 py-0 text-[11px] text-white">
+									Global Default
+								</Badge>
+							{:else if selectedPlaylistId === NEW_PLAYLIST_VALUE && playlists.length === 0}
+								<Badge class="border-transparent bg-emerald-600 px-1.5 py-0 text-[11px] text-white">
+									Will be Global Default
+								</Badge>
+							{/if}
+						</div>
+						<Input
+							id="playlist-name-input"
+							aria-label="Playlist name"
+							bind:value={draftName}
+							placeholder="e.g. Main Lobby, Sports Day"
+						/>
+					</div>
 				</div>
 
-				<div class="flex flex-wrap items-center gap-2">
-					{#if isDirty}
-						<Button variant="ghost" size="sm" onclick={handleDiscardDraft} disabled={isSaving}>
-							<RotateCcw class="mr-1.5 size-4" />
-							Discard
-						</Button>
-					{/if}
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={openSaveAsDialog}
-						disabled={isSaving || isBusyAction}
-					>
-						<Copy class="mr-1.5 size-4" />
-						Save as New
-					</Button>
-					<Button
-						size="sm"
-						onclick={() => void handleSavePlaylist()}
-						disabled={isSaving || isBusyAction}
-					>
-						<Save class="mr-1.5 size-4" />
-						{isSaving ? 'Saving...' : 'Save Playlist'}
-					</Button>
-				</div>
-			</div>
-		</Card.Header>
-		<Card.Content class="space-y-4">
-			<div class="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
-				<div class="space-y-1.5 md:col-span-4">
-					<Label for="playlist-selector">Saved Playlists</Label>
-					<select
-						id="playlist-selector"
-						aria-label="Select playlist"
-						value={selectedPlaylistId ?? NEW_PLAYLIST_VALUE}
-						onchange={handleSelectPlaylistChange}
-						class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs"
-					>
-						{#each playlists as pl (pl._id)}
-							<option value={pl._id}>
-								{pl.name}{pl.isDefault ? ' (Global Default)' : ''} ({pl.slides.length})
-							</option>
-						{/each}
-						{#if selectedPlaylistId === NEW_PLAYLIST_VALUE || playlists.length === 0}
-							<option value={NEW_PLAYLIST_VALUE}>+ New Playlist (Unsaved)</option>
-						{/if}
-					</select>
-				</div>
-
-				<div class="space-y-1.5 md:col-span-4">
-					<Label for="playlist-name-input">Playlist Name</Label>
-					<Input
-						id="playlist-name-input"
-						aria-label="Playlist name"
-						bind:value={draftName}
-						placeholder="e.g. Main Lobby, Sports Day"
-					/>
-				</div>
-
-				<div class="flex flex-wrap gap-2 md:col-span-4 md:justify-end">
+				<div class="flex shrink-0 items-center gap-2">
 					<Button
 						variant="outline"
 						size="sm"
@@ -833,162 +918,671 @@
 						<Plus class="mr-1.5 size-4" />
 						New Playlist
 					</Button>
-					{#if selectedPlaylist}
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={() => void handleDuplicatePlaylist()}
-							disabled={isSaving || isBusyAction || isDirty}
-							title={isDirty ? 'Save or discard changes before duplicating' : undefined}
+
+					<Popover.Root bind:open={actionsMenuOpen}>
+						<Popover.Trigger>
+							{#snippet child({ props })}
+								<Button
+									{...props}
+									variant="outline"
+									size="sm"
+									aria-label="Playlist actions"
+									data-testid="admin-slideshow.playlist-actions-trigger"
+								>
+									<Ellipsis class="size-4" />
+								</Button>
+							{/snippet}
+						</Popover.Trigger>
+						<Popover.Content
+							align="end"
+							class="w-52 p-1.5"
+							data-testid="admin-slideshow.playlist-actions-menu"
 						>
-							<Copy class="mr-1.5 size-4" />
-							Duplicate
-						</Button>
-						{#if !selectedPlaylist.isDefault}
-							<Button
-								variant="outline"
-								size="sm"
-								onclick={() => void handleSetGlobalDefault()}
-								disabled={isSaving ||
-									isBusyAction ||
-									isDirty ||
-									selectedPlaylist.slides.length === 0}
-							>
-								<Star class="mr-1.5 size-4" />
-								Set Default
-							</Button>
-							<Button
-								variant="destructive"
-								size="sm"
-								onclick={() => void handleDeletePlaylist()}
-								disabled={isSaving || isBusyAction}
-								aria-label={`Delete playlist ${selectedPlaylist.name}`}
-							>
-								<Trash2 class="size-4" />
-							</Button>
-						{/if}
-					{/if}
+							<div class="flex flex-col gap-0.5">
+								<Button
+									variant="ghost"
+									size="sm"
+									class="w-full justify-start"
+									onclick={openSaveAsDialog}
+									disabled={isSaving || isBusyAction}
+								>
+									<Copy class="mr-2 size-4" />
+									Save as New
+								</Button>
+								{#if selectedPlaylist}
+									<Button
+										variant="ghost"
+										size="sm"
+										class="w-full justify-start"
+										onclick={() => void handleDuplicatePlaylist()}
+										disabled={isSaving || isBusyAction || isDirty}
+										title={isDirty ? 'Save or discard changes before duplicating' : undefined}
+									>
+										<Copy class="mr-2 size-4" />
+										Duplicate
+									</Button>
+									{#if !selectedPlaylist.isDefault}
+										<Button
+											variant="ghost"
+											size="sm"
+											class="w-full justify-start"
+											onclick={() => void handleSetGlobalDefault()}
+											disabled={isSaving ||
+												isBusyAction ||
+												isDirty ||
+												selectedPlaylist.slides.length === 0}
+										>
+											<Star class="mr-2 size-4" />
+											Set Default
+										</Button>
+										<div class="bg-border my-1 h-px"></div>
+										<Button
+											variant="ghost"
+											size="sm"
+											class="text-destructive hover:bg-destructive/10 hover:text-destructive w-full justify-start"
+											onclick={() => void handleDeletePlaylist()}
+											disabled={isSaving || isBusyAction}
+											aria-label={`Delete playlist ${selectedPlaylist.name}`}
+										>
+											<Trash2 class="mr-2 size-4" />
+											Delete playlist
+										</Button>
+									{/if}
+								{/if}
+							</div>
+						</Popover.Content>
+					</Popover.Root>
 				</div>
 			</div>
 		</Card.Content>
 	</Card.Root>
 
-	<!-- Zone 1: Selected / Playback Order -->
-	<Card.Root data-testid="admin-slideshow.selected-zone">
-		<Card.Header class="pb-3">
-			<div class="flex items-center justify-between gap-2">
+	<!-- 2-Column Split Workspace -->
+	<div class="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+		<!-- Left: Available Media & Leaderboards -->
+		<Card.Root class="lg:col-span-7" data-testid="admin-slideshow.available-zone">
+			<Card.Header class="space-y-3 pb-3">
 				<div>
-					<Card.Title class="text-base">
-						Selected / Playback Order ({draftSlides.length})
-					</Card.Title>
+					<Card.Title class="text-base">Available Media &amp; Leaderboards</Card.Title>
 					<Card.Description>
-						Drag cards to arrange playback order, or use the up/down arrows. Uncheck an item to
-						return it to the available list below.
+						Images {DEFAULT_IMAGE_DURATION_SEC}s · Web URLs {DEFAULT_URL_DURATION_SEC}s ·
+						Leaderboards {DEFAULT_LEADERBOARD_DURATION_SEC}s · Videos play full
 					</Card.Description>
 				</div>
-			</div>
-		</Card.Header>
-		<Card.Content>
-			{#if isLoading}
-				<p class="text-muted-foreground py-6 text-center text-sm">Loading playlists...</p>
-			{:else if draftSlides.length === 0}
-				<p class="text-muted-foreground rounded-lg border border-dashed py-8 text-center text-sm">
-					No items selected yet. Check any leaderboard or Google Drive media item below to add it to
-					this playlist.
-				</p>
-			{:else}
-				<div class="space-y-2.5" role="list">
-					{#each draftSlides as slide, index (slide.id)}
-						{@const thumbUrl = resolveSlideThumbnail(slide)}
-						{@const boardDisabled = isBoardDisabledForSlide(slide)}
-						{@const thumbKey = `${slideUniqueKey(slide)}:${thumbUrl ?? ''}`}
-						<div
-							role="listitem"
-							draggable="true"
-							ondragstart={(e) => handleDragStart(e, index)}
-							ondragover={(e) => handleDragOver(e, index)}
-							ondrop={(e) => handleDrop(e, index)}
-							ondragend={handleDragEnd}
-							class="bg-card flex flex-col gap-3 rounded-lg border p-3 transition md:flex-row md:items-center md:justify-between {dragOverIndex ===
-							index
-								? 'ring-primary ring-2 ring-offset-1'
-								: ''} {draggedIndex === index ? 'opacity-60' : ''}"
-							data-testid="admin-slideshow.slide-row"
-							data-slide-id={slide.id}
-						>
-							<div class="flex min-w-0 items-center gap-3">
-								<span
-									class="text-muted-foreground cursor-grab active:cursor-grabbing"
-									title="Drag to reorder"
-									aria-hidden="true"
-								>
-									<GripVertical class="size-4" />
-								</span>
-								<input
-									type="checkbox"
-									checked={true}
-									aria-label={`Include ${slide.title}`}
-									onchange={() => uncheckSlide(index)}
-									class="border-input text-primary size-4 rounded"
-								/>
-								<span class="text-muted-foreground w-6 shrink-0 font-mono text-xs font-semibold">
-									#{index + 1}
-								</span>
 
-								<div
-									class="bg-muted flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded border"
+				<!-- Filter Pills + Search Bar -->
+				<div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+					<div
+						class="flex flex-wrap items-center gap-1.5"
+						role="group"
+						aria-label="Filter available media"
+						data-testid="admin-slideshow.library-filters"
+					>
+						{#each filterOptions as option (option.value)}
+							<Button
+								type="button"
+								variant={libraryFilter === option.value ? 'default' : 'outline'}
+								size="sm"
+								class="h-7 rounded-full px-2.5 text-xs"
+								aria-pressed={libraryFilter === option.value}
+								onclick={() => (libraryFilter = option.value)}
+							>
+								{option.label} ({option.count})
+							</Button>
+						{/each}
+					</div>
+
+					<div class="relative w-full sm:w-56">
+						<Search
+							class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
+							aria-hidden="true"
+						/>
+						<Input
+							type="search"
+							aria-label="Search available media"
+							placeholder="Search media, URLs, or boards..."
+							data-testid="admin-slideshow.library-search"
+							bind:value={librarySearch}
+							class="h-8 pr-8 pl-8 text-xs"
+						/>
+						{#if librarySearch}
+							<button
+								type="button"
+								aria-label="Clear search"
+								onclick={() => (librarySearch = '')}
+								class="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5"
+							>
+								<X class="size-3.5" aria-hidden="true" />
+							</button>
+						{/if}
+					</div>
+				</div>
+			</Card.Header>
+
+			<Card.Content class="space-y-4">
+				{#if hasNoSearchMatches}
+					<div class="space-y-2 rounded-lg border border-dashed py-10 text-center">
+						<p class="text-muted-foreground text-sm">
+							No items match "{librarySearch.trim()}".
+						</p>
+						<Button variant="outline" size="sm" onclick={() => (librarySearch = '')}>
+							Clear search
+						</Button>
+					</div>
+				{:else}
+					{#if showLeaderboardsSection}
+						<section
+							class="bg-muted/20 space-y-3 rounded-xl border p-4"
+							data-testid="admin-slideshow.leaderboards-section"
+						>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex items-center gap-2">
+									<Trophy class="text-primary size-4 shrink-0" aria-hidden="true" />
+									<h3 class="text-sm font-semibold">Live Leaderboards</h3>
+									<Badge variant="secondary" class="px-1.5 py-0 text-xs">
+										{selectedBoardCount}/{allLeaderboards.length} selected
+									</Badge>
+								</div>
+							</div>
+
+							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+								{#each filteredLeaderboards as board (board.kind)}
+									{@const key = slideUniqueKey({ kind: board.kind })}
+									{@const included = isLeaderboardIncluded(board)}
+									<label
+										class="flex cursor-pointer flex-col gap-2.5 rounded-lg border p-3 transition {included
+											? 'border-primary/60 bg-primary/5 ring-primary/20 ring-1'
+											: 'bg-card hover:bg-accent/40'}"
+										data-testid={`admin-slideshow.available-${board.kind}`}
+									>
+										<div class="bg-muted relative aspect-video w-full overflow-hidden rounded-md">
+											{#if board.thumbnailUrl && !failedThumbnails[key]}
+												<img
+													src={board.thumbnailUrl}
+													alt={board.title}
+													class="size-full object-cover"
+													onerror={() => {
+														failedThumbnails[key] = true;
+													}}
+												/>
+											{:else}
+												<div class="flex size-full items-center justify-center">
+													<Trophy class="text-muted-foreground size-8" aria-hidden="true" />
+												</div>
+											{/if}
+											{#if included}
+												<Badge
+													class="bg-primary text-primary-foreground absolute top-2 right-2 gap-1 border-transparent px-1.5 py-0.5 text-[11px] shadow-xs"
+												>
+													<Check class="size-3" aria-hidden="true" />
+													In Playlist
+												</Badge>
+											{/if}
+										</div>
+
+										<div class="flex items-start gap-2">
+											<input
+												type="checkbox"
+												checked={included}
+												aria-label={`Include ${board.title}`}
+												onchange={() => toggleLeaderboard(board)}
+												class="border-input text-primary mt-0.5 size-4 shrink-0 rounded"
+											/>
+											<div class="min-w-0 flex-1">
+												<p class="truncate text-sm font-medium">{board.title}</p>
+												<div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+													{#if !board.enabled}
+														<Badge class="border-transparent bg-amber-500 text-white">
+															Board Disabled
+														</Badge>
+													{/if}
+													<Badge variant="outline"
+														>{DEFAULT_LEADERBOARD_DURATION_SEC}s default</Badge
+													>
+												</div>
+											</div>
+										</div>
+									</label>
+								{/each}
+							</div>
+						</section>
+					{/if}
+
+					{#if showUrlsSection}
+						<section
+							class="bg-muted/20 space-y-3 rounded-xl border p-4"
+							data-testid="admin-slideshow.urls-section"
+						>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex items-center gap-2">
+									<Globe class="text-primary size-4 shrink-0" aria-hidden="true" />
+									<h3 class="text-sm font-semibold">Web URLs</h3>
+									<Badge variant="secondary" class="px-1.5 py-0 text-xs">
+										{selectedUrlCount}/{urlItems.length} selected
+									</Badge>
+								</div>
+								<Button
+									variant="outline"
+									size="sm"
+									onclick={openAddUrlDialog}
+									data-testid="admin-slideshow.add-url-button"
 								>
-									{#if thumbUrl && !failedThumbnails[thumbKey]}
-										<img
-											src={thumbUrl}
-											alt={slide.title}
-											referrerpolicy="no-referrer"
-											class="size-full object-cover"
-											onerror={() => {
-												failedThumbnails[thumbKey] = true;
-											}}
-										/>
-									{:else if slide.kind === 'video'}
-										<Film class="text-muted-foreground size-5" aria-hidden="true" />
-									{:else if slide.kind === 'image'}
-										<ImageIcon class="text-muted-foreground size-5" aria-hidden="true" />
-									{:else if slide.kind === 'url'}
-										<Globe class="text-muted-foreground size-5" aria-hidden="true" />
-									{:else}
-										<Trophy class="text-muted-foreground size-5" aria-hidden="true" />
-									{/if}
+									<Plus class="mr-1.5 size-4" />
+									Add URL
+								</Button>
+							</div>
+
+							{#if urlsLoading}
+								<p class="text-muted-foreground py-4 text-center text-sm">Loading Web URLs...</p>
+							{:else if urlItems.length === 0}
+								<p class="text-muted-foreground py-4 text-center text-sm">
+									No Web URLs added yet. Click "Add URL" to showcase student websites, slides, or
+									interactive projects.
+								</p>
+							{:else}
+								<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+									{#each filteredUrls as item (item._id)}
+										{@const thumbKey = `${slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url })}:${item.thumbnailUrl ?? ''}`}
+										{@const included = isUrlIncluded(item)}
+										<div
+											class="flex flex-col justify-between gap-2.5 rounded-lg border p-3 transition {included
+												? 'border-primary/60 bg-primary/5 ring-primary/20 ring-1'
+												: 'bg-card hover:bg-accent/40'}"
+											data-testid="admin-slideshow.url-item"
+											data-url-id={item._id}
+										>
+											<label class="flex cursor-pointer flex-col gap-2.5">
+												<div
+													class="bg-muted relative aspect-video w-full overflow-hidden rounded-md"
+												>
+													{#if item.thumbnailUrl && !failedThumbnails[thumbKey]}
+														<img
+															src={item.thumbnailUrl}
+															alt={item.title}
+															referrerpolicy="no-referrer"
+															class="size-full object-cover"
+															loading="lazy"
+															onerror={() => {
+																failedThumbnails[thumbKey] = true;
+															}}
+														/>
+														<span
+															class="absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)] truncate rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white"
+														>
+															{extractUrlHostname(item.url)}
+														</span>
+													{:else}
+														<div
+															class="flex size-full flex-col items-center justify-center gap-2 px-3 text-center"
+														>
+															<Globe class="text-muted-foreground size-8" aria-hidden="true" />
+															<span
+																class="text-muted-foreground max-w-full truncate text-xs font-medium"
+															>
+																{extractUrlHostname(item.url)}
+															</span>
+														</div>
+													{/if}
+													{#if included}
+														<Badge
+															class="bg-primary text-primary-foreground absolute top-2 right-2 gap-1 border-transparent px-1.5 py-0.5 text-[11px] shadow-xs"
+														>
+															<Check class="size-3" aria-hidden="true" />
+															In Playlist
+														</Badge>
+													{/if}
+												</div>
+
+												<div class="flex items-start gap-2">
+													<input
+														type="checkbox"
+														checked={included}
+														aria-label={`Include ${item.title}`}
+														onchange={() => toggleUrlItem(item)}
+														class="border-input text-primary mt-0.5 size-4 shrink-0 rounded"
+													/>
+													<div class="min-w-0 flex-1">
+														<p class="truncate text-sm font-medium" title={item.title}>
+															{item.title}
+														</p>
+														<div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+															<Badge variant="outline">Web URL</Badge>
+															{#if item.thumbnailSource === 'pi_snapshot'}
+																<Badge variant="secondary">Pi Snapshot</Badge>
+															{:else if item.thumbnailSource === 'og_image'}
+																<Badge variant="secondary">Web Preview</Badge>
+															{:else}
+																<Badge variant="outline">Syncs on Pi</Badge>
+															{/if}
+															<span class="text-muted-foreground">
+																{DEFAULT_URL_DURATION_SEC}s default
+															</span>
+														</div>
+														{#if item.note}
+															<p
+																class="text-muted-foreground mt-1 truncate text-xs"
+																title={item.note}
+															>
+																{item.note}
+															</p>
+														{/if}
+													</div>
+												</div>
+											</label>
+
+											<div class="flex items-center justify-end gap-1 border-t pt-2">
+												<Button
+													variant="ghost"
+													size="sm"
+													aria-label={`Refresh snapshot for ${item.title}`}
+													title="Re-capture Pi 5 TV snapshot"
+													disabled={isSaving || isBusyAction || refreshingUrlId === item._id}
+													onclick={() => void handleRefreshUrlSnapshot(item)}
+												>
+													<RefreshCw
+														class="size-3.5 {refreshingUrlId === item._id ? 'animate-spin' : ''}"
+														aria-hidden="true"
+													/>
+												</Button>
+												<Button
+													variant="ghost"
+													size="sm"
+													aria-label={`Edit URL ${item.title}`}
+													disabled={isSaving || isBusyAction}
+													onclick={() => openEditUrlDialog(item)}
+												>
+													<Pencil class="mr-1 size-3.5" />
+													Edit
+												</Button>
+												<Button
+													variant="ghost"
+													size="sm"
+													class="text-destructive hover:text-destructive"
+													aria-label={`Delete URL ${item.title}`}
+													disabled={isSaving || isBusyAction}
+													onclick={() => void handleDeleteUrl(item)}
+												>
+													<Trash2 class="size-3.5" />
+												</Button>
+											</div>
+										</div>
+									{/each}
+								</div>
+							{/if}
+						</section>
+					{/if}
+
+					{#if showDriveSection}
+						<section
+							class="bg-muted/20 space-y-3 rounded-xl border p-4"
+							data-testid="admin-slideshow.drive-media-section"
+						>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex items-center gap-2">
+									<ImageIcon class="text-primary size-4 shrink-0" aria-hidden="true" />
+									<h3 class="text-sm font-semibold">Google Drive Media</h3>
+									<Badge variant="secondary" class="px-1.5 py-0 text-xs">
+										{selectedMediaCount}/{mediaItems.length} selected
+									</Badge>
+								</div>
+								{#if driveFolderUrl}
+									<a
+										href={driveFolderUrl}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="text-primary inline-flex items-center gap-1 text-xs font-medium hover:underline"
+									>
+										Open Drive
+										<ExternalLink class="size-3" aria-hidden="true" />
+									</a>
+								{/if}
+							</div>
+
+							{#if mediaLoading}
+								<p class="text-muted-foreground py-4 text-center text-sm">
+									Loading media library...
+								</p>
+							{:else if mediaItems.length === 0}
+								<p class="text-muted-foreground py-4 text-center text-sm">
+									No synced photos or videos yet. Save your shared Google Drive folder above and
+									click "Sync Drive Folder".
+								</p>
+							{:else}
+								<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+									{#each filteredMedia as item (item.driveFileId)}
+										{@const thumbKey = slideUniqueKey({
+											kind: item.mediaKind,
+											driveFileId: item.driveFileId
+										})}
+										{@const included = isMediaIncluded(item)}
+										<label
+											class="flex cursor-pointer flex-col gap-2.5 rounded-lg border p-3 transition {included
+												? 'border-primary/60 bg-primary/5 ring-primary/20 ring-1'
+												: 'bg-card hover:bg-accent/40'}"
+											data-testid="admin-slideshow.media-item"
+											data-drive-file-id={item.driveFileId}
+										>
+											<div class="bg-muted relative aspect-video w-full overflow-hidden rounded-md">
+												{#if item.thumbnailUrl && !failedThumbnails[thumbKey]}
+													<img
+														src={item.thumbnailUrl}
+														alt={item.name}
+														referrerpolicy="no-referrer"
+														class="size-full object-cover"
+														loading="lazy"
+														onerror={() => {
+															failedThumbnails[thumbKey] = true;
+														}}
+													/>
+												{:else}
+													<div class="flex size-full items-center justify-center">
+														{#if item.mediaKind === 'video'}
+															<Film class="text-muted-foreground size-8" aria-hidden="true" />
+														{:else}
+															<ImageIcon class="text-muted-foreground size-8" aria-hidden="true" />
+														{/if}
+													</div>
+												{/if}
+												{#if included}
+													<Badge
+														class="bg-primary text-primary-foreground absolute top-2 right-2 gap-1 border-transparent px-1.5 py-0.5 text-[11px] shadow-xs"
+													>
+														<Check class="size-3" aria-hidden="true" />
+														In Playlist
+													</Badge>
+												{/if}
+											</div>
+
+											<div class="flex items-start gap-2">
+												<input
+													type="checkbox"
+													checked={included}
+													aria-label={`Include ${item.name}`}
+													onchange={() => toggleMediaItem(item)}
+													class="border-input text-primary mt-0.5 size-4 shrink-0 rounded"
+												/>
+												<div class="min-w-0 flex-1">
+													<p class="truncate text-sm font-medium" title={item.name}>{item.name}</p>
+													<div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+														<Badge variant="outline">
+															{item.mediaKind === 'video' ? 'Video' : 'Image'}
+														</Badge>
+														<span class="text-muted-foreground">
+															{item.mediaKind === 'video'
+																? 'Full video'
+																: `${DEFAULT_IMAGE_DURATION_SEC}s default`}
+														</span>
+														<span class="text-muted-foreground"
+															>· {formatBytes(item.sizeBytes)}</span
+														>
+													</div>
+												</div>
+											</div>
+										</label>
+									{/each}
+								</div>
+							{/if}
+						</section>
+					{/if}
+				{/if}
+			</Card.Content>
+		</Card.Root>
+
+		<!-- Right: Sticky Selected / Playback Order -->
+		<Card.Root
+			class="flex flex-col lg:sticky lg:top-4 lg:col-span-5 lg:max-h-[calc(100vh-2rem)]"
+			data-testid="admin-slideshow.selected-zone"
+		>
+			<Card.Header class="shrink-0 space-y-2.5 border-b pb-3">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<div class="flex flex-wrap items-center gap-2">
+						<Card.Title class="text-base">Selected / Playback Order</Card.Title>
+						<Badge variant="secondary" class="px-1.5 py-0 text-xs">{draftSlides.length}</Badge>
+						{#if isDirty}
+							<Badge variant="secondary" class="border-amber-300 bg-amber-100 text-amber-900">
+								Unsaved changes
+							</Badge>
+						{/if}
+					</div>
+				</div>
+
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<span class="text-muted-foreground text-xs" data-testid="admin-slideshow.loop-summary">
+						{loopSummary}
+					</span>
+
+					<div class="flex items-center gap-2">
+						{#if isDirty}
+							<Button variant="ghost" size="sm" onclick={handleDiscardDraft} disabled={isSaving}>
+								<RotateCcw class="mr-1 size-3.5" />
+								Discard
+							</Button>
+						{/if}
+						<Button
+							size="sm"
+							onclick={() => void handleSavePlaylist()}
+							disabled={isSaving || isBusyAction}
+						>
+							<Save class="mr-1.5 size-4" />
+							{isSaving ? 'Saving...' : 'Save Playlist'}
+						</Button>
+					</div>
+				</div>
+			</Card.Header>
+
+			<Card.Content class="min-h-0 flex-1 overflow-y-auto pt-3">
+				{#if isLoading}
+					<p class="text-muted-foreground py-6 text-center text-sm">Loading playlists...</p>
+				{:else if draftSlides.length === 0}
+					<p
+						class="text-muted-foreground rounded-lg border border-dashed px-4 py-8 text-center text-sm"
+					>
+						No items selected yet. Check any leaderboard, Web URL, or Google Drive media item on the
+						left to add it to this playlist.
+					</p>
+				{:else}
+					<div class="space-y-2" role="list">
+						{#each draftSlides as slide, index (slide.id)}
+							{@const thumbUrl = resolveSlideThumbnail(slide)}
+							{@const boardDisabled = isBoardDisabledForSlide(slide)}
+							{@const thumbKey = `${slideUniqueKey(slide)}:${thumbUrl ?? ''}`}
+							{@const libraryUrlItem =
+								slide.kind === 'url'
+									? ((slide.urlId ? urlById.get(slide.urlId) : undefined) ??
+										(slide.url ? urlByUrl.get(slide.url) : undefined))
+									: undefined}
+							<div
+								role="listitem"
+								draggable="true"
+								ondragstart={(e) => handleDragStart(e, index)}
+								ondragover={(e) => handleDragOver(e, index)}
+								ondrop={(e) => handleDrop(e, index)}
+								ondragend={handleDragEnd}
+								class="bg-card space-y-2 rounded-lg border p-2.5 transition {dragOverIndex === index
+									? 'ring-primary ring-2 ring-offset-1'
+									: ''} {draggedIndex === index ? 'opacity-60' : ''}"
+								data-testid="admin-slideshow.slide-row"
+								data-slide-id={slide.id}
+							>
+								<!-- Row 1: Handle, Rank, Thumb, Title, Remove -->
+								<div class="flex items-center gap-2">
+									<span
+										class="text-muted-foreground shrink-0 cursor-grab active:cursor-grabbing"
+										title="Drag to reorder"
+										aria-hidden="true"
+									>
+										<GripVertical class="size-4" />
+									</span>
+									<span class="text-muted-foreground w-5 shrink-0 font-mono text-xs font-semibold">
+										#{index + 1}
+									</span>
+									<div
+										class="bg-muted flex aspect-video w-16 shrink-0 items-center justify-center overflow-hidden rounded border"
+									>
+										{#if thumbUrl && !failedThumbnails[thumbKey]}
+											<img
+												src={thumbUrl}
+												alt={slide.title}
+												referrerpolicy="no-referrer"
+												class="size-full object-cover"
+												onerror={() => {
+													failedThumbnails[thumbKey] = true;
+												}}
+											/>
+										{:else if slide.kind === 'video'}
+											<Film class="text-muted-foreground size-4" aria-hidden="true" />
+										{:else if slide.kind === 'image'}
+											<ImageIcon class="text-muted-foreground size-4" aria-hidden="true" />
+										{:else if slide.kind === 'url'}
+											<Globe class="text-muted-foreground size-4" aria-hidden="true" />
+										{:else}
+											<Trophy class="text-muted-foreground size-4" aria-hidden="true" />
+										{/if}
+									</div>
+									<span class="min-w-0 flex-1 truncate text-sm font-medium" title={slide.title}>
+										{slide.title}
+									</span>
+									<Button
+										variant="ghost"
+										size="sm"
+										class="text-muted-foreground hover:text-destructive size-7 shrink-0 p-0"
+										aria-label={`Remove ${slide.title} from playlist`}
+										onclick={() => uncheckSlide(index)}
+									>
+										<X class="size-4" />
+									</Button>
 								</div>
 
-								<div class="min-w-0 space-y-1">
-									<div class="flex flex-wrap items-center gap-1.5">
-										<span class="truncate text-sm font-medium" title={slide.title}>
-											{slide.title}
-										</span>
-										<Badge variant="outline">{slideKindLabel(slide.kind)}</Badge>
-										{#if slide.kind === 'url' && slide.url}
-											<span class="text-muted-foreground truncate text-xs" title={slide.url}>
-												{extractUrlHostname(slide.url)}
-											</span>
-										{/if}
+								<!-- Row 2: Metadata & Duration on left, Edit/Move actions on right -->
+								<div class="flex flex-wrap items-center justify-between gap-2 pl-6">
+									<div class="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+										<Badge variant="outline" class="px-1.5 py-0 text-[11px]">
+											{slideKindLabel(slide.kind)}
+										</Badge>
 										{#if slide.sourceMissing}
-											<Badge class="border-transparent bg-amber-500 text-white">
+											<Badge
+												class="border-transparent bg-amber-500 px-1.5 py-0 text-[11px] text-white"
+											>
 												<AlertTriangle class="mr-1 size-3" />
 												Missing in Drive
 											</Badge>
 										{/if}
 										{#if boardDisabled}
-											<Badge class="border-transparent bg-amber-500 text-white">
+											<Badge
+												class="border-transparent bg-amber-500 px-1.5 py-0 text-[11px] text-white"
+											>
 												Board Disabled
 											</Badge>
 										{/if}
-									</div>
-
-									<div class="text-xs">
+										{#if slide.kind === 'url' && slide.url}
+											<span class="text-muted-foreground max-w-[140px] truncate" title={slide.url}>
+												{extractUrlHostname(slide.url)}
+											</span>
+										{/if}
 										{#if slide.kind === 'video'}
 											<span class="text-muted-foreground">Plays full video (unmuted)</span>
 										{:else}
-											<label class="inline-flex items-center gap-1.5">
-												<span class="text-muted-foreground">Duration (sec):</span>
+											<label class="inline-flex items-center gap-1">
 												<input
 													type="number"
 													min={MIN_SLIDE_DURATION_SEC}
@@ -996,336 +1590,54 @@
 													value={slide.durationSec}
 													aria-label={`Duration in seconds for ${slide.title}`}
 													oninput={(e) => updateSlideDuration(index, e.currentTarget.value)}
-													class="border-input bg-background w-20 rounded-md border px-2 py-0.5 text-xs"
+													class="border-input bg-background w-14 rounded-md border px-1.5 py-0.5 text-xs"
 												/>
+												<span class="text-muted-foreground">s</span>
 											</label>
 										{/if}
 									</div>
-								</div>
-							</div>
 
-							<div class="flex shrink-0 items-center gap-1.5 self-end md:self-center">
-								{#if slide.kind === 'url'}
-									{@const libraryUrlItem =
-										(slide.urlId ? urlById.get(slide.urlId) : undefined) ??
-										(slide.url ? urlByUrl.get(slide.url) : undefined)}
-									{#if libraryUrlItem}
+									<div class="flex shrink-0 items-center gap-1">
+										{#if libraryUrlItem}
+											<Button
+												variant="outline"
+												size="sm"
+												class="size-7 p-0"
+												aria-label={`Edit URL ${slide.title}`}
+												onclick={() => openEditUrlDialog(libraryUrlItem)}
+											>
+												<Pencil class="size-3.5" />
+											</Button>
+										{/if}
 										<Button
 											variant="outline"
 											size="sm"
-											aria-label={`Edit URL ${slide.title}`}
-											onclick={() => openEditUrlDialog(libraryUrlItem)}
+											class="size-7 p-0"
+											disabled={index === 0}
+											aria-label={`Move ${slide.title} up`}
+											onclick={() => moveSlide(index, index - 1)}
 										>
-											<Pencil class="size-4" />
+											<ArrowUp class="size-3.5" />
 										</Button>
-									{/if}
-								{/if}
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={index === 0}
-									aria-label={`Move ${slide.title} up`}
-									onclick={() => moveSlide(index, index - 1)}
-								>
-									<ArrowUp class="size-4" />
-								</Button>
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={index === draftSlides.length - 1}
-									aria-label={`Move ${slide.title} down`}
-									onclick={() => moveSlide(index, index + 1)}
-								>
-									<ArrowDown class="size-4" />
-								</Button>
-							</div>
-						</div>
-					{/each}
-				</div>
-			{/if}
-		</Card.Content>
-	</Card.Root>
-
-	<!-- Zone 2: Available Leaderboards & Google Drive Media -->
-	<Card.Root data-testid="admin-slideshow.available-zone">
-		<Card.Header class="pb-3">
-			<Card.Title class="text-base">Available Media & Leaderboards</Card.Title>
-			<Card.Description>
-				Check any card to append it to Playback Order. Defaults: images {DEFAULT_IMAGE_DURATION_SEC}s,
-				web URLs {DEFAULT_URL_DURATION_SEC}s, leaderboards {DEFAULT_LEADERBOARD_DURATION_SEC}s,
-				videos play through.
-			</Card.Description>
-		</Card.Header>
-		<Card.Content class="space-y-5">
-			{#if availableLeaderboards.length > 0}
-				<div class="space-y-2">
-					<h3 class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
-						Live Leaderboards
-					</h3>
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						{#each availableLeaderboards as board (board.kind)}
-							{@const key = slideUniqueKey({ kind: board.kind })}
-							<label
-								class="hover:bg-accent/40 flex cursor-pointer flex-col gap-2.5 rounded-lg border p-3 transition"
-								data-testid={`admin-slideshow.available-${board.kind}`}
-							>
-								<div
-									class="bg-muted flex aspect-video items-center justify-center overflow-hidden rounded-md"
-								>
-									{#if board.thumbnailUrl && !failedThumbnails[key]}
-										<img
-											src={board.thumbnailUrl}
-											alt={board.title}
-											class="size-full object-cover"
-											onerror={() => {
-												failedThumbnails[key] = true;
-											}}
-										/>
-									{:else}
-										<Trophy class="text-muted-foreground size-8" aria-hidden="true" />
-									{/if}
-								</div>
-								<div class="flex items-center justify-between gap-2">
-									<div class="flex items-center gap-2">
-										<input
-											type="checkbox"
-											checked={false}
-											aria-label={`Include ${board.title}`}
-											onchange={() => checkLeaderboard(board)}
-											class="border-input text-primary size-4 rounded"
-										/>
-										<span class="text-sm font-medium">{board.title}</span>
+										<Button
+											variant="outline"
+											size="sm"
+											class="size-7 p-0"
+											disabled={index === draftSlides.length - 1}
+											aria-label={`Move ${slide.title} down`}
+											onclick={() => moveSlide(index, index + 1)}
+										>
+											<ArrowDown class="size-3.5" />
+										</Button>
 									</div>
-									<div class="flex items-center gap-1.5">
-										{#if !board.enabled}
-											<Badge class="border-transparent bg-amber-500 text-white">
-												Board Disabled
-											</Badge>
-										{/if}
-										<Badge variant="outline">{DEFAULT_LEADERBOARD_DURATION_SEC}s default</Badge>
-									</div>
-								</div>
-							</label>
-						{/each}
-					</div>
-				</div>
-			{/if}
-
-			<div class="space-y-2" data-testid="admin-slideshow.urls-section">
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<h3 class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
-						Web URLs ({availableUrls.length} unselected)
-					</h3>
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={openAddUrlDialog}
-						data-testid="admin-slideshow.add-url-button"
-					>
-						<Plus class="mr-1.5 size-4" />
-						Add URL
-					</Button>
-				</div>
-				{#if urlsLoading}
-					<p class="text-muted-foreground py-4 text-center text-sm">Loading Web URLs...</p>
-				{:else if urlItems.length === 0}
-					<p class="text-muted-foreground py-4 text-center text-sm">
-						No Web URLs added yet. Click "Add URL" to showcase student websites, slides, or
-						interactive projects.
-					</p>
-				{:else if availableUrls.length === 0}
-					<p class="text-muted-foreground py-4 text-center text-sm">
-						All saved Web URLs are currently included in this playlist.
-					</p>
-				{:else}
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-						{#each availableUrls as item (item._id)}
-							{@const thumbKey = `${slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url })}:${item.thumbnailUrl ?? ''}`}
-							<div
-								class="hover:bg-accent/40 flex flex-col justify-between gap-2.5 rounded-lg border p-3 transition"
-								data-testid="admin-slideshow.url-item"
-								data-url-id={item._id}
-							>
-								<label class="flex cursor-pointer flex-col gap-2.5">
-									<div
-										class="bg-muted relative flex aspect-video flex-col items-center justify-center gap-2 overflow-hidden rounded-md text-center"
-									>
-										{#if item.thumbnailUrl && !failedThumbnails[thumbKey]}
-											<img
-												src={item.thumbnailUrl}
-												alt={item.title}
-												referrerpolicy="no-referrer"
-												class="size-full object-cover"
-												loading="lazy"
-												onerror={() => {
-													failedThumbnails[thumbKey] = true;
-												}}
-											/>
-											<span
-												class="absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)] truncate rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white"
-											>
-												{extractUrlHostname(item.url)}
-											</span>
-										{:else}
-											<Globe class="text-muted-foreground size-8" aria-hidden="true" />
-											<span
-												class="text-muted-foreground max-w-full truncate px-3 text-xs font-medium"
-											>
-												{extractUrlHostname(item.url)}
-											</span>
-										{/if}
-									</div>
-									<div class="flex items-start gap-2">
-										<input
-											type="checkbox"
-											checked={false}
-											aria-label={`Include ${item.title}`}
-											onchange={() => checkUrlItem(item)}
-											class="border-input text-primary mt-0.5 size-4 shrink-0 rounded"
-										/>
-										<div class="min-w-0 flex-1">
-											<p class="truncate text-sm font-medium" title={item.title}>{item.title}</p>
-											<div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-												<Badge variant="outline">Web URL</Badge>
-												{#if item.thumbnailSource === 'pi_snapshot'}
-													<Badge variant="secondary">Pi Snapshot</Badge>
-												{:else if item.thumbnailSource === 'og_image'}
-													<Badge variant="secondary">Web Preview</Badge>
-												{:else}
-													<Badge variant="outline">Syncs on Pi</Badge>
-												{/if}
-												<span class="text-muted-foreground"
-													>{DEFAULT_URL_DURATION_SEC}s default</span
-												>
-											</div>
-											{#if item.note}
-												<p class="text-muted-foreground mt-1 truncate text-xs" title={item.note}>
-													{item.note}
-												</p>
-											{/if}
-										</div>
-									</div>
-								</label>
-								<div class="flex items-center justify-end gap-1.5 border-t pt-2">
-									<Button
-										variant="ghost"
-										size="sm"
-										aria-label={`Refresh snapshot for ${item.title}`}
-										title="Re-capture Pi 5 TV snapshot"
-										disabled={isSaving || isBusyAction || refreshingUrlId === item._id}
-										onclick={() => void handleRefreshUrlSnapshot(item)}
-									>
-										<RefreshCw
-											class="size-3.5 {refreshingUrlId === item._id ? 'animate-spin' : ''}"
-											aria-hidden="true"
-										/>
-									</Button>
-									<Button
-										variant="ghost"
-										size="sm"
-										aria-label={`Edit URL ${item.title}`}
-										disabled={isSaving || isBusyAction}
-										onclick={() => openEditUrlDialog(item)}
-									>
-										<Pencil class="mr-1 size-3.5" />
-										Edit / Preview
-									</Button>
-									<Button
-										variant="ghost"
-										size="sm"
-										class="text-destructive hover:text-destructive"
-										aria-label={`Delete URL ${item.title}`}
-										disabled={isSaving || isBusyAction}
-										onclick={() => void handleDeleteUrl(item)}
-									>
-										<Trash2 class="size-3.5" />
-									</Button>
 								</div>
 							</div>
 						{/each}
 					</div>
 				{/if}
-			</div>
-
-			<div class="space-y-2">
-				<h3 class="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
-					Google Drive Folder Media ({availableMedia.length} unselected)
-				</h3>
-				{#if mediaLoading}
-					<p class="text-muted-foreground py-4 text-center text-sm">Loading media library...</p>
-				{:else if mediaItems.length === 0}
-					<p class="text-muted-foreground py-4 text-center text-sm">
-						No synced photos or videos yet. Save your shared Google Drive folder above and click
-						"Sync Drive Folder".
-					</p>
-				{:else if availableMedia.length === 0}
-					<p class="text-muted-foreground py-4 text-center text-sm">
-						All synced Drive media files are currently included in this playlist.
-					</p>
-				{:else}
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-						{#each availableMedia as item (item.driveFileId)}
-							{@const thumbKey = slideUniqueKey({
-								kind: item.mediaKind,
-								driveFileId: item.driveFileId
-							})}
-							<label
-								class="hover:bg-accent/40 flex cursor-pointer flex-col justify-between gap-2.5 rounded-lg border p-3 transition"
-								data-testid="admin-slideshow.media-item"
-								data-drive-file-id={item.driveFileId}
-							>
-								<div class="space-y-2">
-									<div
-										class="bg-muted flex aspect-video items-center justify-center overflow-hidden rounded-md"
-									>
-										{#if item.thumbnailUrl && !failedThumbnails[thumbKey]}
-											<img
-												src={item.thumbnailUrl}
-												alt={item.name}
-												referrerpolicy="no-referrer"
-												class="size-full object-cover"
-												loading="lazy"
-												onerror={() => {
-													failedThumbnails[thumbKey] = true;
-												}}
-											/>
-										{:else if item.mediaKind === 'video'}
-											<Film class="text-muted-foreground size-8" aria-hidden="true" />
-										{:else}
-											<ImageIcon class="text-muted-foreground size-8" aria-hidden="true" />
-										{/if}
-									</div>
-									<div class="flex items-start gap-2">
-										<input
-											type="checkbox"
-											checked={false}
-											aria-label={`Include ${item.name}`}
-											onchange={() => checkMediaItem(item)}
-											class="border-input text-primary mt-0.5 size-4 shrink-0 rounded"
-										/>
-										<div class="min-w-0 flex-1">
-											<p class="truncate text-sm font-medium" title={item.name}>{item.name}</p>
-											<div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-												<Badge variant="outline">
-													{item.mediaKind === 'video' ? 'Video' : 'Image'}
-												</Badge>
-												<span class="text-muted-foreground">
-													{item.mediaKind === 'video'
-														? 'Full video'
-														: `${DEFAULT_IMAGE_DURATION_SEC}s default`}
-												</span>
-												<span class="text-muted-foreground">· {formatBytes(item.sizeBytes)}</span>
-											</div>
-										</div>
-									</div>
-								</div>
-							</label>
-						{/each}
-					</div>
-				{/if}
-			</div>
-		</Card.Content>
-	</Card.Root>
+			</Card.Content>
+		</Card.Root>
+	</div>
 </div>
 
 <!-- Discard unsaved changes confirmation dialog -->

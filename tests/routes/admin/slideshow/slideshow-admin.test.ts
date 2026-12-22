@@ -185,8 +185,8 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 		await expect.element(page.getByText('Missing in Drive')).toBeVisible();
 		await expect.element(page.getByText('Board Disabled')).toBeVisible();
 
-		// Uncheck missing slide, check image (defaults to 6s), video (play-through), and House Points (defaults to 10s)
-		await page.getByLabelText('Include deleted-poster.png').click();
+		// Remove missing slide from right rail, check image (defaults to 6s), video (play-through), and House Points (defaults to 10s)
+		await page.getByRole('button', { name: 'Remove deleted-poster.png from playlist' }).click();
 		await page.getByLabelText('Include sports-day.png').click();
 		await page.getByLabelText('Include recap.mp4').click();
 		await page.getByLabelText('Include House Points').click();
@@ -666,6 +666,7 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 		await page.getByLabelText('Select playlist').selectOptions('pl-to-delete');
 		await expect.element(page.getByLabelText('Playlist name')).toHaveValue('To Delete');
 
+		await page.getByRole('button', { name: 'Playlist actions' }).click();
 		await page.getByRole('button', { name: 'Delete playlist To Delete' }).click();
 
 		// Simulate reactive Convex query dropping `pl-to-delete` BEFORE delete mutation resolves.
@@ -759,7 +760,19 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 			.toBeVisible();
 
 		const urlsSection = page.getByTestId('admin-slideshow.urls-section');
-		await expect.element(urlsSection.getByText('Web URLs (1 unselected)')).toBeVisible();
+		await expect.element(urlsSection.getByText('1/2 selected')).toBeVisible();
+		const roboticsCard = urlsSection
+			.getByTestId('admin-slideshow.url-item')
+			.filter({ hasText: 'Student Robotics Site' });
+		await expect.element(roboticsCard).toBeVisible();
+		await expect
+			.element(roboticsCard.getByLabelText('Include Student Robotics Site'))
+			.toBeChecked();
+		await expect.element(roboticsCard.getByText('In Playlist')).toBeVisible();
+		const artCard = urlsSection
+			.getByTestId('admin-slideshow.url-item')
+			.filter({ hasText: 'Grade 10 Art Gallery' });
+		await expect.element(artCard.getByLabelText('Include Grade 10 Art Gallery')).not.toBeChecked();
 		await expect.element(urlsSection.getByText('art.example.com')).toBeVisible();
 		await expect.element(urlsSection.getByText('Syncs on Pi')).toBeVisible();
 		await expect
@@ -949,6 +962,322 @@ describe('/admin/slideshow multi-playlist editor, schedules, and displays (#311-
 					durationSec: 15
 				}
 			]
+		});
+	});
+
+	it('renders compact collapsible Drive bar with direct Open Folder link only on the Playlists tab', async () => {
+		mockQueries({
+			driveConfig: {
+				folderId: '1SchoolFolderId12345',
+				lastSyncedAt: 1700000000000,
+				serviceAccountEmail: 'hwis-tv-media@hwis-31a3d.iam.gserviceaccount.com',
+				credentialsConfigured: true
+			}
+		});
+		mockMutation.mockResolvedValueOnce({ folderId: '1UpdatedFolderId67890' });
+
+		render(AdminSlideshowPage);
+
+		const driveBar = page.getByTestId('admin-slideshow.drive-bar');
+		await expect.element(driveBar).toBeVisible();
+
+		const openLink = driveBar.getByTestId('admin-slideshow.open-drive-folder');
+		await expect.element(openLink).toBeVisible();
+		await expect
+			.element(openLink)
+			.toHaveAttribute('href', 'https://drive.google.com/drive/folders/1SchoolFolderId12345');
+		await expect.element(openLink).toHaveAttribute('target', '_blank');
+
+		// Input is hidden in compact configured mode until clicking Change Folder
+		await expect
+			.element(page.getByLabelText(/Google Drive Folder URL or ID/i))
+			.not.toBeInTheDocument();
+
+		await driveBar.getByRole('button', { name: 'Change Folder' }).click();
+		const folderInput = page.getByLabelText(/Google Drive Folder URL or ID/i);
+		await expect.element(folderInput).toBeVisible();
+		await expect.element(folderInput).toHaveValue('1SchoolFolderId12345');
+
+		await folderInput.fill('https://drive.google.com/drive/folders/1UpdatedFolderId67890');
+		await driveBar.getByRole('button', { name: 'Save Folder' }).click();
+
+		expect(mockMutation).toHaveBeenCalledTimes(1);
+		expect(fnName(mockMutation.mock.calls[0][0])).toBe('slideshow:setDriveFolder');
+		expect(mockMutation.mock.calls[0][1]).toEqual({
+			folderInput: 'https://drive.google.com/drive/folders/1UpdatedFolderId67890'
+		});
+
+		// Collapses back to compact mode after successful save
+		await expect
+			.element(page.getByLabelText(/Google Drive Folder URL or ID/i))
+			.not.toBeInTheDocument();
+
+		// Hidden on Schedules and Displays & Power tabs (only lives inside Playlists tab panel)
+		await page.getByRole('tab', { name: /Schedules/ }).click();
+		await expect.element(page.getByTestId('admin-slideshow.drive-bar')).not.toBeVisible();
+
+		await page.getByRole('tab', { name: /Displays & Power/ }).click();
+		await expect.element(page.getByTestId('admin-slideshow.drive-bar')).not.toBeVisible();
+	});
+
+	it('supports in-place library check/uncheck, category filters, search, and loop summary', async () => {
+		mockQueries({
+			playlists: [
+				{
+					_id: 'pl-1',
+					name: 'Assembly Loop',
+					isDefault: true,
+					updatedAt: 1,
+					slides: []
+				}
+			],
+			urlItems: [
+				{
+					_id: 'url-1',
+					title: 'Robotics Showcase',
+					url: 'https://robotics.example.com',
+					createdAt: 1,
+					updatedAt: 1
+				}
+			],
+			mediaItems: [
+				{
+					_id: 'm1',
+					driveFileId: 'img-1',
+					name: 'sports-poster.png',
+					mimeType: 'image/png',
+					mediaKind: 'image',
+					sizeBytes: 120000,
+					modifiedTime: '2026-12-01T08:00:00Z'
+				},
+				{
+					_id: 'm2',
+					driveFileId: 'vid-1',
+					name: 'recap.mp4',
+					mimeType: 'video/mp4',
+					mediaKind: 'video',
+					sizeBytes: 4200000,
+					modifiedTime: '2026-12-01T09:00:00Z'
+				}
+			]
+		});
+
+		render(AdminSlideshowPage);
+
+		const availableZone = page.getByTestId('admin-slideshow.available-zone');
+		const selectedZone = page.getByTestId('admin-slideshow.selected-zone');
+		const loopSummary = page.getByTestId('admin-slideshow.loop-summary');
+
+		await expect.element(loopSummary).toHaveTextContent('No slides selected');
+
+		// Checking keeps card in place with checked state + In Playlist badge and adds to right rail
+		await availableZone.getByLabelText('Include House Points').click();
+		const housesCard = availableZone.getByTestId('admin-slideshow.available-leaderboard_houses');
+		await expect.element(housesCard).toBeVisible();
+		await expect.element(housesCard.getByLabelText('Include House Points')).toBeChecked();
+		await expect.element(housesCard.getByText('In Playlist')).toBeVisible();
+		await expect
+			.element(selectedZone.getByTestId('admin-slideshow.slide-row').getByTitle('House Points'))
+			.toBeVisible();
+		await expect.element(loopSummary).toHaveTextContent('~10s loop');
+
+		// Add image + video and check mixed loop summary
+		await availableZone.getByLabelText('Include sports-poster.png').click();
+		await availableZone.getByLabelText('Include recap.mp4').click();
+		await expect.element(loopSummary).toHaveTextContent('~16s + 1 video');
+
+		// Uncheck from left library removes from right rail
+		await availableZone.getByLabelText('Include sports-poster.png').click();
+		await expect.element(selectedZone.getByText('sports-poster.png')).not.toBeInTheDocument();
+		await expect.element(loopSummary).toHaveTextContent('~10s + 1 video');
+
+		// Remove button on right rail removes and unchecks left card
+		await selectedZone.getByRole('button', { name: 'Remove House Points from playlist' }).click();
+		await expect.element(housesCard.getByLabelText('Include House Points')).not.toBeChecked();
+		await expect.element(loopSummary).toHaveTextContent('1 video (plays full length)');
+
+		// Filter pills narrow visible sections
+		const filters = page.getByTestId('admin-slideshow.library-filters');
+		await filters.getByRole('button', { name: 'Web URLs (1)' }).click();
+		await expect.element(page.getByTestId('admin-slideshow.urls-section')).toBeVisible();
+		await expect
+			.element(page.getByTestId('admin-slideshow.leaderboards-section'))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('admin-slideshow.drive-media-section'))
+			.not.toBeInTheDocument();
+
+		// Switch back to All and search
+		await filters.getByRole('button', { name: 'All (5)' }).click();
+		const searchInput = page.getByTestId('admin-slideshow.library-search');
+		await searchInput.fill('robotics');
+		await expect.element(page.getByTestId('admin-slideshow.urls-section')).toBeVisible();
+		await expect
+			.element(page.getByTestId('admin-slideshow.leaderboards-section'))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('admin-slideshow.drive-media-section'))
+			.not.toBeInTheDocument();
+
+		// Empty search state + Clear search button
+		await searchInput.fill('nonexistent-xyz');
+		await expect.element(availableZone.getByText(/No items match/)).toBeVisible();
+		await availableZone.getByRole('button', { name: 'Clear search' }).last().click();
+		await expect.element(page.getByTestId('admin-slideshow.leaderboards-section')).toBeVisible();
+	});
+
+	it('exercises Save as New, Duplicate, and Set Default inside the Playlist actions popover', async () => {
+		const plNonDefault: AdminPlaylist = {
+			_id: 'pl-2' as Id<'slideshow_playlists'>,
+			name: 'Sports Day',
+			isDefault: false,
+			updatedAt: 1,
+			slides: [
+				{
+					id: 's1',
+					kind: 'leaderboard_houses',
+					title: 'House Points',
+					durationSec: 10,
+					enabled: true
+				}
+			]
+		};
+
+		mockQueries({
+			playlists: [plNonDefault]
+		});
+
+		render(AdminSlideshowPage);
+
+		const actionsTrigger = page.getByRole('button', { name: 'Playlist actions' });
+
+		// 1. Save as New
+		await actionsTrigger.click();
+		await page.getByRole('button', { name: 'Save as New' }).click();
+		const dialog = page.getByRole('dialog');
+		await expect.element(dialog).toBeVisible();
+		await dialog.getByLabelText('New Playlist Name').fill('Sports Day Clone');
+		mockMutation.mockResolvedValueOnce({
+			_id: 'pl-3',
+			name: 'Sports Day Clone',
+			isDefault: false,
+			updatedAt: 2,
+			slides: plNonDefault.slides
+		});
+		await dialog.getByRole('button', { name: 'Create Playlist' }).click();
+		await vi.waitFor(() => {
+			expect(
+				mockMutation.mock.calls.some(
+					(call) =>
+						fnName(call[0]) === 'slideshow:savePlaylist' && call[1].name === 'Sports Day Clone'
+				)
+			).toBe(true);
+		});
+
+		// Select original non-default playlist again
+		await page.getByLabelText('Select playlist').selectOptions('pl-2');
+
+		// 2. Duplicate
+		mockMutation.mockResolvedValueOnce({
+			_id: 'pl-4',
+			name: 'Sports Day (Copy)',
+			isDefault: false,
+			updatedAt: 3,
+			slides: plNonDefault.slides
+		});
+		await actionsTrigger.click();
+		await page.getByRole('button', { name: 'Duplicate' }).click();
+		await vi.waitFor(() => {
+			expect(
+				mockMutation.mock.calls.some(
+					(call) =>
+						fnName(call[0]) === 'slideshow:duplicatePlaylist' && call[1].playlistId === 'pl-2'
+				)
+			).toBe(true);
+		});
+
+		// Switch back to pl-2 and test Set Default
+		await page.getByLabelText('Select playlist').selectOptions('pl-2');
+
+		// 3. Set Default
+		mockMutation.mockResolvedValueOnce(undefined);
+		await actionsTrigger.click();
+		await page.getByRole('button', { name: 'Set Default' }).click();
+		await vi.waitFor(() => {
+			expect(
+				mockMutation.mock.calls.some(
+					(call) =>
+						fnName(call[0]) === 'slideshow:setGlobalDefaultPlaylist' &&
+						call[1].playlistId === 'pl-2'
+				)
+			).toBe(true);
+		});
+	});
+
+	it('renders uniform 16:9 thumbnail boxes across Leaderboard, Web URL, and Drive Media cards', async () => {
+		const tinyPng =
+			'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+		mockQueries({
+			boardThumbnails: { houses: tinyPng, classes: null },
+			urlItems: [
+				{
+					_id: 'url-1',
+					title: 'Robotics Showcase',
+					url: 'https://robotics.example.com',
+					thumbnailUrl: tinyPng,
+					thumbnailSource: 'pi_snapshot',
+					createdAt: 1,
+					updatedAt: 1
+				}
+			],
+			mediaItems: [
+				{
+					_id: 'm1',
+					driveFileId: 'drive-img-1',
+					name: 'campus-banner.png',
+					mimeType: 'image/png',
+					mediaKind: 'image',
+					sizeBytes: 250000,
+					modifiedTime: '2026-12-01T08:00:00Z',
+					thumbnailUrl: tinyPng
+				}
+			]
+		});
+
+		render(AdminSlideshowPage);
+
+		const boardThumb = page
+			.getByTestId('admin-slideshow.available-leaderboard_houses')
+			.element()
+			.querySelector('.aspect-video');
+		const urlThumb = page
+			.getByTestId('admin-slideshow.url-item')
+			.element()
+			.querySelector('.aspect-video');
+		const mediaThumb = page
+			.getByTestId('admin-slideshow.media-item')
+			.element()
+			.querySelector('.aspect-video');
+
+		expect(boardThumb).not.toBeNull();
+		expect(urlThumb).not.toBeNull();
+		expect(mediaThumb).not.toBeNull();
+
+		await vi.waitFor(() => {
+			const b = boardThumb!.getBoundingClientRect();
+			const u = urlThumb!.getBoundingClientRect();
+			const m = mediaThumb!.getBoundingClientRect();
+
+			expect(b.width).toBeGreaterThan(100);
+			expect(Math.abs(b.width - u.width)).toBeLessThanOrEqual(2);
+			expect(Math.abs(b.width - m.width)).toBeLessThanOrEqual(2);
+			expect(Math.abs(b.height - u.height)).toBeLessThanOrEqual(2);
+			expect(Math.abs(b.height - m.height)).toBeLessThanOrEqual(2);
+
+			// Check 16:9 aspect ratio within a small rounding tolerance
+			const ratio = b.width / b.height;
+			expect(Math.abs(ratio - 16 / 9)).toBeLessThan(0.05);
 		});
 	});
 });
