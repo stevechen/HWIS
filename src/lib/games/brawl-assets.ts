@@ -3,8 +3,9 @@ import type { BrawlMiniGameId, MinesweeperCell, RewardEffect } from '$convex/sha
 /**
  * TEMPORARY TEST ASSETS — files under `static/games/brawl-arena/` were extracted
  * from `Brawl Stars Template copy.pptx` for internal testing only. Replace those
- * `.webp` files in place with original AI-generated artwork next week; no
- * component edits are needed because every image path flows through this manifest.
+ * `.webp` artwork files and `sfx/*.mp3` audio files in place with original
+ * assets next week; no component edits are needed because every image and sound
+ * path flows through this manifest.
  * See `static/games/brawl-arena/ASSET_SWAP_GUIDE.md`.
  */
 const BASE = '/games/brawl-arena';
@@ -112,8 +113,33 @@ export const BRAWL_ASSETS = {
 		fishingRod: `${BASE}/sprites/fishing-rod.webp`,
 		basketball: `${BASE}/sprites/basketball.webp`,
 		burntMark: `${BASE}/sprites/burnt-mark.webp`
+	},
+	sfx: {
+		tile: `${BASE}/sfx/tile.mp3`,
+		correct: `${BASE}/sfx/correct.mp3`,
+		wrong: `${BASE}/sfx/wrong.mp3`,
+		miss: `${BASE}/sfx/miss.mp3`,
+		tick: `${BASE}/sfx/tick.mp3`,
+		wheelSpin: `${BASE}/sfx/wheel-spin.mp3`,
+		reward: `${BASE}/sfx/reward.mp3`,
+		bomb: `${BASE}/sfx/bomb.mp3`,
+		loseAll: `${BASE}/sfx/lose-all.mp3`,
+		mineBlast: `${BASE}/sfx/mine-blast.mp3`,
+		stoneTrap: `${BASE}/sfx/stone-trap.mp3`,
+		swap: `${BASE}/sfx/swap.mp3`,
+		timerWarn: `${BASE}/sfx/timer-warn.mp3`,
+		victory: `${BASE}/sfx/victory.mp3`,
+		splash: `${BASE}/sfx/splash.mp3`,
+		kick: `${BASE}/sfx/kick.mp3`,
+		goal: `${BASE}/sfx/goal.mp3`,
+		swish: `${BASE}/sfx/swish.mp3`,
+		rimOut: `${BASE}/sfx/rim-out.mp3`,
+		hop: `${BASE}/sfx/hop.mp3`,
+		posterFlip: `${BASE}/sfx/poster-flip.mp3`
 	}
 } as const;
+
+export type BrawlSfxName = keyof typeof BRAWL_ASSETS.sfx;
 
 export function getMascotImageUrl(mascotId: string): string {
 	return BRAWL_ASSETS.mascots[mascotId] ?? BRAWL_ASSETS.mascots.blaze;

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { BrawlTile, TeamState } from '$convex/shared/games/types';
 	import { Check, Eye, SkipForward, Users, X } from '@lucide/svelte';
-	import { playSfx } from '$lib/games/audio';
+	import { playSfx, stopSfx } from '$lib/games/audio';
 
 	let {
 		tile,
@@ -70,7 +70,10 @@
 			}
 		}, 1000);
 
-		return () => clearInterval(interval);
+		return () => {
+			clearInterval(interval);
+			stopSfx('timerWarn');
+		};
 	});
 
 	const timerPercent = $derived(timerSec ? Math.round((remaining / timerSec) * 100) : 0);

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { SpinWheelState } from '$convex/shared/games/types';
-	import { playSfx } from '$lib/games/audio';
+	import { playSfx, stopSfx } from '$lib/games/audio';
 	import { BRAWL_ASSETS, getRewardSpriteUrl } from '$lib/games/brawl-assets';
 
 	let {
@@ -36,22 +36,17 @@
 		return 360 * 5 + (360 - wedgeCenter);
 	});
 
-	let lastTickTarget = $state<number | undefined>(undefined);
+	let lastSpunTarget: number | undefined;
 	$effect(() => {
-		if (
-			miniGame.spun &&
-			miniGame.targetIndex !== undefined &&
-			lastTickTarget !== miniGame.targetIndex
-		) {
-			lastTickTarget = miniGame.targetIndex;
-			let count = 0;
-			const timer = setInterval(() => {
-				playSfx('tick');
-				count += 1;
-				if (count >= 12) clearInterval(timer);
-			}, 160);
-			return () => clearInterval(timer);
+		if (!miniGame.spun || miniGame.targetIndex === undefined) {
+			lastSpunTarget = undefined;
+			return;
 		}
+		if (lastSpunTarget !== miniGame.targetIndex) {
+			lastSpunTarget = miniGame.targetIndex;
+			playSfx('wheelSpin');
+		}
+		return () => stopSfx('wheelSpin');
 	});
 
 	function slicePath(index: number, total: number, r = 140): string {

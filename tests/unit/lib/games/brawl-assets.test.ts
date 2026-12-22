@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { ARCADE_MASCOTS } from '$lib/games/mascots';
@@ -46,6 +46,17 @@ describe('Brawl Arena swappable asset manifest', () => {
 		expect(allUrls.length).toBeGreaterThanOrEqual(85);
 		for (const url of allUrls) {
 			expect(existsSync(publicPathToDisk(url)), `Missing asset file: ${url}`).toBe(true);
+		}
+	});
+
+	it('maps every SFX cue in BRAWL_ASSETS.sfx to an existing non-empty MP3 file', () => {
+		const entries = Object.entries(BRAWL_ASSETS.sfx);
+		expect(entries.length).toBe(21);
+		for (const [name, url] of entries) {
+			expect(url).toMatch(/^\/games\/brawl-arena\/sfx\/[a-z0-9-]+\.mp3$/);
+			const diskPath = publicPathToDisk(url);
+			expect(existsSync(diskPath), `Missing SFX file for ${name}: ${url}`).toBe(true);
+			expect(statSync(diskPath).size, `Empty SFX file for ${name}: ${url}`).toBeGreaterThan(0);
 		}
 	});
 

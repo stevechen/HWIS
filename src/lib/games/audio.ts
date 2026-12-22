@@ -1,166 +1,120 @@
 import { browser } from '$app/environment';
+import { BRAWL_ASSETS, type BrawlSfxName } from '$lib/games/brawl-assets';
 
-export type GameSfxName =
-	| 'tile'
-	| 'correct'
-	| 'wrong'
-	| 'tick'
-	| 'reward'
-	| 'bomb'
-	| 'swap'
-	| 'timerWarn'
-	| 'victory'
-	| 'splash'
-	| 'kick'
-	| 'swish'
-	| 'hop'
-	| 'posterFlip'
-	| 'mineBlast';
+export type GameSfxName = BrawlSfxName;
 
 export type AudioSettings = {
 	muted: boolean;
 	volume: number;
 };
 
+type ActiveAudioEntry = {
+	name: GameSfxName;
+	audio: HTMLAudioElement;
+};
+
 const STORAGE_KEY = 'hwis:games-audio';
 
-let audioCtx: AudioContext | null = null;
+const preloadedAudios = new Map<string, HTMLAudioElement>();
+const activeAudios = new Set<ActiveAudioEntry>();
 let settings: AudioSettings = loadAudioSettings();
+
+function normalizeSettings(next: Partial<AudioSettings>): AudioSettings {
+	return {
+		muted: Boolean(next.muted),
+		volume:
+			typeof next.volume === 'number' && Number.isFinite(next.volume)
+				? Math.min(1, Math.max(0, next.volume))
+				: 0.7
+	};
+}
 
 export function loadAudioSettings(): AudioSettings {
 	if (!browser) return { muted: false, volume: 0.7 };
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
 		if (!raw) return { muted: false, volume: 0.7 };
-		const parsed = JSON.parse(raw) as Partial<AudioSettings>;
-		return {
-			muted: Boolean(parsed.muted),
-			volume:
-				typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
-					? Math.min(1, Math.max(0, parsed.volume))
-					: 0.7
-		};
+		return normalizeSettings(JSON.parse(raw) as Partial<AudioSettings>);
 	} catch {
 		return { muted: false, volume: 0.7 };
 	}
 }
 
 export function saveAudioSettings(next: AudioSettings): void {
-	settings = next;
+	const normalized = normalizeSettings(next);
+	settings = normalized;
+	if (normalized.muted || normalized.volume <= 0) {
+		stopAllSfx();
+	} else {
+		for (const entry of activeAudios) {
+			try {
+				entry.audio.volume = normalized.volume;
+			} catch {
+				// Ignore media element volume assignment failures.
+			}
+		}
+	}
 	if (!browser) return;
 	try {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
 	} catch {
 		// Ignore storage quota / private mode failures.
 	}
 }
 
-function getContext(): AudioContext | null {
-	if (!browser || settings.muted || settings.volume <= 0) return null;
-	try {
-		if (!audioCtx) {
-			const Ctor =
-				window.AudioContext ??
-				(window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-			if (!Ctor) return null;
-			audioCtx = new Ctor();
+export function preloadSfx(): void {
+	if (!browser || typeof Audio === 'undefined') return;
+	for (const url of new Set(Object.values(BRAWL_ASSETS.sfx))) {
+		if (preloadedAudios.has(url)) continue;
+		try {
+			const audio = new Audio(url);
+			audio.preload = 'auto';
+			preloadedAudios.set(url, audio);
+			audio.load();
+		} catch {
+			// Ignore environments where HTMLAudioElement cannot preload.
 		}
-		if (audioCtx.state === 'suspended') {
-			void audioCtx.resume();
-		}
-		return audioCtx;
-	} catch {
-		return null;
 	}
 }
 
-function tone(
-	ctx: AudioContext,
-	freq: number,
-	startOffset: number,
-	duration: number,
-	type: OscillatorType = 'triangle',
-	gainScale = 0.2,
-	endFreq?: number
-) {
-	const osc = ctx.createOscillator();
-	const gain = ctx.createGain();
-	const t0 = ctx.currentTime + startOffset;
-	osc.type = type;
-	osc.frequency.setValueAtTime(freq, t0);
-	if (endFreq !== undefined) {
-		osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + duration);
+export function stopSfx(name?: GameSfxName): void {
+	for (const entry of activeAudios) {
+		if (name !== undefined && entry.name !== name) continue;
+		activeAudios.delete(entry);
+		try {
+			entry.audio.pause();
+			entry.audio.currentTime = 0;
+		} catch {
+			// Ignore media element reset failures.
+		}
 	}
-	const peak = Math.max(0.001, gainScale * settings.volume);
-	gain.gain.setValueAtTime(peak, t0);
-	gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
-	osc.connect(gain);
-	gain.connect(ctx.destination);
-	osc.start(t0);
-	osc.stop(t0 + duration + 0.02);
+}
+
+export function stopAllSfx(): void {
+	stopSfx();
 }
 
 /**
- * Zero-asset Web Audio API arcade SFX synthesizer for Brawl Arena.
+ * MP3 sound effect player backed by the swappable `BRAWL_ASSETS.sfx` manifest.
  */
 export function playSfx(name: GameSfxName): void {
-	const ctx = getContext();
-	if (!ctx) return;
+	if (!browser || settings.muted || settings.volume <= 0 || typeof Audio === 'undefined') return;
 
-	switch (name) {
-		case 'tile':
-			tone(ctx, 520, 0, 0.07, 'square', 0.14, 780);
-			break;
-		case 'correct':
-			tone(ctx, 523, 0, 0.1, 'triangle', 0.22);
-			tone(ctx, 659, 0.09, 0.1, 'triangle', 0.22);
-			tone(ctx, 784, 0.18, 0.22, 'triangle', 0.24);
-			break;
-		case 'wrong':
-			tone(ctx, 210, 0, 0.16, 'sawtooth', 0.16, 150);
-			tone(ctx, 155, 0.14, 0.22, 'sawtooth', 0.16, 110);
-			break;
-		case 'tick':
-			tone(ctx, 880, 0, 0.03, 'square', 0.08);
-			break;
-		case 'reward':
-			tone(ctx, 587, 0, 0.09, 'triangle', 0.2);
-			tone(ctx, 880, 0.08, 0.1, 'triangle', 0.22);
-			tone(ctx, 1175, 0.17, 0.26, 'triangle', 0.24);
-			break;
-		case 'bomb':
-		case 'mineBlast':
-			tone(ctx, 160, 0, 0.28, 'sawtooth', 0.26, 38);
-			tone(ctx, 90, 0.05, 0.34, 'square', 0.18, 28);
-			break;
-		case 'swap':
-			tone(ctx, 320, 0, 0.14, 'sine', 0.2, 760);
-			tone(ctx, 760, 0.13, 0.14, 'sine', 0.2, 320);
-			break;
-		case 'timerWarn':
-			tone(ctx, 660, 0, 0.09, 'square', 0.12);
-			tone(ctx, 660, 0.13, 0.09, 'square', 0.12);
-			break;
-		case 'victory':
-			tone(ctx, 523, 0, 0.14, 'triangle', 0.22);
-			tone(ctx, 659, 0.12, 0.14, 'triangle', 0.22);
-			tone(ctx, 784, 0.24, 0.14, 'triangle', 0.22);
-			tone(ctx, 1046, 0.38, 0.42, 'triangle', 0.26);
-			break;
-		case 'splash':
-			tone(ctx, 420, 0, 0.18, 'sine', 0.16, 170);
-			break;
-		case 'kick':
-			tone(ctx, 180, 0, 0.11, 'triangle', 0.24, 55);
-			break;
-		case 'swish':
-			tone(ctx, 900, 0, 0.18, 'sine', 0.14, 280);
-			break;
-		case 'hop':
-			tone(ctx, 290, 0, 0.09, 'sine', 0.18, 520);
-			break;
-		case 'posterFlip':
-			tone(ctx, 460, 0, 0.06, 'triangle', 0.14, 620);
-			break;
+	try {
+		const audio = new Audio(BRAWL_ASSETS.sfx[name]);
+		audio.volume = settings.volume;
+		const entry: ActiveAudioEntry = { name, audio };
+		const cleanup = () => {
+			activeAudios.delete(entry);
+		};
+		audio.addEventListener?.('ended', cleanup, { once: true });
+		audio.addEventListener?.('error', cleanup, { once: true });
+		audio.addEventListener?.('pause', cleanup, { once: true });
+		activeAudios.add(entry);
+		void Promise.resolve(audio.play()).catch(() => {
+			activeAudios.delete(entry);
+		});
+	} catch {
+		// Ignore autoplay or unsupported audio errors in restricted/headless environments.
 	}
 }

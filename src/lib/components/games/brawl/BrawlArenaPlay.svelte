@@ -5,7 +5,14 @@
 		TeacherOverrideAction
 	} from '$convex/shared/games/brawl_arena';
 	import { computePodiumStandings } from '$convex/shared/games/brawl_arena';
-	import { loadAudioSettings, playSfx, saveAudioSettings } from '$lib/games/audio';
+	import {
+		loadAudioSettings,
+		playSfx,
+		preloadSfx,
+		saveAudioSettings,
+		stopAllSfx,
+		stopSfx
+	} from '$lib/games/audio';
 	import { BRAWL_ASSETS, getQuestionBackgroundUrl } from '$lib/games/brawl-assets';
 	import { ArrowLeft, Flag, Maximize, Minimize, Undo2, Volume2, VolumeX } from '@lucide/svelte';
 	import BoardGrid from './BoardGrid.svelte';
@@ -58,6 +65,26 @@
 
 	let audio = $state(loadAudioSettings());
 	let isFullscreen = $state(false);
+	let soccerFollowupTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function clearSoccerFollowup() {
+		if (soccerFollowupTimer !== undefined) {
+			clearTimeout(soccerFollowupTimer);
+			soccerFollowupTimer = undefined;
+		}
+	}
+
+	function handleExit() {
+		clearSoccerFollowup();
+		stopAllSfx();
+		onExit();
+	}
+
+	function handlePlayAgain() {
+		clearSoccerFollowup();
+		stopAllSfx();
+		onPlayAgain();
+	}
 
 	const tilesRemaining = $derived(gameState.tiles.filter((t) => !t.used).length);
 	const standings = $derived(computePodiumStandings(gameState.teams));
@@ -100,14 +127,29 @@
 		return () => document.removeEventListener('fullscreenchange', sync);
 	});
 
+	$effect(() => {
+		preloadSfx();
+		return () => {
+			clearSoccerFollowup();
+			stopAllSfx();
+		};
+	});
+
+	$effect(() => {
+		if (gameState.phase.kind !== 'minigame' || gameState.phase.miniGame.kind !== 'soccer_shot') {
+			clearSoccerFollowup();
+		}
+	});
+
 	// Play celebratory victory jingle once when entering podium phase.
 	let playedVictory = $state(false);
 	$effect(() => {
 		if (gameState.phase.kind === 'podium' && !playedVictory) {
 			playedVictory = true;
 			playSfx('victory');
-		} else if (gameState.phase.kind !== 'podium') {
+		} else if (gameState.phase.kind !== 'podium' && playedVictory) {
 			playedVictory = false;
+			stopSfx('victory');
 		}
 	});
 </script>
@@ -136,7 +178,7 @@
 		<div class="flex min-w-0 items-center gap-[clamp(8px,1vw,14px)]">
 			<button
 				type="button"
-				onclick={onExit}
+				onclick={handleExit}
 				aria-label="Exit to Games Hub"
 				class="flex size-[clamp(38px,4.8dvh,48px)] shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
 			>
@@ -287,7 +329,9 @@
 								gameState.phase.miniGame.kind === 'mystery_boxes'
 									? gameState.phase.miniGame.boxes[boxIndex]
 									: undefined;
-							if (eff?.kind === 'lose_all' || (eff?.kind === 'points' && eff.delta < 0)) {
+							if (eff?.kind === 'lose_all') {
+								playSfx('loseAll');
+							} else if (eff?.kind === 'points' && eff.delta < 0) {
 								playSfx('bomb');
 							} else if (eff?.kind === 'switch_points') {
 								playSfx('swap');
@@ -319,7 +363,16 @@
 					<MiniGameSoccerShot
 						miniGame={gameState.phase.miniGame}
 						onKick={(directionIndex) => {
+							const scored =
+								gameState.phase.kind === 'minigame' &&
+								gameState.phase.miniGame.kind === 'soccer_shot' &&
+								gameState.phase.miniGame.goalieDive !== directionIndex;
 							playSfx('kick');
+							clearSoccerFollowup();
+							soccerFollowupTimer = setTimeout(() => {
+								soccerFollowupTimer = undefined;
+								playSfx(scored ? 'goal' : 'miss');
+							}, 180);
 							onMiniGameStep({ kind: 'kick_soccer', directionIndex });
 						}}
 					/>
@@ -349,7 +402,12 @@
 					<MiniGameBasketballShot
 						miniGame={gameState.phase.miniGame}
 						onShoot={(shotIndex) => {
-							playSfx('swish');
+							const shot =
+								gameState.phase.kind === 'minigame' &&
+								gameState.phase.miniGame.kind === 'basketball_shot'
+									? gameState.phase.miniGame.shots[shotIndex]
+									: undefined;
+							playSfx(shot?.made ? 'swish' : 'rimOut');
 							onMiniGameStep({ kind: 'shoot_basketball', shotIndex });
 						}}
 					/>
@@ -361,7 +419,7 @@
 								gameState.phase.kind === 'minigame' &&
 								gameState.phase.miniGame.kind === 'stepping_stones' &&
 								gameState.phase.miniGame.trapIndices.includes(stoneIndex);
-							playSfx(isTrap ? 'mineBlast' : 'hop');
+							playSfx(isTrap ? 'stoneTrap' : 'hop');
 							onMiniGameStep({ kind: 'step_stone', stoneIndex });
 						}}
 					/>
@@ -399,7 +457,7 @@
 				{/if}
 			</div>
 		{:else}
-			<VictoryPodium {standings} {onPlayAgain} onBackToHub={onExit} />
+			<VictoryPodium {standings} onPlayAgain={handlePlayAgain} onBackToHub={handleExit} />
 		{/if}
 	</main>
 
