@@ -86,14 +86,18 @@ test.describe('HDTV Slideshow Pairing, Multi-Playlist Rotation, and Revocation @
 					const optValue = await option.getAttribute('value').catch(() => null);
 					if (optValue) {
 						await selector.selectOption(optValue);
-						const deleteBtn = adminPage.getByRole('button', {
-							name: `Delete playlist ${playlistName}`
-						});
-						if (await deleteBtn.isVisible().catch(() => false)) {
-							await deleteBtn.click();
-							await expect(adminPage.getByText(`Deleted playlist "${playlistName}"`))
-								.toBeVisible({ timeout: 5_000 })
-								.catch(() => {});
+						const actionsTrigger = adminPage.getByRole('button', { name: 'Playlist actions' });
+						if (await actionsTrigger.isVisible().catch(() => false)) {
+							await actionsTrigger.click();
+							const deleteBtn = adminPage.getByRole('button', {
+								name: `Delete playlist ${playlistName}`
+							});
+							if (await deleteBtn.isVisible().catch(() => false)) {
+								await deleteBtn.click();
+								await expect(adminPage.getByText(`Deleted playlist "${playlistName}"`))
+									.toBeVisible({ timeout: 5_000 })
+									.catch(() => {});
+							}
 						}
 					}
 				} catch {
