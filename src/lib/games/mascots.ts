@@ -44,7 +44,17 @@ export const DEFAULT_TEAM_NAMES = [
 	'Green Foxes',
 	'Gold Lions',
 	'Pink Stars',
-	'Purple Owls'
+	'Purple Owls',
+	'Cyan Hawks',
+	'Orange Tigers',
+	'Lime Frogs',
+	'Indigo Wolves',
+	'Coral Crabs',
+	'Teal Dolphins',
+	'Amber Bears',
+	'Violet Bats',
+	'Sky Falcons',
+	'Mint Pandas'
 ] as const;
 
 const MASCOT_BY_ID = new Map<string, ArcadeMascot>(ARCADE_MASCOTS.map((m) => [m.id, m]));

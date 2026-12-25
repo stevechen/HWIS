@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { convexTest, mockAuthUser, modules, seedEslStaff, seedUser } from '../test.setup';
-import { api } from '../_generated/api';
+import { api, internal } from '../_generated/api';
 import schema from '../schema';
 import { buildSnapshot, ESL_SNAPSHOT_TABLES } from '../shared/backup_snapshot';
 import { applyEslRestore } from '../shared/restore_plan';
@@ -40,6 +40,213 @@ async function setupWorld() {
 }
 
 describe('Review Games question sets & access control', () => {
+	it('saves an empty set and creates validated mixed questions with attached media', async () => {
+		const { t } = await setupWorld();
+		const empty = await t.mutation(api.games.sets.saveSetWithQuestions, {
+			title: 'Empty Draft',
+			visibility: 'private',
+			tags: [],
+			questions: []
+		});
+		expect(empty.questionCount).toBe(0);
+
+		const imageStorageId = await t.run((ctx) =>
+			ctx.storage.store(new Blob(['image'], { type: 'image/png' }))
+		);
+		const created = await t.mutation(api.games.sets.saveSetWithQuestions, {
+			title: 'Mixed Draft',
+			visibility: 'shared',
+			tags: ['vocab'],
+			questions: [
+				{ kind: 'multiple_choice', prompt: 'Pick one', options: ['A', 'B'], correctIndices: [1] },
+				{ kind: 'open_prompt', prompt: 'Describe it', modelAnswer: 'A red ball.', imageStorageId }
+			]
+		});
+		const loaded = await t.query(api.games.sets.getSetWithQuestions, { setId: created.setId });
+		expect(loaded.questions).toHaveLength(2);
+		expect(loaded.questions[0].options).toEqual(['A', 'B']);
+		expect(loaded.questions[1].imageUrl).toBeTruthy();
+		const refs = await t.run((ctx) => ctx.db.query('game_media_refs').collect());
+		expect(refs.some((ref) => ref.storageId === imageStorageId)).toBe(true);
+	});
+
+	it('atomically edits questions, media, order, and shared media references', async () => {
+		const { t } = await setupWorld();
+		const oldImage = await t.run((ctx) => ctx.storage.store(new Blob(['old'])));
+		const replacementImage = await t.run((ctx) => ctx.storage.store(new Blob(['new'])));
+		const sharedImage = await t.run((ctx) => ctx.storage.store(new Blob(['shared'])));
+		const source = await t.mutation(api.games.sets.saveSetWithQuestions, {
+			title: 'Source',
+			visibility: 'shared',
+			tags: [],
+			questions: [
+				{
+					kind: 'open_prompt',
+					prompt: 'Keep and replace',
+					modelAnswer: 'Answer',
+					imageStorageId: oldImage
+				},
+				{ kind: 'open_prompt', prompt: 'Remove', modelAnswer: 'Answer' },
+				{
+					kind: 'open_prompt',
+					prompt: 'Shared image',
+					modelAnswer: 'Answer',
+					imageStorageId: sharedImage
+				}
+			]
+		});
+		mockAuthUser({ authId: 'esl-teacher-b' });
+		const remixId = await t.mutation(api.games.sets.duplicateSet, { setId: source.setId });
+		mockAuthUser({ authId: 'esl-teacher-a' });
+		const before = await t.query(api.games.sets.getSetWithQuestions, { setId: source.setId });
+		const edited = await t.mutation(api.games.sets.saveSetWithQuestions, {
+			setId: source.setId,
+			title: 'Edited',
+			visibility: 'shared',
+			tags: ['updated'],
+			questions: [
+				{
+					questionId: before.questions[2]._id,
+					kind: 'open_prompt',
+					prompt: 'Shared image',
+					modelAnswer: 'Answer',
+					imageStorageId: sharedImage
+				},
+				{
+					questionId: before.questions[0]._id,
+					kind: 'open_prompt',
+					prompt: 'Keep and replace',
+					modelAnswer: 'Edited answer',
+					imageStorageId: replacementImage
+				},
+				{ kind: 'multiple_choice', prompt: 'New', options: ['Yes', 'No'], correctIndices: [0] }
+			]
+		});
+		expect(edited.questionCount).toBe(3);
+		const after = await t.query(api.games.sets.getSetWithQuestions, { setId: source.setId });
+		expect(after.questions.map((q) => q.prompt)).toEqual([
+			'Shared image',
+			'Keep and replace',
+			'New'
+		]);
+		expect(await t.run((ctx) => ctx.storage.getUrl(oldImage))).toBeTruthy();
+		expect(await t.run((ctx) => ctx.storage.getUrl(replacementImage))).toBeTruthy();
+		expect(await t.run((ctx) => ctx.storage.getUrl(sharedImage))).toBeTruthy();
+		mockAuthUser({ authId: 'esl-teacher-b' });
+		await t.mutation(api.games.sets.saveSetWithQuestions, {
+			setId: remixId,
+			title: 'Remove shared image',
+			visibility: 'private',
+			tags: [],
+			questions: (await t.query(api.games.sets.getSetWithQuestions, { setId: remixId })).questions
+				.filter((q) => q.imageStorageId !== oldImage)
+				.map((q) => ({
+					questionId: q._id,
+					kind: q.kind,
+					prompt: q.prompt,
+					modelAnswer: q.modelAnswer
+				}))
+		});
+		expect(await t.run((ctx) => ctx.storage.getUrl(oldImage))).toBeNull();
+		expect(await t.run((ctx) => ctx.storage.getUrl(sharedImage))).toBeTruthy();
+	});
+
+	it('enforces edit authorization and rolls back invalid payloads and IDs', async () => {
+		const { t } = await setupWorld();
+		const created = await t.mutation(api.games.sets.saveSetWithQuestions, {
+			title: 'Stable',
+			visibility: 'shared',
+			tags: [],
+			questions: [{ kind: 'open_prompt', prompt: 'Question', modelAnswer: 'Answer' }]
+		});
+		const original = await t.query(api.games.sets.getSetWithQuestions, { setId: created.setId });
+		mockAuthUser({ authId: 'esl-teacher-b' });
+		await expect(
+			t.mutation(api.games.sets.saveSetWithQuestions, {
+				setId: created.setId,
+				title: 'Unauthorized',
+				visibility: 'shared',
+				tags: [],
+				questions: []
+			})
+		).rejects.toThrow();
+		mockAuthUser({ authId: 'esl-admin' });
+		await t.mutation(api.games.sets.saveSetWithQuestions, {
+			setId: created.setId,
+			title: 'Admin edit',
+			visibility: 'shared',
+			tags: [],
+			questions: original.questions.map((q) => ({
+				questionId: q._id,
+				kind: q.kind,
+				prompt: q.prompt,
+				modelAnswer: q.modelAnswer
+			}))
+		});
+		const afterAdmin = await t.query(api.games.sets.getSetWithQuestions, { setId: created.setId });
+		await expect(
+			t.mutation(api.games.sets.saveSetWithQuestions, {
+				setId: created.setId,
+				title: 'Broken',
+				visibility: 'shared',
+				tags: [],
+				questions: [
+					{ kind: 'open_prompt', prompt: 'Valid', modelAnswer: 'Fine' },
+					{ kind: 'open_prompt', prompt: 'Invalid', modelAnswer: '  ' }
+				]
+			})
+		).rejects.toThrow('Question 2:');
+		await expect(
+			t.mutation(api.games.sets.saveSetWithQuestions, {
+				setId: created.setId,
+				title: 'Two books',
+				visibility: 'shared',
+				tags: ['oxford discover 2', 'stretch 1'],
+				questions: []
+			})
+		).rejects.toThrow('at most one book tag');
+		await expect(
+			t.mutation(api.games.sets.saveSetWithQuestions, {
+				title: 'Bad ID',
+				visibility: 'private',
+				tags: [],
+				questions: [
+					{
+						questionId: afterAdmin.questions[0]._id,
+						kind: 'open_prompt',
+						prompt: 'Q',
+						modelAnswer: 'A'
+					}
+				]
+			})
+		).rejects.toThrow('cannot include existing question IDs');
+		await expect(
+			t.mutation(api.games.sets.saveSetWithQuestions, {
+				setId: created.setId,
+				title: 'Duplicate',
+				visibility: 'shared',
+				tags: [],
+				questions: [
+					{
+						questionId: afterAdmin.questions[0]._id,
+						kind: 'open_prompt',
+						prompt: 'Q1',
+						modelAnswer: 'A'
+					},
+					{
+						questionId: afterAdmin.questions[0]._id,
+						kind: 'open_prompt',
+						prompt: 'Q2',
+						modelAnswer: 'A'
+					}
+				]
+			})
+		).rejects.toThrow('unique');
+		const final = await t.query(api.games.sets.getSetWithQuestions, { setId: created.setId });
+		expect(final.set.title).toBe('Admin edit');
+		expect(final.questions.map((q) => q._id)).toEqual(afterAdmin.questions.map((q) => q._id));
+	});
+
 	it('blocks anonymous, pending, and international-only callers and allows ESL staff + super', async () => {
 		const { t } = await setupWorld();
 		await seedUser(t, {
@@ -354,5 +561,283 @@ describe('Review Games question sets & access control', () => {
 		expect(exported.version).toBe(1);
 		expect(exported.set.title).toBe('Bulk Test Set');
 		expect(exported.questions).toHaveLength(2);
+	});
+
+	it('persists, clears, duplicates, exports, and validates per-question timeLimitSec', async () => {
+		const { t } = await setupWorld();
+		const setId = await t.mutation(api.games.sets.createSet, {
+			title: 'Timed Set',
+			visibility: 'shared'
+		});
+
+		await expect(
+			t.mutation(api.games.questions.createQuestion, {
+				setId,
+				kind: 'multiple_choice',
+				prompt: 'Negative time',
+				options: ['A', 'B'],
+				correctIndices: [0],
+				timeLimitSec: -1
+			})
+		).rejects.toThrow('0 to 300');
+
+		await expect(
+			t.mutation(api.games.questions.createQuestion, {
+				setId,
+				kind: 'open_prompt',
+				prompt: 'Too long',
+				modelAnswer: 'Ans',
+				timeLimitSec: 301
+			})
+		).rejects.toThrow('0 to 300');
+
+		await expect(
+			t.mutation(api.games.questions.createQuestion, {
+				setId,
+				kind: 'open_prompt',
+				prompt: 'Fractional',
+				modelAnswer: 'Ans',
+				timeLimitSec: 12.5
+			})
+		).rejects.toThrow('0 to 300');
+
+		const q1 = await t.mutation(api.games.questions.createQuestion, {
+			setId,
+			kind: 'multiple_choice',
+			prompt: 'Custom MC',
+			options: ['Yes', 'No'],
+			correctIndices: [0],
+			timeLimitSec: 15
+		});
+		const q2 = await t.mutation(api.games.questions.createQuestion, {
+			setId,
+			kind: 'open_prompt',
+			prompt: 'Untimed Open',
+			modelAnswer: 'Free response',
+			timeLimitSec: 0
+		});
+		await t.mutation(api.games.questions.bulkImportQuestions, {
+			setId,
+			questions: [
+				{
+					kind: 'multiple_choice',
+					prompt: 'Imported timed',
+					options: ['1', '2'],
+					correctIndices: [1],
+					timeLimitSec: 25
+				}
+			]
+		});
+
+		let loaded = await t.query(api.games.sets.getSetWithQuestions, { setId });
+		expect(loaded.questions.map((q) => q.timeLimitSec)).toEqual([15, 0, 25]);
+
+		const exported = await t.query(api.games.sets.exportSetJson, { setId });
+		expect(exported.questions.map((q) => q.timeLimitSec)).toEqual([15, 0, 25]);
+
+		const copyId = await t.mutation(api.games.sets.duplicateSet, { setId });
+		const copy = await t.query(api.games.sets.getSetWithQuestions, { setId: copyId });
+		expect(copy.questions.map((q) => q.timeLimitSec)).toEqual([15, 0, 25]);
+
+		await t.mutation(api.games.questions.updateQuestion, {
+			questionId: q1,
+			clearTimeLimitSec: true
+		});
+		await t.mutation(api.games.questions.updateQuestion, {
+			questionId: q2,
+			timeLimitSec: 45
+		});
+		loaded = await t.query(api.games.sets.getSetWithQuestions, { setId });
+		expect(loaded.questions[0].timeLimitSec).toBeUndefined();
+		expect(loaded.questions[1].timeLimitSec).toBe(45);
+	});
+
+	it('rejects multiple book tags on createSet and tag updates', async () => {
+		const { t } = await setupWorld();
+
+		await expect(
+			t.mutation(api.games.sets.createSet, {
+				title: 'Two Books',
+				tags: ['Oxford Discover 2', 'Stretch 1']
+			})
+		).rejects.toThrow('at most one book tag');
+
+		const setId = await t.mutation(api.games.sets.createSet, {
+			title: 'One Book',
+			tags: ['oxford discover 2', 'vocab']
+		});
+
+		await expect(
+			t.mutation(api.games.sets.updateSet, {
+				setId,
+				tags: ['oxford discover 2', 'stretch 1']
+			})
+		).rejects.toThrow('at most one book tag');
+
+		const loaded = await t.query(api.games.sets.getSetWithQuestions, { setId });
+		expect(loaded.set.tags).toEqual(['oxford discover 2', 'vocab']);
+	});
+
+	it('allows non-tag updates on legacy sets with multiple book tags', async () => {
+		const { t, teacherAId } = await setupWorld();
+		mockAuthUser({ authId: 'esl-teacher-a' });
+
+		const now = Date.now();
+		const legacySetId = await t.run((ctx) =>
+			ctx.db.insert('game_sets', {
+				department: 'esl',
+				ownerId: teacherAId,
+				title: 'Legacy Two Books',
+				visibility: 'private',
+				units: [1],
+				tags: ['oxford discover 2', 'stretch 1'],
+				questionCount: 0,
+				createdAt: now,
+				updatedAt: now
+			})
+		);
+
+		await t.mutation(api.games.sets.updateSet, {
+			setId: legacySetId,
+			visibility: 'shared'
+		});
+
+		const shared = await t.query(api.games.sets.getSetWithQuestions, { setId: legacySetId });
+		expect(shared.set.visibility).toBe('shared');
+		expect(shared.set.tags).toEqual(['oxford discover 2', 'stretch 1']);
+
+		await expect(
+			t.mutation(api.games.sets.updateSet, {
+				setId: legacySetId,
+				tags: ['oxford discover 2', 'stretch 1']
+			})
+		).rejects.toThrow('at most one book tag');
+	});
+
+	it('combines book, topic, unit, and tag filters on my and library listings', async () => {
+		const { t } = await setupWorld();
+		mockAuthUser({ authId: 'esl-teacher-a' });
+
+		const matchId = await t.mutation(api.games.sets.createSet, {
+			title: 'Filter Match',
+			visibility: 'shared',
+			units: [3],
+			tags: ['oxford discover 2', 'vocab', 'midterm']
+		});
+		await t.mutation(api.games.sets.createSet, {
+			title: 'Wrong Unit',
+			visibility: 'shared',
+			units: [4],
+			tags: ['oxford discover 2', 'vocab', 'midterm']
+		});
+		await t.mutation(api.games.sets.createSet, {
+			title: 'Missing Topic',
+			visibility: 'shared',
+			units: [3],
+			tags: ['oxford discover 2', 'midterm']
+		});
+		await t.mutation(api.games.sets.createSet, {
+			title: 'Wrong Book',
+			visibility: 'shared',
+			units: [3],
+			tags: ['stretch 1', 'vocab', 'midterm']
+		});
+
+		const filters = {
+			book: 'Oxford Discover 2',
+			topic: 'Vocab',
+			unit: 3,
+			tag: 'midterm'
+		};
+
+		const mine = await t.query(api.games.sets.listMySets, filters);
+		expect(mine.map((s) => s._id)).toEqual([matchId]);
+
+		const relaxedMine = await t.query(api.games.sets.listMySets, {
+			book: 'oxford discover 2',
+			unit: 3
+		});
+		expect(relaxedMine).toHaveLength(2);
+
+		mockAuthUser({ authId: 'esl-teacher-b' });
+		const library = await t.query(api.games.sets.listLibrarySets, filters);
+		expect(library.map((s) => s._id)).toEqual([matchId]);
+
+		const wrongTopic = await t.query(api.games.sets.listLibrarySets, {
+			...filters,
+			topic: 'grammar'
+		});
+		expect(wrongTopic).toHaveLength(0);
+	});
+
+	it('migrates legacy G10 book tags idempotently across game sets', async () => {
+		const { t, teacherAId } = await setupWorld();
+		const now = Date.now();
+
+		const legacyOnlyId = await t.run((ctx) =>
+			ctx.db.insert('game_sets', {
+				department: 'esl',
+				ownerId: teacherAId,
+				title: 'Legacy Only',
+				visibility: 'private',
+				tags: ['american english file 1', 'vocab', 'midterm'],
+				questionCount: 0,
+				createdAt: now,
+				updatedAt: now
+			})
+		);
+		const bothOrderOneId = await t.run((ctx) =>
+			ctx.db.insert('game_sets', {
+				department: 'esl',
+				ownerId: teacherAId,
+				title: 'Legacy First',
+				visibility: 'shared',
+				tags: ['american english file 1', 'grammar', 'voices!'],
+				questionCount: 0,
+				createdAt: now,
+				updatedAt: now
+			})
+		);
+		const bothOrderTwoId = await t.run((ctx) =>
+			ctx.db.insert('game_sets', {
+				department: 'esl',
+				ownerId: teacherAId,
+				title: 'Current First',
+				visibility: 'shared',
+				tags: ['voices!', 'grammar', 'american english file 1'],
+				questionCount: 0,
+				createdAt: now,
+				updatedAt: now
+			})
+		);
+		const untouchedId = await t.run((ctx) =>
+			ctx.db.insert('game_sets', {
+				department: 'esl',
+				ownerId: teacherAId,
+				title: 'Unrelated',
+				visibility: 'private',
+				tags: ['oxford discover 2', 'vocab'],
+				questionCount: 0,
+				createdAt: now,
+				updatedAt: now
+			})
+		);
+
+		expect(await t.mutation(internal.games.sets.migrateLegacyG10BookTag, {})).toEqual({
+			scanned: 4,
+			updated: 3
+		});
+
+		const rows = await t.run((ctx) => ctx.db.query('game_sets').collect());
+		const byId = new Map(rows.map((row) => [row._id, row.tags]));
+		expect(byId.get(legacyOnlyId)).toEqual(['voices!', 'vocab', 'midterm']);
+		expect(byId.get(bothOrderOneId)).toEqual(['voices!', 'grammar']);
+		expect(byId.get(bothOrderTwoId)).toEqual(['voices!', 'grammar']);
+		expect(byId.get(untouchedId)).toEqual(['oxford discover 2', 'vocab']);
+
+		expect(await t.mutation(internal.games.sets.migrateLegacyG10BookTag, {})).toEqual({
+			scanned: 4,
+			updated: 0
+		});
 	});
 });

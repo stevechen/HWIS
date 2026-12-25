@@ -1,9 +1,19 @@
-import { mutation, query, type QueryCtx } from '../_generated/server';
+import {
+	internalMutation,
+	mutation,
+	query,
+	type MutationCtx,
+	type QueryCtx
+} from '../_generated/server';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
 import { displayStaffName } from '../shared/staff_name';
 import { serializeSetExportJson, type ImportedQuestionInput } from '../shared/games/import_export';
-import { formatUnitsSummary } from '../shared/games/curriculum';
+import {
+	CURRENT_G10_BOOK_TAG,
+	formatUnitsSummary,
+	LEGACY_G10_BOOK_TAG
+} from '../shared/games/curriculum';
 import {
 	assertCanEditSet,
 	assertCanReadSet,
@@ -17,19 +27,24 @@ import {
 	gameGradeValidator,
 	gameTrackValidator,
 	gameVisibilityValidator,
-	normalizeSetMetadata
+	gameQuestionKindValidator,
+	validateQuestionPayload,
+	normalizeSetMetadata,
+	type ValidatedQuestionPayload
 } from './_validators';
 
 type SetFilters = {
 	search?: string;
 	tag?: string;
 	unit?: number;
+	book?: string;
+	topic?: string;
 };
 
 function matchesSetFilters(set: Doc<'game_sets'>, filters: SetFilters): boolean {
 	if (filters.unit !== undefined && !(set.units ?? []).includes(filters.unit)) return false;
-	if (filters.tag) {
-		const targetTag = filters.tag.trim().toLowerCase();
+	for (const rawTagFilter of [filters.book, filters.topic, filters.tag]) {
+		const targetTag = rawTagFilter?.trim().toLowerCase();
 		if (targetTag && !set.tags.includes(targetTag)) return false;
 	}
 	if (filters.search) {
@@ -62,11 +77,50 @@ async function resolveAuthorNames(
 	return names;
 }
 
+async function insertSetQuestion(
+	ctx: MutationCtx,
+	args: {
+		setId: Id<'game_sets'>;
+		department: GameAccess['department'];
+		order: number;
+		item: ValidatedQuestionPayload & { imageStorageId?: Id<'_storage'> };
+		now: number;
+		e2eTag?: string;
+	}
+): Promise<Id<'game_questions'>> {
+	const { item, e2eTag } = args;
+	const questionId = await ctx.db.insert('game_questions', {
+		setId: args.setId,
+		department: args.department,
+		order: args.order,
+		kind: item.kind,
+		prompt: item.prompt,
+		...(item.kind === 'multiple_choice'
+			? {
+					options: item.options,
+					correctIndices: item.correctIndices,
+					keepOptionOrder: item.keepOptionOrder
+				}
+			: { modelAnswer: item.modelAnswer }),
+		...(item.imageStorageId !== undefined ? { imageStorageId: item.imageStorageId } : {}),
+		...(item.timeLimitSec !== undefined ? { timeLimitSec: item.timeLimitSec } : {}),
+		createdAt: args.now,
+		updatedAt: args.now,
+		...(e2eTag ? { e2eTag } : {})
+	});
+	if (item.imageStorageId) {
+		await attachMediaRefs(ctx, [item.imageStorageId], 'question', questionId, e2eTag);
+	}
+	return questionId;
+}
+
 function projectSetSummary(set: Doc<'game_sets'>, access: GameAccess, authorName: string) {
 	return {
 		_id: set._id,
 		title: set.title,
 		description: set.description,
+		grade: set.grade,
+		track: set.track,
 		visibility: set.visibility,
 		units: set.units ?? [],
 		tags: set.tags,
@@ -86,7 +140,9 @@ export const listMySets = query({
 	args: {
 		search: v.optional(v.string()),
 		tag: v.optional(v.string()),
-		unit: v.optional(v.number())
+		unit: v.optional(v.number()),
+		book: v.optional(v.string()),
+		topic: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
@@ -110,7 +166,9 @@ export const listLibrarySets = query({
 	args: {
 		search: v.optional(v.string()),
 		tag: v.optional(v.string()),
-		unit: v.optional(v.number())
+		unit: v.optional(v.number()),
+		book: v.optional(v.string()),
+		topic: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
@@ -174,6 +232,7 @@ export const getSetWithQuestions = query({
 				modelAnswer: q.modelAnswer,
 				imageStorageId: q.imageStorageId,
 				imageUrl: q.imageStorageId ? urlByStorageId.get(q.imageStorageId) : undefined,
+				timeLimitSec: q.timeLimitSec,
 				updatedAt: q.updatedAt
 			}))
 		};
@@ -215,6 +274,156 @@ export const createSet = mutation({
 	}
 });
 
+export const saveSetWithQuestions = mutation({
+	args: {
+		setId: v.optional(v.id('game_sets')),
+		title: v.string(),
+		description: v.optional(v.string()),
+		visibility: gameVisibilityValidator,
+		units: v.optional(v.array(v.number())),
+		tags: v.array(v.string()),
+		questions: v.array(
+			v.object({
+				questionId: v.optional(v.id('game_questions')),
+				kind: gameQuestionKindValidator,
+				prompt: v.string(),
+				options: v.optional(v.array(v.string())),
+				correctIndices: v.optional(v.array(v.number())),
+				keepOptionOrder: v.optional(v.boolean()),
+				modelAnswer: v.optional(v.string()),
+				imageStorageId: v.optional(v.id('_storage')),
+				timeLimitSec: v.optional(v.number())
+			})
+		),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const access = await requireGameAccess(ctx);
+		const meta = normalizeSetMetadata({
+			title: args.title,
+			description: args.description,
+			units: args.units,
+			tags: args.tags
+		});
+		if (args.questions.length > 500)
+			throw new Error('A question set can have at most 500 questions.');
+
+		const validatedQuestions = args.questions.map((question, i) => {
+			try {
+				return {
+					...validateQuestionPayload(question),
+					questionId: question.questionId,
+					imageStorageId: question.imageStorageId
+				};
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				throw new Error(`Question ${i + 1}: ${message}`);
+			}
+		});
+		const incomingIds = validatedQuestions.flatMap((question) =>
+			question.questionId === undefined ? [] : [question.questionId]
+		);
+		if (new Set(incomingIds).size !== incomingIds.length) {
+			throw new Error('Question IDs must be unique within a saved set.');
+		}
+
+		const now = Date.now();
+		if (args.setId === undefined) {
+			if (incomingIds.length > 0)
+				throw new Error('New question sets cannot include existing question IDs.');
+			const setId = await ctx.db.insert('game_sets', {
+				department: access.department,
+				ownerId: access.viewer._id,
+				title: meta.title,
+				...(meta.description !== undefined ? { description: meta.description } : {}),
+				visibility: args.visibility,
+				...(meta.units.length > 0 ? { units: meta.units } : {}),
+				tags: meta.tags,
+				questionCount: validatedQuestions.length,
+				createdAt: now,
+				updatedAt: now,
+				...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
+			});
+			for (const [i, item] of validatedQuestions.entries()) {
+				await insertSetQuestion(ctx, {
+					setId,
+					department: access.department,
+					order: i,
+					item,
+					now,
+					e2eTag: args.e2eTag
+				});
+			}
+			return { setId, questionCount: validatedQuestions.length };
+		}
+
+		const existingSet = await assertCanEditSet(ctx, access, args.setId);
+		const existingQuestions = await ctx.db
+			.query('game_questions')
+			.withIndex('by_setId_order', (q) => q.eq('setId', existingSet._id))
+			.collect();
+		const existingById = new Map(existingQuestions.map((question) => [question._id, question]));
+		for (const id of incomingIds) {
+			if (!existingById.has(id)) throw new Error(`Question ${id} does not belong to this set.`);
+		}
+		const retainedIds = new Set(incomingIds);
+		for (const question of existingQuestions) {
+			if (retainedIds.has(question._id)) continue;
+			await releaseMediaRefsAndSweep(ctx, 'question', question._id);
+			await ctx.db.delete(question._id);
+		}
+		for (const [i, item] of validatedQuestions.entries()) {
+			const existing = item.questionId ? existingById.get(item.questionId) : undefined;
+			if (existing) {
+				const imageChanged = item.imageStorageId !== existing.imageStorageId;
+				await ctx.db.patch(existing._id, {
+					order: i,
+					kind: item.kind,
+					prompt: item.prompt,
+					options: item.kind === 'multiple_choice' ? item.options : undefined,
+					correctIndices: item.kind === 'multiple_choice' ? item.correctIndices : undefined,
+					keepOptionOrder: item.kind === 'multiple_choice' ? item.keepOptionOrder : undefined,
+					modelAnswer: item.kind === 'open_prompt' ? item.modelAnswer : undefined,
+					imageStorageId: item.imageStorageId,
+					timeLimitSec: item.timeLimitSec,
+					updatedAt: now
+				});
+				if (imageChanged) {
+					await releaseMediaRefsAndSweep(ctx, 'question', existing._id);
+					if (item.imageStorageId) {
+						await attachMediaRefs(
+							ctx,
+							[item.imageStorageId],
+							'question',
+							existing._id,
+							existing.e2eTag ?? existingSet.e2eTag
+						);
+					}
+				}
+			} else {
+				await insertSetQuestion(ctx, {
+					setId: existingSet._id,
+					department: access.department,
+					order: i,
+					item,
+					now,
+					e2eTag: existingSet.e2eTag ?? args.e2eTag
+				});
+			}
+		}
+		await ctx.db.patch(existingSet._id, {
+			title: meta.title,
+			description: meta.description,
+			units: meta.units.length > 0 ? meta.units : undefined,
+			tags: meta.tags,
+			visibility: args.visibility,
+			questionCount: validatedQuestions.length,
+			updatedAt: now
+		});
+		return { setId: existingSet._id, questionCount: validatedQuestions.length };
+	}
+});
+
 export const updateSet = mutation({
 	args: {
 		setId: v.id('game_sets'),
@@ -235,13 +444,16 @@ export const updateSet = mutation({
 		const access = await requireGameAccess(ctx);
 		const existing = await assertCanEditSet(ctx, access, args.setId);
 
-		const meta = normalizeSetMetadata({
-			title: args.title ?? existing.title,
-			description: args.clearDescription ? '' : (args.description ?? existing.description),
-			unit: args.clearUnit ? '' : (args.unit ?? existing.unit),
-			units: args.units ?? existing.units,
-			tags: args.tags ?? existing.tags
-		});
+		const meta = normalizeSetMetadata(
+			{
+				title: args.title ?? existing.title,
+				description: args.clearDescription ? '' : (args.description ?? existing.description),
+				unit: args.clearUnit ? '' : (args.unit ?? existing.unit),
+				units: args.units ?? existing.units,
+				tags: args.tags ?? existing.tags
+			},
+			{ validateSingleBookTag: args.tags !== undefined }
+		);
 
 		await ctx.db.patch(existing._id, {
 			title: meta.title,
@@ -306,6 +518,7 @@ export const duplicateSet = mutation({
 				...(q.keepOptionOrder !== undefined ? { keepOptionOrder: q.keepOptionOrder } : {}),
 				...(q.modelAnswer !== undefined ? { modelAnswer: q.modelAnswer } : {}),
 				...(q.imageStorageId !== undefined ? { imageStorageId: q.imageStorageId } : {}),
+				...(q.timeLimitSec !== undefined ? { timeLimitSec: q.timeLimitSec } : {}),
 				createdAt: now,
 				updatedAt: now,
 				...(args.e2eTag ? { e2eTag: args.e2eTag } : {})
@@ -359,12 +572,14 @@ export const exportSetJson = query({
 						prompt: q.prompt,
 						options: q.options ?? [],
 						correctIndices: q.correctIndices ?? [],
-						...(q.keepOptionOrder !== undefined ? { keepOptionOrder: q.keepOptionOrder } : {})
+						...(q.keepOptionOrder !== undefined ? { keepOptionOrder: q.keepOptionOrder } : {}),
+						...(q.timeLimitSec !== undefined ? { timeLimitSec: q.timeLimitSec } : {})
 					}
 				: {
 						kind: 'open_prompt',
 						prompt: q.prompt,
-						modelAnswer: q.modelAnswer ?? ''
+						modelAnswer: q.modelAnswer ?? '',
+						...(q.timeLimitSec !== undefined ? { timeLimitSec: q.timeLimitSec } : {})
 					}
 		);
 
@@ -380,5 +595,35 @@ export const exportSetJson = query({
 			},
 			questions
 		);
+	}
+});
+
+export const migrateLegacyG10BookTag = internalMutation({
+	args: {},
+	handler: async (ctx) => {
+		const sets = await ctx.db.query('game_sets').collect();
+		let updated = 0;
+		for (const set of sets) {
+			if (!set.tags.includes(LEGACY_G10_BOOK_TAG)) continue;
+			const nextTags: string[] = [];
+			let hasCurrentTag = false;
+			for (const tag of set.tags) {
+				if (tag === LEGACY_G10_BOOK_TAG) {
+					if (!hasCurrentTag) {
+						nextTags.push(CURRENT_G10_BOOK_TAG);
+						hasCurrentTag = true;
+					}
+					continue;
+				}
+				if (tag === CURRENT_G10_BOOK_TAG) {
+					if (hasCurrentTag) continue;
+					hasCurrentTag = true;
+				}
+				nextTags.push(tag);
+			}
+			await ctx.db.patch(set._id, { tags: nextTags });
+			updated += 1;
+		}
+		return { scanned: sets.length, updated };
 	}
 });

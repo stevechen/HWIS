@@ -1,21 +1,58 @@
+<script lang="ts" module>
+	export type BrawlClassroomAward = {
+		classId: string;
+		date: string;
+		teamIds: readonly string[];
+		points: number;
+		awardedAt: number;
+	};
+</script>
+
 <script lang="ts">
 	import type { PodiumStanding } from '$convex/shared/games/types';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 	import MascotAvatar from '$lib/components/games/MascotAvatar.svelte';
-	import { RotateCcw, ArrowLeft } from '@lucide/svelte';
+	import { ArrowLeft, Award, CheckCircle2, RotateCcw } from '@lucide/svelte';
+	import type { BrawlTeamRoster } from './TeamScoreboardDock.svelte';
 
 	let {
 		standings,
+		teamRosters = null,
+		classroomAward = null,
+		canAwardClassroom = false,
+		awardingClassroom = false,
+		exitLabel = 'Back to Games',
+		onAwardWinners,
 		onPlayAgain,
 		onBackToHub
 	}: {
 		standings: PodiumStanding[];
+		teamRosters?: readonly BrawlTeamRoster[] | null;
+		classroomAward?: BrawlClassroomAward | null;
+		canAwardClassroom?: boolean;
+		awardingClassroom?: boolean;
+		exitLabel?: string;
+		onAwardWinners?: (teamIds: string[], points: 1 | 2) => void | Promise<void>;
 		onPlayAgain: () => void;
 		onBackToHub: () => void;
 	} = $props();
 
 	const topThree = $derived(standings.slice(0, 3));
 	const others = $derived(standings.slice(3));
+
+	const rosterByTeamId = $derived.by(() => {
+		const map = new SvelteMap<string, readonly string[]>();
+		for (const roster of teamRosters ?? []) {
+			map.set(roster.teamId, roster.memberNames);
+		}
+		return map;
+	});
+
+	const winningTeamIds = $derived(standings.filter((s) => s.rank === 1).map((s) => s.team.id));
+	const winnersHaveRosters = $derived(
+		winningTeamIds.some((id) => (rosterByTeamId.get(id)?.length ?? 0) > 0)
+	);
 
 	const RANK_STYLE: Record<number, string> = {
 		1: 'border-amber-300 bg-gradient-to-b from-amber-400/35 to-amber-900/50 ring-4 ring-amber-300/65',
@@ -52,6 +89,7 @@
 
 	<div class="grid min-h-0 w-full flex-1 grid-cols-3 gap-[clamp(14px,2vw,36px)]">
 		{#each topThree as entry (entry.team.id)}
+			{@const memberNames = rosterByTeamId.get(entry.team.id) ?? []}
 			<div
 				class="flex h-full min-h-0 flex-col items-center justify-center gap-[clamp(8px,1.6dvh,22px)] overflow-hidden rounded-3xl border-4 p-[clamp(14px,2.4vmin,36px)] shadow-xl backdrop-blur-md {RANK_STYLE[
 					entry.rank
@@ -63,10 +101,19 @@
 					#{entry.rank}
 				</span>
 				<MascotAvatar mascotId={entry.team.mascotId} class="size-[clamp(76px,16dvh,180px)]" />
-				<div
-					class="max-w-full truncate text-[clamp(24px,3.6dvh,46px)] leading-tight font-black text-white"
-				>
-					{entry.team.name}
+				<div class="flex max-w-full flex-col items-center gap-1">
+					<div
+						class="max-w-full truncate text-[clamp(24px,3.6dvh,46px)] leading-tight font-black text-white"
+					>
+						{entry.team.name}
+					</div>
+					{#if memberNames.length > 0}
+						<p
+							class="line-clamp-2 max-w-full text-[clamp(13px,1.7dvh,20px)] font-medium text-slate-200/90"
+						>
+							{memberNames.join(' · ')}
+						</p>
+					{/if}
 				</div>
 				<div
 					class="font-mono text-[clamp(32px,5.2dvh,68px)] leading-none font-black text-amber-300"
@@ -79,27 +126,95 @@
 
 	{#if others.length > 0}
 		<div
-			class="mx-auto grid w-full shrink-0 gap-3 {others.length === 1
-				? 'max-w-xl grid-cols-1'
-				: others.length === 2
-					? 'max-w-5xl grid-cols-2'
-					: 'grid-cols-2 sm:grid-cols-3'}"
+			class="mx-auto grid w-full shrink-0 {others.length >= 4
+				? 'max-h-[24dvh] grid-cols-2 gap-2 overflow-y-auto p-1 sm:grid-cols-3 lg:grid-cols-4'
+				: others.length === 1
+					? 'max-w-xl grid-cols-1 gap-3'
+					: others.length === 2
+						? 'max-w-5xl grid-cols-2 gap-3'
+						: 'grid-cols-2 gap-3 sm:grid-cols-3'}"
 		>
 			{#each others as entry (entry.team.id)}
+				{@const memberNames = rosterByTeamId.get(entry.team.id) ?? []}
+				{@const compactOther = others.length >= 5}
 				<div
-					class="flex min-w-0 items-center justify-between gap-3 rounded-2xl border-2 border-slate-700 bg-slate-900/90 px-5 py-2.5 text-[clamp(22px,3dvh,34px)] text-white shadow backdrop-blur-sm"
+					class="flex min-w-0 items-center justify-between gap-2 rounded-2xl border-2 border-slate-700 bg-slate-900/90 text-white shadow backdrop-blur-sm {compactOther
+						? 'px-3 py-1.5 text-[clamp(14px,1.9dvh,20px)]'
+						: 'px-5 py-2.5 text-[clamp(22px,3dvh,34px)]'}"
 				>
-					<div class="flex min-w-0 items-center gap-2.5">
+					<div class="flex min-w-0 items-center gap-2">
 						<span class="shrink-0 font-mono font-bold text-slate-300">#{entry.rank}</span>
 						<MascotAvatar
 							mascotId={entry.team.mascotId}
-							class="size-[clamp(36px,4.8dvh,52px)] shrink-0"
+							class="shrink-0 {compactOther
+								? 'size-[clamp(24px,3.2dvh,34px)]'
+								: 'size-[clamp(36px,4.8dvh,52px)]'}"
 						/>
-						<span class="truncate font-bold">{entry.team.name}</span>
+						<div class="min-w-0 text-left">
+							<span class="block truncate font-bold">{entry.team.name}</span>
+							{#if memberNames.length > 0}
+								<span
+									class="block truncate font-medium text-slate-300 {compactOther
+										? 'text-[clamp(10px,1.1dvh,12px)]'
+										: 'text-[clamp(12px,1.4dvh,16px)]'}"
+								>
+									{memberNames.join(' · ')}
+								</span>
+							{/if}
+						</div>
 					</div>
 					<span class="shrink-0 font-mono font-black text-amber-300">{entry.team.score}</span>
 				</div>
 			{/each}
+		</div>
+	{/if}
+
+	{#if canAwardClassroom && winnersHaveRosters}
+		<div class="flex shrink-0 flex-wrap items-center justify-center gap-3">
+			{#if classroomAward}
+				<div
+					data-testid="brawl.award-confirmed"
+					class="inline-flex items-center gap-2 rounded-2xl border-2 border-emerald-400/70 bg-emerald-600/25 px-5 py-2.5 text-[clamp(16px,2.2dvh,24px)] font-black text-emerald-200 backdrop-blur-sm"
+				>
+					<CheckCircle2
+						class="size-[clamp(18px,2.4dvh,26px)] text-emerald-300"
+						aria-hidden="true"
+					/>
+					<span>
+						Awarded +{classroomAward.points} classroom pt{classroomAward.points === 1 ? '' : 's'} to winner{classroomAward
+							.teamIds.length > 1
+							? 's'
+							: ''}
+					</span>
+				</div>
+			{:else}
+				<button
+					type="button"
+					data-testid="brawl.award-1"
+					disabled={awardingClassroom}
+					onclick={() => onAwardWinners?.(winningTeamIds, 1)}
+					class="inline-flex cursor-pointer touch-manipulation items-center gap-2 rounded-2xl border-4 border-slate-950 bg-sky-500 px-[clamp(18px,2.4vw,36px)] py-[clamp(8px,1.2dvh,14px)] text-[clamp(17px,2.3dvh,26px)] font-black text-slate-950 shadow-[0_5px_0_#0f172a] select-none hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+				>
+					<Award class="size-[clamp(18px,2.4dvh,26px)]" aria-hidden="true" />
+					<span>
+						Award +1 Classroom Pt{#if winningTeamIds.length > 1}
+							{' '}(Tied: {winningTeamIds.length} teams){/if}
+					</span>
+				</button>
+				<button
+					type="button"
+					data-testid="brawl.award-2"
+					disabled={awardingClassroom}
+					onclick={() => onAwardWinners?.(winningTeamIds, 2)}
+					class="inline-flex cursor-pointer touch-manipulation items-center gap-2 rounded-2xl border-4 border-slate-950 bg-amber-400 px-[clamp(18px,2.4vw,36px)] py-[clamp(8px,1.2dvh,14px)] text-[clamp(17px,2.3dvh,26px)] font-black text-slate-950 shadow-[0_5px_0_#0f172a] select-none hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+				>
+					<Award class="size-[clamp(18px,2.4dvh,26px)]" aria-hidden="true" />
+					<span>
+						Award +2 Classroom Pts{#if winningTeamIds.length > 1}
+							{' '}(Tied: {winningTeamIds.length} teams){/if}
+					</span>
+				</button>
+			{/if}
 		</div>
 	{/if}
 
@@ -119,7 +234,7 @@
 			class="flex cursor-pointer items-center gap-2.5 rounded-2xl border-4 border-slate-950 bg-slate-100 px-[clamp(24px,3vw,48px)] py-[clamp(10px,1.4dvh,18px)] text-[clamp(20px,2.8dvh,34px)] font-black text-slate-950 shadow-[0_5px_0_#0f172a] hover:bg-white"
 		>
 			<ArrowLeft class="size-[clamp(20px,2.8dvh,32px)]" />
-			<span>Back to Games</span>
+			<span>{exitLabel}</span>
 		</button>
 	</div>
 </div>

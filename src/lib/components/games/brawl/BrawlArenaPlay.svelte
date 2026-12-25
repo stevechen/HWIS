@@ -4,7 +4,10 @@
 		BrawlMiniGameStepAction,
 		TeacherOverrideAction
 	} from '$convex/shared/games/brawl_arena';
-	import { computePodiumStandings } from '$convex/shared/games/brawl_arena';
+	import {
+		computePodiumStandings,
+		resolveQuestionTimerSec
+	} from '$convex/shared/games/brawl_arena';
 	import {
 		loadAudioSettings,
 		playSfx,
@@ -17,7 +20,7 @@
 	import { ArrowLeft, Flag, Maximize, Minimize, Undo2, Volume2, VolumeX } from '@lucide/svelte';
 	import BoardGrid from './BoardGrid.svelte';
 	import QuestionStage from './QuestionStage.svelte';
-	import TeamScoreboardDock from './TeamScoreboardDock.svelte';
+	import TeamScoreboardDock, { type BrawlTeamRoster } from './TeamScoreboardDock.svelte';
 	import SwitchPointsOverlay from './SwitchPointsOverlay.svelte';
 	import MiniGameMysteryBoxes from './MiniGameMysteryBoxes.svelte';
 	import MiniGameSpinWheel from './MiniGameSpinWheel.svelte';
@@ -27,7 +30,7 @@
 	import MiniGameFishing from './MiniGameFishing.svelte';
 	import MiniGameBasketballShot from './MiniGameBasketballShot.svelte';
 	import MiniGameSteppingStones from './MiniGameSteppingStones.svelte';
-	import VictoryPodium from './VictoryPodium.svelte';
+	import VictoryPodium, { type BrawlClassroomAward } from './VictoryPodium.svelte';
 
 	let {
 		title,
@@ -35,6 +38,12 @@
 		config,
 		state: gameState,
 		imageUrls,
+		teamRosters = null,
+		classroomAward = null,
+		canAwardClassroom = false,
+		awardingClassroom = false,
+		exitLabel = 'Back to Games',
+		onAwardWinners,
 		onSelectTile,
 		onSubmitMc,
 		onRevealOpen,
@@ -50,6 +59,12 @@
 		config: BrawlArenaConfig;
 		state: BrawlArenaState;
 		imageUrls: Record<string, string>;
+		teamRosters?: readonly BrawlTeamRoster[] | null;
+		classroomAward?: BrawlClassroomAward | null;
+		canAwardClassroom?: boolean;
+		awardingClassroom?: boolean;
+		exitLabel?: string;
+		onAwardWinners?: (teamIds: string[], points: 1 | 2) => void | Promise<void>;
 		onSelectTile: (tileIndex: number) => void;
 		onSubmitMc: (optionIndex: number) => void;
 		onRevealOpen: () => void;
@@ -88,6 +103,17 @@
 
 	const tilesRemaining = $derived(gameState.tiles.filter((t) => !t.used).length);
 	const standings = $derived(computePodiumStandings(gameState.teams));
+	const activeTeam = $derived(gameState.teams[gameState.activeTeamIndex]);
+	const activeSpeakerName = $derived.by(() => {
+		if (!activeTeam || !teamRosters) return null;
+		const roster = teamRosters.find((r) => r.teamId === activeTeam.id);
+		if (!roster || roster.memberNames.length === 0) return null;
+		const idx =
+			(((activeTeam.memberTurnIndex ?? 0) % roster.memberNames.length) +
+				roster.memberNames.length) %
+			roster.memberNames.length;
+		return roster.memberNames[idx] ?? null;
+	});
 	const stageBackground = $derived.by(() => {
 		if (gameState.phase.kind === 'board') return BRAWL_ASSETS.backgrounds.board;
 		if (gameState.phase.kind === 'question') {
@@ -200,6 +226,14 @@
 					{tilesRemaining}/{gameState.tiles.length} tiles left{#if classLabel}
 						{' '}· {classLabel}{/if}
 				</span>
+				{#if gameState.phase.kind !== 'podium' && activeTeam && activeSpeakerName}
+					<span
+						data-testid="brawl.turn-indicator"
+						class="shrink-0 rounded-full border border-emerald-400/50 bg-emerald-500/20 px-3 py-0.5 text-[clamp(14px,1.7dvh,20px)] leading-tight font-bold text-emerald-200"
+					>
+						{activeTeam.name} · {activeSpeakerName}'s turn
+					</span>
+				{/if}
 			</div>
 		</div>
 
@@ -299,10 +333,11 @@
 				answerRevealed={gameState.phase.answerRevealed}
 				pendingWrongChoice={gameState.phase.pendingWrongChoice}
 				wrongFeedback={gameState.phase.wrongFeedback}
-				timerSec={config.timerSec}
+				timerSec={resolveQuestionTimerSec(tile.question, config.timerSec)}
 				imageUrl={tile.question.imageStorageId
 					? imageUrls[tile.question.imageStorageId]
 					: undefined}
+				{teamRosters}
 				onSubmitMc={(optIdx) => {
 					const ok = (tile.question.correctIndices ?? []).includes(optIdx);
 					playSfx(ok ? 'correct' : 'wrong');
@@ -457,7 +492,17 @@
 				{/if}
 			</div>
 		{:else}
-			<VictoryPodium {standings} onPlayAgain={handlePlayAgain} onBackToHub={handleExit} />
+			<VictoryPodium
+				{standings}
+				{teamRosters}
+				{classroomAward}
+				{canAwardClassroom}
+				{awardingClassroom}
+				{exitLabel}
+				{onAwardWinners}
+				onPlayAgain={handlePlayAgain}
+				onBackToHub={handleExit}
+			/>
 		{/if}
 	</main>
 
@@ -466,7 +511,10 @@
 		<TeamScoreboardDock
 			teams={gameState.teams}
 			activeTeamIndex={gameState.activeTeamIndex}
+			{teamRosters}
 			onSelectTeam={(teamIndex) => onOverride({ kind: 'set_active_team', teamIndex })}
+			onSelectMember={(teamIndex, memberIndex) =>
+				onOverride({ kind: 'set_team_member_turn', teamIndex, memberIndex })}
 			onAdjustScore={(teamIndex, delta) => onOverride({ kind: 'adjust_score', teamIndex, delta })}
 		/>
 	{/if}

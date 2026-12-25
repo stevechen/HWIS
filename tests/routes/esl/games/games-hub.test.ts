@@ -122,33 +122,93 @@ describe('ESL Games Hub page', () => {
 			.not.toBeInTheDocument();
 	});
 
-	it('creates a new question set using preset book tag pills and unit 1–12 checkboxes (no Grade/Track/Unit text fields)', async () => {
+	it('links the New Question Set button to the dedicated create page with no create-set modal', async () => {
 		render(GamesHubPage);
 
-		await page.getByTestId('esl-games.new-set').click();
-		await expect.element(page.getByLabelText('Grade')).not.toBeInTheDocument();
-		await expect.element(page.getByLabelText('Track')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('esl-games.new-set'))
+			.toHaveAttribute('href', '/esl/games/sets/new');
+		await expect.element(page.getByRole('link', { name: 'New Question Set' })).toBeInTheDocument();
+		await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+		await expect.element(page.getByLabelText('Title')).not.toBeInTheDocument();
+	});
 
-		await page.getByLabelText('Title').fill('G9 Midterm Review');
-		await page.getByTestId('book-pill-oxford-discover-4').click();
-		await page.getByTestId('unit-checkbox-1').click();
-		await page.getByTestId('unit-checkbox-2').click();
-		await page.getByTestId('custom-tag-input').fill('midterm, speaking');
-		await page.getByRole('button', { name: 'Add' }).click();
-		await page.getByRole('button', { name: 'Create Set' }).click();
+	it('passes book, topic, unit, and tag filters together to listMySets', async () => {
+		const recordedMySetArgs: Record<string, unknown>[] = [];
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter({
+				'games/sets:listMySets': (args) => {
+					if (args && typeof args === 'object') {
+						recordedMySetArgs.push(args as Record<string, unknown>);
+					}
+					return queryResult([mySet]);
+				},
+				'games/sets:listLibrarySets': queryResult([sharedSet]),
+				'games/sessions:listMySessions': queryResult([]),
+				'games/presets:listMyPresets': queryResult([])
+			})
+		);
+
+		render(GamesHubPage);
+
+		await page.getByTestId('esl-games.filter-book').selectOptions('oxford discover 4');
+		await page.getByTestId('esl-games.filter-topic').selectOptions('grammar');
+		await page.getByTestId('esl-games.filter-unit').selectOptions('3');
+		await page.getByTestId('esl-games.filter-tag').fill('speaking');
 
 		await vi.waitFor(() => {
-			expect(mockMutation).toHaveBeenCalledWith(
-				expect.anything(),
-				expect.objectContaining({
-					title: 'G9 Midterm Review',
-					visibility: 'private',
-					units: [1, 2],
-					tags: ['oxford discover 4', 'midterm', 'speaking']
-				})
-			);
-			expect(mockGoto).toHaveBeenCalledWith('/esl/games/sets/set_new_1');
+			expect(recordedMySetArgs.at(-1)).toEqual({
+				book: 'oxford discover 4',
+				topic: 'grammar',
+				unit: 3,
+				tag: 'speaking'
+			});
 		});
+	});
+
+	it('renders topic tags as canonical labels and clicking a topic badge keeps the book filter', async () => {
+		const recordedMySetArgs: Record<string, unknown>[] = [];
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter({
+				'games/sets:listMySets': (args) => {
+					if (args && typeof args === 'object') {
+						recordedMySetArgs.push(args as Record<string, unknown>);
+					}
+					return queryResult([
+						{
+							...mySet,
+							tags: ['oxford discover 4', 'grammar', 'writing/word study']
+						}
+					]);
+				},
+				'games/sets:listLibrarySets': queryResult([sharedSet]),
+				'games/sessions:listMySessions': queryResult([]),
+				'games/presets:listMyPresets': queryResult([])
+			})
+		);
+
+		render(GamesHubPage);
+
+		const card = page.getByTestId('esl-games.set-card');
+		await expect.element(card.getByRole('button', { name: 'Grammar' })).toBeInTheDocument();
+		await expect
+			.element(card.getByRole('button', { name: 'Writing/Word Study' }))
+			.toBeInTheDocument();
+		await expect.element(card.getByText('#grammar')).not.toBeInTheDocument();
+
+		await page.getByTestId('esl-games.filter-book').selectOptions('oxford discover 4');
+		await card.getByRole('button', { name: 'Grammar' }).click();
+
+		await vi.waitFor(() => {
+			expect(recordedMySetArgs.at(-1)).toEqual({
+				book: 'oxford discover 4',
+				topic: 'grammar'
+			});
+		});
+		await expect
+			.element(page.getByTestId('esl-games.filter-book'))
+			.toHaveValue('oxford discover 4');
+		await expect.element(page.getByTestId('esl-games.filter-topic')).toHaveValue('grammar');
 	});
 
 	it('toggles sharing visibility and duplicates a shared set', async () => {

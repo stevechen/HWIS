@@ -2,6 +2,16 @@ export type GameTemplateId = 'brawl_arena';
 
 export type QuestionKind = 'multiple_choice' | 'open_prompt';
 
+export const DEFAULT_QUESTION_TIME_LIMIT_SEC: Record<QuestionKind, number> = {
+	multiple_choice: 10,
+	open_prompt: 20
+};
+
+export const MIN_QUESTION_TIME_LIMIT_SEC = 0; // 0 = no timer for this question
+export const MAX_QUESTION_TIME_LIMIT_SEC = 300;
+
+export type BrawlTimerOverrideSec = 0 | 15 | 30 | 60;
+
 export type QuestionSnapshot = {
 	sourceQuestionId?: string;
 	kind: QuestionKind;
@@ -11,6 +21,7 @@ export type QuestionSnapshot = {
 	keepOptionOrder?: boolean;
 	modelAnswer?: string;
 	imageStorageId?: string;
+	timeLimitSec?: number;
 };
 
 export type TeamSetup = {
@@ -22,6 +33,7 @@ export type TeamSetup = {
 
 export type TeamState = TeamSetup & {
 	score: number;
+	memberTurnIndex?: number;
 };
 
 export const ALL_BRAWL_MINI_GAME_IDS = [
@@ -98,7 +110,7 @@ export type BrawlArenaConfig = {
 	tileLabelMode: 'numbers' | 'grid';
 	enabledMiniGames: BrawlMiniGameId[];
 	chaosEnabled: boolean;
-	timerSec?: 15 | 30 | 60;
+	timerSec?: BrawlTimerOverrideSec;
 	defaultTeamCount: number;
 };
 

@@ -23,14 +23,14 @@
 		CURRICULUM_UNITS,
 		formatTagLabel,
 		formatUnitsSummary,
-		isPresetBookTag
+		isPresetBookTag,
+		isPresetTopicTag,
+		PRESET_TOPIC_LABELS
 	} from '$convex/shared/games/curriculum';
-	import SetTagAndUnitPicker from '$lib/components/games/SetTagAndUnitPicker.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
 	import * as Dialog from '$lib/components/ui/dialog';
 
 	type SetSummary = FunctionReturnType<typeof api.games.sets.listMySets>[number];
@@ -40,35 +40,32 @@
 	let activeTab = $state<'mine' | 'library' | 'saved'>('mine');
 	let search = $state('');
 	let bookFilter = $state('');
+	let topicFilter = $state('');
 	let unitFilter = $state<number | ''>('');
 	let tagFilter = $state('');
-
-	let createDialogOpen = $state(false);
-	let newTitle = $state('');
-	let newDescription = $state('');
-	let newTags = $state<string[]>([]);
-	let newUnits = $state<number[]>([]);
-	let newVisibility = $state<'private' | 'shared'>('private');
-	let creating = $state(false);
-	let formError = $state('');
 
 	let pendingDelete = $state<SetSummary | null>(null);
 	let deleting = $state(false);
 	let actionError = $state('');
 
-	const effectiveTagFilter = $derived(tagFilter.trim() || bookFilter);
+	const newSetHref = $derived.by(() => {
+		const e2eTag = e2eTagFromUrl();
+		return e2eTag
+			? `/esl/games/sets/new?e2eTag=${encodeURIComponent(e2eTag)}`
+			: '/esl/games/sets/new';
+	});
 
-	const mySetsQuery = useEslQuery(api.games.sets.listMySets, () => ({
+	const setFilterArgs = $derived({
 		...(search.trim() ? { search: search.trim() } : {}),
-		...(effectiveTagFilter ? { tag: effectiveTagFilter } : {}),
+		...(bookFilter ? { book: bookFilter } : {}),
+		...(topicFilter ? { topic: topicFilter } : {}),
+		...(tagFilter.trim() ? { tag: tagFilter.trim() } : {}),
 		...(unitFilter !== '' ? { unit: unitFilter } : {})
-	}));
+	});
 
-	const librarySetsQuery = useEslQuery(api.games.sets.listLibrarySets, () => ({
-		...(search.trim() ? { search: search.trim() } : {}),
-		...(effectiveTagFilter ? { tag: effectiveTagFilter } : {}),
-		...(unitFilter !== '' ? { unit: unitFilter } : {})
-	}));
+	const mySetsQuery = useEslQuery(api.games.sets.listMySets, () => setFilterArgs);
+
+	const librarySetsQuery = useEslQuery(api.games.sets.listLibrarySets, () => setFilterArgs);
 
 	const sessionsQuery = useEslQuery(api.games.sessions.listMySessions, () => ({}));
 	const presetsQuery = useEslQuery(api.games.presets.listMyPresets, () => ({}));
@@ -84,43 +81,6 @@
 	const isLoading = $derived(
 		activeTab === 'mine' ? mySetsQuery.isLoading : librarySetsQuery.isLoading
 	);
-
-	function resetCreateForm() {
-		newTitle = '';
-		newDescription = '';
-		newTags = [];
-		newUnits = [];
-		newVisibility = 'private';
-		formError = '';
-	}
-
-	async function handleCreateSet(event: SubmitEvent) {
-		event.preventDefault();
-		formError = '';
-		if (!newTitle.trim()) {
-			formError = 'Please enter a title for the question set.';
-			return;
-		}
-		creating = true;
-		try {
-			const e2eTag = e2eTagFromUrl();
-			const setId = await client.mutation(api.games.sets.createSet, {
-				title: newTitle.trim(),
-				...(newDescription.trim() ? { description: newDescription.trim() } : {}),
-				visibility: newVisibility,
-				...(newUnits.length > 0 ? { units: newUnits } : {}),
-				tags: newTags,
-				...(e2eTag ? { e2eTag } : {})
-			});
-			createDialogOpen = false;
-			resetCreateForm();
-			await goto(`/esl/games/sets/${setId}`);
-		} catch (err) {
-			formError = err instanceof Error ? err.message : 'Failed to create question set.';
-		} finally {
-			creating = false;
-		}
-	}
 
 	async function handleToggleVisibility(set: SetSummary) {
 		actionError = '';
@@ -201,13 +161,7 @@
 				<Play class="size-4" />
 				<span>Launch Game</span>
 			</Button>
-			<Button
-				testId="esl-games.new-set"
-				onclick={() => {
-					resetCreateForm();
-					createDialogOpen = true;
-				}}
-			>
+			<Button testId="esl-games.new-set" href={newSetHref}>
 				<Plus class="size-4" />
 				<span>New Question Set</span>
 			</Button>
@@ -383,6 +337,17 @@
 					{/each}
 				</select>
 				<select
+					aria-label="Filter by topic"
+					data-testid="esl-games.filter-topic"
+					class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
+					bind:value={topicFilter}
+				>
+					<option value="">All Topics</option>
+					{#each PRESET_TOPIC_LABELS as topic (topic)}
+						<option value={topic.toLowerCase()}>{topic}</option>
+					{/each}
+				</select>
+				<select
 					aria-label="Filter by unit"
 					data-testid="esl-games.filter-unit"
 					class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
@@ -514,11 +479,14 @@
 										type="button"
 										class="rounded px-1.5 py-0.5 text-[11px] font-medium {isPresetBookTag(tag)
 											? 'bg-emerald-500/15 text-emerald-900 hover:bg-emerald-500/25 dark:text-emerald-200'
-											: 'bg-muted text-muted-foreground hover:text-foreground'}"
+											: isPresetTopicTag(tag)
+												? 'bg-sky-500/15 text-sky-900 hover:bg-sky-500/25 dark:text-sky-200'
+												: 'bg-muted text-muted-foreground hover:text-foreground'}"
 										onclick={() => {
 											if (isPresetBookTag(tag)) {
 												bookFilter = tag;
-												tagFilter = '';
+											} else if (isPresetTopicTag(tag)) {
+												topicFilter = tag;
 											} else {
 												tagFilter = tag;
 											}
@@ -575,59 +543,6 @@
 		</div>
 	{/if}
 </div>
-
-<Dialog.Root bind:open={createDialogOpen}>
-	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
-		<Dialog.Header>
-			<Dialog.Title>New Question Set</Dialog.Title>
-			<Dialog.Description>
-				Sets start private unless you choose to share them with the ESL department.
-			</Dialog.Description>
-		</Dialog.Header>
-		<form class="space-y-4" onsubmit={handleCreateSet}>
-			<div class="space-y-1.5">
-				<Label for="new-set-title">Title</Label>
-				<Input
-					id="new-set-title"
-					placeholder="e.g. Weather & Climate Review"
-					required
-					bind:value={newTitle}
-				/>
-			</div>
-			<div class="space-y-1.5">
-				<Label for="new-set-description">Description (optional)</Label>
-				<textarea
-					id="new-set-description"
-					rows={2}
-					class="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
-					placeholder="Topics covered or teaching notes"
-					bind:value={newDescription}></textarea>
-			</div>
-			<SetTagAndUnitPicker bind:tags={newTags} bind:units={newUnits} />
-			<label class="flex cursor-pointer items-center gap-2 text-sm">
-				<input
-					type="checkbox"
-					class="size-4 rounded border"
-					checked={newVisibility === 'shared'}
-					onchange={(e) =>
-						(newVisibility = (e.currentTarget as HTMLInputElement).checked ? 'shared' : 'private')}
-				/>
-				<span>Share immediately with ESL colleagues</span>
-			</label>
-			{#if formError}
-				<p role="alert" class="text-destructive text-sm">{formError}</p>
-			{/if}
-			<Dialog.Footer>
-				<Button type="button" variant="outline" onclick={() => (createDialogOpen = false)}>
-					Cancel
-				</Button>
-				<Button type="submit" disabled={creating}>
-					{creating ? 'Creating...' : 'Create Set'}
-				</Button>
-			</Dialog.Footer>
-		</form>
-	</Dialog.Content>
-</Dialog.Root>
 
 <Dialog.Root
 	open={pendingDelete !== null}

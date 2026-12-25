@@ -3,19 +3,26 @@ import {
 	applyTeacherOverride,
 	assignMiniGamesToTiles,
 	AVAILABLE_BRAWL_MINI_GAMES,
+	clampBoardSize,
+	computeFairDefaultBoardSize,
 	computePodiumStandings,
 	createBrawlArenaState,
 	createMiniGameState,
 	DEFAULT_BRAWL_CONFIG,
+	DEFAULT_FAIR_BOARD_TARGET,
 	generateTileLabels,
+	getDefaultQuestionTimeLimitSec,
 	judgeOpenAnswer,
+	MAX_TEAMS,
 	MAX_UNDO_FRAMES,
 	playMiniGameStep,
+	resolveQuestionTimerSec,
 	resolveWrongAnswer,
 	revealOpenAnswer,
 	selectTile,
 	shuffleQuestionOptions,
-	submitMcAnswer
+	submitMcAnswer,
+	validateBrawlConfig
 } from './brawl_arena';
 import type { BrawlArenaConfig, BrawlArenaState, QuestionSnapshot, TeamSetup } from './types';
 
@@ -311,5 +318,230 @@ describe('Brawl Arena core engine', () => {
 				}
 			}
 		}
+	});
+
+	it('supports up to 16 teams (MAX_TEAMS) and rejects 1 or 17 teams', () => {
+		const makeTeamSet = (count: number): TeamSetup[] =>
+			Array.from({ length: count }, (_, idx) => ({
+				id: `t${idx + 1}`,
+				name: `Team ${idx + 1}`,
+				mascotId: 'blaze',
+				color: '#ef4444'
+			}));
+		const questions: QuestionSnapshot[] = [
+			{
+				kind: 'multiple_choice',
+				prompt: '1+1?',
+				options: ['2', '3'],
+				correctIndices: [0]
+			}
+		];
+
+		expect(MAX_TEAMS).toBe(16);
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, defaultTeamCount: 12 })).toBeNull();
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, defaultTeamCount: 16 })).toBeNull();
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, defaultTeamCount: 1 })).not.toBeNull();
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, defaultTeamCount: 17 })).not.toBeNull();
+
+		const state12 = createBrawlArenaState(questions, makeTeamSet(12), {
+			...DEFAULT_BRAWL_CONFIG,
+			boardSize: 1,
+			defaultTeamCount: 12
+		});
+		expect(state12.teams).toHaveLength(12);
+
+		const state16 = createBrawlArenaState(questions, makeTeamSet(16), {
+			...DEFAULT_BRAWL_CONFIG,
+			boardSize: 1,
+			defaultTeamCount: 16
+		});
+		expect(state16.teams).toHaveLength(16);
+
+		expect(() =>
+			createBrawlArenaState(questions, makeTeamSet(1), {
+				...DEFAULT_BRAWL_CONFIG,
+				boardSize: 1,
+				defaultTeamCount: 2
+			})
+		).toThrow();
+		expect(() =>
+			createBrawlArenaState(questions, makeTeamSet(17), {
+				...DEFAULT_BRAWL_CONFIG,
+				boardSize: 1,
+				defaultTeamCount: 16
+			})
+		).toThrow();
+	});
+
+	it('rotates memberTurnIndex per team on end_turn and continue, supports manual override, and rewinds on undo', () => {
+		const questions: QuestionSnapshot[] = [
+			{
+				kind: 'multiple_choice',
+				prompt: 'Q1',
+				options: ['Yes', 'No'],
+				correctIndices: [0],
+				keepOptionOrder: true
+			},
+			{
+				kind: 'multiple_choice',
+				prompt: 'Q2',
+				options: ['Yes', 'No'],
+				correctIndices: [0],
+				keepOptionOrder: true
+			}
+		];
+		const config: BrawlArenaConfig = {
+			...DEFAULT_BRAWL_CONFIG,
+			boardSize: 2,
+			enabledMiniGames: ['mystery_boxes'],
+			chaosEnabled: false,
+			defaultTeamCount: 2
+		};
+		let state = createBrawlArenaState(questions, TEAMS.slice(0, 2), config, () => 0);
+		expect(state.teams[0].memberTurnIndex).toBe(0);
+		expect(state.teams[1].memberTurnIndex).toBe(0);
+
+		// Wrong answer -> End Turn advances Team 0's speaker and moves to Team 1
+		state = selectTile(state, 0);
+		state = submitMcAnswer(state, 1, config, () => 0);
+		state = resolveWrongAnswer(state, { kind: 'end_turn' });
+		expect(state.teams[0].memberTurnIndex).toBe(1);
+		expect(state.teams[1].memberTurnIndex).toBe(0);
+		expect(state.activeTeamIndex).toBe(1);
+
+		// Undo rewinds Team 0's speaker back to 0
+		state = applyTeacherOverride(state, { kind: 'undo' });
+		expect(state.teams[0].memberTurnIndex).toBe(0);
+		expect(state.activeTeamIndex).toBe(0);
+
+		// Correct answer -> mini-game -> continue advances Team 0's speaker to 1
+		state = selectTile(state, 0);
+		state = submitMcAnswer(state, 0, config, () => 0);
+		state = playMiniGameStep(state, { kind: 'pick_box', boxIndex: 0 }, () => 0);
+		state = playMiniGameStep(state, { kind: 'continue' }, () => 0);
+		expect(state.teams[0].memberTurnIndex).toBe(1);
+		expect(state.activeTeamIndex).toBe(1);
+
+		// Manual override sets Team 1's speaker index without changing phase
+		state = applyTeacherOverride(state, {
+			kind: 'set_team_member_turn',
+			teamIndex: 1,
+			memberIndex: 2
+		});
+		expect(state.teams[1].memberTurnIndex).toBe(2);
+		expect(state.phase.kind).toBe('board');
+	});
+
+	it('resolves default and overridden question countdowns and preserves timeLimitSec on shuffle', () => {
+		expect(getDefaultQuestionTimeLimitSec('multiple_choice')).toBe(10);
+		expect(getDefaultQuestionTimeLimitSec('open_prompt')).toBe(20);
+
+		const defaultMc: QuestionSnapshot = {
+			kind: 'multiple_choice',
+			prompt: 'Default MC',
+			options: ['A', 'B'],
+			correctIndices: [0]
+		};
+		const defaultOpen: QuestionSnapshot = {
+			kind: 'open_prompt',
+			prompt: 'Default Open',
+			modelAnswer: 'Ans'
+		};
+		const customMc: QuestionSnapshot = {
+			...defaultMc,
+			timeLimitSec: 15
+		};
+		const disabledOpen: QuestionSnapshot = {
+			...defaultOpen,
+			timeLimitSec: 0
+		};
+
+		expect(resolveQuestionTimerSec(defaultMc, undefined)).toBe(10);
+		expect(resolveQuestionTimerSec(defaultOpen, undefined)).toBe(20);
+		expect(resolveQuestionTimerSec(customMc, undefined)).toBe(15);
+		expect(resolveQuestionTimerSec(disabledOpen, undefined)).toBe(0);
+		expect(resolveQuestionTimerSec(customMc, 0)).toBe(0);
+		expect(resolveQuestionTimerSec(defaultOpen, 0)).toBe(0);
+		expect(resolveQuestionTimerSec(customMc, 30)).toBe(30);
+		expect(resolveQuestionTimerSec(disabledOpen, 30)).toBe(30);
+
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, timerSec: undefined })).toBeNull();
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, timerSec: 0 })).toBeNull();
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, timerSec: 15 })).toBeNull();
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, timerSec: 30 })).toBeNull();
+		expect(validateBrawlConfig({ ...DEFAULT_BRAWL_CONFIG, timerSec: 60 })).toBeNull();
+		const invalidTimerConfig: BrawlArenaConfig = JSON.parse(
+			JSON.stringify({ ...DEFAULT_BRAWL_CONFIG, timerSec: 25 })
+		);
+		expect(validateBrawlConfig(invalidTimerConfig)).not.toBeNull();
+
+		const shuffled = shuffleQuestionOptions(customMc, makeRng([0.1, 0.9]));
+		expect(shuffled.timeLimitSec).toBe(15);
+	});
+
+	it('computes fair default board sizes as multiples of teamCount up to min(availableQuestions, target)', () => {
+		expect(DEFAULT_FAIR_BOARD_TARGET).toBe(20);
+		expect(DEFAULT_BRAWL_CONFIG.boardSize).toBe(20);
+
+		// Omitted or 0 availableQuestions uses target (20)
+		expect(computeFairDefaultBoardSize(2)).toBe(20);
+		expect(computeFairDefaultBoardSize(3)).toBe(18);
+		expect(computeFairDefaultBoardSize(4)).toBe(20);
+		expect(computeFairDefaultBoardSize(5)).toBe(20);
+		expect(computeFairDefaultBoardSize(6)).toBe(18);
+		expect(computeFairDefaultBoardSize(7)).toBe(14);
+		expect(computeFairDefaultBoardSize(8)).toBe(16);
+		expect(computeFairDefaultBoardSize(9)).toBe(18);
+		expect(computeFairDefaultBoardSize(10)).toBe(20);
+		expect(computeFairDefaultBoardSize(11)).toBe(11);
+		expect(computeFairDefaultBoardSize(16)).toBe(16);
+		expect(computeFairDefaultBoardSize(5, 0)).toBe(20);
+
+		// Positive availableQuestions caps at min(availableQuestions, target)
+		expect(computeFairDefaultBoardSize(3, 20)).toBe(18);
+		expect(computeFairDefaultBoardSize(4, 20)).toBe(20);
+		expect(computeFairDefaultBoardSize(5, 20)).toBe(20);
+		expect(computeFairDefaultBoardSize(6, 20)).toBe(18);
+		expect(computeFairDefaultBoardSize(7, 20)).toBe(14);
+		expect(computeFairDefaultBoardSize(8, 20)).toBe(16);
+		expect(computeFairDefaultBoardSize(5, 25)).toBe(20);
+		expect(computeFairDefaultBoardSize(6, 25)).toBe(18);
+		expect(computeFairDefaultBoardSize(4, 5)).toBe(4);
+		expect(computeFairDefaultBoardSize(5, 16)).toBe(15);
+
+		// Fewer questions than teams falls back to availableQuestions
+		expect(computeFairDefaultBoardSize(4, 3)).toBe(3);
+		expect(computeFairDefaultBoardSize(6, 2)).toBe(2);
+		expect(computeFairDefaultBoardSize(4, 1)).toBe(1);
+
+		// Out-of-range teamCount clamps to [MIN_TEAMS, MAX_TEAMS]
+		expect(computeFairDefaultBoardSize(1)).toBe(20);
+		expect(computeFairDefaultBoardSize(99)).toBe(16);
+	});
+
+	it('clamps board size into [MIN_BOARD_SIZE, min(MAX_BOARD_SIZE, availableQuestions)]', () => {
+		// Within bounds
+		expect(clampBoardSize(10, 20)).toBe(10);
+		expect(clampBoardSize(20, 20)).toBe(20);
+
+		// Below MIN_BOARD_SIZE
+		expect(clampBoardSize(0, 20)).toBe(1);
+		expect(clampBoardSize(-5, 20)).toBe(1);
+
+		// Above availableQuestions
+		expect(clampBoardSize(11, 5)).toBe(5);
+
+		// Above MAX_BOARD_SIZE
+		expect(clampBoardSize(40, 100)).toBe(36);
+		expect(clampBoardSize(40, 36)).toBe(36);
+
+		// Fractional rounding
+		expect(clampBoardSize(10.4, 20)).toBe(10);
+		expect(clampBoardSize(10.6, 20)).toBe(11);
+
+		// Non-positive / invalid availableQuestions fall back to MIN_BOARD_SIZE
+		expect(clampBoardSize(10, 0)).toBe(1);
+		expect(clampBoardSize(10, -3)).toBe(1);
+		expect(clampBoardSize(10, Number.NaN)).toBe(1);
 	});
 });

@@ -1,5 +1,6 @@
 import { v } from 'convex/values';
-import { normalizeUnits } from '../shared/games/curriculum';
+import { isPresetBookTag, normalizeUnits } from '../shared/games/curriculum';
+import { MAX_QUESTION_TIME_LIMIT_SEC, MIN_QUESTION_TIME_LIMIT_SEC } from '../shared/games/types';
 
 export const GAME_GRADE_VALUES = ['G7', 'G8', 'G9', 'G10'] as const;
 export const GAME_TRACK_VALUES = ['CLIL', 'Comm', 'G9', 'H10', 'General'] as const;
@@ -73,7 +74,7 @@ export const brawlArenaConfigValidator = v.object({
 	tileLabelMode: v.union(v.literal('numbers'), v.literal('grid')),
 	enabledMiniGames: v.array(brawlMiniGameIdValidator),
 	chaosEnabled: v.boolean(),
-	timerSec: v.optional(v.union(v.literal(15), v.literal(30), v.literal(60))),
+	timerSec: v.optional(v.union(v.literal(0), v.literal(15), v.literal(30), v.literal(60))),
 	defaultTeamCount: v.number()
 });
 
@@ -84,12 +85,28 @@ export const teamSetupValidator = v.object({
 	color: v.string()
 });
 
+export const teamRosterValidator = v.object({
+	teamId: v.string(),
+	memberStudentIds: v.array(v.id('esl_students')),
+	memberNames: v.array(v.string())
+});
+
+export const classroomAwardValidator = v.object({
+	classId: v.id('esl_classes'),
+	date: v.string(),
+	teamIds: v.array(v.string()),
+	points: v.number(),
+	awardedAt: v.number(),
+	awardedBy: v.id('users')
+});
+
 export const teamStateValidator = v.object({
 	id: v.string(),
 	name: v.string(),
 	mascotId: v.string(),
 	color: v.string(),
-	score: v.number()
+	score: v.number(),
+	memberTurnIndex: v.optional(v.number())
 });
 
 export const questionSnapshotValidator = v.object({
@@ -100,7 +117,8 @@ export const questionSnapshotValidator = v.object({
 	correctIndices: v.optional(v.array(v.number())),
 	keepOptionOrder: v.optional(v.boolean()),
 	modelAnswer: v.optional(v.string()),
-	imageStorageId: v.optional(v.string())
+	imageStorageId: v.optional(v.string()),
+	timeLimitSec: v.optional(v.number())
 });
 
 export const brawlMiniGameStateValidator = v.union(
@@ -226,13 +244,16 @@ export const MAX_MODEL_ANSWER_LENGTH = 500;
 export const MIN_MC_OPTIONS = 2;
 export const MAX_MC_OPTIONS = 4;
 
-export function normalizeSetMetadata(input: {
-	title: string;
-	description?: string;
-	unit?: string;
-	units?: readonly number[];
-	tags?: string[];
-}) {
+export function normalizeSetMetadata(
+	input: {
+		title: string;
+		description?: string;
+		unit?: string;
+		units?: readonly number[];
+		tags?: string[];
+	},
+	options?: { validateSingleBookTag?: boolean }
+) {
 	const title = input.title.trim();
 	if (title.length === 0) throw new Error('Question set title is required.');
 	if (title.length > MAX_SET_TITLE_LENGTH) {
@@ -267,8 +288,25 @@ export function normalizeSetMetadata(input: {
 	if (tags.length > MAX_SET_TAGS) {
 		throw new Error(`A question set can have at most ${MAX_SET_TAGS} tags.`);
 	}
+	if (options?.validateSingleBookTag !== false && tags.filter(isPresetBookTag).length > 1) {
+		throw new Error('A question set can have at most one book tag.');
+	}
 
 	return { title, description, unit, units, tags };
+}
+
+export function validateQuestionTimeLimitSec(timeLimitSec: number | undefined): number | undefined {
+	if (timeLimitSec === undefined) return undefined;
+	if (
+		!Number.isInteger(timeLimitSec) ||
+		timeLimitSec < MIN_QUESTION_TIME_LIMIT_SEC ||
+		timeLimitSec > MAX_QUESTION_TIME_LIMIT_SEC
+	) {
+		throw new Error(
+			`Question countdown must be a whole number from ${MIN_QUESTION_TIME_LIMIT_SEC} to ${MAX_QUESTION_TIME_LIMIT_SEC} seconds (0 = Off).`
+		);
+	}
+	return timeLimitSec;
 }
 
 export type ValidatedQuestionPayload =
@@ -279,6 +317,7 @@ export type ValidatedQuestionPayload =
 			correctIndices: number[];
 			keepOptionOrder: boolean;
 			modelAnswer?: undefined;
+			timeLimitSec?: number;
 	  }
 	| {
 			kind: 'open_prompt';
@@ -287,6 +326,7 @@ export type ValidatedQuestionPayload =
 			correctIndices?: undefined;
 			keepOptionOrder?: undefined;
 			modelAnswer: string;
+			timeLimitSec?: number;
 	  };
 
 export function validateQuestionPayload(input: {
@@ -296,12 +336,14 @@ export function validateQuestionPayload(input: {
 	correctIndices?: number[];
 	keepOptionOrder?: boolean;
 	modelAnswer?: string;
+	timeLimitSec?: number;
 }): ValidatedQuestionPayload {
 	const prompt = input.prompt.trim();
 	if (prompt.length === 0) throw new Error('Question prompt is required.');
 	if (prompt.length > MAX_PROMPT_LENGTH) {
 		throw new Error(`Question prompt must be at most ${MAX_PROMPT_LENGTH} characters.`);
 	}
+	const timeLimitSec = validateQuestionTimeLimitSec(input.timeLimitSec);
 
 	if (input.kind === 'multiple_choice') {
 		const rawOptions = input.options ?? [];
@@ -333,7 +375,8 @@ export function validateQuestionPayload(input: {
 			prompt,
 			options,
 			correctIndices: uniqueCorrect,
-			keepOptionOrder: Boolean(input.keepOptionOrder)
+			keepOptionOrder: Boolean(input.keepOptionOrder),
+			...(timeLimitSec !== undefined ? { timeLimitSec } : {})
 		};
 	}
 
@@ -347,6 +390,7 @@ export function validateQuestionPayload(input: {
 	return {
 		kind: 'open_prompt',
 		prompt,
-		modelAnswer
+		modelAnswer,
+		...(timeLimitSec !== undefined ? { timeLimitSec } : {})
 	};
 }

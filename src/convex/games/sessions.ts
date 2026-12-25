@@ -12,8 +12,12 @@ import {
 import {
 	brawlArenaConfigValidator,
 	gameTemplateIdValidator,
-	teamSetupValidator
+	teamSetupValidator,
+	teamRosterValidator
 } from './_validators';
+import { isEslAdmin } from '../shared/authorization';
+import { isValidEslDate } from '../shared/esl_dates';
+import { resolveSemesterForDate } from '../shared/esl_classroom';
 import { filterCompatibleQuestions, getGameTemplate } from '../shared/games/registry';
 import {
 	applyTeacherOverride,
@@ -97,7 +101,8 @@ async function collectSnapshotsFromSets(
 				...(row.correctIndices !== undefined ? { correctIndices: [...row.correctIndices] } : {}),
 				...(row.keepOptionOrder !== undefined ? { keepOptionOrder: row.keepOptionOrder } : {}),
 				...(row.modelAnswer !== undefined ? { modelAnswer: row.modelAnswer } : {}),
-				...(row.imageStorageId !== undefined ? { imageStorageId: row.imageStorageId } : {})
+				...(row.imageStorageId !== undefined ? { imageStorageId: row.imageStorageId } : {}),
+				...(row.timeLimitSec !== undefined ? { timeLimitSec: row.timeLimitSec } : {})
 			});
 		}
 	}
@@ -191,6 +196,8 @@ export const getSession = query({
 			status: session.status,
 			config: session.config,
 			state: session.state,
+			teamRosters: session.teamRosters ?? null,
+			classroomAward: session.classroomAward ?? null,
 			imageUrls,
 			createdAt: session.createdAt,
 			updatedAt: session.updatedAt
@@ -207,6 +214,7 @@ export const launchSession = mutation({
 		eslClassId: v.optional(v.id('esl_classes')),
 		config: brawlArenaConfigValidator,
 		teams: v.array(teamSetupValidator),
+		teamRosters: v.optional(v.array(teamRosterValidator)),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
@@ -217,6 +225,17 @@ export const launchSession = mutation({
 		}
 		if (args.teams.length < MIN_TEAMS || args.teams.length > MAX_TEAMS) {
 			throw new Error(`Configure between ${MIN_TEAMS} and ${MAX_TEAMS} teams.`);
+		}
+		if (
+			args.teamRosters?.some(
+				(roster) =>
+					!args.teams.some((team) => team.id === roster.teamId) ||
+					roster.memberStudentIds.length !== roster.memberNames.length
+			)
+		) {
+			throw new Error(
+				'Team rosters must match configured teams and have paired member IDs and names.'
+			);
 		}
 
 		const sanitizedTeams = args.teams.map((t, idx) => ({
@@ -264,6 +283,7 @@ export const launchSession = mutation({
 			status: 'active',
 			config: args.config,
 			state: initialState,
+			...(args.teamRosters ? { teamRosters: args.teamRosters } : {}),
 			createdAt: now,
 			updatedAt: now,
 			...(e2eTag ? { e2eTag } : {})
@@ -375,6 +395,11 @@ export const teacherOverrideMutation = mutation({
 		sessionId: v.id('game_sessions'),
 		action: v.union(
 			v.object({ kind: v.literal('set_active_team'), teamIndex: v.number() }),
+			v.object({
+				kind: v.literal('set_team_member_turn'),
+				teamIndex: v.number(),
+				memberIndex: v.number()
+			}),
 			v.object({ kind: v.literal('adjust_score'), teamIndex: v.number(), delta: v.number() }),
 			v.object({ kind: v.literal('undo') }),
 			v.object({ kind: v.literal('finish_game') })
@@ -432,7 +457,122 @@ export const playAgain = mutation({
 		}
 
 		await patchSessionState(ctx, session._id, nextState);
+		await ctx.db.patch(session._id, {
+			teamRosters: session.teamRosters,
+			classroomAward: undefined
+		});
 		return session._id;
+	}
+});
+
+export const listSessionsForClass = query({
+	args: { eslClassId: v.id('esl_classes') },
+	handler: async (ctx, args) => {
+		const access = await requireGameAccess(ctx);
+		const sessions = await ctx.db
+			.query('game_sessions')
+			.withIndex('by_department_owner_updatedAt', (q) =>
+				q.eq('department', access.department).eq('ownerId', access.viewer._id)
+			)
+			.order('desc')
+			.take(100);
+		return sessions
+			.filter((s) => s.eslClassId === args.eslClassId)
+			.sort((a, b) => b.updatedAt - a.updatedAt)
+			.map((s) => ({
+				_id: s._id,
+				title: s.title,
+				status: s.status,
+				templateId: s.templateId,
+				classLabel: s.classLabel,
+				teamCount: s.state.teams.length,
+				hasRosters: Boolean(s.teamRosters?.length),
+				updatedAt: s.updatedAt
+			}));
+	}
+});
+
+export const awardClassroomWinners = mutation({
+	args: {
+		sessionId: v.id('game_sessions'),
+		teamIds: v.array(v.string()),
+		points: v.union(v.literal(1), v.literal(2)),
+		date: v.string()
+	},
+	handler: async (ctx, args) => {
+		const access = await requireGameAccess(ctx);
+		const session = await assertSessionOwner(ctx, access, args.sessionId);
+		if (!session.eslClassId) throw new Error('Game session is not linked to a classroom.');
+		const cls = await ctx.db.get(session.eslClassId);
+		if (!cls || cls.status !== 'active') throw new Error('Class not found or archived.');
+		if (cls.teacherId !== access.viewer._id && !isEslAdmin(access.viewer))
+			throw new Error(
+				'Forbidden: only the class teacher or an ESL admin can award classroom points.'
+			);
+		if (!isValidEslDate(args.date)) throw new Error('Date must be YYYY-MM-DD.');
+		if (session.classroomAward !== undefined)
+			throw new Error('Classroom points were already awarded for this game session.');
+		if (!session.teamRosters?.length || args.teamIds.length === 0)
+			throw new Error('Winning team rosters are required.');
+		const winners = [
+			...new Set(
+				session.teamRosters
+					.filter((r) => args.teamIds.includes(r.teamId))
+					.flatMap((r) => r.memberStudentIds)
+			)
+		];
+		if (!winners.length) throw new Error('No students found for the winning teams.');
+		const cohort = await ctx.db.get(cls.cohortId);
+		if (!cohort) throw new Error('Class cohort not found.');
+		const semesters = await ctx.db
+			.query('esl_semesters')
+			.withIndex('by_year_term', (q) => q.eq('year', cohort.year))
+			.take(20);
+		const semester = resolveSemesterForDate(semesters, args.date);
+		if (!semester) throw new Error('No semester found for this date.');
+		const cohortStudents = await ctx.db
+			.query('esl_students')
+			.withIndex('by_cohortId', (q) => q.eq('cohortId', cohort._id))
+			.take(1000);
+		const schoolIds = new Map(
+			cohortStudents.map((student) => [student._id, student.schoolStudentId])
+		);
+		const existing = await ctx.db
+			.query('esl_classroom_sessions')
+			.withIndex('by_class_date', (q) => q.eq('classId', cls._id).eq('date', args.date))
+			.first();
+		const entries = [...(existing?.entries ?? [])];
+		for (const studentId of winners) {
+			if (!schoolIds.has(studentId))
+				throw new Error('A winning student does not belong to this class cohort.');
+			const entry = entries.find((item) => item.studentId === studentId);
+			if (entry) entry.game = (entry.game ?? 0) + args.points;
+			else
+				entries.push({ studentId, schoolStudentId: schoolIds.get(studentId)!, game: args.points });
+		}
+		const now = Date.now();
+		if (existing)
+			await ctx.db.patch(existing._id, { entries, updatedAt: now, updatedBy: access.viewer._id });
+		else
+			await ctx.db.insert('esl_classroom_sessions', {
+				classId: cls._id,
+				semesterId: semester._id,
+				date: args.date,
+				entries,
+				updatedAt: now,
+				updatedBy: access.viewer._id
+			});
+		await ctx.db.patch(session._id, {
+			classroomAward: {
+				classId: cls._id,
+				date: args.date,
+				teamIds: [...new Set(args.teamIds)],
+				points: args.points,
+				awardedAt: now,
+				awardedBy: access.viewer._id
+			}
+		});
+		return { awardedStudentCount: winners.length, points: args.points };
 	}
 });
 

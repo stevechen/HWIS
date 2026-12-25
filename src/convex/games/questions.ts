@@ -20,6 +20,7 @@ export const createQuestion = mutation({
 		keepOptionOrder: v.optional(v.boolean()),
 		modelAnswer: v.optional(v.string()),
 		imageStorageId: v.optional(v.id('_storage')),
+		timeLimitSec: v.optional(v.number()),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
@@ -51,6 +52,7 @@ export const createQuestion = mutation({
 						modelAnswer: validated.modelAnswer
 					}),
 			...(args.imageStorageId !== undefined ? { imageStorageId: args.imageStorageId } : {}),
+			...(validated.timeLimitSec !== undefined ? { timeLimitSec: validated.timeLimitSec } : {}),
 			createdAt: now,
 			updatedAt: now,
 			...(e2eTag ? { e2eTag } : {})
@@ -79,7 +81,9 @@ export const updateQuestion = mutation({
 		keepOptionOrder: v.optional(v.boolean()),
 		modelAnswer: v.optional(v.string()),
 		imageStorageId: v.optional(v.id('_storage')),
-		clearImage: v.optional(v.boolean())
+		clearImage: v.optional(v.boolean()),
+		timeLimitSec: v.optional(v.number()),
+		clearTimeLimitSec: v.optional(v.boolean())
 	},
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
@@ -90,13 +94,17 @@ export const updateQuestion = mutation({
 		const set = await assertCanEditSet(ctx, access, existing.setId);
 
 		const nextKind = args.kind ?? existing.kind;
+		const nextTimeLimitSec = args.clearTimeLimitSec
+			? undefined
+			: (args.timeLimitSec ?? existing.timeLimitSec);
 		const validated = validateQuestionPayload({
 			kind: nextKind,
 			prompt: args.prompt ?? existing.prompt,
 			options: args.options ?? existing.options,
 			correctIndices: args.correctIndices ?? existing.correctIndices,
 			keepOptionOrder: args.keepOptionOrder ?? existing.keepOptionOrder,
-			modelAnswer: args.modelAnswer ?? existing.modelAnswer
+			modelAnswer: args.modelAnswer ?? existing.modelAnswer,
+			timeLimitSec: nextTimeLimitSec
 		});
 
 		const nextImageId: Id<'_storage'> | undefined = args.clearImage
@@ -113,6 +121,7 @@ export const updateQuestion = mutation({
 			keepOptionOrder: validated.kind === 'multiple_choice' ? validated.keepOptionOrder : undefined,
 			modelAnswer: validated.kind === 'open_prompt' ? validated.modelAnswer : undefined,
 			imageStorageId: nextImageId,
+			timeLimitSec: validated.timeLimitSec,
 			updatedAt: now
 		});
 
@@ -205,7 +214,8 @@ export const bulkImportQuestions = mutation({
 				options: v.optional(v.array(v.string())),
 				correctIndices: v.optional(v.array(v.number())),
 				keepOptionOrder: v.optional(v.boolean()),
-				modelAnswer: v.optional(v.string())
+				modelAnswer: v.optional(v.string()),
+				timeLimitSec: v.optional(v.number())
 			})
 		)
 	},
@@ -253,6 +263,7 @@ export const bulkImportQuestions = mutation({
 					: {
 							modelAnswer: item.modelAnswer
 						}),
+				...(item.timeLimitSec !== undefined ? { timeLimitSec: item.timeLimitSec } : {}),
 				createdAt: now,
 				updatedAt: now,
 				...(set.e2eTag ? { e2eTag: set.e2eTag } : {})

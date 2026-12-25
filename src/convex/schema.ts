@@ -1161,6 +1161,7 @@ export default defineSchema({
 		keepOptionOrder: v.optional(v.boolean()),
 		modelAnswer: v.optional(v.string()),
 		imageStorageId: v.optional(v.id('_storage')),
+		timeLimitSec: v.optional(v.number()),
 		createdAt: v.number(),
 		updatedAt: v.number(),
 		e2eTag: v.optional(v.string())
@@ -1204,6 +1205,25 @@ export default defineSchema({
 		status: v.union(v.literal('active'), v.literal('finished')),
 		config: brawlArenaConfigValidator,
 		state: brawlArenaStateValidator,
+		teamRosters: v.optional(
+			v.array(
+				v.object({
+					teamId: v.string(),
+					memberStudentIds: v.array(v.id('esl_students')),
+					memberNames: v.array(v.string())
+				})
+			)
+		),
+		classroomAward: v.optional(
+			v.object({
+				classId: v.id('esl_classes'),
+				date: v.string(),
+				teamIds: v.array(v.string()),
+				points: v.number(),
+				awardedAt: v.number(),
+				awardedBy: v.id('users')
+			})
+		),
 		createdAt: v.number(),
 		updatedAt: v.number(),
 		e2eTag: v.optional(v.string())

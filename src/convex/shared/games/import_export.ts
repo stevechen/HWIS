@@ -5,6 +5,8 @@
  * (authoritative re-validation before write), mirroring `esl_import.ts`.
  */
 
+import { MAX_QUESTION_TIME_LIMIT_SEC, MIN_QUESTION_TIME_LIMIT_SEC } from './types';
+
 export type ImportedQuestionInput =
 	| {
 			kind: 'multiple_choice';
@@ -12,11 +14,13 @@ export type ImportedQuestionInput =
 			options: string[];
 			correctIndices: number[];
 			keepOptionOrder?: boolean;
+			timeLimitSec?: number;
 	  }
 	| {
 			kind: 'open_prompt';
 			prompt: string;
 			modelAnswer: string;
+			timeLimitSec?: number;
 	  };
 
 export type ImportDetectedFormat = 'kahoot' | 'mc_table' | 'open_table' | 'mixed';
@@ -74,12 +78,42 @@ function isRowEffectivelyEmpty(row: readonly unknown[], startCol = 0): boolean {
 	return true;
 }
 
+function validateTimeLimitSec(timeLimitSec: number | undefined): string | null {
+	if (timeLimitSec === undefined) return null;
+	if (
+		!Number.isInteger(timeLimitSec) ||
+		timeLimitSec < MIN_QUESTION_TIME_LIMIT_SEC ||
+		timeLimitSec > MAX_QUESTION_TIME_LIMIT_SEC
+	) {
+		return `Time limit must be a whole number from ${MIN_QUESTION_TIME_LIMIT_SEC} to ${MAX_QUESTION_TIME_LIMIT_SEC} seconds (0 = Off).`;
+	}
+	return null;
+}
+
+function parseOptionalTimeLimitSec(raw: string): { value: number | undefined } | { error: string } {
+	const cleaned = raw.trim();
+	if (!cleaned) return { value: undefined };
+	const match = /^(\d+)\s*(?:s|sec|secs|seconds?)?$/i.exec(cleaned);
+	if (!match) {
+		return {
+			error: `Invalid time limit "${cleaned}". Use a whole number from ${MIN_QUESTION_TIME_LIMIT_SEC} to ${MAX_QUESTION_TIME_LIMIT_SEC} seconds (0 = Off).`
+		};
+	}
+	const value = Number.parseInt(match[1], 10);
+	const err = validateTimeLimitSec(value);
+	if (err) return { error: err };
+	return { value };
+}
+
 export function validateImportedQuestion(input: ImportedQuestionInput): string | null {
 	const prompt = input.prompt.trim();
 	if (prompt.length === 0) return 'Question prompt is empty.';
 	if (prompt.length > MAX_PROMPT_LENGTH) {
 		return `Question prompt exceeds ${MAX_PROMPT_LENGTH} characters.`;
 	}
+
+	const timeError = validateTimeLimitSec(input.timeLimitSec);
+	if (timeError) return timeError;
 
 	if (input.kind === 'multiple_choice') {
 		if (input.options.length < MIN_MC_OPTIONS || input.options.length > MAX_MC_OPTIONS) {
@@ -150,6 +184,7 @@ type DetectedHeader =
 			promptCol: number;
 			optionCols: number[];
 			correctCol: number;
+			timeLimitCol: number;
 	  }
 	| {
 			format: 'mc_table';
@@ -160,12 +195,14 @@ type DetectedHeader =
 			correctCol: number;
 			modelAnswerCol: number;
 			keepOrderCol: number;
+			timeLimitCol: number;
 	  }
 	| {
 			format: 'open_table';
 			headerRowIndex: number;
 			promptCol: number;
 			modelAnswerCol: number;
+			timeLimitCol: number;
 	  };
 
 function detectHeader(rows: readonly (readonly unknown[])[]): DetectedHeader | null {
@@ -185,6 +222,9 @@ function detectHeader(rows: readonly (readonly unknown[])[]): DetectedHeader | n
 		const keepOrderCol = normalized.findIndex((h) =>
 			/keep\s*(option\s*)?order|lock\s*order/.test(h)
 		);
+		const timeLimitCol = normalized.findIndex((h) =>
+			/time\s*limit|^timer$|^countdown\b|\bseconds?\b/.test(h)
+		);
 
 		const isKahootHeader =
 			answer1Col !== -1 &&
@@ -199,7 +239,8 @@ function detectHeader(rows: readonly (readonly unknown[])[]): DetectedHeader | n
 				headerRowIndex: r,
 				promptCol,
 				optionCols,
-				correctCol
+				correctCol,
+				timeLimitCol
 			};
 		}
 
@@ -213,7 +254,8 @@ function detectHeader(rows: readonly (readonly unknown[])[]): DetectedHeader | n
 				optionCols,
 				correctCol,
 				modelAnswerCol,
-				keepOrderCol
+				keepOrderCol,
+				timeLimitCol
 			};
 		}
 
@@ -222,7 +264,8 @@ function detectHeader(rows: readonly (readonly unknown[])[]): DetectedHeader | n
 				format: 'open_table',
 				headerRowIndex: r,
 				promptCol,
-				modelAnswerCol
+				modelAnswerCol,
+				timeLimitCol
 			};
 		}
 	}
@@ -304,13 +347,31 @@ export function parseSpreadsheetRows(
 			// Kahoot template ships numbered placeholder rows (e.g. [2], [3] with empty prompt & options).
 			if (!prompt && isRowEffectivelyEmpty(row, header.promptCol)) continue;
 
+			const parsedTime =
+				header.timeLimitCol !== -1
+					? parseOptionalTimeLimitSec(cellToString(row[header.timeLimitCol]))
+					: { value: undefined };
+			if ('error' in parsedTime) {
+				errors.push({ rowNumber: r + 1, message: parsedTime.error });
+				continue;
+			}
+
 			const rawOptions = header.optionCols.map((col) => cellToString(row[col]));
 			const mc = parseMcOptionRow(rawOptions, cellToString(row[header.correctCol]));
 			if ('error' in mc) {
 				errors.push({ rowNumber: r + 1, message: mc.error });
 				continue;
 			}
-			recordValidatedRow(r + 1, { ...mc.question, prompt }, valid, errors);
+			recordValidatedRow(
+				r + 1,
+				{
+					...mc.question,
+					prompt,
+					...(parsedTime.value !== undefined ? { timeLimitSec: parsedTime.value } : {})
+				},
+				valid,
+				errors
+			);
 		}
 		return { detectedFormat: 'kahoot', valid, errors };
 	}
@@ -322,6 +383,15 @@ export function parseSpreadsheetRows(
 			const row = rows[r] ?? [];
 			if (isRowEffectivelyEmpty(row)) continue;
 
+			const parsedTime =
+				header.timeLimitCol !== -1
+					? parseOptionalTimeLimitSec(cellToString(row[header.timeLimitCol]))
+					: { value: undefined };
+			if ('error' in parsedTime) {
+				errors.push({ rowNumber: r + 1, message: parsedTime.error });
+				continue;
+			}
+
 			const prompt = cellToString(row[header.promptCol]);
 			const rawType = header.typeCol !== -1 ? cellToString(row[header.typeCol]).toLowerCase() : '';
 			const isOpen = rawType === 'open' || rawType === 'open_prompt';
@@ -332,7 +402,17 @@ export function parseSpreadsheetRows(
 						? cellToString(row[header.modelAnswerCol])
 						: cellToString(row[header.correctCol]);
 				if (
-					recordValidatedRow(r + 1, { kind: 'open_prompt', prompt, modelAnswer }, valid, errors)
+					recordValidatedRow(
+						r + 1,
+						{
+							kind: 'open_prompt',
+							prompt,
+							modelAnswer,
+							...(parsedTime.value !== undefined ? { timeLimitSec: parsedTime.value } : {})
+						},
+						valid,
+						errors
+					)
 				) {
 					hasOpen = true;
 				}
@@ -349,7 +429,18 @@ export function parseSpreadsheetRows(
 				errors.push({ rowNumber: r + 1, message: mc.error });
 				continue;
 			}
-			if (recordValidatedRow(r + 1, { ...mc.question, prompt }, valid, errors)) {
+			if (
+				recordValidatedRow(
+					r + 1,
+					{
+						...mc.question,
+						prompt,
+						...(parsedTime.value !== undefined ? { timeLimitSec: parsedTime.value } : {})
+					},
+					valid,
+					errors
+				)
+			) {
 				hasMc = true;
 			}
 		}
@@ -364,12 +455,23 @@ export function parseSpreadsheetRows(
 		for (let r = header.headerRowIndex + 1; r < rows.length; r += 1) {
 			const row = rows[r] ?? [];
 			if (isRowEffectivelyEmpty(row)) continue;
+
+			const parsedTime =
+				header.timeLimitCol !== -1
+					? parseOptionalTimeLimitSec(cellToString(row[header.timeLimitCol]))
+					: { value: undefined };
+			if ('error' in parsedTime) {
+				errors.push({ rowNumber: r + 1, message: parsedTime.error });
+				continue;
+			}
+
 			recordValidatedRow(
 				r + 1,
 				{
 					kind: 'open_prompt',
 					prompt: cellToString(row[header.promptCol]),
-					modelAnswer: cellToString(row[header.modelAnswerCol])
+					modelAnswer: cellToString(row[header.modelAnswerCol]),
+					...(parsedTime.value !== undefined ? { timeLimitSec: parsedTime.value } : {})
 				},
 				valid,
 				errors
@@ -506,12 +608,14 @@ export function serializeSetExportJson(
 						prompt: q.prompt,
 						options: [...q.options],
 						correctIndices: [...q.correctIndices],
-						...(q.keepOptionOrder !== undefined ? { keepOptionOrder: q.keepOptionOrder } : {})
+						...(q.keepOptionOrder !== undefined ? { keepOptionOrder: q.keepOptionOrder } : {}),
+						...(q.timeLimitSec !== undefined ? { timeLimitSec: q.timeLimitSec } : {})
 					}
 				: {
 						kind: 'open_prompt',
 						prompt: q.prompt,
-						modelAnswer: q.modelAnswer
+						modelAnswer: q.modelAnswer,
+						...(q.timeLimitSec !== undefined ? { timeLimitSec: q.timeLimitSec } : {})
 					}
 		)
 	};
@@ -568,13 +672,19 @@ export function parseSetExportJson(raw: string): {
 				prompt: typeof q.prompt === 'string' ? q.prompt : '',
 				options: q.options.map(cellToString),
 				correctIndices: q.correctIndices.map(Number),
-				...(typeof q.keepOptionOrder === 'boolean' ? { keepOptionOrder: q.keepOptionOrder } : {})
+				...(typeof q.keepOptionOrder === 'boolean' ? { keepOptionOrder: q.keepOptionOrder } : {}),
+				...(q.timeLimitSec !== undefined
+					? { timeLimitSec: typeof q.timeLimitSec === 'number' ? q.timeLimitSec : Number.NaN }
+					: {})
 			};
 		} else if (q.kind === 'open_prompt') {
 			candidate = {
 				kind: 'open_prompt',
 				prompt: typeof q.prompt === 'string' ? q.prompt : '',
-				modelAnswer: typeof q.modelAnswer === 'string' ? q.modelAnswer : ''
+				modelAnswer: typeof q.modelAnswer === 'string' ? q.modelAnswer : '',
+				...(q.timeLimitSec !== undefined
+					? { timeLimitSec: typeof q.timeLimitSec === 'number' ? q.timeLimitSec : Number.NaN }
+					: {})
 			};
 		} else {
 			errors.push({ rowNumber: i + 1, message: `Unknown question kind: ${String(q.kind)}.` });

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { BrawlTile, TeamState } from '$convex/shared/games/types';
-	import { Check, Eye, SkipForward, Users, X } from '@lucide/svelte';
+	import { Check, Eye, SkipForward, Users, X, ZoomIn } from '@lucide/svelte';
 	import { playSfx, stopSfx } from '$lib/games/audio';
+	import type { BrawlTeamRoster } from './TeamScoreboardDock.svelte';
 
 	let {
 		tile,
@@ -14,6 +15,7 @@
 		wrongFeedback,
 		timerSec,
 		imageUrl,
+		teamRosters = null,
 		onSubmitMc,
 		onRevealOpen,
 		onJudgeOpen,
@@ -28,14 +30,29 @@
 		answerRevealed: boolean;
 		pendingWrongChoice: boolean;
 		wrongFeedback?: string;
-		timerSec?: 15 | 30 | 60;
+		timerSec?: number;
 		imageUrl?: string;
+		teamRosters?: readonly BrawlTeamRoster[] | null;
 		onSubmitMc: (optionIndex: number) => void;
 		onRevealOpen: () => void;
 		onJudgeOpen: (correct: boolean) => void;
 		onEndTurn: () => void;
 		onSteal: (teamIndex: number) => void;
 	} = $props();
+
+	function promptSizeClass(prompt: string, hasImage: boolean): string {
+		const len = prompt.trim().length;
+		if (hasImage) {
+			if (len <= 55) return 'text-[clamp(34px,5.2dvh,68px)] leading-[1.12]';
+			if (len <= 110) return 'text-[clamp(28px,4.4dvh,56px)] leading-[1.15]';
+			if (len <= 200) return 'text-[clamp(24px,3.6dvh,46px)] leading-[1.18]';
+			return 'text-[clamp(20px,3dvh,38px)] leading-[1.22]';
+		}
+		if (len <= 60) return 'text-[clamp(38px,6dvh,78px)] leading-[1.1]';
+		if (len <= 120) return 'text-[clamp(32px,5dvh,64px)] leading-[1.14]';
+		if (len <= 220) return 'text-[clamp(26px,4dvh,50px)] leading-[1.18]';
+		return 'text-[clamp(22px,3.2dvh,40px)] leading-[1.22]';
+	}
 
 	const LETTERS = ['A', 'B', 'C', 'D'];
 	const OPTION_COLORS = [
@@ -47,26 +64,49 @@
 
 	let remaining = $state<number>(0);
 	let warned = $state(false);
+	let expired = $state(false);
 	let stealPickerOpen = $state(false);
+	let imageZoomOpen = $state(false);
 
+	const duration = $derived(Math.max(0, Math.round(timerSec ?? 0)));
+	const warnAt = $derived(duration > 5 ? 5 : duration >= 3 ? Math.ceil(duration / 2) : 0);
+	const timerPercent = $derived(duration > 0 ? Math.round((remaining / duration) * 100) : 0);
+	const isTimeUp = $derived(duration > 0 && expired);
+	const isWarning = $derived(duration > 0 && remaining > 0 && remaining <= Math.max(warnAt, 1));
+
+	// Reset countdown whenever attempting team changes (including steals), question changes, or duration changes.
 	$effect(() => {
-		const duration = timerSec ?? 0;
-		// Reset countdown whenever attempting team changes (including steals) or question changes.
 		void tile.label;
 		void attemptingTeamIndex;
 		remaining = duration;
 		warned = false;
+		expired = false;
 		stealPickerOpen = false;
-		if (duration <= 0) return;
+		imageZoomOpen = false;
+		stopSfx('timerWarn');
+	});
+
+	// Run 1-second tick independently so pausing on wrong-answer / reveal preserves remaining seconds.
+	$effect(() => {
+		void tile.label;
+		void attemptingTeamIndex;
+		if (duration <= 0 || pendingWrongChoice || answerRevealed || expired) {
+			stopSfx('timerWarn');
+			return;
+		}
 
 		const interval = setInterval(() => {
-			remaining = Math.max(0, remaining - 1);
-			if (remaining === 5 && !warned) {
+			const next = Math.max(0, remaining - 1);
+			remaining = next;
+			if (warnAt > 0 && next === warnAt && !warned) {
 				warned = true;
 				playSfx('timerWarn');
 			}
-			if (remaining === 0) {
+			if (next === 0) {
+				expired = true;
 				clearInterval(interval);
+				stopSfx('timerWarn');
+				playSfx('wrong');
 			}
 		}, 1000);
 
@@ -76,8 +116,17 @@
 		};
 	});
 
-	const timerPercent = $derived(timerSec ? Math.round((remaining / timerSec) * 100) : 0);
 	const attemptingTeam = $derived(teams[attemptingTeamIndex]);
+	const attemptingSpeakerName = $derived.by(() => {
+		if (!attemptingTeam || !teamRosters) return null;
+		const roster = teamRosters.find((r) => r.teamId === attemptingTeam.id);
+		if (!roster || roster.memberNames.length === 0) return null;
+		const idx =
+			(((attemptingTeam.memberTurnIndex ?? 0) % roster.memberNames.length) +
+				roster.memberNames.length) %
+			roster.memberNames.length;
+		return roster.memberNames[idx] ?? null;
+	});
 </script>
 
 {#snippet optionButton(option: string, idx: number)}
@@ -141,13 +190,20 @@
 		</div>
 
 		{#if stealPickerOpen}
-			<div class="flex flex-wrap justify-center gap-[clamp(8px,1vw,14px)]">
+			<div
+				class="flex max-h-[18dvh] flex-wrap justify-center overflow-y-auto {teams.length >= 7
+					? 'gap-[clamp(6px,0.7vw,10px)]'
+					: 'gap-[clamp(8px,1vw,14px)]'}"
+			>
 				{#each teams as team, idx (team.id)}
 					{#if idx !== attemptingTeamIndex}
 						<button
 							type="button"
 							onclick={() => onSteal(idx)}
-							class="min-h-[clamp(50px,6.6dvh,76px)] cursor-pointer rounded-xl border-2 border-slate-950 bg-indigo-500 px-[clamp(18px,2.2vw,34px)] text-[clamp(20px,2.8dvh,34px)] font-black text-white shadow hover:bg-indigo-400"
+							class="cursor-pointer rounded-xl border-2 border-slate-950 bg-indigo-500 font-black text-white shadow hover:bg-indigo-400 {teams.length >=
+							7
+								? 'min-h-[clamp(38px,4.8dvh,52px)] px-[clamp(12px,1.4vw,20px)] text-[clamp(15px,1.9dvh,22px)]'
+								: 'min-h-[clamp(50px,6.6dvh,76px)] px-[clamp(18px,2.2vw,34px)] text-[clamp(20px,2.8dvh,34px)]'}"
 						>
 							{team.name}
 						</button>
@@ -157,6 +213,59 @@
 		{/if}
 	</div>
 {/snippet}
+
+{#snippet promptContent()}
+	{#if imageUrl}
+		<div
+			class="grid h-full min-h-0 w-full grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] items-center gap-[clamp(14px,2vw,28px)]"
+		>
+			<h2
+				class="max-h-full overflow-y-auto text-left font-black text-balance text-white {promptSizeClass(
+					tile.question.prompt,
+					true
+				)}"
+			>
+				{tile.question.prompt}
+			</h2>
+			<button
+				type="button"
+				data-testid="brawl.question-image-trigger"
+				aria-label="Enlarge question image"
+				onclick={() => (imageZoomOpen = true)}
+				class="group relative flex h-full min-h-0 w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-2xl border-2 border-slate-600 bg-slate-950/80 p-1.5 transition hover:border-amber-300"
+			>
+				<img
+					src={imageUrl}
+					alt="Question illustration"
+					class="max-h-full max-w-full object-contain"
+				/>
+				<span
+					class="pointer-events-none absolute right-2 bottom-2 flex size-8 items-center justify-center rounded-lg bg-slate-950/80 text-slate-200 opacity-80 transition group-hover:bg-amber-400 group-hover:text-slate-950 group-hover:opacity-100"
+				>
+					<ZoomIn class="size-4" />
+				</span>
+			</button>
+		</div>
+	{:else}
+		<h2
+			class="max-h-full overflow-y-auto text-center font-black text-balance text-white {promptSizeClass(
+				tile.question.prompt,
+				false
+			)}"
+		>
+			{tile.question.prompt}
+		</h2>
+	{/if}
+{/snippet}
+
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && imageZoomOpen) {
+			e.preventDefault();
+			imageZoomOpen = false;
+		}
+	}}
+/>
 
 <div
 	data-testid="brawl.question-stage"
@@ -176,22 +285,44 @@
 					{isStealAttempt ? 'STEAL: ' : ''}{attemptingTeam.name}
 				</span>
 			{/if}
+			{#if attemptingSpeakerName}
+				<span
+					data-testid="brawl.active-speaker"
+					class="rounded-2xl border-2 border-emerald-400/70 bg-emerald-500/20 px-[clamp(14px,1.5vw,24px)] py-[clamp(5px,0.7dvh,10px)] text-[clamp(18px,2.4dvh,30px)] leading-tight font-black text-emerald-200"
+				>
+					Answering: {attemptingSpeakerName}
+				</span>
+			{/if}
 		</div>
 
-		{#if timerSec}
-			<div class="flex items-center gap-3">
+		{#if duration > 0}
+			<div data-testid="brawl.timer" class="flex items-center gap-3">
+				{#if isTimeUp}
+					<span
+						data-testid="brawl.time-up"
+						role="status"
+						aria-live="assertive"
+						class="animate-pulse rounded-xl border-2 border-rose-300 bg-rose-600 px-[clamp(12px,1.4vw,20px)] py-[clamp(4px,0.5dvh,8px)] text-[clamp(18px,2.4dvh,30px)] leading-tight font-black tracking-wide text-white uppercase shadow-lg"
+					>
+						Time's Up!
+					</span>
+				{/if}
 				<span
-					class="font-mono text-[clamp(22px,3.2dvh,40px)] leading-none font-black {remaining <= 5
+					data-testid="brawl.timer-remaining"
+					class="font-mono text-[clamp(22px,3.2dvh,40px)] leading-none font-black tabular-nums {isTimeUp ||
+					isWarning
 						? 'text-rose-400'
 						: 'text-amber-300'}"
 				>
 					{remaining}s
 				</span>
 				<div
-					class="h-[clamp(12px,1.6dvh,20px)] w-[clamp(160px,18vw,380px)] overflow-hidden rounded-full bg-slate-800"
+					class="h-[clamp(12px,1.6dvh,20px)] w-[clamp(160px,18vw,380px)] overflow-hidden rounded-full bg-slate-800 {isTimeUp
+						? 'ring-2 ring-rose-500/80'
+						: ''}"
 				>
 					<div
-						class="h-full transition-all duration-700 {remaining <= 5
+						class="h-full transition-all duration-700 {isTimeUp || isWarning
 							? 'bg-rose-500'
 							: 'bg-emerald-400'}"
 						style={`width: ${timerPercent}%`}
@@ -202,81 +333,34 @@
 	</div>
 
 	{#if tile.question.kind === 'multiple_choice' && tile.question.options}
-		{#if imageUrl}
+		<div class="flex min-h-0 w-full flex-1 flex-col gap-[clamp(10px,1.6dvh,22px)]">
 			<div
-				class="grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-[clamp(16px,2.2vw,36px)]"
+				class="flex min-h-0 flex-[1.38] items-center justify-center overflow-hidden rounded-3xl border-4 border-amber-400/75 bg-slate-900/90 px-[clamp(20px,3vw,56px)] py-[clamp(16px,2.4dvh,36px)] shadow-2xl backdrop-blur-md"
 			>
-				<div
-					class="flex h-full min-h-0 flex-col items-center justify-center gap-[clamp(10px,1.6dvh,20px)] overflow-hidden rounded-3xl border-4 border-amber-400/75 bg-slate-900/90 p-[clamp(16px,2.4vmin,36px)] text-center shadow-2xl backdrop-blur-md"
-				>
-					<h2
-						class="text-[clamp(28px,4.2dvh,54px)] leading-[1.15] font-black text-balance text-white"
-					>
-						{tile.question.prompt}
-					</h2>
-					<img
-						src={imageUrl}
-						alt="Question illustration"
-						class="max-h-[42dvh] min-h-0 w-auto max-w-full flex-1 rounded-2xl border-2 border-slate-600 bg-slate-950/80 object-contain p-1"
-					/>
-				</div>
-
-				<div class="h-full min-h-0">
-					{#if pendingWrongChoice}
-						{@render wrongActionsPanel(true)}
-					{:else}
-						<div
-							class="grid h-full min-h-0 gap-[clamp(10px,1.4dvh,18px)]"
-							style={`grid-template-rows: repeat(${tile.question.options.length}, minmax(0, 1fr));`}
-						>
-							{#each tile.question.options as option, idx (idx)}
-								{@render optionButton(option, idx)}
-							{/each}
-						</div>
-					{/if}
-				</div>
+				{@render promptContent()}
 			</div>
-		{:else}
-			<div class="flex min-h-0 w-full flex-1 flex-col gap-[clamp(10px,1.6dvh,22px)]">
-				<div
-					class="flex min-h-0 flex-[1.05] items-center justify-center overflow-hidden rounded-3xl border-4 border-amber-400/75 bg-slate-900/90 px-[clamp(20px,3vw,56px)] py-[clamp(16px,2.4dvh,36px)] text-center shadow-2xl backdrop-blur-md"
-				>
-					<h2
-						class="text-[clamp(34px,5.2dvh,66px)] leading-[1.12] font-black text-balance text-white"
-					>
-						{tile.question.prompt}
-					</h2>
-				</div>
 
-				<div
-					class="grid min-h-0 flex-1 grid-cols-2 gap-[clamp(10px,1.5vw,22px)]"
-					style={`grid-template-rows: repeat(${Math.ceil(tile.question.options.length / 2)}, minmax(0, 1fr));`}
-				>
-					{#each tile.question.options as option, idx (idx)}
-						{@render optionButton(option, idx)}
-					{/each}
-				</div>
-
-				{#if pendingWrongChoice}
-					{@render wrongActionsPanel(false)}
-				{/if}
+			<div
+				class="grid min-h-0 flex-1 grid-cols-2 gap-[clamp(10px,1.5vw,22px)]"
+				style={`grid-template-rows: repeat(${Math.ceil(tile.question.options.length / 2)}, minmax(0, 1fr));`}
+			>
+				{#each tile.question.options as option, idx (idx)}
+					{@render optionButton(option, idx)}
+				{/each}
 			</div>
-		{/if}
+
+			{#if pendingWrongChoice}
+				{@render wrongActionsPanel(false)}
+			{/if}
+		</div>
 	{:else}
 		<div class="flex min-h-0 w-full flex-1 flex-col gap-[clamp(10px,1.6dvh,22px)]">
 			<div
-				class="flex min-h-0 flex-1 flex-col items-center justify-center gap-[clamp(10px,1.6dvh,20px)] overflow-hidden rounded-3xl border-4 border-amber-400/75 bg-slate-900/90 px-[clamp(20px,3vw,56px)] py-[clamp(16px,2.2dvh,32px)] text-center shadow-2xl backdrop-blur-md"
+				class="flex min-h-0 {answerRevealed
+					? 'flex-[1.15]'
+					: 'flex-[2.15]'} items-center justify-center overflow-hidden rounded-3xl border-4 border-amber-400/75 bg-slate-900/90 px-[clamp(20px,3vw,56px)] py-[clamp(16px,2.2dvh,32px)] shadow-2xl backdrop-blur-md"
 			>
-				<h2 class="text-[clamp(32px,5dvh,62px)] leading-[1.15] font-black text-balance text-white">
-					{tile.question.prompt}
-				</h2>
-				{#if imageUrl}
-					<img
-						src={imageUrl}
-						alt="Question illustration"
-						class="max-h-[30dvh] min-h-0 w-auto max-w-full flex-1 rounded-2xl border-2 border-slate-600 bg-slate-950/80 object-contain p-1"
-					/>
-				{/if}
+				{@render promptContent()}
 			</div>
 
 			<div
@@ -340,3 +424,33 @@
 		</div>
 	{/if}
 </div>
+
+{#if imageZoomOpen && imageUrl}
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-6 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Enlarged question image"
+		data-testid="brawl.image-lightbox"
+	>
+		<button
+			type="button"
+			aria-label="Close lightbox backdrop"
+			onclick={() => (imageZoomOpen = false)}
+			class="absolute inset-0 cursor-zoom-out"
+		></button>
+		<button
+			type="button"
+			aria-label="Close enlarged image"
+			onclick={() => (imageZoomOpen = false)}
+			class="absolute top-5 right-5 z-10 flex size-12 cursor-pointer items-center justify-center rounded-full border-2 border-slate-600 bg-slate-900/90 text-white shadow-lg hover:bg-slate-800"
+		>
+			<X class="size-6" />
+		</button>
+		<img
+			src={imageUrl}
+			alt="Question illustration enlarged"
+			class="relative max-h-[90dvh] max-w-[92vw] rounded-2xl border-2 border-slate-600 bg-slate-950 object-contain shadow-2xl"
+		/>
+	</div>
+{/if}

@@ -1,136 +1,107 @@
 <script lang="ts">
 	import type { Id } from '$convex/_generated/dataModel';
-	import { ArrowDown, ArrowUp, Check, ImagePlus, Plus, Trash2, X } from '@lucide/svelte';
+	import { getDefaultQuestionTimeLimitSec } from '$convex/shared/games/brawl_arena';
+	import { MAX_QUESTION_TIME_LIMIT_SEC } from '$convex/shared/games/types';
+	import { parseQuestionTimeLimit, type DraftQuestion } from '$lib/games/set-editor-draft';
+	import { ArrowDown, ArrowUp, ImagePlus, Plus, Timer, Trash2, X } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Badge } from '$lib/components/ui/badge';
 
-	export type EditableQuestion = {
-		_id: Id<'game_questions'>;
-		order: number;
-		kind: 'multiple_choice' | 'open_prompt';
-		prompt: string;
-		options?: string[];
-		correctIndices?: number[];
-		keepOptionOrder?: boolean;
-		modelAnswer?: string;
-		imageStorageId?: Id<'_storage'>;
-		imageUrl?: string;
-	};
+	export type { DraftQuestion };
 
 	let {
-		question,
+		draft = $bindable<DraftQuestion>(),
 		index,
 		total,
 		canEdit,
-		onSave,
+		validationError,
 		onDelete,
 		onMove,
 		onUploadImage,
-		onDiscardUpload
+		onUploadStateChange
 	}: {
-		question: EditableQuestion;
+		draft: DraftQuestion;
 		index: number;
 		total: number;
 		canEdit: boolean;
-		onSave: (patch: {
-			questionId: Id<'game_questions'>;
-			kind: 'multiple_choice' | 'open_prompt';
-			prompt: string;
-			options?: string[];
-			correctIndices?: number[];
-			keepOptionOrder?: boolean;
-			modelAnswer?: string;
-			imageStorageId?: Id<'_storage'>;
-			clearImage?: boolean;
-		}) => Promise<void>;
-		onDelete: (questionId: Id<'game_questions'>) => Promise<void>;
-		onMove: (index: number, direction: -1 | 1) => Promise<void>;
-		onUploadImage: (file: File) => Promise<Id<'_storage'>>;
-		onDiscardUpload?: (storageId: Id<'_storage'>) => Promise<void>;
+		validationError?: string;
+		onDelete: () => void;
+		onMove: (index: number, direction: -1 | 1) => void;
+		onUploadImage: (file: File) => Promise<{ storageId: Id<'_storage'>; previewUrl: string }>;
+		onUploadStateChange?: (uploading: boolean) => void;
 	} = $props();
 
-	let kind = $state<'multiple_choice' | 'open_prompt'>('multiple_choice');
-	let prompt = $state('');
-	let options = $state<string[]>(['', '']);
-	let correctIndices = $state<number[]>([0]);
-	let keepOptionOrder = $state(false);
-	let modelAnswer = $state('');
-	let imageStorageId = $state<Id<'_storage'> | undefined>(undefined);
-	let imageUrl = $state<string | undefined>(undefined);
-	let clearImage = $state(false);
 	let uploading = $state(false);
-	let saving = $state(false);
 	let dragOver = $state(false);
-	let error = $state('');
-	let savedNotice = $state(false);
+	let uploadError = $state('');
 
-	$effect(() => {
-		kind = question.kind;
-		prompt = question.prompt;
-		options = question.options ? [...question.options] : ['', ''];
-		correctIndices = question.correctIndices ? [...question.correctIndices] : [0];
-		keepOptionOrder = Boolean(question.keepOptionOrder);
-		modelAnswer = question.modelAnswer ?? '';
-		imageStorageId = question.imageStorageId;
-		imageUrl = question.imageUrl;
-		clearImage = false;
+	const defaultTimeSec = $derived(getDefaultQuestionTimeLimitSec(draft.kind));
+	const normalizedTimeInput = $derived(draft.timeLimitInput.trim());
+	const previewTimeLabel = $derived.by(() => {
+		const parsed = parseQuestionTimeLimit(draft.timeLimitInput);
+		if (!parsed.ok) return 'Invalid timer';
+		if (parsed.value === undefined) return `${defaultTimeSec}s`;
+		return parsed.value === 0 ? 'No timer' : `${parsed.value}s`;
 	});
 
 	const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 
 	function toggleCorrect(idx: number) {
-		if (correctIndices.includes(idx)) {
-			if (correctIndices.length > 1) {
-				correctIndices = correctIndices.filter((c) => c !== idx);
+		if (draft.correctIndices.includes(idx)) {
+			if (draft.correctIndices.length > 1) {
+				draft = {
+					...draft,
+					correctIndices: draft.correctIndices.filter((c) => c !== idx)
+				};
 			}
 		} else {
-			correctIndices = [...correctIndices, idx].sort((a, b) => a - b);
+			draft = {
+				...draft,
+				correctIndices: [...draft.correctIndices, idx].sort((a, b) => a - b)
+			};
 		}
 	}
 
 	function addOption() {
-		if (options.length < 4) {
-			options = [...options, ''];
+		if (draft.options.length < 4) {
+			draft = { ...draft, options: [...draft.options, ''] };
 		}
 	}
 
 	function removeOption(idx: number) {
-		if (options.length <= 2) return;
-		options = options.filter((_, i) => i !== idx);
-		correctIndices = correctIndices.filter((c) => c !== idx).map((c) => (c > idx ? c - 1 : c));
-		if (correctIndices.length === 0) correctIndices = [0];
+		if (draft.options.length <= 2) return;
+		const nextCorrect = draft.correctIndices
+			.filter((c) => c !== idx)
+			.map((c) => (c > idx ? c - 1 : c));
+		draft = {
+			...draft,
+			options: draft.options.filter((_, i) => i !== idx),
+			correctIndices: nextCorrect.length > 0 ? nextCorrect : [0]
+		};
+	}
+
+	function setOption(idx: number, value: string) {
+		const nextOptions = [...draft.options];
+		nextOptions[idx] = value;
+		draft = { ...draft, options: nextOptions };
 	}
 
 	async function handleImageFile(file: File | undefined) {
 		if (!file || !canEdit) return;
-		error = '';
+		uploadError = '';
 		uploading = true;
+		onUploadStateChange?.(true);
 		try {
-			const storageId = await onUploadImage(file);
-			try {
-				await onSave({
-					questionId: question._id,
-					kind,
-					prompt,
-					...(kind === 'multiple_choice'
-						? { options, correctIndices, keepOptionOrder }
-						: { modelAnswer }),
-					imageStorageId: storageId
-				});
-				imageStorageId = storageId;
-				clearImage = false;
-				flashSaved();
-			} catch (saveErr) {
-				await onDiscardUpload?.(storageId).catch(() => {});
-				throw saveErr;
-			}
+			const { storageId, previewUrl } = await onUploadImage(file);
+			draft = { ...draft, imageStorageId: storageId, imageUrl: previewUrl };
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Image upload failed.';
+			uploadError = err instanceof Error ? err.message : 'Image upload failed.';
 		} finally {
 			uploading = false;
+			onUploadStateChange?.(false);
 		}
 	}
 
@@ -158,30 +129,8 @@
 		if (file) await handleImageFile(file);
 	}
 
-	function flashSaved() {
-		savedNotice = true;
-		setTimeout(() => (savedNotice = false), 1500);
-	}
-
-	async function handleSave() {
-		error = '';
-		saving = true;
-		try {
-			await onSave({
-				questionId: question._id,
-				kind,
-				prompt,
-				...(kind === 'multiple_choice'
-					? { options, correctIndices, keepOptionOrder }
-					: { modelAnswer }),
-				...(clearImage ? { clearImage: true } : imageStorageId ? { imageStorageId } : {})
-			});
-			flashSaved();
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to save question.';
-		} finally {
-			saving = false;
-		}
+	function handleRemoveImage() {
+		draft = { ...draft, imageStorageId: undefined, imageUrl: undefined };
 	}
 </script>
 
@@ -204,14 +153,12 @@
 			<div class="flex items-center gap-2">
 				<span class="bg-muted rounded px-2 py-0.5 text-xs font-semibold">Q{index + 1}</span>
 				<Badge variant="outline">
-					{kind === 'multiple_choice' ? 'Multiple Choice' : 'Open Prompt'}
+					{draft.kind === 'multiple_choice' ? 'Multiple Choice' : 'Open Prompt'}
 				</Badge>
-				{#if savedNotice}
-					<span class="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300">
-						<Check class="size-3.5" />
-						Saved
-					</span>
-				{/if}
+				<Badge variant="secondary" data-testid="question-card.timer-badge">
+					<Timer class="mr-1 size-3" />
+					{previewTimeLabel}
+				</Badge>
 			</div>
 
 			{#if canEdit}
@@ -242,7 +189,7 @@
 						size="icon-sm"
 						class="text-destructive hover:text-destructive"
 						aria-label={`Delete question ${index + 1}`}
-						onclick={() => onDelete(question._id)}
+						onclick={() => onDelete()}
 					>
 						<Trash2 class="size-4" />
 					</Button>
@@ -253,31 +200,34 @@
 		<Card.Content class="space-y-4">
 			{#if canEdit}
 				<div class="space-y-1.5">
-					<Label for={`q-prompt-${question._id}`}>Prompt</Label>
+					<Label for={`q-prompt-${draft.localId}`}>Prompt</Label>
 					<textarea
-						id={`q-prompt-${question._id}`}
+						id={`q-prompt-${draft.localId}`}
 						rows={2}
 						class="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
-						bind:value={prompt}></textarea>
+						value={draft.prompt}
+						oninput={(e) => {
+							draft = { ...draft, prompt: e.currentTarget.value };
+						}}></textarea>
 				</div>
 
 				<div class="flex flex-wrap items-center gap-3">
 					<div class="bg-muted inline-flex rounded-md p-0.5 text-xs">
 						<button
 							type="button"
-							class="rounded px-2.5 py-1 font-medium {kind === 'multiple_choice'
+							class="rounded px-2.5 py-1 font-medium {draft.kind === 'multiple_choice'
 								? 'bg-background text-foreground shadow-xs'
 								: 'text-muted-foreground'}"
-							onclick={() => (kind = 'multiple_choice')}
+							onclick={() => (draft = { ...draft, kind: 'multiple_choice' })}
 						>
 							Multiple Choice
 						</button>
 						<button
 							type="button"
-							class="rounded px-2.5 py-1 font-medium {kind === 'open_prompt'
+							class="rounded px-2.5 py-1 font-medium {draft.kind === 'open_prompt'
 								? 'bg-background text-foreground shadow-xs'
 								: 'text-muted-foreground'}"
-							onclick={() => (kind = 'open_prompt')}
+							onclick={() => (draft = { ...draft, kind: 'open_prompt' })}
 						>
 							Open Prompt
 						</button>
@@ -287,13 +237,13 @@
 						class="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-1.5 text-xs"
 					>
 						<ImagePlus class="size-4" />
-						<span
-							>{uploading
+						<span>
+							{uploading
 								? 'Uploading...'
-								: imageUrl
+								: draft.imageUrl
 									? 'Replace image'
-									: 'Add image (or drop/paste)'}</span
-						>
+									: 'Add image (or drop/paste)'}
+						</span>
 						<input
 							type="file"
 							accept="image/*"
@@ -306,12 +256,45 @@
 							}}
 						/>
 					</label>
+
+					<div class="flex flex-wrap items-center gap-2 sm:ml-auto">
+						<Label for={`q-timer-${draft.localId}`} class="text-xs whitespace-nowrap">
+							Countdown (s)
+						</Label>
+						<Input
+							id={`q-timer-${draft.localId}`}
+							type="number"
+							min={0}
+							max={MAX_QUESTION_TIME_LIMIT_SEC}
+							step={1}
+							placeholder={String(defaultTimeSec)}
+							aria-label={`Question ${index + 1} countdown seconds`}
+							class="h-8 w-20 text-xs"
+							value={draft.timeLimitInput}
+							oninput={(e) => {
+								draft = { ...draft, timeLimitInput: e.currentTarget.value };
+							}}
+						/>
+						{#if normalizedTimeInput !== ''}
+							<button
+								type="button"
+								class="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline underline-offset-2"
+								onclick={() => (draft = { ...draft, timeLimitInput: '' })}
+							>
+								Use default ({defaultTimeSec}s)
+							</button>
+						{:else}
+							<span class="text-muted-foreground text-xs">
+								Default {defaultTimeSec}s · 0 = Off
+							</span>
+						{/if}
+					</div>
 				</div>
 
-				{#if imageUrl && !clearImage}
+				{#if draft.imageUrl}
 					<div class="relative inline-block">
 						<img
-							src={imageUrl}
+							src={draft.imageUrl}
 							alt="Question attachment"
 							class="max-h-40 rounded-md border object-contain"
 						/>
@@ -319,18 +302,14 @@
 							type="button"
 							aria-label="Remove image"
 							class="bg-background/90 text-foreground hover:bg-destructive hover:text-destructive-foreground absolute top-1 right-1 flex size-6 items-center justify-center rounded-full border shadow"
-							onclick={() => {
-								clearImage = true;
-								imageStorageId = undefined;
-								imageUrl = undefined;
-							}}
+							onclick={handleRemoveImage}
 						>
 							<X class="size-3.5" />
 						</button>
 					</div>
 				{/if}
 
-				{#if kind === 'multiple_choice'}
+				{#if draft.kind === 'multiple_choice'}
 					<div class="space-y-2">
 						<div class="flex items-center justify-between">
 							<span class="text-xs font-medium">Options (check all correct answers)</span>
@@ -338,19 +317,22 @@
 								<input
 									type="checkbox"
 									class="size-3.5 rounded border"
-									bind:checked={keepOptionOrder}
+									checked={draft.keepOptionOrder}
+									onchange={(e) => {
+										draft = { ...draft, keepOptionOrder: e.currentTarget.checked };
+									}}
 								/>
 								<span>Keep option order</span>
 							</label>
 						</div>
 						<div class="grid gap-2 sm:grid-cols-2">
-							{#each options as _, optIdx (optIdx)}
+							{#each draft.options as option, optIdx (optIdx)}
 								<div class="flex items-center gap-2">
 									<input
 										type="checkbox"
 										class="size-4 shrink-0 rounded border accent-emerald-600"
 										aria-label={`Mark option ${OPTION_LETTERS[optIdx]} correct`}
-										checked={correctIndices.includes(optIdx)}
+										checked={draft.correctIndices.includes(optIdx)}
 										onchange={() => toggleCorrect(optIdx)}
 									/>
 									<span class="text-muted-foreground w-4 text-xs font-semibold">
@@ -359,10 +341,11 @@
 									<Input
 										type="text"
 										aria-label={`Option ${OPTION_LETTERS[optIdx]}`}
-										bind:value={options[optIdx]}
+										value={option}
+										oninput={(e) => setOption(optIdx, e.currentTarget.value)}
 										placeholder={`Option ${OPTION_LETTERS[optIdx]}`}
 									/>
-									{#if options.length > 2}
+									{#if draft.options.length > 2}
 										<Button
 											type="button"
 											variant="ghost"
@@ -376,7 +359,7 @@
 								</div>
 							{/each}
 						</div>
-						{#if options.length < 4}
+						{#if draft.options.length < 4}
 							<Button type="button" variant="outline" size="sm" onclick={addOption}>
 								<Plus class="size-3.5" />
 								<span>Add Option</span>
@@ -385,38 +368,38 @@
 					</div>
 				{:else}
 					<div class="space-y-1.5">
-						<Label for={`q-model-${question._id}`}>Model Answer (revealed on teacher click)</Label>
+						<Label for={`q-model-${draft.localId}`}>Model Answer (revealed on teacher click)</Label>
 						<textarea
-							id={`q-model-${question._id}`}
+							id={`q-model-${draft.localId}`}
 							rows={2}
 							class="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
-							bind:value={modelAnswer}></textarea>
+							value={draft.modelAnswer}
+							oninput={(e) => {
+								draft = { ...draft, modelAnswer: e.currentTarget.value };
+							}}></textarea>
 					</div>
 				{/if}
 
-				{#if error}
-					<p role="alert" class="text-destructive text-xs">{error}</p>
+				{#if validationError}
+					<p role="alert" class="text-destructive text-xs">{validationError}</p>
 				{/if}
-
-				<div class="flex justify-end">
-					<Button type="button" size="sm" disabled={saving || uploading} onclick={handleSave}>
-						{saving ? 'Saving...' : 'Save Changes'}
-					</Button>
-				</div>
+				{#if uploadError}
+					<p role="alert" class="text-destructive text-xs">{uploadError}</p>
+				{/if}
 			{:else}
-				<p class="text-sm font-medium">{question.prompt}</p>
-				{#if question.imageUrl}
+				<p class="text-sm font-medium">{draft.prompt}</p>
+				{#if draft.imageUrl}
 					<img
-						src={question.imageUrl}
+						src={draft.imageUrl}
 						alt="Question attachment"
 						class="max-h-40 rounded-md border object-contain"
 					/>
 				{/if}
-				{#if question.kind === 'multiple_choice' && question.options}
+				{#if draft.kind === 'multiple_choice'}
 					<ul class="grid gap-1.5 sm:grid-cols-2">
-						{#each question.options as opt, optIdx (optIdx)}
+						{#each draft.options as opt, optIdx (optIdx)}
 							<li
-								class="rounded border px-3 py-1.5 text-sm {question.correctIndices?.includes(optIdx)
+								class="rounded border px-3 py-1.5 text-sm {draft.correctIndices.includes(optIdx)
 									? 'border-emerald-500/60 bg-emerald-500/10 font-medium'
 									: 'border-border'}"
 							>
@@ -425,10 +408,10 @@
 							</li>
 						{/each}
 					</ul>
-				{:else if question.modelAnswer}
+				{:else if draft.modelAnswer}
 					<div class="bg-muted rounded-md px-3 py-2 text-sm">
 						<span class="text-muted-foreground text-xs font-medium">Model answer:</span>
-						<p>{question.modelAnswer}</p>
+						<p>{draft.modelAnswer}</p>
 					</div>
 				{/if}
 			{/if}

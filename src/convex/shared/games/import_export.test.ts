@@ -37,8 +37,9 @@ describe('Review Games import/export parser', () => {
 				'1,2,3,4'
 			],
 			[2, 'Capital of Taiwan?', 'Taipei', 'Kaohsiung', '', '', 20, 1],
-			[3],
-			[4, '', '', '', '', '', '', '']
+			[3, 'No explicit timer?', 'Yes', 'No', '', '', '', 1],
+			[4],
+			[5, '', '', '', '', '', '', '']
 		];
 
 		const result = parseSpreadsheetRows(kahootRows);
@@ -49,12 +50,20 @@ describe('Review Games import/export parser', () => {
 				kind: 'multiple_choice',
 				prompt: 'Which tools export xlsx?',
 				options: ['Excel', 'Google Docs', 'Numbers', 'LibreOffice'],
-				correctIndices: [0, 1, 2, 3]
+				correctIndices: [0, 1, 2, 3],
+				timeLimitSec: 60
 			},
 			{
 				kind: 'multiple_choice',
 				prompt: 'Capital of Taiwan?',
 				options: ['Taipei', 'Kaohsiung'],
+				correctIndices: [0],
+				timeLimitSec: 20
+			},
+			{
+				kind: 'multiple_choice',
+				prompt: 'No explicit timer?',
+				options: ['Yes', 'No'],
 				correctIndices: [0]
 			}
 		]);
@@ -119,9 +128,15 @@ describe('Review Games import/export parser', () => {
 					prompt: 'Pick two vowels',
 					options: ['A', 'B', 'E'],
 					correctIndices: [0, 2],
-					keepOptionOrder: true
+					keepOptionOrder: true,
+					timeLimitSec: 12
 				},
-				{ kind: 'open_prompt', prompt: 'Give an antonym for hot', modelAnswer: 'cold' }
+				{
+					kind: 'open_prompt',
+					prompt: 'Give an antonym for hot',
+					modelAnswer: 'cold',
+					timeLimitSec: 0
+				}
 			]
 		);
 
@@ -131,9 +146,78 @@ describe('Review Games import/export parser', () => {
 		expect(roundTrip.data?.set.units).toEqual([1, 5]);
 		expect(roundTrip.data?.set.tags).toEqual(['oxford discover 4', 'speaking']);
 
+		const badTime = parseSetExportJson(
+			JSON.stringify({
+				version: 1,
+				set: { title: 'Bad Time', tags: [] },
+				questions: [
+					{
+						kind: 'open_prompt',
+						prompt: 'Prompt?',
+						modelAnswer: 'Ans',
+						timeLimitSec: '15'
+					}
+				]
+			})
+		);
+		expect(badTime.valid).toEqual([]);
+		expect(badTime.errors).toHaveLength(1);
+		expect(badTime.errors[0].message).toContain('Time limit');
+
 		const badVersion = parseSetExportJson(JSON.stringify({ version: 2, questions: [] }));
 		expect(badVersion.errors).toHaveLength(1);
 		expect(badVersion.errors[0].message).toContain('Unsupported export version');
+	});
+
+	it('parses optional Time Limit / Countdown columns and reports invalid values', () => {
+		const csv = [
+			'Question,A,B,Correct,Time Limit',
+			'Quick check?,Yes,No,A,0',
+			'With unit?,Yes,No,B,15s',
+			'Default timer?,Yes,No,A,',
+			'Bad timer?,Yes,No,A,12.5',
+			'Out of range?,Yes,No,A,301'
+		].join('\n');
+		const result = parseDelimitedText(csv);
+		expect(result.valid).toEqual([
+			{
+				kind: 'multiple_choice',
+				prompt: 'Quick check?',
+				options: ['Yes', 'No'],
+				correctIndices: [0],
+				timeLimitSec: 0
+			},
+			{
+				kind: 'multiple_choice',
+				prompt: 'With unit?',
+				options: ['Yes', 'No'],
+				correctIndices: [1],
+				timeLimitSec: 15
+			},
+			{
+				kind: 'multiple_choice',
+				prompt: 'Default timer?',
+				options: ['Yes', 'No'],
+				correctIndices: [0]
+			}
+		]);
+		expect(result.errors).toHaveLength(2);
+		expect(result.errors.map((e) => e.rowNumber)).toEqual([5, 6]);
+
+		const openTsv = [
+			'Question\tModel Answer\tCountdown',
+			'Describe it\tIt is blue\t25',
+			'No timer\tFree answer\t0',
+			'Use default\tHello\t'
+		].join('\n');
+		const openRes = parseDelimitedText(openTsv);
+		expect(openRes.detectedFormat).toBe('open_table');
+		expect(openRes.errors).toEqual([]);
+		expect(openRes.valid).toEqual([
+			{ kind: 'open_prompt', prompt: 'Describe it', modelAnswer: 'It is blue', timeLimitSec: 25 },
+			{ kind: 'open_prompt', prompt: 'No timer', modelAnswer: 'Free answer', timeLimitSec: 0 },
+			{ kind: 'open_prompt', prompt: 'Use default', modelAnswer: 'Hello' }
+		]);
 	});
 
 	it('keeps column indices aligned when an intermediate option cell is blank', () => {

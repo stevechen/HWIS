@@ -35,12 +35,11 @@ test.describe('ESL Review Games @esl', () => {
 
 		// 1. Create a new Question Set with a Curriculum Book tag pill + Units 1 & 2
 		await page.getByTestId('esl-games.new-set').click();
+		await expect(page).toHaveURL(/\/esl\/games\/sets\/new/);
 		await page.getByLabel('Title').fill(setTitle);
 		await page.getByTestId('book-pill-oxford-discover-3').click();
 		await page.getByTestId('unit-checkbox-1').check();
 		await page.getByTestId('unit-checkbox-2').check();
-		await page.getByRole('button', { name: 'Create Set' }).click();
-		await expect(page).toHaveURL(/\/esl\/games\/sets\//);
 
 		// 2. Bulk-import 2 MC questions with locked order (Option A is always right)
 		await page.getByTestId('set-editor.bulk-import').click();
@@ -57,10 +56,14 @@ test.describe('ESL Review Games @esl', () => {
 		await page.getByTestId('bulk-import.confirm').click();
 		await expect(page.getByText('Questions (2)')).toBeVisible();
 
-		// 3. Add 1 Open Prompt and toggle Shared visibility
+		// 3. Add 1 Open Prompt and toggle Shared visibility in the draft, then save atomically
 		await page.getByTestId('set-editor.add-open').click();
 		await expect(page.getByText('Questions (3)')).toBeVisible();
 		await page.getByRole('button', { name: 'Share with ESL' }).click();
+		await expect(page.getByText('Shared with ESL')).toBeVisible();
+		await page.getByTestId('set-editor.save-top').click();
+		await expect(page).toHaveURL(/\/esl\/games\/sets\/(?!new)/);
+		await expect(page.getByText('Questions (3)')).toBeVisible();
 		await expect(page.getByText('Shared with ESL')).toBeVisible();
 
 		// 4. Launch Brawl Arena from this set

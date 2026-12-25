@@ -162,8 +162,9 @@
 						oninput={handleParsePaste}></textarea>
 					<p class="text-muted-foreground text-xs">
 						Supports headers (<code>Question, A, B, C, D, Correct</code> or
-						<code>Question, Model Answer</code>), multi-correct like <code>A, C</code> or
-						<code>1,3</code>, or headerless rows.
+						<code>Question, Model Answer</code>), optional <code>Time Limit</code> /
+						<code>Countdown</code> column, multi-correct like <code>A, C</code> or <code>1,3</code>,
+						or headerless rows.
 					</p>
 				</div>
 			{:else}
@@ -247,11 +248,15 @@
 								{#if q.kind === 'multiple_choice'}
 									<div class="text-muted-foreground mt-0.5">
 										MC ({q.options.length} options) · Correct:
-										{q.correctIndices.map((c) => q.options[c]).join(', ')}
+										{q.correctIndices
+											.map((c) => q.options[c])
+											.join(', ')}{#if q.timeLimitSec !== undefined}
+											{' '}· {q.timeLimitSec === 0 ? 'No timer' : `${q.timeLimitSec}s`}{/if}
 									</div>
 								{:else}
 									<div class="text-muted-foreground mt-0.5">
-										Open Prompt · Answer: {q.modelAnswer}
+										Open Prompt · Answer: {q.modelAnswer}{#if q.timeLimitSec !== undefined}
+											{' '}· {q.timeLimitSec === 0 ? 'No timer' : `${q.timeLimitSec}s`}{/if}
 									</div>
 								{/if}
 							</li>

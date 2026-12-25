@@ -1,18 +1,37 @@
 import {
 	ALL_BRAWL_MINI_GAME_IDS,
+	DEFAULT_QUESTION_TIME_LIMIT_SEC,
 	type BrawlArenaConfig,
 	type BrawlArenaState,
 	type BrawlMiniGameId,
 	type BrawlMiniGameState,
 	type BrawlTile,
+	type BrawlTimerOverrideSec,
 	type BrawlUndoFrame,
 	type MinesweeperCell,
 	type PodiumStanding,
+	type QuestionKind,
 	type QuestionSnapshot,
 	type RewardEffect,
 	type TeamSetup,
 	type TeamState
 } from './types';
+
+export function getDefaultQuestionTimeLimitSec(kind: QuestionKind): number {
+	return DEFAULT_QUESTION_TIME_LIMIT_SEC[kind];
+}
+
+export function resolveQuestionTimerSec(
+	question: Pick<QuestionSnapshot, 'kind' | 'timeLimitSec'>,
+	configTimerSec?: BrawlTimerOverrideSec
+): number {
+	if (configTimerSec === 0) return 0;
+	if (configTimerSec !== undefined) return configTimerSec;
+	if (question.timeLimitSec !== undefined) {
+		return Math.max(0, Math.round(question.timeLimitSec));
+	}
+	return DEFAULT_QUESTION_TIME_LIMIT_SEC[question.kind];
+}
 
 /**
  * All 8 playable Brawl Arena mini-games (Ticket 4 #326).
@@ -21,13 +40,51 @@ export const AVAILABLE_BRAWL_MINI_GAMES: readonly BrawlMiniGameId[] = ALL_BRAWL_
 
 export const MAX_UNDO_FRAMES = 15;
 export const MIN_TEAMS = 2;
-export const MAX_TEAMS = 6;
+export const MAX_TEAMS = 16;
 export const MIN_BOARD_SIZE = 1;
 export const MAX_BOARD_SIZE = 36;
+export const DEFAULT_FAIR_BOARD_TARGET = 20;
+
+/**
+ * Computes a fair default board size that is a multiple of `teamCount`,
+ * picking the largest multiple <= min(availableQuestions, DEFAULT_FAIR_BOARD_TARGET)
+ * so every team gets an equal number of turns within a classroom-length game.
+ *
+ * - When `availableQuestions` is omitted or <= 0 (e.g. before any sets are
+ *   selected), picks the largest multiple of `teamCount` <= `DEFAULT_FAIR_BOARD_TARGET`.
+ * - When `0 < availableQuestions < teamCount`, falls back to `availableQuestions`
+ *   (clamped to [MIN_BOARD_SIZE, MAX_BOARD_SIZE]).
+ */
+export function computeFairDefaultBoardSize(
+	teamCount: number,
+	availableQuestions?: number
+): number {
+	const safeTeams = Math.min(MAX_TEAMS, Math.max(MIN_TEAMS, Math.trunc(teamCount) || MIN_TEAMS));
+	const hasAvailable = availableQuestions !== undefined && availableQuestions > 0;
+	const cap = hasAvailable
+		? Math.min(Math.trunc(availableQuestions), DEFAULT_FAIR_BOARD_TARGET)
+		: DEFAULT_FAIR_BOARD_TARGET;
+	if (cap < safeTeams) {
+		return Math.max(MIN_BOARD_SIZE, cap);
+	}
+	return Math.floor(cap / safeTeams) * safeTeams;
+}
+
+/**
+ * Clamps a requested board size into `[MIN_BOARD_SIZE, min(MAX_BOARD_SIZE, availableQuestions)]`,
+ * rounding fractional sizes and falling back to `MIN_BOARD_SIZE` when no questions are available.
+ */
+export function clampBoardSize(boardSize: number, availableQuestions: number): number {
+	const upperBound = Math.min(
+		MAX_BOARD_SIZE,
+		Math.max(MIN_BOARD_SIZE, Math.trunc(availableQuestions) || MIN_BOARD_SIZE)
+	);
+	return Math.min(Math.max(MIN_BOARD_SIZE, Math.round(boardSize)), upperBound);
+}
 
 export const DEFAULT_BRAWL_CONFIG: BrawlArenaConfig = {
 	templateId: 'brawl_arena',
-	boardSize: 16,
+	boardSize: DEFAULT_FAIR_BOARD_TARGET,
 	tileLabelMode: 'numbers',
 	enabledMiniGames: [...AVAILABLE_BRAWL_MINI_GAMES],
 	chaosEnabled: true,
@@ -64,6 +121,12 @@ function nextTeamIndex(current: number, teamCount: number): number {
 	return (current + 1) % teamCount;
 }
 
+function advanceTeamMemberTurn(teams: readonly TeamState[], teamIndex: number): TeamState[] {
+	return teams.map((t, idx) =>
+		idx === teamIndex ? { ...t, memberTurnIndex: (t.memberTurnIndex ?? 0) + 1 } : { ...t }
+	);
+}
+
 function allTilesUsed(tiles: readonly BrawlTile[]): boolean {
 	return tiles.every((t) => t.used);
 }
@@ -94,11 +157,12 @@ export function validateBrawlConfig(config: BrawlArenaConfig): string | null {
 	}
 	if (
 		config.timerSec !== undefined &&
+		config.timerSec !== 0 &&
 		config.timerSec !== 15 &&
 		config.timerSec !== 30 &&
 		config.timerSec !== 60
 	) {
-		return 'Timer must be Off, 15s, 30s, or 60s.';
+		return 'Timer must be Per-question, Off, 15s, 30s, or 60s.';
 	}
 	return null;
 }
@@ -343,7 +407,7 @@ export function createBrawlArenaState(
 	}));
 
 	return {
-		teams: teams.map((t) => ({ ...t, score: 0 })),
+		teams: teams.map((t) => ({ ...t, score: 0, memberTurnIndex: 0 })),
 		activeTeamIndex: 0,
 		phase: { kind: 'board' },
 		tiles,
@@ -543,6 +607,7 @@ export function resolveWrongAnswer(
 		const finished = allTilesUsed(tiles);
 		return {
 			...state,
+			teams: advanceTeamMemberTurn(state.teams, state.activeTeamIndex),
 			tiles,
 			undoStack,
 			activeTeamIndex: nextTeamIndex(state.activeTeamIndex, state.teams.length),
@@ -664,6 +729,7 @@ export function playMiniGameStep(
 		const finished = allTilesUsed(tiles);
 		return {
 			...state,
+			teams: advanceTeamMemberTurn(state.teams, state.activeTeamIndex),
 			tiles,
 			activeTeamIndex: nextTeamIndex(state.activeTeamIndex, state.teams.length),
 			phase: finished ? { kind: 'podium' } : { kind: 'board' }
@@ -954,6 +1020,7 @@ export function playMiniGameStep(
 
 export type TeacherOverrideAction =
 	| { kind: 'set_active_team'; teamIndex: number }
+	| { kind: 'set_team_member_turn'; teamIndex: number; memberIndex: number }
 	| { kind: 'adjust_score'; teamIndex: number; delta: number }
 	| { kind: 'undo' }
 	| { kind: 'finish_game' };
@@ -976,6 +1043,22 @@ export function applyTeacherOverride(
 			activeTeamIndex: action.teamIndex,
 			undoStack,
 			lastBanner: `${state.teams[action.teamIndex].name}'s turn.`
+		};
+	}
+
+	if (action.kind === 'set_team_member_turn') {
+		if (action.teamIndex < 0 || action.teamIndex >= state.teams.length) {
+			throw new Error('Team index out of range.');
+		}
+		if (!Number.isInteger(action.memberIndex) || action.memberIndex < 0) {
+			throw new Error('Member index must be a non-negative integer.');
+		}
+		const teams = state.teams.map((t, idx) =>
+			idx === action.teamIndex ? { ...t, memberTurnIndex: action.memberIndex } : { ...t }
+		);
+		return {
+			...state,
+			teams
 		};
 	}
 

@@ -9,6 +9,7 @@
 		TeacherOverrideAction
 	} from '$convex/shared/games/brawl_arena';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
+	import { taipeiDate } from '$lib/esl/time';
 	import BrawlArenaPlay from '$lib/components/games/brawl/BrawlArenaPlay.svelte';
 
 	const client = useConvexClient();
@@ -19,6 +20,7 @@
 	);
 
 	let actionError = $state('');
+	let awardingClassroom = $state(false);
 
 	async function run(fn: () => Promise<unknown>) {
 		actionError = '';
@@ -67,6 +69,22 @@
 	function handlePlayAgain() {
 		void run(() => client.mutation(api.games.sessions.playAgain, { sessionId }));
 	}
+	async function handleAwardWinners(teamIds: string[], points: 1 | 2) {
+		if (awardingClassroom) return;
+		awardingClassroom = true;
+		try {
+			await run(() =>
+				client.mutation(api.games.sessions.awardClassroomWinners, {
+					sessionId,
+					teamIds,
+					points,
+					date: taipeiDate(new Date())
+				})
+			);
+		} finally {
+			awardingClassroom = false;
+		}
+	}
 </script>
 
 {#if sessionQuery.isLoading}
@@ -105,6 +123,14 @@
 		config={sessionQuery.data.config}
 		state={sessionQuery.data.state}
 		imageUrls={sessionQuery.data.imageUrls}
+		teamRosters={sessionQuery.data.teamRosters}
+		classroomAward={sessionQuery.data.classroomAward}
+		canAwardClassroom={Boolean(
+			sessionQuery.data.eslClassId && sessionQuery.data.teamRosters?.length
+		)}
+		{awardingClassroom}
+		exitLabel={sessionQuery.data.eslClassId ? 'Back to Classroom' : 'Back to Games'}
+		onAwardWinners={handleAwardWinners}
 		onSelectTile={handleSelectTile}
 		onSubmitMc={handleSubmitMc}
 		onRevealOpen={handleRevealOpen}
@@ -113,6 +139,11 @@
 		onMiniGameStep={handleMiniGameStep}
 		onOverride={handleOverride}
 		onPlayAgain={handlePlayAgain}
-		onExit={() => void goto('/esl/games')}
+		onExit={() =>
+			void goto(
+				sessionQuery.data?.eslClassId
+					? `/esl/classroom/${sessionQuery.data.eslClassId}`
+					: '/esl/games'
+			)}
 	/>
 {/if}

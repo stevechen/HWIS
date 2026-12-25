@@ -16,7 +16,7 @@ export const BRAWL_ARENA_TEMPLATE: GameTemplateDefinition<BrawlArenaConfig, Braw
 	id: 'brawl_arena',
 	name: 'Brawl Arena',
 	description:
-		'Tile-board classroom review game with 2–6 teams, surprise reward mini-games, Chaos Events, and synthesized arcade SFX.',
+		'Tile-board classroom review game with 2–16 teams, surprise reward mini-games, Chaos Events, and synthesized arcade SFX.',
 	supportedQuestionKinds: ['multiple_choice', 'open_prompt'],
 	minQuestions: 1,
 	maxQuestions: MAX_BOARD_SIZE,

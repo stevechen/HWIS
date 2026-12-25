@@ -2,7 +2,9 @@
 	import {
 		CURRICULUM_BOOK_GROUPS,
 		CURRICULUM_UNITS,
-		isPresetBookTag
+		isPresetBookTag,
+		isPresetTopicTag,
+		PRESET_TOPIC_LABELS
 	} from '$convex/shared/games/curriculum';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
@@ -18,15 +20,21 @@
 
 	let customTagInput = $state('');
 
-	const customTags = $derived(tags.filter((tag) => !isPresetBookTag(tag)));
+	const selectedBookTags = $derived(tags.filter((tag) => isPresetBookTag(tag)));
+	const customTags = $derived(
+		tags.filter((tag) => !isPresetBookTag(tag) && !isPresetTopicTag(tag))
+	);
 
-	function toggleBookTag(bookLabel: string) {
-		const key = bookLabel.toLowerCase();
-		if (tags.includes(key)) {
-			tags = tags.filter((t) => t !== key);
-		} else {
-			tags = [...tags, key];
+	function addNormalizedTag(list: readonly string[], tag: string): string[] {
+		if (isPresetBookTag(tag)) {
+			return [...list.filter((t) => !isPresetBookTag(t)), tag];
 		}
+		return list.includes(tag) ? [...list] : [...list, tag];
+	}
+
+	function togglePresetTag(label: string) {
+		const key = label.toLowerCase();
+		tags = tags.includes(key) ? tags.filter((t) => t !== key) : addNormalizedTag(tags, key);
 	}
 
 	function toggleUnit(unit: number) {
@@ -43,9 +51,9 @@
 			.map((t) => t.trim().toLowerCase())
 			.filter(Boolean);
 		if (incoming.length === 0) return;
-		const next = [...tags];
+		let next = [...tags];
 		for (const tag of incoming) {
-			if (!next.includes(tag)) next.push(tag);
+			next = addNormalizedTag(next, tag);
 		}
 		tags = next;
 		customTagInput = '';
@@ -60,6 +68,11 @@
 	<!-- Curriculum Book Tag Pills -->
 	<div class="space-y-2">
 		<span class="text-sm font-medium">Book Tags</span>
+		{#if selectedBookTags.length > 1}
+			<p class="text-xs font-medium text-amber-600 dark:text-amber-400" role="alert">
+				Multiple books selected — choose one book before saving.
+			</p>
+		{/if}
 		<div class="space-y-2.5">
 			{#each CURRICULUM_BOOK_GROUPS as group (group.label)}
 				<div class="space-y-1">
@@ -74,7 +87,7 @@
 								type="button"
 								aria-pressed={selected}
 								data-testid={`book-pill-${key.replace(/[^a-z0-9]+/g, '-')}`}
-								onclick={() => toggleBookTag(book)}
+								onclick={() => togglePresetTag(book)}
 								class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium transition-colors {selected
 									? 'border-emerald-600 bg-emerald-600 text-white shadow-xs'
 									: 'border-border bg-background text-foreground hover:border-emerald-500/60 hover:bg-emerald-500/5'}"
@@ -84,6 +97,28 @@
 						{/each}
 					</div>
 				</div>
+			{/each}
+		</div>
+	</div>
+
+	<!-- Topic Tags (optional) -->
+	<div class="space-y-2">
+		<span class="text-sm font-medium">Topic Tags (optional)</span>
+		<div class="flex flex-wrap gap-1.5">
+			{#each PRESET_TOPIC_LABELS as label (label)}
+				{@const key = label.toLowerCase()}
+				{@const selected = tags.includes(key)}
+				<button
+					type="button"
+					aria-pressed={selected}
+					data-testid={`topic-pill-${key.replace(/[^a-z0-9]+/g, '-')}`}
+					onclick={() => togglePresetTag(label)}
+					class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium transition-colors {selected
+						? 'border-sky-600 bg-sky-600 text-white shadow-xs'
+						: 'border-border bg-background text-foreground hover:border-sky-500/60 hover:bg-sky-500/5'}"
+				>
+					{label}
+				</button>
 			{/each}
 		</div>
 	</div>
@@ -130,7 +165,7 @@
 		<div class="flex gap-2">
 			<Input
 				type="text"
-				placeholder="e.g. vocab, grammar, midterm"
+				placeholder="e.g. midterm, review, speaking"
 				aria-label="Extra tags"
 				data-testid="custom-tag-input"
 				bind:value={customTagInput}

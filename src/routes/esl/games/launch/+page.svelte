@@ -7,12 +7,18 @@
 	import type { Id } from '$convex/_generated/dataModel';
 	import {
 		AVAILABLE_BRAWL_MINI_GAMES,
+		clampBoardSize,
+		computeFairDefaultBoardSize,
+		MAX_BOARD_SIZE,
 		MAX_TEAMS,
+		MIN_BOARD_SIZE,
 		MIN_TEAMS
 	} from '$convex/shared/games/brawl_arena';
 	import {
 		BRAWL_MINI_GAME_META,
+		type BrawlArenaConfig,
 		type BrawlMiniGameId,
+		type BrawlTimerOverrideSec,
 		type GameTemplateId
 	} from '$convex/shared/games/types';
 	import {
@@ -21,6 +27,7 @@
 		isPresetBookTag
 	} from '$convex/shared/games/curriculum';
 	import { listGameTemplates } from '$lib/games/templates';
+	import { parseWholeNumberInRange } from '$lib/games/number-input';
 	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 	import { ARCADE_MASCOTS, DEFAULT_TEAM_NAMES } from '$lib/games/mascots';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
@@ -51,13 +58,45 @@
 		return [...map.values()];
 	});
 
+	type LaunchTimerMode = 'per_question' | 'off' | '15' | '30' | '60';
+
+	function timerModeFromConfig(timerSec: BrawlTimerOverrideSec | undefined): LaunchTimerMode {
+		switch (timerSec) {
+			case undefined:
+				return 'per_question';
+			case 0:
+				return 'off';
+			case 15:
+				return '15';
+			case 30:
+				return '30';
+			case 60:
+				return '60';
+		}
+	}
+
+	function configTimerSecFromMode(mode: LaunchTimerMode): BrawlTimerOverrideSec | undefined {
+		switch (mode) {
+			case 'per_question':
+				return undefined;
+			case 'off':
+				return 0;
+			case '15':
+				return 15;
+			case '30':
+				return 30;
+			case '60':
+				return 60;
+		}
+	}
+
 	let templateId = $state<GameTemplateId>('brawl_arena');
 	let sessionTitle = $state('');
 	let selectedSetIds = $state<Id<'game_sets'>[]>([]);
-	let boardSize = $state(16);
+	let customBoardSize = $state<string | null>(null);
 	let tileLabelMode = $state<'numbers' | 'grid'>('numbers');
 	let chaosEnabled = $state(true);
-	let timerSec = $state<0 | 15 | 30 | 60>(0);
+	let timerMode = $state<LaunchTimerMode>('per_question');
 	let enabledMiniGames = $state<BrawlMiniGameId[]>([...AVAILABLE_BRAWL_MINI_GAMES]);
 	let eslClassId = $state<string>('');
 	let saveAsPreset = $state(false);
@@ -93,10 +132,10 @@
 				const missingSets = preset.sets.filter((s) => s.missing);
 				droppedPresetSets = missingSets.length;
 				selectedSetIds = preset.sets.filter((s) => !s.missing).map((s) => s._id);
-				boardSize = preset.config.boardSize;
+				customBoardSize = String(preset.config.boardSize);
 				tileLabelMode = preset.config.tileLabelMode;
 				chaosEnabled = preset.config.chaosEnabled;
-				timerSec = preset.config.timerSec ?? 0;
+				timerMode = timerModeFromConfig(preset.config.timerSec);
 				enabledMiniGames = preset.config.enabledMiniGames.filter((id) =>
 					AVAILABLE_BRAWL_MINI_GAMES.includes(id)
 				);
@@ -116,6 +155,10 @@
 			.filter((s) => selectedSetIds.includes(s._id))
 			.reduce((sum, s) => sum + s.questionCount, 0)
 	);
+	const fairDefaultBoardSize = $derived(
+		computeFairDefaultBoardSize(teams.length, availableQuestions)
+	);
+	const displayedBoardSize = $derived(customBoardSize ?? fairDefaultBoardSize);
 
 	function toggleSet(setId: Id<'game_sets'>) {
 		if (selectedSetIds.includes(setId)) {
@@ -177,14 +220,24 @@
 		launching = true;
 		try {
 			const e2eTag = e2eTagFromUrl();
-			const effectiveBoardSize = Math.min(Math.max(1, boardSize), availableQuestions);
-			const config = {
-				templateId: 'brawl_arena' as const,
+			const parsedCustom =
+				customBoardSize === null
+					? null
+					: parseWholeNumberInRange(customBoardSize, MIN_BOARD_SIZE, MAX_BOARD_SIZE);
+			if (parsedCustom && !parsedCustom.ok) {
+				error = 'Enter a whole board size between 1 and 36.';
+				return;
+			}
+			const requestedBoardSize = parsedCustom ? parsedCustom.value : fairDefaultBoardSize;
+			const effectiveBoardSize = clampBoardSize(requestedBoardSize, availableQuestions);
+			const timerOverride = configTimerSecFromMode(timerMode);
+			const config: BrawlArenaConfig = {
+				templateId: 'brawl_arena',
 				boardSize: effectiveBoardSize,
 				tileLabelMode,
 				enabledMiniGames,
 				chaosEnabled,
-				...(timerSec > 0 ? { timerSec: timerSec as 15 | 30 | 60 } : {}),
+				...(timerOverride !== undefined ? { timerSec: timerOverride } : {}),
 				defaultTeamCount: teams.length
 			};
 
@@ -362,7 +415,16 @@
 					</div>
 					<div class="space-y-1.5">
 						<Label for="launch-board-size">Board Size (tiles)</Label>
-						<Input id="launch-board-size" type="number" min={1} max={36} bind:value={boardSize} />
+						<Input
+							id="launch-board-size"
+							type="number"
+							min={MIN_BOARD_SIZE}
+							max={MAX_BOARD_SIZE}
+							value={displayedBoardSize}
+							oninput={(e) => {
+								customBoardSize = e.currentTarget.value;
+							}}
+						/>
 					</div>
 					<div class="space-y-1.5">
 						<Label for="launch-labels">Tile Labels</Label>
@@ -380,12 +442,13 @@
 						<select
 							id="launch-timer"
 							class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-							bind:value={timerSec}
+							bind:value={timerMode}
 						>
-							<option value={0}>Off</option>
-							<option value={15}>15 seconds</option>
-							<option value={30}>30 seconds</option>
-							<option value={60}>60 seconds</option>
+							<option value="per_question">Per question (10s MC / 20s Open)</option>
+							<option value="off">Off</option>
+							<option value="15">All questions: 15s</option>
+							<option value="30">All questions: 30s</option>
+							<option value="60">All questions: 60s</option>
 						</select>
 					</div>
 				</div>
@@ -445,7 +508,7 @@
 				<div>
 					<Card.Title class="text-base">4. Customize Teams ({teams.length})</Card.Title>
 					<Card.Description class="text-xs">
-						Pick 2–6 standalone teams with custom names and arcade mascots.
+						Pick {MIN_TEAMS}–{MAX_TEAMS} standalone teams with custom names and arcade mascots.
 					</Card.Description>
 				</div>
 				<div class="flex items-center gap-2">
