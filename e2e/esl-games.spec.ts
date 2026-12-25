@@ -89,6 +89,21 @@ test.describe('ESL Review Games @esl', () => {
 		// 5. Fullscreen play mode hides the ESL nav bar
 		await expect(page.getByTestId('esl.nav')).toBeHidden();
 		await expect(page.getByTestId('brawl.board')).toBeVisible();
+		await expect
+			.poll(async () => {
+				const imgs = await page
+					.locator('img[src^="/api/esl/game-assets/brawl-arena/"]')
+					.evaluateAll((nodes) =>
+						nodes.map((node) => {
+							if (!(node instanceof HTMLImageElement)) {
+								return { complete: false, width: 0 };
+							}
+							return { complete: node.complete, width: node.naturalWidth };
+						})
+					);
+				return imgs.length > 0 && imgs.every((img) => img.complete && img.width > 0);
+			})
+			.toBe(true);
 		await expect(page.getByText('3/3 tiles left')).toBeVisible();
 
 		// 6. Open tile 1 and answer correctly (works whether MC or Open Prompt was shuffled to tile 1)
@@ -129,5 +144,66 @@ test.describe('ESL Review Games @esl', () => {
 		await page.getByTestId('brawl.play-again').click();
 		await expect(page.getByTestId('brawl.board')).toBeVisible();
 		await expect(page.getByText('3/3 tiles left')).toBeVisible();
+	});
+
+	test('auth-gates Brawl Arena media assets behind active ESL staff login', async ({
+		page,
+		browser
+	}) => {
+		const url = (path: string) => new URL(path, page.url()).toString();
+
+		// Old public static path must be gone
+		const legacyRes = await page.request.get(url('/games/brawl-arena/brand/logo.webp'));
+		expect(legacyRes.status()).toBe(404);
+
+		// Unauthenticated callers get 401 for both real and non-existent paths (no enumeration)
+		const unauthContext = await browser.newContext({
+			storageState: { cookies: [], origins: [] }
+		});
+		try {
+			const unauthReal = await unauthContext.request.get(
+				url('/api/esl/game-assets/brawl-arena/brand/logo.webp')
+			);
+			expect(unauthReal.status()).toBe(401);
+			expect(unauthReal.headers()['cache-control']).toBe('no-store');
+
+			const unauthFake = await unauthContext.request.get(
+				url('/api/esl/game-assets/brawl-arena/does-not-exist.webp')
+			);
+			expect(unauthFake.status()).toBe(401);
+		} finally {
+			await unauthContext.close();
+		}
+
+		// International-only teacher (not ESL staff) gets 403
+		const intlContext = await browser.newContext({
+			storageState: 'e2e/.auth/teacher.json'
+		});
+		try {
+			const intlRes = await intlContext.request.get(
+				url('/api/esl/game-assets/brawl-arena/brand/logo.webp')
+			);
+			expect(intlRes.status()).toBe(403);
+		} finally {
+			await intlContext.close();
+		}
+
+		// Active ESL staff gets 200 with private immutable cache headers
+		const logoRes = await page.request.get(url('/api/esl/game-assets/brawl-arena/brand/logo.webp'));
+		expect(logoRes.status()).toBe(200);
+		expect(logoRes.headers()['content-type']).toBe('image/webp');
+		expect(logoRes.headers()['cache-control']).toBe('private, max-age=2592000, immutable');
+		expect(logoRes.headers()['vary']).toContain('Cookie');
+		expect((await logoRes.body()).byteLength).toBeGreaterThan(0);
+
+		// Range requests return 206 partial content for MP3 audio
+		const audioRes = await page.request.get(
+			url('/api/esl/game-assets/brawl-arena/sfx/correct.mp3'),
+			{ headers: { Range: 'bytes=0-63' } }
+		);
+		expect(audioRes.status()).toBe(206);
+		expect(audioRes.headers()['content-type']).toBe('audio/mpeg');
+		expect(audioRes.headers()['content-range']).toMatch(/^bytes 0-63\/\d+$/);
+		expect((await audioRes.body()).byteLength).toBe(64);
 	});
 });

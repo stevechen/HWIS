@@ -1,12 +1,16 @@
-import { createHash } from 'node:crypto';
 import { JWT } from 'google-auth-library';
 import { resolveDriveCredential } from '$convex/shared/drive_backup_target';
 import { isValidDriveFileId, resizeDriveThumbnailLink } from '$convex/shared/esl_student_photos';
+import {
+	clearEslStaffAuthCache,
+	hashAuthToken,
+	isCachedActiveEslStaff
+} from '$lib/server/esl-staff-auth';
+
+export { hashAuthToken, isCachedActiveEslStaff };
 
 const DRIVE_READONLY_SCOPES = ['https://www.googleapis.com/auth/drive.readonly'];
 const TOKEN_TTL_MS = 50 * 60 * 1000;
-const STAFF_AUTH_TTL_MS = 60 * 1000;
-const MAX_AUTH_CACHE_ENTRIES = 128;
 
 type CachedAccessToken = {
 	cacheKey: string;
@@ -14,43 +18,11 @@ type CachedAccessToken = {
 	expiresAt: number;
 };
 
-type CachedAuthDecision = {
-	allowed: boolean;
-	expiresAt: number;
-};
-
 let cachedDriveToken: CachedAccessToken | null = null;
-const staffAuthCache = new Map<string, CachedAuthDecision>();
 
 export function clearDrivePhotoServerCaches() {
 	cachedDriveToken = null;
-	staffAuthCache.clear();
-}
-
-export function hashAuthToken(token: string): string {
-	return createHash('sha256').update(token).digest('hex');
-}
-
-export async function isCachedActiveEslStaff(
-	token: string,
-	verify: () => Promise<boolean>,
-	now = Date.now()
-): Promise<boolean> {
-	const key = hashAuthToken(token);
-	const cached = staffAuthCache.get(key);
-	if (cached && cached.expiresAt > now) {
-		return cached.allowed;
-	}
-
-	const allowed = await verify();
-	if (staffAuthCache.size >= MAX_AUTH_CACHE_ENTRIES) {
-		staffAuthCache.clear();
-	}
-	staffAuthCache.set(key, {
-		allowed,
-		expiresAt: now + STAFF_AUTH_TTL_MS
-	});
-	return allowed;
+	clearEslStaffAuthCache();
 }
 
 export type DrivePhotoEnv = {

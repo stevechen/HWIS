@@ -1,14 +1,7 @@
 import { env } from '$env/dynamic/private';
-import { createConvexHttpClient } from '@mmailaender/convex-better-auth-svelte/sveltekit';
-import { api } from '$convex/_generated/api';
-import { isActiveEslStaff } from '$convex/shared/authorization';
 import { isValidDriveFileId } from '$convex/shared/esl_student_photos';
-import { getConvexUrlFromToken } from '$lib/server/convex-url';
-import {
-	fetchDriveStudentPhoto,
-	getDrivePhotoAccessToken,
-	isCachedActiveEslStaff
-} from '$lib/server/drive-student-photo';
+import { fetchDriveStudentPhoto, getDrivePhotoAccessToken } from '$lib/server/drive-student-photo';
+import { verifyActiveEslStaffToken } from '$lib/server/esl-staff-auth';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
@@ -22,16 +15,7 @@ export const GET: RequestHandler = async (event) => {
 		return new Response('Unauthorized', { status: 401 });
 	}
 
-	const allowed = await isCachedActiveEslStaff(token, async () => {
-		try {
-			const convexUrl = await getConvexUrlFromToken(token, env.CONVEX_URL || env.PUBLIC_CONVEX_URL);
-			const client = createConvexHttpClient({ token, convexUrl });
-			const profile = await client.query(api.users.profile, {});
-			return profile?.user ? isActiveEslStaff(profile.user) : false;
-		} catch {
-			return false;
-		}
-	});
+	const allowed = await verifyActiveEslStaffToken(token, env.CONVEX_URL || env.PUBLIC_CONVEX_URL);
 
 	if (!allowed) {
 		return new Response('Forbidden', { status: 403 });

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { ARCADE_MASCOTS } from '$lib/games/mascots';
 import {
 	BRAWL_ASSETS,
+	BRAWL_ASSET_URL_PREFIX,
 	getFishingSpriteUrl,
 	getMascotImageUrl,
 	getMinesweeperSpriteUrl,
@@ -12,23 +13,29 @@ import {
 	getTileBadgeUrl
 } from '$lib/games/brawl-assets';
 
-function publicPathToDisk(url: string): string {
-	return join(process.cwd(), 'static', url.replace(/^\//, ''));
+function assetUrlToDisk(url: string): string {
+	const prefix = `${BRAWL_ASSET_URL_PREFIX}/`;
+	expect(url.startsWith(prefix), `Unexpected asset URL prefix: ${url}`).toBe(true);
+	const relativePath = url.slice(prefix.length);
+	return join(process.cwd(), 'private', 'games', 'brawl-arena', relativePath);
 }
 
-describe('Brawl Arena swappable asset manifest', () => {
-	it('maps every mascot ID in ARCADE_MASCOTS to an existing mascot WebP asset', () => {
+describe('Brawl Arena auth-gated asset manifest', () => {
+	it('keeps Brawl Arena assets completely out of public static/', () => {
+		expect(existsSync(join(process.cwd(), 'static', 'games', 'brawl-arena'))).toBe(false);
+		expect(existsSync(join(process.cwd(), 'static', 'games'))).toBe(false);
+	});
+
+	it('maps every mascot ID in ARCADE_MASCOTS to an existing private mascot WebP asset', () => {
 		for (const mascot of ARCADE_MASCOTS) {
 			const url = getMascotImageUrl(mascot.id);
-			expect(url).toMatch(/^\/games\/brawl-arena\/mascots\/mascot-\d{2}\.webp$/);
-			expect(existsSync(publicPathToDisk(url)), `Missing asset for ${mascot.id}: ${url}`).toBe(
-				true
-			);
+			expect(url).toMatch(/^\/api\/esl\/game-assets\/brawl-arena\/mascots\/mascot-\d{2}\.webp$/);
+			expect(existsSync(assetUrlToDisk(url)), `Missing asset for ${mascot.id}: ${url}`).toBe(true);
 		}
 		expect(getMascotImageUrl('unknown-id')).toBe(BRAWL_ASSETS.mascots.blaze);
 	});
 
-	it('references existing files under static/games/brawl-arena for every manifest slot', () => {
+	it('references existing files under private/games/brawl-arena for every manifest slot', () => {
 		const allUrls: string[] = [
 			BRAWL_ASSETS.brand.logo,
 			BRAWL_ASSETS.brand.wordmark,
@@ -43,18 +50,18 @@ describe('Brawl Arena swappable asset manifest', () => {
 			...Object.values(BRAWL_ASSETS.sprites)
 		];
 
-		expect(allUrls.length).toBeGreaterThanOrEqual(85);
+		expect(allUrls.length).toBe(85);
 		for (const url of allUrls) {
-			expect(existsSync(publicPathToDisk(url)), `Missing asset file: ${url}`).toBe(true);
+			expect(existsSync(assetUrlToDisk(url)), `Missing asset file: ${url}`).toBe(true);
 		}
 	});
 
-	it('maps every SFX cue in BRAWL_ASSETS.sfx to an existing non-empty MP3 file', () => {
+	it('maps every SFX cue in BRAWL_ASSETS.sfx to an existing non-empty private MP3 file', () => {
 		const entries = Object.entries(BRAWL_ASSETS.sfx);
 		expect(entries.length).toBe(21);
 		for (const [name, url] of entries) {
-			expect(url).toMatch(/^\/games\/brawl-arena\/sfx\/[a-z0-9-]+\.mp3$/);
-			const diskPath = publicPathToDisk(url);
+			expect(url).toMatch(/^\/api\/esl\/game-assets\/brawl-arena\/sfx\/[a-z0-9-]+\.mp3$/);
+			const diskPath = assetUrlToDisk(url);
 			expect(existsSync(diskPath), `Missing SFX file for ${name}: ${url}`).toBe(true);
 			expect(statSync(diskPath).size, `Empty SFX file for ${name}: ${url}`).toBeGreaterThan(0);
 		}

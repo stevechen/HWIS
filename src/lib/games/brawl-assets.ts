@@ -1,14 +1,18 @@
 import type { BrawlMiniGameId, MinesweeperCell, RewardEffect } from '$convex/shared/games/types';
 
 /**
- * TEMPORARY TEST ASSETS — files under `static/games/brawl-arena/` were extracted
- * from `Brawl Stars Template copy.pptx` for internal testing only. Replace those
- * `.webp` artwork files and `sfx/*.mp3` audio files in place with original
- * assets next week; no component edits are needed because every image and sound
- * path flows through this manifest.
- * See `static/games/brawl-arena/ASSET_SWAP_GUIDE.md`.
+ * PRIVATE AUTH-GATED ASSETS — files under `private/games/brawl-arena/` were
+ * extracted from `Brawl Stars Template copy.pptx` for internal school ESL
+ * classroom use only and are NEVER placed in public `static/`. They are served
+ * exclusively to authenticated active ESL staff via
+ * `src/routes/api/esl/game-assets/[...path]/+server.ts`. Replace those `.webp`
+ * artwork files and `sfx/*.mp3` audio files in place with original assets
+ * before any public or external release; no component edits are needed because
+ * every image and sound path flows through this manifest.
+ * See `private/games/brawl-arena/ASSET_SWAP_GUIDE.md`.
  */
-const BASE = '/games/brawl-arena';
+export const BRAWL_ASSET_URL_PREFIX = '/api/esl/game-assets/brawl-arena';
+const BASE = BRAWL_ASSET_URL_PREFIX;
 
 export const BRAWL_ASSETS = {
 	brand: {
