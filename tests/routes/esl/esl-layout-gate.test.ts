@@ -4,6 +4,14 @@ import { render } from 'vitest-browser-svelte';
 import { createRawSnippet } from 'svelte';
 import { buildViewerSession, type ViewerSessionConfig } from '../../mocks/route-mocks';
 
+const mockPageState = vi.hoisted(() => ({
+	url: new URL('http://localhost/esl')
+}));
+
+vi.mock('$app/state', () => ({
+	page: mockPageState
+}));
+
 vi.mock('$app/navigation', () => ({
 	goto: (...args: unknown[]) => gotoMock(...args)
 }));
@@ -42,6 +50,7 @@ function renderEslLayout() {
 describe('esl layout auth gate', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockPageState.url = new URL('http://localhost/esl');
 	});
 
 	it('shows a spinner and does not bounce while the session is still loading', async () => {
@@ -96,7 +105,21 @@ describe('esl layout auth gate', () => {
 
 		await expect.element(page.getByTestId('esl.nav.schedule')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl.nav.calendar')).toBeInTheDocument();
+		await expect.element(page.getByTestId('esl.nav.games')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl.nav.admin')).not.toBeInTheDocument();
+	});
+
+	it('hides the ESL navigation bar during fullscreen game play', async () => {
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(
+			viewerFor({ role: 'teacher', status: 'active', departmentRoles: { esl: 'teacher' } })
+		);
+		mockPageState.url = new URL('http://localhost/esl/games/play/session-123');
+
+		renderEslLayout();
+
+		await expect.element(page.getByTestId('esl.nav')).not.toBeInTheDocument();
+		await expect.element(page.getByText('ESL CONTENT')).toBeInTheDocument();
 	});
 
 	it('renders the ESL shell for a super user without explicit departmentRoles', async () => {

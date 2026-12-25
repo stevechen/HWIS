@@ -446,6 +446,590 @@ export function randomizeFrontPackedSeats<StudentId extends string>(args: {
 	};
 }
 
+function buildFourWayAdjacencyList(slots: readonly GridCoordinate[]): number[][] {
+	return slots.map((a, i) => {
+		const neighbors: number[] = [];
+		for (let j = 0; j < slots.length; j++) {
+			if (i !== j && Math.abs(a.x - slots[j].x) + Math.abs(a.y - slots[j].y) === 1) {
+				neighbors.push(j);
+			}
+		}
+		return neighbors;
+	});
+}
+
+function countConnectedComponents(
+	indices: readonly number[],
+	fourWayNeighbors: readonly number[][]
+): number {
+	if (indices.length === 0) return 0;
+	const memberSet = new Set(indices);
+	const visited = new Set<number>();
+	let components = 0;
+	for (const start of indices) {
+		if (visited.has(start)) continue;
+		components += 1;
+		const queue = [start];
+		visited.add(start);
+		while (queue.length > 0) {
+			const node = queue.shift()!;
+			for (const nb of fourWayNeighbors[node]) {
+				if (memberSet.has(nb) && !visited.has(nb)) {
+					visited.add(nb);
+					queue.push(nb);
+				}
+			}
+		}
+	}
+	return components;
+}
+
+function clusterShapePenalty(
+	cluster: readonly number[],
+	slots: readonly GridCoordinate[],
+	fourWayNeighbors: readonly number[][]
+): number {
+	if (cluster.length <= 1) return 0;
+	const memberSet = new Set(cluster);
+	let minX = Infinity;
+	let maxX = -Infinity;
+	let minY = Infinity;
+	let maxY = -Infinity;
+	let perimeter = 0;
+	for (const idx of cluster) {
+		const slot = slots[idx];
+		if (slot.x < minX) minX = slot.x;
+		if (slot.x > maxX) maxX = slot.x;
+		if (slot.y < minY) minY = slot.y;
+		if (slot.y > maxY) maxY = slot.y;
+		let internalEdges = 0;
+		for (const nb of fourWayNeighbors[idx]) {
+			if (memberSet.has(nb)) internalEdges += 1;
+		}
+		perimeter += 4 - internalEdges;
+	}
+	const w = maxX - minX + 1;
+	const h = maxY - minY + 1;
+	const idealMaxDim = Math.ceil(Math.sqrt(cluster.length));
+	const maxDim = Math.max(w, h);
+	const minDim = Math.min(w, h);
+	const dimOverflow = Math.max(0, maxDim - idealMaxDim);
+	const linePenalty = cluster.length >= 3 && minDim === 1 ? (cluster.length - 1) * 4 : 0;
+	const holePenalty = (w * h - cluster.length) * 1.5;
+	return perimeter + dimOverflow * 8 + linePenalty + holePenalty;
+}
+
+function clusterFrontCenterBias(
+	clusters: readonly (readonly number[])[],
+	slots: readonly GridCoordinate[],
+	cols: number
+): number {
+	const midX = (cols - 1) / 2;
+	let sum = 0;
+	for (const cluster of clusters) {
+		for (const idx of cluster) {
+			sum += slots[idx].y * 1.2 + Math.abs(slots[idx].x - midX) * 0.25;
+		}
+	}
+	return sum;
+}
+
+function countNullableSlotConflicts<StudentId extends string>(
+	assignment: readonly (StudentId | null)[],
+	slotNeighbors: readonly number[][],
+	forbidden: ReadonlyMap<StudentId, ReadonlySet<StudentId>>
+): number {
+	let doubleCount = 0;
+	for (let i = 0; i < assignment.length; i++) {
+		const student = assignment[i];
+		if (student === null) continue;
+		const banned = forbidden.get(student);
+		if (!banned || banned.size === 0) continue;
+		for (const neighborIdx of slotNeighbors[i]) {
+			const other = assignment[neighborIdx];
+			if (other !== null && banned.has(other)) {
+				doubleCount++;
+			}
+		}
+	}
+	return doubleCount / 2;
+}
+
+export type SuggestGroupedSeatsResult<StudentId extends string = string> = {
+	seats: SeatPlacement<StudentId>[];
+	unseatedIds: StudentId[];
+	conflicts: SeatingConflict<StudentId>[];
+};
+
+/**
+ * Auto-suggest a grouped seating chart placing each team's students in a tight,
+ * contiguous 4-way connected 2D cluster while minimizing 8-way `avoidGroups`
+ * conflicts across cluster borders (and within clusters where unavoidable).
+ */
+export function suggestGroupedSeats<StudentId extends string>(args: {
+	teams: readonly { id: string; studentIds: readonly StudentId[] }[];
+	avoidGroups: readonly AvoidGroup<StudentId>[];
+	cols?: number;
+	rows?: number;
+	rng?: () => number;
+	restarts?: number;
+}): SuggestGroupedSeatsResult<StudentId> {
+	const cols = args.cols ?? DEFAULT_SEATING_COLS;
+	const rows = args.rows ?? DEFAULT_SEATING_ROWS;
+	const rng = args.rng ?? Math.random;
+	const restarts = Math.max(1, args.restarts ?? 32);
+
+	const seen = new Set<StudentId>();
+	const normalizedTeams: { id: string; studentIds: StudentId[] }[] = [];
+	const allUnique: StudentId[] = [];
+	for (const team of args.teams) {
+		const members: StudentId[] = [];
+		for (const studentId of team.studentIds) {
+			if (seen.has(studentId)) continue;
+			seen.add(studentId);
+			members.push(studentId);
+			allUnique.push(studentId);
+		}
+		if (members.length > 0) {
+			normalizedTeams.push({ id: team.id, studentIds: members });
+		}
+	}
+
+	if (normalizedTeams.length === 0) {
+		return { seats: [], unseatedIds: [], conflicts: [] };
+	}
+
+	const capacity = Math.max(0, cols * rows);
+
+	// Cap total seated across teams to grid capacity, placing overflow in unseatedIds.
+	const seatedTeams: { id: string; studentIds: StudentId[] }[] = [];
+	const unseatedIds: StudentId[] = [];
+	let remainingCapacity = capacity;
+	for (const team of normalizedTeams) {
+		if (remainingCapacity <= 0) {
+			unseatedIds.push(...team.studentIds);
+			continue;
+		}
+		const take = Math.min(team.studentIds.length, remainingCapacity);
+		seatedTeams.push({ id: team.id, studentIds: team.studentIds.slice(0, take) });
+		if (take < team.studentIds.length) {
+			unseatedIds.push(...team.studentIds.slice(take));
+		}
+		remainingCapacity -= take;
+	}
+
+	const totalSeated = seatedTeams.reduce((sum, team) => sum + team.studentIds.length, 0);
+	if (totalSeated === 0) {
+		return { seats: [], unseatedIds, conflicts: [] };
+	}
+
+	const packedSlots = frontPackedGridSlots(totalSeated, cols, rows);
+	const fullSlots: GridCoordinate[] = [];
+	if (totalSeated < capacity) {
+		for (let y = 0; y < rows; y++) {
+			for (let x = 0; x < cols; x++) {
+				fullSlots.push({ x, y });
+			}
+		}
+	}
+
+	const modes: readonly ('full' | 'packed')[] =
+		totalSeated < capacity ? ['full', 'packed'] : ['packed'];
+	const forbidden = buildForbiddenMap(args.avoidGroups);
+
+	const FRAGMENT_WEIGHT = 50000;
+	const CONFLICT_WEIGHT = 10000;
+	const SHAPE_WEIGHT = 20;
+
+	let bestSlots: GridCoordinate[] = packedSlots;
+	let bestAssignment: (StudentId | null)[] = allUnique.slice(0, packedSlots.length);
+	let bestScore = Infinity;
+
+	const teamOrderBase = seatedTeams.map((_, idx) => idx);
+	const midX = (cols - 1) / 2;
+
+	for (const mode of modes) {
+		const slots = mode === 'full' ? fullSlots : packedSlots;
+		const fourWayNeighbors = buildFourWayAdjacencyList(slots);
+		const eightWayNeighbors = buildAdjacencyList(slots);
+		const slotCount = slots.length;
+		const slotIndexByCoord = new Map<string, number>();
+		if (mode === 'full') {
+			for (let i = 0; i < slots.length; i++) {
+				slotIndexByCoord.set(`${slots[i].x},${slots[i].y}`, i);
+			}
+		}
+
+		const fullRuns = Math.max(1, Math.ceil(restarts * 0.65));
+		const runs =
+			modes.length === 1 ? restarts : mode === 'full' ? fullRuns : Math.max(1, restarts - fullRuns);
+
+		for (let attempt = 0; attempt < runs; attempt++) {
+			const order =
+				attempt === 0
+					? [...teamOrderBase].sort(
+							(a, b) => seatedTeams[b].studentIds.length - seatedTeams[a].studentIds.length
+						)
+					: shuffleInPlace([...teamOrderBase], rng);
+
+			const unassigned = new Set<number>(Array.from({ length: slotCount }, (_, idx) => idx));
+			const clusters: number[][] = Array.from({ length: seatedTeams.length }, () => []);
+
+			for (const teamIdx of order) {
+				const size = seatedTeams[teamIdx].studentIds.length;
+				const idealMaxDim = Math.ceil(Math.sqrt(size));
+				const cluster: number[] = [];
+
+				// Choose seed: prefer front rows (low y), corners/edges, and balanced centering.
+				const seedScored: { idx: number; score: number }[] = [];
+				let bestSeedScore = Infinity;
+				for (const idx of unassigned) {
+					let deg = 0;
+					let adjUsed = 0;
+					for (const nb of fourWayNeighbors[idx]) {
+						if (unassigned.has(nb)) deg += 1;
+						else adjUsed += 1;
+					}
+					const slot = slots[idx];
+					const seedScore =
+						slot.y * 3 +
+						deg * 0.8 +
+						(mode === 'full' && attempt % 2 === 1 ? -adjUsed * 0.5 : 0) +
+						Math.abs(slot.x - midX) * 0.2;
+					seedScored.push({ idx, score: seedScore });
+					if (seedScore < bestSeedScore) bestSeedScore = seedScore;
+				}
+				const seedCandidates = seedScored
+					.filter((item) => item.score <= bestSeedScore + 0.6)
+					.map((item) => item.idx);
+				const seed =
+					seedCandidates.length > 0
+						? seedCandidates[Math.floor(rng() * seedCandidates.length)]
+						: unassigned.values().next().value!;
+				unassigned.delete(seed);
+				cluster.push(seed);
+				let curMinX = slots[seed].x;
+				let curMaxX = slots[seed].x;
+				let curMinY = slots[seed].y;
+				let curMaxY = slots[seed].y;
+
+				while (cluster.length < size && unassigned.size > 0) {
+					const clusterSet = new Set(cluster);
+					let bestNext: number[] = [];
+					let bestCandScore = -Infinity;
+
+					for (const idx of unassigned) {
+						let clusterAdj = 0;
+						let remDeg = 0;
+						for (const nb of fourWayNeighbors[idx]) {
+							if (clusterSet.has(nb)) clusterAdj += 1;
+							else if (unassigned.has(nb)) remDeg += 1;
+						}
+						if (clusterAdj === 0) continue;
+
+						const slot = slots[idx];
+						const nextW = Math.max(curMaxX, slot.x) - Math.min(curMinX, slot.x) + 1;
+						const nextH = Math.max(curMaxY, slot.y) - Math.min(curMinY, slot.y) + 1;
+						const nextSize = cluster.length + 1;
+						const dimOverflow = Math.max(0, Math.max(nextW, nextH) - idealMaxDim);
+						const linePen = nextSize >= 3 && Math.min(nextW, nextH) === 1 ? 14 : 0;
+						const areaPen = (nextW * nextH - nextSize) * 2;
+						const candScore =
+							clusterAdj * 16 - dimOverflow * 18 - linePen - areaPen - slot.y * 1.5 - remDeg * 0.4;
+						if (candScore > bestCandScore + 1e-6) {
+							bestCandScore = candScore;
+							bestNext = [idx];
+						} else if (Math.abs(candScore - bestCandScore) <= 1e-6) {
+							bestNext.push(idx);
+						}
+					}
+
+					let chosen: number;
+					if (bestNext.length > 0) {
+						chosen = bestNext[Math.floor(rng() * bestNext.length)];
+					} else {
+						// Fallback if disconnected pocket remains: pick nearest unassigned slot to cluster.
+						let minDist = Infinity;
+						let nearest: number[] = [];
+						for (const idx of unassigned) {
+							let d = Infinity;
+							for (const cIdx of cluster) {
+								const manhattan =
+									Math.abs(slots[idx].x - slots[cIdx].x) + Math.abs(slots[idx].y - slots[cIdx].y);
+								if (manhattan < d) d = manhattan;
+							}
+							if (d < minDist) {
+								minDist = d;
+								nearest = [idx];
+							} else if (d === minDist) {
+								nearest.push(idx);
+							}
+						}
+						chosen = nearest[Math.floor(rng() * nearest.length)];
+					}
+					unassigned.delete(chosen);
+					cluster.push(chosen);
+					const chosenSlot = slots[chosen];
+					if (chosenSlot.x < curMinX) curMinX = chosenSlot.x;
+					if (chosenSlot.x > curMaxX) curMaxX = chosenSlot.x;
+					if (chosenSlot.y < curMinY) curMinY = chosenSlot.y;
+					if (chosenSlot.y > curMaxY) curMaxY = chosenSlot.y;
+				}
+				clusters[teamIdx] = cluster;
+			}
+
+			// Populate assignment from team member order (shuffled after attempt 0).
+			const assignment: (StudentId | null)[] = new Array<StudentId | null>(slotCount).fill(null);
+			let fragmentedTeams = 0;
+			let totalShape = 0;
+
+			for (let teamIdx = 0; teamIdx < seatedTeams.length; teamIdx++) {
+				const cluster = clusters[teamIdx];
+				const members =
+					attempt === 0
+						? [...seatedTeams[teamIdx].studentIds]
+						: shuffleInPlace([...seatedTeams[teamIdx].studentIds], rng);
+				for (let k = 0; k < cluster.length; k++) {
+					assignment[cluster[k]] = members[k];
+				}
+				const components = countConnectedComponents(cluster, fourWayNeighbors);
+				if (components > 1) fragmentedTeams += components - 1;
+				totalShape += clusterShapePenalty(cluster, slots, fourWayNeighbors);
+			}
+
+			let conflicts = countNullableSlotConflicts(assignment, eightWayNeighbors, forbidden);
+
+			const hillClimbWithin = () => {
+				for (let step = 0; step < 50 && conflicts > 0; step++) {
+					let improved = false;
+					for (const cluster of clusters) {
+						if (cluster.length < 2) continue;
+						for (let a = 0; a < cluster.length; a++) {
+							for (let b = a + 1; b < cluster.length; b++) {
+								const i = cluster[a];
+								const j = cluster[b];
+								const tmp = assignment[i];
+								assignment[i] = assignment[j];
+								assignment[j] = tmp;
+								const nextConflicts = countNullableSlotConflicts(
+									assignment,
+									eightWayNeighbors,
+									forbidden
+								);
+								if (nextConflicts < conflicts) {
+									conflicts = nextConflicts;
+									improved = true;
+								} else {
+									assignment[j] = assignment[i];
+									assignment[i] = tmp;
+								}
+							}
+						}
+					}
+					if (!improved) break;
+				}
+			};
+
+			// Hill climb 1: swap students within the same team cluster to push keep-apart pairs off borders.
+			hillClimbWithin();
+
+			// Hill climb 2: swap whole clusters between equal-sized teams to separate cross-team conflicts.
+			for (let step = 0; step < 20 && conflicts > 0; step++) {
+				let improved = false;
+				for (let tA = 0; tA < clusters.length; tA++) {
+					for (let tB = tA + 1; tB < clusters.length; tB++) {
+						const cA = clusters[tA];
+						const cB = clusters[tB];
+						if (cA.length !== cB.length || cA.length === 0) continue;
+						for (let k = 0; k < cA.length; k++) {
+							const tmp = assignment[cA[k]];
+							assignment[cA[k]] = assignment[cB[k]];
+							assignment[cB[k]] = tmp;
+						}
+						const nextConflicts = countNullableSlotConflicts(
+							assignment,
+							eightWayNeighbors,
+							forbidden
+						);
+						if (nextConflicts < conflicts) {
+							conflicts = nextConflicts;
+							const tmpCluster = clusters[tA];
+							clusters[tA] = clusters[tB];
+							clusters[tB] = tmpCluster;
+							improved = true;
+						} else {
+							for (let k = 0; k < cA.length; k++) {
+								const tmp = assignment[cA[k]];
+								assignment[cA[k]] = assignment[cB[k]];
+								assignment[cB[k]] = tmp;
+							}
+						}
+					}
+				}
+				if (!improved) break;
+			}
+
+			// Re-run within-cluster swaps after swapping whole clusters.
+			if (conflicts > 0) {
+				hillClimbWithin();
+			}
+
+			// Hill climb 3: on full grids with empty cells, nudge conflicting students or whole clusters.
+			if (mode === 'full' && conflicts > 0) {
+				let movedShape = false;
+				const DIRECTIONS: readonly (readonly [number, number])[] = [
+					[1, 0],
+					[-1, 0],
+					[0, 1],
+					[0, -1]
+				];
+				for (let step = 0; step < 30 && conflicts > 0; step++) {
+					let improved = false;
+					for (let t = 0; t < clusters.length; t++) {
+						const cluster = clusters[t];
+						for (let pos = 0; pos < cluster.length; pos++) {
+							const oldIdx = cluster[pos];
+							const student = assignment[oldIdx];
+							if (student === null) continue;
+							const banned = forbidden.get(student);
+							if (!banned || banned.size === 0) continue;
+							const hasConflict = eightWayNeighbors[oldIdx].some((nb) => {
+								const other = assignment[nb];
+								return other !== null && banned.has(other);
+							});
+							if (!hasConflict) continue;
+
+							const candidates = new Set<number>();
+							for (const cIdx of cluster) {
+								if (cIdx === oldIdx) continue;
+								for (const nb of fourWayNeighbors[cIdx]) {
+									if (assignment[nb] === null) candidates.add(nb);
+								}
+							}
+							for (const newIdx of candidates) {
+								cluster[pos] = newIdx;
+								if (countConnectedComponents(cluster, fourWayNeighbors) !== 1) {
+									cluster[pos] = oldIdx;
+									continue;
+								}
+								assignment[oldIdx] = null;
+								assignment[newIdx] = student;
+								const nextConflicts = countNullableSlotConflicts(
+									assignment,
+									eightWayNeighbors,
+									forbidden
+								);
+								if (nextConflicts < conflicts) {
+									conflicts = nextConflicts;
+									improved = true;
+									movedShape = true;
+									break;
+								} else {
+									assignment[newIdx] = null;
+									assignment[oldIdx] = student;
+									cluster[pos] = oldIdx;
+								}
+							}
+							if (improved) break;
+						}
+						if (improved) break;
+
+						// Also try translating the entire conflicting cluster by one cardinal step.
+						const clusterHasConflict = cluster.some((idx) => {
+							const student = assignment[idx];
+							if (student === null) return false;
+							const banned = forbidden.get(student);
+							if (!banned || banned.size === 0) return false;
+							return eightWayNeighbors[idx].some((nb) => {
+								const other = assignment[nb];
+								return other !== null && banned.has(other);
+							});
+						});
+						if (!clusterHasConflict) continue;
+
+						const clusterSet = new Set(cluster);
+						for (const [dx, dy] of DIRECTIONS) {
+							const nextIndices: number[] = [];
+							let valid = true;
+							for (const idx of cluster) {
+								const dest = slotIndexByCoord.get(`${slots[idx].x + dx},${slots[idx].y + dy}`);
+								if (dest === undefined || (assignment[dest] !== null && !clusterSet.has(dest))) {
+									valid = false;
+									break;
+								}
+								nextIndices.push(dest);
+							}
+							if (!valid) continue;
+
+							const oldMembers = cluster.map((idx) => assignment[idx]);
+							for (const idx of cluster) assignment[idx] = null;
+							for (let k = 0; k < nextIndices.length; k++) {
+								assignment[nextIndices[k]] = oldMembers[k];
+							}
+							const nextConflicts = countNullableSlotConflicts(
+								assignment,
+								eightWayNeighbors,
+								forbidden
+							);
+							if (nextConflicts < conflicts) {
+								conflicts = nextConflicts;
+								clusters[t] = nextIndices;
+								improved = true;
+								movedShape = true;
+								break;
+							} else {
+								for (const idx of nextIndices) assignment[idx] = null;
+								for (let k = 0; k < cluster.length; k++) {
+									assignment[cluster[k]] = oldMembers[k];
+								}
+							}
+						}
+						if (improved) break;
+					}
+					if (!improved) break;
+				}
+				if (movedShape) {
+					totalShape = clusters.reduce(
+						(acc, cluster) => acc + clusterShapePenalty(cluster, slots, fourWayNeighbors),
+						0
+					);
+				}
+			}
+
+			const frontBias = clusterFrontCenterBias(clusters, slots, cols);
+			const score =
+				fragmentedTeams * FRAGMENT_WEIGHT +
+				conflicts * CONFLICT_WEIGHT +
+				totalShape * SHAPE_WEIGHT +
+				frontBias;
+			if (score < bestScore) {
+				bestScore = score;
+				bestSlots = slots;
+				bestAssignment = [...assignment];
+			}
+		}
+	}
+
+	const seats: SeatPlacement<StudentId>[] = [];
+	for (let index = 0; index < bestSlots.length; index++) {
+		const studentId = bestAssignment[index];
+		if (studentId === null) continue;
+		const slot = bestSlots[index];
+		seats.push({
+			seatId: gridSeatId(slot.x, slot.y),
+			studentId,
+			x: slot.x,
+			y: slot.y
+		});
+	}
+
+	return {
+		seats,
+		unseatedIds,
+		conflicts: findSeatingConflicts(seats, args.avoidGroups)
+	};
+}
+
 /**
  * Pure seat manipulation helpers for the working draft (drag-and-drop & tap-to-swap).
  */

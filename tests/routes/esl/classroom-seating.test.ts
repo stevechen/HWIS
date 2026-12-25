@@ -422,8 +422,25 @@ describe('ESL Classroom Hub & Seating Chart UI', () => {
 			.toHaveTextContent('Alice');
 		await expect.element(page.getByTestId('print-seat.0.0')).toHaveTextContent('Jason L.');
 
-		// Notes whitespace exists
+		// Notes whitespace and date grid exist by default
 		await expect.element(page.getByTestId('seating.paper-notes')).toBeVisible();
+		await expect.element(page.getByTestId('seating.paper-table')).toBeVisible();
+
+		// Independent toggles hide Notes and Date Grid so the seat chart fills the A4 page
+		await page.getByTestId('seating.paper-show-notes').click();
+		await expect.element(page.getByTestId('seating.paper-notes')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('seating.paper-table')).toBeVisible();
+
+		await page.getByTestId('seating.paper-show-date-grid').click();
+		await expect.element(page.getByTestId('seating.paper-table')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('seating.paper-block')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('seating.paper-extra-cols')).not.toBeInTheDocument();
+
+		// Re-enable both toggles
+		await page.getByTestId('seating.paper-show-notes').click();
+		await page.getByTestId('seating.paper-show-date-grid').click();
+		await expect.element(page.getByTestId('seating.paper-notes')).toBeVisible();
+		await expect.element(page.getByTestId('seating.paper-table')).toBeVisible();
 
 		// Saving duplicate labels invokes saveNameSuffixes and collapses the prompt once all duplicates are labeled
 		await page.getByTestId('seating.save-suffixes').click();

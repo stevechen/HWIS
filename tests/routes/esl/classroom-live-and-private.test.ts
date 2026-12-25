@@ -1,0 +1,1785 @@
+import { getFunctionName, type FunctionReference } from 'convex/server';
+import { page } from 'vite-plus/test/browser';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { render } from 'vitest-browser-svelte';
+import { createConvexQueryRouter, queryResult } from '$src/../tests/mocks/convex';
+import type { Id } from '$convex/_generated/dataModel';
+import {
+	cloneDefaultClassroomBehaviors,
+	cloneDefaultClassroomRewards,
+	DEFAULT_SHORTCUT_CODES
+} from '$convex/shared/esl_classroom';
+import type { BrawlArenaConfig, BrawlArenaState } from '$convex/shared/games/types';
+import type { SeatingStudent } from '$lib/components/esl/seating/types';
+
+const mockUseQuery = vi.fn();
+const mockMutation = vi.fn();
+
+vi.mock('convex-svelte', () => ({
+	useQuery: (...args: unknown[]) => mockUseQuery(...args),
+	useConvexClient: vi.fn(() => ({
+		mutation: (...args: unknown[]) => mockMutation(...args),
+		action: vi.fn().mockResolvedValue({}),
+		query: vi.fn().mockResolvedValue({})
+	}))
+}));
+
+vi.mock('$app/state', () => ({
+	page: {
+		params: { classId: 'class_g8_clil' },
+		url: new URL('http://localhost/esl/classroom/class_g8_clil')
+	}
+}));
+
+import ClassroomHubPage from '$src/routes/esl/classroom/+page.svelte';
+import ClassroomDetailPage from '$src/routes/esl/classroom/[classId]/+page.svelte';
+import PrivateGradesTab from '$lib/components/esl/classroom/PrivateGradesTab.svelte';
+import PrivateWorkspaceShell from '$lib/components/esl/classroom/PrivateWorkspaceShell.svelte';
+import BrawlArenaPlay from '$lib/components/games/brawl/BrawlArenaPlay.svelte';
+
+const STUDENTS: SeatingStudent[] = [
+	{
+		_id: 'stu_1' as Id<'esl_students'>,
+		englishName: 'Jason Lin',
+		chineseName: '林傑森',
+		schoolStudentId: '100001',
+		chineseClass: '01',
+		status: 'active'
+	},
+	{
+		_id: 'stu_2' as Id<'esl_students'>,
+		englishName: 'Jason Wang',
+		chineseName: '王傑森',
+		schoolStudentId: '100002',
+		chineseClass: '02',
+		status: 'active'
+	},
+	{
+		_id: 'stu_3' as Id<'esl_students'>,
+		englishName: 'Alice Chen',
+		chineseName: '陳愛麗',
+		schoolStudentId: '100003',
+		chineseClass: '01',
+		status: 'active'
+	},
+	{
+		_id: 'stu_4' as Id<'esl_students'>,
+		englishName: 'Bob Wu',
+		chineseName: '吳鮑伯',
+		schoolStudentId: '100004',
+		chineseClass: '03',
+		status: 'active'
+	},
+	{
+		_id: 'stu_disabled' as Id<'esl_students'>,
+		englishName: 'Former Kid',
+		chineseName: '轉學生',
+		schoolStudentId: '100099',
+		chineseClass: '01',
+		status: 'disabled'
+	}
+];
+
+const LABEL_MAP = new Map<Id<'esl_students'>, string>([
+	['stu_1' as Id<'esl_students'>, 'Jason L.'],
+	['stu_2' as Id<'esl_students'>, 'Jason W.'],
+	['stu_3' as Id<'esl_students'>, 'Alice'],
+	['stu_4' as Id<'esl_students'>, 'Bob']
+]);
+
+function makeWorkspace(type: 'CLIL' | 'Comm' | 'H10A' = 'CLIL') {
+	return {
+		class: {
+			_id: 'class_g8_clil' as Id<'esl_classes'>,
+			name: `G8 Elementary ${type}`,
+			type,
+			room: 'E201',
+			status: 'active' as const,
+			teacherId: 'user_teacher_1' as Id<'users'>,
+			teacherName: 'Teacher Alex'
+		},
+		cohort: {
+			_id: 'cohort_1' as Id<'esl_cohorts'>,
+			year: '2026-2027',
+			grade: type === 'H10A' ? 10 : 8,
+			level: type === 'H10A' ? 'A' : 'Elementary',
+			label: 'G8 Elementary 1',
+			status: 'active' as const
+		},
+		canEdit: true,
+		students: STUDENTS,
+		charts: [
+			{
+				_id: 'chart_1' as Id<'esl_seating_charts'>,
+				classId: 'class_g8_clil' as Id<'esl_classes'>,
+				name: 'Regular',
+				isActive: true,
+				layout: { kind: 'grid' as const, cols: 6, rows: 5, blackboardSide: 'front' as const },
+				seats: [
+					{ seatId: 'r0c0', studentId: 'stu_1' as Id<'esl_students'>, x: 0, y: 0 },
+					{ seatId: 'r0c1', studentId: 'stu_2' as Id<'esl_students'>, x: 1, y: 0 },
+					{ seatId: 'r0c2', studentId: 'stu_3' as Id<'esl_students'>, x: 2, y: 0 },
+					{ seatId: 'r0c3', studentId: 'stu_4' as Id<'esl_students'>, x: 3, y: 0 }
+				],
+				createdAt: 1000,
+				updatedAt: 2000
+			}
+		],
+		rules: {
+			avoidGroups: [{ id: 'rule_1', studentIds: ['stu_1', 'stu_2'] }],
+			nameSuffixes: [
+				{ studentId: 'stu_1' as Id<'esl_students'>, suffix: 'L.' },
+				{ studentId: 'stu_2' as Id<'esl_students'>, suffix: 'W.' }
+			],
+			noisyStudentIds: ['stu_1']
+		},
+		meetings: [{ day: 'Monday' as const, period: 2 }],
+		semesters: [
+			{
+				_id: 'sem_1' as Id<'esl_semesters'>,
+				year: '2026-2027',
+				term: 'S1' as const,
+				startDate: '2026-09-01'
+			}
+		],
+		selectedSemester: {
+			_id: 'sem_1' as Id<'esl_semesters'>,
+			year: '2026-2027',
+			term: 'S1' as const,
+			startDate: '2026-09-01',
+			derivedEnd: '2026-12-30'
+		},
+		semesterEvents: [
+			{ type: 'exam' as const, title: 'Exam 1', target: 'all' as const, date: '2026-10-15' }
+		]
+	};
+}
+
+function makeDefaultHandlers(
+	overrides: Record<
+		string,
+		ReturnType<typeof queryResult> | ((args: unknown) => ReturnType<typeof queryResult>)
+	> = {},
+	classType: 'CLIL' | 'Comm' | 'H10A' = 'CLIL'
+) {
+	return {
+		'esl/seating:getWorkspace': queryResult(makeWorkspace(classType)),
+		'esl/seating:listClassroomClasses': queryResult({
+			viewerId: 'user_teacher_1',
+			isEslAdmin: false,
+			classes: []
+		}),
+		'esl/classroom:getHubScheduleStatus': queryResult({ currentClass: null, nextClass: null }),
+		'esl/classroom:getSession': queryResult({
+			_id: 'sess_1',
+			classId: 'class_g8_clil',
+			semesterId: 'sem_1',
+			date: '2026-09-07',
+			entries: [
+				{ studentId: 'stu_1', schoolStudentId: '100001', att: 'present', plus: 3, minus: 0 },
+				{ studentId: 'stu_2', schoolStudentId: '100002', att: 'absent', plus: 0, minus: 2 },
+				{
+					studentId: 'stu_3',
+					schoolStudentId: '100003',
+					att: 'present',
+					plus: 1,
+					minus: 0,
+					noBook: true
+				}
+			],
+			updatedAt: 1000,
+			updatedBy: 'user_teacher_1'
+		}),
+		'esl/classroom:getPriorSemesterSummary': queryResult({
+			noBookDatesByStudent: { stu_3: ['2026-09-02', '2026-09-04'] },
+			noHwDatesByStudent: {},
+			consumedBookDatesByStudent: {},
+			consumedHwDatesByStudent: {},
+			mostRecentPrior: { date: '2026-09-04', absentStudentIds: ['stu_4'] }
+		}),
+		'esl/classroom:listSessionDates': queryResult(['2026-09-07', '2026-09-04']),
+		'esl/classroom:getSettings': queryResult({
+			thresholdM: 3,
+			thresholdW: 3,
+			demeritPointCap: 3,
+			showDisruptorsOnProjector: true,
+			showMissBadgesOnProjector: true,
+			bellCurveMean: 85,
+			bellCurveSd: 5,
+			bellCurveMin: 65,
+			bellCurveMax: 100,
+			bellCurveWeightM: 0,
+			bellCurveWeightW: 0,
+			bellCurveWeightLate: 1,
+			behaviors: cloneDefaultClassroomBehaviors(),
+			hasCustomBehaviors: false,
+			rewards: cloneDefaultClassroomRewards(),
+			hasCustomRewards: false
+		}),
+		'esl/classroom:getSemesterBalances': queryResult({
+			stu_1: { earned: 30, redeemed: 0, spendable: 30 },
+			stu_2: { earned: 10, redeemed: 0, spendable: 10 },
+			stu_3: { earned: 20, redeemed: 0, spendable: 20 },
+			stu_4: { earned: 0, redeemed: 0, spendable: 0 }
+		}),
+		'esl/classroom:listGroupPresets': queryResult([]),
+		'esl/notes:get': queryResult(null),
+		'esl/classroom:listClassBehaviorSets': queryResult({
+			classes: [
+				{
+					classId: 'class_g8_clil',
+					name: 'G8 Elementary CLIL',
+					type: 'CLIL',
+					cohortYear: '2026-2027',
+					status: 'active',
+					canEditTarget: true,
+					hasCustomBehaviors: false,
+					behaviors: cloneDefaultClassroomBehaviors(),
+					hasCustomRewards: false,
+					rewards: cloneDefaultClassroomRewards()
+				},
+				{
+					classId: 'class_g8_comm',
+					name: 'G8 Elementary Comm',
+					type: 'Comm',
+					cohortYear: '2026-2027',
+					status: 'active',
+					canEditTarget: true,
+					hasCustomBehaviors: true,
+					behaviors: cloneDefaultClassroomBehaviors(),
+					hasCustomRewards: false,
+					rewards: cloneDefaultClassroomRewards()
+				}
+			]
+		}),
+		'esl/classroom:getTeacherPreferences': queryResult({
+			shortcuts: { ...DEFAULT_SHORTCUT_CODES }
+		}),
+		'esl/classroom:listDemerits': queryResult([
+			{
+				_id: 'dem_1',
+				classId: 'class_g8_clil',
+				semesterId: 'sem_1',
+				studentId: 'stu_1',
+				schoolStudentId: '100001',
+				trigger: 'noBook',
+				kind: 'point',
+				consumedDates: ['2026-09-01', '2026-09-02', '2026-09-03'],
+				note: 'First warning',
+				issuedAt: 1000,
+				issuedBy: 'user_teacher_1'
+			}
+		]),
+		'esl/grades:getBlockGrades': queryResult({
+			gradeDocId: 'grade_1',
+			scheme: classType === 'CLIL' ? 'clil' : classType === 'H10A' ? 'g10' : 'comm',
+			examAnchor: 'Exam 1',
+			rows: [
+				{ studentId: 'stu_1', schoolStudentId: '100001', scores: { wb1: 91, attitude: 88 } },
+				{ studentId: 'stu_3', schoolStudentId: '100003', scores: { wb1: 84 } },
+				{ studentId: 'stu_4', schoolStudentId: '100004', scores: { wb1: 79 } }
+			],
+			blockBehaviorByStudent: {
+				stu_1: {
+					plus: 3,
+					minus: 0,
+					game: 0,
+					noBookCount: 0,
+					noHwCount: 0,
+					lateCount: 0,
+					absentCount: 0,
+					sessionCount: 2
+				},
+				stu_2: {
+					plus: 1,
+					minus: 1,
+					game: 0,
+					noBookCount: 0,
+					noHwCount: 0,
+					lateCount: 0,
+					absentCount: 0,
+					sessionCount: 2
+				},
+				stu_3: {
+					plus: 2,
+					minus: 0,
+					game: 0,
+					noBookCount: 1,
+					noHwCount: 0,
+					lateCount: 0,
+					absentCount: 0,
+					sessionCount: 2
+				},
+				stu_4: {
+					plus: 0,
+					minus: 0,
+					game: 0,
+					noBookCount: 0,
+					noHwCount: 0,
+					lateCount: 0,
+					absentCount: 0,
+					sessionCount: 0
+				}
+			},
+			historicalStudents: [],
+			updatedAt: 1000
+		}),
+		'games/sets:listMySets': queryResult([
+			{
+				_id: 'set_od2',
+				title: 'OD2 Unit 3 Vocab',
+				tags: ['oxford discover 2', 'vocab'],
+				units: [3],
+				questionCount: 5
+			},
+			{
+				_id: 'set_untagged',
+				title: 'Untagged General Set',
+				tags: [],
+				units: [],
+				questionCount: 3
+			}
+		]),
+		'games/sets:listLibrarySets': queryResult([
+			{
+				_id: 'set_od4',
+				title: 'OD4 Unit 1 Review',
+				tags: ['oxford discover 4'],
+				units: [1],
+				questionCount: 4
+			}
+		]),
+		'games/presets:listMyPresets': queryResult([]),
+		'games/sessions:listSessionsForClass': queryResult([]),
+		...overrides
+	};
+}
+
+function calledMutationNames(): string[] {
+	return mockMutation.mock.calls.map(([ref]) =>
+		getFunctionName(ref as FunctionReference<'mutation'>)
+	);
+}
+
+function findMutationCall(name: string) {
+	return mockMutation.mock.calls.find(
+		([ref]) => getFunctionName(ref as FunctionReference<'mutation'>) === name
+	);
+}
+
+describe('ESL Classroom Live & Private Workspace', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockMutation.mockImplementation(async (ref: FunctionReference<'mutation'>) => {
+			const name = getFunctionName(ref);
+			if (name === 'esl/classroom:awardBehavior') {
+				return {
+					sessionId: 'sess_1',
+					applied: true,
+					eventIds: ['ev_1'],
+					label: 'Active participation',
+					skippedStudentIds: []
+				};
+			}
+			if (name === 'esl/classroom:redeemReward') {
+				return {
+					sessionId: 'sess_1',
+					applied: true,
+					eventIds: ['rew_ev_1'],
+					label: 'Play a song'
+				};
+			}
+			if (name === 'esl/classroom:reverseRedemptionEvent') {
+				return {
+					reversed: true,
+					studentId: 'stu_1',
+					label: 'Play a song',
+					points: 15
+				};
+			}
+			if (name === 'esl/classroom:saveRollCall') {
+				return { sessionId: 'sess_1', applied: true };
+			}
+			if (name === 'esl/classroom:reverseBehaviorEvent') {
+				return {
+					reversed: true,
+					studentId: 'stu_1',
+					label: 'Great answer',
+					points: 3,
+					polarity: 'positive'
+				};
+			}
+			if (name === 'esl/classroom:copyClassBehaviors') {
+				return { copiedCount: 1 };
+			}
+			return {
+				undone: true,
+				description: 'noBook',
+				studentIds: ['stu_1'],
+				updatedCount: 2,
+				skippedCount: 1,
+				previousAttitude: { stu_3: null, stu_4: null }
+			};
+		});
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	it('auto-opens Live Class during class time with 1-click Private confirm dialog, and auto-opens Private off-class', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		// Monday 2026-09-07 09:15 Asia/Taipei (Period 2: 09:10–10:00)
+		vi.setSystemTime(new Date('2026-09-07T01:15:00Z'));
+		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers()));
+
+		const view1 = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+
+		await page.getByTestId('seating.mode-private').click();
+		await expect.element(page.getByTestId('seating.privacy-confirm-dialog')).toBeInTheDocument();
+
+		await page.getByRole('button', { name: 'Projector is paused — Open Private' }).click();
+		await expect.element(page.getByTestId('private-workspace.root')).toBeInTheDocument();
+		await expect.element(page.getByTestId('private-workspace.privacy-banner')).toBeInTheDocument();
+		view1.unmount();
+
+		// Tuesday 2026-09-08 12:30 Asia/Taipei (off-class day inside active semester)
+		vi.setSystemTime(new Date('2026-09-08T04:30:00Z'));
+		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers()));
+		render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('private-workspace.root')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.root')).toBeInTheDocument();
+	});
+
+	it('supports in-place Roll Call (C), Select All (A) skipping absent, Disruptors label, lazy Notes with NEXT CLASS + indicator dot, and past-session view', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-09-07T01:15:00Z'));
+
+		const notesListSpy = vi.fn(() =>
+			queryResult([{ date: '2026-09-07', text: 'Warmup review', updatedAt: 1 }])
+		);
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/notes:listByClass': notesListSpy,
+					'esl/notes:get': queryResult('Warmup review')
+				})
+			)
+		);
+
+		render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+
+		// Auto-clear checkbox is removed; Disruptors heading replaces Top Disruptors
+		await expect.element(page.getByTestId('classroom.auto-clear')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.notes-indicator')).toBeInTheDocument();
+		await expect
+			.poll(() => page.getByTestId('classroom.top-performers').element().textContent ?? '')
+			.toContain('Jason L.');
+		const disruptorsText = page.getByTestId('classroom.top-disruptors').element().textContent ?? '';
+		expect(disruptorsText).toContain('Disruptors');
+		expect(disruptorsText).not.toContain('Top Disruptors');
+		expect(disruptorsText).toContain('Jason W.');
+
+		// Semester spendable balance badge is displayed on seat cards
+		await expect.element(page.getByTestId('seat-balance.stu_1')).toHaveTextContent('30');
+
+		// Notes drawer is lazily mounted: listByClass not queried while closed
+		expect(notesListSpy).not.toHaveBeenCalled();
+
+		// Select All (A) skips absent stu_2 (selects 3 of 4 active students)
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', key: 'ㄇ', bubbles: true }));
+		await expect
+			.element(page.getByTestId('seat-cell.0.0').getByRole('button'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.element(page.getByTestId('seat-cell.0.1').getByRole('button'))
+			.toHaveAttribute('aria-pressed', 'false');
+		await expect
+			.element(page.getByTestId('seat-cell.0.2').getByRole('button'))
+			.toHaveAttribute('aria-pressed', 'true');
+
+		// Enter Roll Call (C): Drag Select turns on automatically, E marks excused late (sky-blue Late pill), Cancel discards
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyC', bubbles: true }));
+		await expect.element(page.getByTestId('classroom.roll-call-banner')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('classroom.paint-mode'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await page.getByTestId('seat-cell.0.2').getByRole('button').click();
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', bubbles: true }));
+		await expect.element(page.getByTestId('seat-late.stu_3')).toHaveTextContent('Late');
+		expect(page.getByTestId('seat-late.stu_3').element().className).toContain('bg-sky-100');
+		await page.getByTestId('classroom.roll-call.done').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:saveRollCall')).toBeDefined();
+		});
+		const saveRollCall = findMutationCall('esl/classroom:saveRollCall');
+		expect(saveRollCall).toBeDefined();
+		expect(saveRollCall?.[1]).toMatchObject({
+			classId: 'class_g8_clil',
+			date: '2026-09-07'
+		});
+		const rcUpdates = (
+			saveRollCall![1] as {
+				updates: { studentId: string; att: string; lateAt?: number }[];
+			}
+		).updates;
+		expect(rcUpdates.find((u) => u.studentId === 'stu_3')).toMatchObject({
+			att: 'excused_late',
+			lateAt: expect.any(Number)
+		});
+
+		// Undo button works
+		await page.getByTestId('classroom.undo').click();
+		expect(calledMutationNames()).toContain('esl/classroom:undoLastOp');
+
+		// Open lazy Notes drawer and save both This Class and NEXT CLASS
+		await page.getByTestId('classroom.tool.notes').click();
+		await expect.element(page.getByTestId('classroom.notes-drawer')).toBeInTheDocument();
+		await vi.waitFor(() => {
+			expect(notesListSpy).toHaveBeenCalled();
+		});
+		await page.getByTestId('classroom.notes-current').fill('Finished Unit 1 dialogue');
+		await page.getByTestId('classroom.notes-next').fill('Collect Unit 1 workbook');
+		await page.getByTestId('classroom.notes-save').click();
+		await vi.waitFor(() => {
+			expect(
+				mockMutation.mock.calls.filter(
+					([ref]) => getFunctionName(ref as FunctionReference<'mutation'>) === 'esl/notes:upsert'
+				)
+			).toHaveLength(2);
+		});
+		await page.getByTestId('classroom.notes-close').click();
+
+		// Session date dropdown uses "Sep. 7" / "Sep. 4" format and visiting past date shows banner
+		const dateSelect = page.getByTestId('classroom.session-date');
+		await expect.poll(() => dateSelect.element().textContent ?? '').toContain('Sep. 4');
+		await dateSelect.selectOptions('2026-09-04');
+		await expect.element(page.getByTestId('classroom.past-banner')).toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.return-today')).toBeInTheDocument();
+	});
+
+	it('operates Timer mini-pill, Random Picker, Group Maker, Games Drawer, and Brawl Arena podium award', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-09-07T01:15:00Z'));
+		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers()));
+
+		const view = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+
+		// Timer preset -> start -> minimize -> persistent mini-pill
+		await page.getByTestId('classroom.tool.timer').click();
+		await expect.element(page.getByTestId('classroom.timer-overlay')).toBeInTheDocument();
+		await page.getByTestId('classroom.timer.preset-1').click();
+		await page.getByTestId('classroom.timer.toggle').click();
+		await page.getByRole('button', { name: 'Minimize timer' }).click();
+		await expect.element(page.getByTestId('classroom.timer-pill')).toBeInTheDocument();
+
+		// Pre-select a student on Seat Board before opening Picker
+		await page.getByTestId('seat-cell.0.0').getByRole('button').click();
+		await expect
+			.element(page.getByTestId('seat-cell.0.0').getByRole('button'))
+			.toHaveAttribute('aria-pressed', 'true');
+
+		// 1-step Random Picker auto-spins on open, skips absent students (stu_2), persists cycle, supports Q/R/Put back, and preserves Seat Board selection
+		await page.getByTestId('classroom.tool.picker').click();
+		await expect.element(page.getByTestId('classroom.picker-overlay')).toBeInTheDocument();
+		await vi.waitFor(() => {
+			expect(page.getByTestId('classroom.picker.plus').element().hasAttribute('disabled')).toBe(
+				false
+			);
+		});
+		await expect
+			.poll(() => page.getByTestId('classroom.picker.result').element().textContent ?? '')
+			.not.toContain('Jason W.');
+		await expect
+			.poll(() => page.getByTestId('classroom.picker-overlay').element().textContent ?? '')
+			.toContain('Picked 1 / 3');
+
+		// Q shortcut opens Positive Behavior modal -> KeyA awards Active participation (+2) and keeps picker open
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', bubbles: true }));
+		await expect.element(page.getByTestId('classroom.behavior-modal')).toBeInTheDocument();
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', bubbles: true }));
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:awardBehavior')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:awardBehavior')?.[1]).toMatchObject({
+			polarity: 'positive',
+			points: 2,
+			behaviorId: 'pos-active',
+			label: 'Active participation',
+			isTemp: false
+		});
+		await expect.element(page.getByTestId('classroom.behavior-modal')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.picker-overlay')).toBeInTheDocument();
+
+		// Put back removes current pick from pool
+		await page.getByTestId('classroom.picker.put-back').click();
+		await expect
+			.poll(() => page.getByTestId('classroom.picker-overlay').element().textContent ?? '')
+			.toContain('Picked 0 / 3');
+		await expect
+			.poll(() => page.getByTestId('classroom.picker.result').element().textContent ?? '')
+			.toContain('returned to pool');
+
+		// P shortcut re-picks inside Picker (Picked 1 / 3)
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', bubbles: true }));
+		await vi.waitFor(() => {
+			expect(page.getByTestId('classroom.picker.plus').element().hasAttribute('disabled')).toBe(
+				false
+			);
+		});
+		await expect
+			.poll(() => page.getByTestId('classroom.picker-overlay').element().textContent ?? '')
+			.toContain('Picked 1 / 3');
+
+		// Close with Escape, reopen with P -> cycle persists (Picked 2 / 3) and Seat Board selection stays intact
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+		await expect.element(page.getByTestId('classroom.picker-overlay')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('seat-cell.0.0').getByRole('button'))
+			.toHaveAttribute('aria-pressed', 'true');
+
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', bubbles: true }));
+		await expect.element(page.getByTestId('classroom.picker-overlay')).toBeInTheDocument();
+		await vi.waitFor(() => {
+			expect(page.getByTestId('classroom.picker.plus').element().hasAttribute('disabled')).toBe(
+				false
+			);
+		});
+		await expect
+			.poll(() => page.getByTestId('classroom.picker-overlay').element().textContent ?? '')
+			.toContain('Picked 2 / 3');
+
+		await page.getByRole('button', { name: 'Close random picker' }).click();
+		await expect
+			.element(page.getByTestId('seat-cell.0.0').getByRole('button'))
+			.toHaveAttribute('aria-pressed', 'true');
+
+		// Group Maker -> seat chart manual grouping + automation generate -> save -> launch Brawl Arena
+		await page.getByTestId('classroom.tool.groups').click();
+		await expect.element(page.getByTestId('classroom.groups-overlay')).toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.groups.seat-chart')).toBeInTheDocument();
+		await page.getByTestId('classroom.groups.add-group').click();
+		await page.getByTestId('groups.seat.0.0').click();
+		await page.getByTestId('groups.seat.0.2').click();
+		await expect
+			.poll(() => page.getByTestId('classroom.groups.teams-panel').element().textContent ?? '')
+			.toContain('Jason L.');
+		await expect
+			.poll(() => page.getByTestId('classroom.groups.teams-panel').element().textContent ?? '')
+			.toContain('Alice');
+		await page.getByTestId('classroom.groups.generate').click();
+		await expect
+			.element(page.getByTestId('classroom.groups.seat-chart'))
+			.toHaveAttribute('data-chart-mode', 'clustered');
+		// Verify every team's rendered clustered seats form a 4-way connected cluster
+		const clusteredButtons = Array.from(
+			document.querySelectorAll<HTMLButtonElement>('[data-testid^="groups.clustered-seat."]')
+		).filter((el) => el.dataset.teamId);
+		expect(clusteredButtons.length).toBeGreaterThan(0);
+		const coordsByTeam = new Map<string, { x: number; y: number }[]>();
+		for (const btn of clusteredButtons) {
+			const teamId = btn.dataset.teamId!;
+			const [, yStr, xStr] =
+				btn.dataset.testid!.replace('groups.clustered-seat.', '').match(/^(\d+)\.(\d+)$/) ?? [];
+			const list = coordsByTeam.get(teamId) ?? [];
+			list.push({ x: Number(xStr), y: Number(yStr) });
+			coordsByTeam.set(teamId, list);
+		}
+		for (const coords of coordsByTeam.values()) {
+			if (coords.length <= 1) continue;
+			const all = new Set(coords.map((c) => `${c.x},${c.y}`));
+			const visited = new Set<string>([`${coords[0].x},${coords[0].y}`]);
+			const queue = [coords[0]];
+			while (queue.length > 0) {
+				const cur = queue.shift()!;
+				for (const [dx, dy] of [
+					[1, 0],
+					[-1, 0],
+					[0, 1],
+					[0, -1]
+				]) {
+					const key = `${cur.x + dx},${cur.y + dy}`;
+					if (all.has(key) && !visited.has(key)) {
+						visited.add(key);
+						queue.push({ x: cur.x + dx, y: cur.y + dy });
+					}
+				}
+			}
+			expect(visited.size).toBe(coords.length);
+		}
+		// Inline Clustered | Regular toggle works cleanly
+		await page.getByTestId('classroom.groups.chart-mode-regular').click();
+		await expect
+			.element(page.getByTestId('classroom.groups.seat-chart'))
+			.toHaveAttribute('data-chart-mode', 'regular');
+		await expect.element(page.getByTestId('groups.seat.0.0')).toBeInTheDocument();
+		await page.getByTestId('classroom.groups.chart-mode-clustered').click();
+		await expect
+			.element(page.getByTestId('classroom.groups.seat-chart'))
+			.toHaveAttribute('data-chart-mode', 'clustered');
+
+		await page.getByTestId('classroom.groups.save').click();
+		expect(calledMutationNames()).toContain('esl/classroom:saveSessionGroups');
+		await page.getByTestId('classroom.groups.launch-brawl').click();
+		await expect.element(page.getByTestId('classroom.games-overlay')).toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.games.use-groups')).toBeChecked();
+
+		// Defaults strictly to the class's curriculum book tag (G8 Elementary CLIL -> Oxford Discover 2)
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.toContain('For Oxford Discover 2');
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.toContain('OD2 Unit 3 Vocab');
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.not.toContain('OD4 Unit 1 Review');
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.not.toContain('Untagged General Set');
+
+		// Show all sets reveals every set
+		await page.getByTestId('classroom.games.show-all').click();
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.toContain('OD4 Unit 1 Review');
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.toContain('Untagged General Set');
+
+		// Switching book dropdown filters strictly to that book
+		await page.getByTestId('classroom.games.book-filter').selectOptions('oxford discover 4');
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.toContain('OD4 Unit 1 Review');
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.not.toContain('OD2 Unit 3 Vocab');
+		await expect
+			.poll(() => page.getByTestId('classroom.games-overlay').element().textContent ?? '')
+			.not.toContain('Untagged General Set');
+		view.unmount();
+
+		// Brawl Arena Victory Podium roster & classroom award button
+		const config: BrawlArenaConfig = {
+			templateId: 'brawl_arena',
+			boardSize: 2,
+			tileLabelMode: 'numbers',
+			enabledMiniGames: ['mystery_boxes'],
+			chaosEnabled: true,
+			defaultTeamCount: 2
+		};
+		const state: BrawlArenaState = {
+			teams: [
+				{ id: 't1', name: 'Red Sharks', mascotId: 'blaze', color: '#ef4444', score: 40 },
+				{ id: 't2', name: 'Blue Bolts', mascotId: 'nova', color: '#3b82f6', score: 10 }
+			],
+			activeTeamIndex: 0,
+			phase: { kind: 'podium' },
+			tiles: [],
+			undoStack: []
+		};
+		const rosters = [
+			{ teamId: 't1', memberStudentIds: ['stu_1', 'stu_3'], memberNames: ['Jason L.', 'Alice'] },
+			{ teamId: 't2', memberStudentIds: ['stu_4'], memberNames: ['Bob'] }
+		];
+		const onAwardWinners = vi.fn();
+		const podiumView = render(BrawlArenaPlay, {
+			props: {
+				title: 'G8 Review',
+				config,
+				state,
+				imageUrls: {},
+				teamRosters: rosters,
+				canAwardClassroom: true,
+				onAwardWinners,
+				onSelectTile: vi.fn(),
+				onSubmitMc: vi.fn(),
+				onRevealOpen: vi.fn(),
+				onJudgeOpen: vi.fn(),
+				onResolveWrong: vi.fn(),
+				onMiniGameStep: vi.fn(),
+				onOverride: vi.fn(),
+				onPlayAgain: vi.fn(),
+				onExit: vi.fn()
+			}
+		});
+		await expect
+			.poll(() => page.getByTestId('brawl.podium').element().textContent ?? '')
+			.toContain('Jason L. · Alice');
+		await page.getByTestId('brawl.award-2').click();
+		expect(onAwardWinners).toHaveBeenCalledWith(['t1'], 2);
+		podiumView.unmount();
+
+		render(BrawlArenaPlay, {
+			props: {
+				title: 'G8 Review',
+				config,
+				state,
+				imageUrls: {},
+				teamRosters: rosters,
+				canAwardClassroom: true,
+				classroomAward: {
+					classId: 'class_g8_clil',
+					date: '2026-09-07',
+					teamIds: ['t1'],
+					points: 2,
+					awardedAt: 1000
+				},
+				onAwardWinners,
+				onSelectTile: vi.fn(),
+				onSubmitMc: vi.fn(),
+				onRevealOpen: vi.fn(),
+				onJudgeOpen: vi.fn(),
+				onResolveWrong: vi.fn(),
+				onMiniGameStep: vi.fn(),
+				onOverride: vi.fn(),
+				onPlayAgain: vi.fn(),
+				onExit: vi.fn()
+			}
+		});
+		await expect.element(page.getByTestId('brawl.award-confirmed')).toBeInTheDocument();
+		await expect.element(page.getByTestId('brawl.award-2')).not.toBeInTheDocument();
+	});
+
+	it('renders CLIL/Comm/G10 gradebooks, blocks filtered paste, exports Copy (ID↑) for all active students, and handles Bell-Curve fill + undo', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		// Tuesday 2026-09-08 12:30 Asia/Taipei (off-class day inside active semester)
+		vi.setSystemTime(new Date('2026-09-08T04:30:00Z'));
+		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers({}, 'CLIL')));
+
+		const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: writeTextSpy },
+			configurable: true
+		});
+
+		const detailView = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('grades.table')).toBeInTheDocument();
+
+		// CLIL has 7 grade columns including Quiz 1 & Quiz 2
+		await expect.element(page.getByTestId('grades.copy-col.wb1')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.wb2')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.quiz1')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.quiz2')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.attitude')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.speaking')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.exam')).toBeInTheDocument();
+
+		// Default order is English name A–Z (Alice, Bob, Jason L., Jason W.) excluding disabled stu_disabled
+		const bodyText =
+			page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? '';
+		expect(bodyText.indexOf('Alice')).toBeGreaterThan(-1);
+		expect(bodyText.indexOf('Alice')).toBeLessThan(bodyText.indexOf('Bob'));
+		expect(bodyText.indexOf('Bob')).toBeLessThan(bodyText.indexOf('Jason L.'));
+		expect(bodyText.indexOf('Jason L.')).toBeLessThan(bodyText.indexOf('Jason W.'));
+		expect(bodyText).not.toContain('Former Kid');
+
+		// Filter to "Jason" -> multi-line paste is blocked
+		await page.getByTestId('private-workspace.search').fill('Jason');
+		const cellInput = page.getByTestId('grades.cell.stu_1.wb1').element() as HTMLInputElement;
+		const dt = new DataTransfer();
+		dt.setData('text/plain', '90\n85');
+		cellInput.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+		);
+		await expect.element(page.getByTestId('grades.paste-blocked')).toBeInTheDocument();
+		expect(findMutationCall('esl/grades:patchGradeCells')).toBeUndefined();
+
+		// Copy (ID↑) WHILE filtered to "Jason" and sorted by Name STILL copies all 4 active students sorted by schoolStudentId (100001..100004)
+		await page.getByTestId('grades.copy-col.wb1').click();
+		await vi.waitFor(() => {
+			expect(writeTextSpy).toHaveBeenCalledTimes(1);
+		});
+		expect(writeTextSpy).toHaveBeenCalledWith('91\n\n84\n79');
+		await expect.element(page.getByTestId('grades.copy-toast')).toBeInTheDocument();
+
+		// Bell-Curve fill blanks + 1-click Undo
+		await page.getByTestId('grades.bell-curve-toggle').click();
+		await expect.element(page.getByTestId('grades.bell-curve-panel')).toBeInTheDocument();
+		await page.getByTestId('grades.bell-curve.fill-blanks').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/grades:bulkSetAttitude')).toBeDefined();
+		});
+		expect(findMutationCall('esl/grades:bulkSetAttitude')?.[1]).toMatchObject({
+			mode: 'fill_blanks'
+		});
+		await page.getByTestId('grades.bell-curve.undo').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/grades:patchGradeCells')).toBeDefined();
+		});
+		detailView.unmount();
+
+		// Verify Comm (4 cols) and G10 (2 cols)
+		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers({}, 'Comm')));
+		const commView = render(PrivateGradesTab, {
+			props: {
+				classId: 'class_g8_comm' as Id<'esl_classes'>,
+				classType: 'Comm',
+				cohortGrade: 8,
+				todayDate: '2026-09-07',
+				semesters: [
+					{
+						_id: 'sem_1' as Id<'esl_semesters'>,
+						year: '2026-2027',
+						term: 'S1',
+						startDate: '2026-09-01'
+					}
+				],
+				selectedSemester: {
+					_id: 'sem_1' as Id<'esl_semesters'>,
+					year: '2026-2027',
+					term: 'S1',
+					startDate: '2026-09-01',
+					derivedEnd: '2026-12-30'
+				},
+				semesterEvents: [],
+				meetings: [],
+				onSelectSemester: vi.fn(),
+				sortMode: 'name',
+				searchQuery: '',
+				searchActive: false,
+				orderedStudents: STUDENTS.slice(0, 4),
+				filteredStudents: STUDENTS.slice(0, 4),
+				labelByStudentId: LABEL_MAP,
+				canEdit: true
+			}
+		});
+		await expect.element(page.getByTestId('grades.copy-col.passport')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.recording')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.attitude')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.oral_exam')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.wb1')).not.toBeInTheDocument();
+		commView.unmount();
+
+		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers({}, 'H10A')));
+		render(PrivateGradesTab, {
+			props: {
+				classId: 'class_h10a' as Id<'esl_classes'>,
+				classType: 'H10A',
+				cohortGrade: 10,
+				todayDate: '2026-09-07',
+				semesters: [
+					{
+						_id: 'sem_1' as Id<'esl_semesters'>,
+						year: '2026-2027',
+						term: 'S1',
+						startDate: '2026-09-01'
+					}
+				],
+				selectedSemester: {
+					_id: 'sem_1' as Id<'esl_semesters'>,
+					year: '2026-2027',
+					term: 'S1',
+					startDate: '2026-09-01',
+					derivedEnd: '2026-12-30'
+				},
+				semesterEvents: [],
+				meetings: [],
+				onSelectSemester: vi.fn(),
+				sortMode: 'name',
+				searchQuery: '',
+				searchActive: false,
+				orderedStudents: STUDENTS.slice(0, 4),
+				filteredStudents: STUDENTS.slice(0, 4),
+				labelByStudentId: LABEL_MAP,
+				canEdit: true
+			}
+		});
+		await expect.element(page.getByTestId('grades.copy-col.attitude')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.oral_exam')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.copy-col.passport')).not.toBeInTheDocument();
+	});
+
+	it('handles Private Demerits issue/revoke and History View Class Board callback', async () => {
+		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers()));
+		const onVisitDate = vi.fn();
+
+		render(PrivateWorkspaceShell, {
+			props: {
+				classId: 'class_g8_clil' as Id<'esl_classes'>,
+				semesterId: 'sem_1' as Id<'esl_semesters'>,
+				todayDate: '2026-09-07',
+				students: STUDENTS,
+				labelByStudentId: LABEL_MAP,
+				canEdit: true,
+				isAssignedTeacher: true,
+				onVisitDate
+			}
+		});
+
+		await page.getByTestId('private-workspace.tab-demerits').click();
+		await expect
+			.element(page.getByTestId('private-demerits.queue-item.stu_3:noBook'))
+			.toBeInTheDocument();
+		await page.getByTestId('private-demerits.issue.stu_3:noBook').click();
+		expect(findMutationCall('esl/classroom:issueDemerit')?.[1]).toMatchObject({
+			studentId: 'stu_3',
+			trigger: 'noBook'
+		});
+
+		await page.getByTestId('private-demerits.revoke.dem_1').click();
+		expect(findMutationCall('esl/classroom:revokeDemerit')?.[1]).toMatchObject({
+			demeritId: 'dem_1'
+		});
+
+		await page.getByTestId('private-workspace.tab-history').click();
+		await page.getByTestId('private-history.view-board').click();
+		expect(onVisitDate).toHaveBeenCalledWith('2026-09-07');
+	});
+
+	it('lands in Classroom mode 10 minutes before P1 (08:00), Private outside the window, and shows Starting Soon on the hub', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const p1Workspace = {
+			...makeWorkspace(),
+			meetings: [{ day: 'Monday' as const, period: 1 }]
+		};
+
+		// 07:59 Asia/Taipei (11 min before 08:10 P1) -> lands in Private
+		vi.setSystemTime(new Date('2026-09-06T23:59:00Z'));
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/seating:getWorkspace': queryResult(p1Workspace)
+				})
+			)
+		);
+		const beforePrepView = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('private-workspace.root')).toBeInTheDocument();
+		beforePrepView.unmount();
+
+		// 08:00 Asia/Taipei (10 min before 08:10 P1) -> lands in Classroom
+		vi.setSystemTime(new Date('2026-09-07T00:00:00Z'));
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/seating:getWorkspace': queryResult(p1Workspace)
+				})
+			)
+		);
+		const prepView = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+		prepView.unmount();
+
+		// 12:30 Asia/Taipei (same day after P1 ended) -> fresh open lands in Private
+		vi.setSystemTime(new Date('2026-09-07T04:30:00Z'));
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/seating:getWorkspace': queryResult(p1Workspace)
+				})
+			)
+		);
+		const afterEndView = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('private-workspace.root')).toBeInTheDocument();
+		afterEndView.unmount();
+
+		// Classroom Hub at 08:00 Asia/Taipei with 08:10–09:00 currentClass displays Starting Soon
+		vi.setSystemTime(new Date('2026-09-07T00:00:00Z'));
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter({
+				'esl/classroom:getHubScheduleStatus': queryResult({
+					currentClass: {
+						classId: 'class_g8_clil',
+						className: 'G8 Elementary CLIL',
+						room: 'E201',
+						period: 1,
+						date: '2026-09-07',
+						startTime: '08:10',
+						endTime: '09:00'
+					},
+					nextClass: null
+				}),
+				'esl/seating:listClassroomClasses': queryResult({
+					viewerId: 'user_teacher_1',
+					isEslAdmin: false,
+					classes: []
+				})
+			})
+		);
+		render(ClassroomHubPage);
+		await expect
+			.poll(() => page.getByTestId('esl-classroom.banner-current').element().textContent ?? '')
+			.toContain('Starting Soon');
+	});
+
+	it('intercepts alphabetical keys and / in Private tabs, commits pending grade edits, supports comma filters, and remembers the last column', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		// Tuesday 2026-09-08 12:30 Asia/Taipei (off-class day -> lands in Private Grades)
+		vi.setSystemTime(new Date('2026-09-08T04:30:00Z'));
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/notes:listByClass': queryResult([])
+				})
+			)
+		);
+
+		render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('grades.table')).toBeInTheDocument();
+
+		const searchInput = page.getByTestId('private-workspace.search').element() as HTMLInputElement;
+		expect(searchInput.placeholder).toBe('Type names (Amy, Bob)…');
+
+		// Typing an alphabetical key while unfocused focuses search and filters
+		document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.value).toBe('a');
+		});
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.toContain('Alice');
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.not.toContain('Bob');
+
+		// Pressing Enter in search focuses the first matching student's cell in column 0 (wb1)
+		searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(page.getByTestId('grades.cell.stu_3.wb1').element());
+		});
+
+		// Focus Alice's quiz1 cell, type uncommitted "92", then immediately press "b"
+		// -> commits 92 before Alice's row unmounts, focuses search, replaces filter with "b"
+		const aliceQuiz1 = page.getByTestId('grades.cell.stu_3.quiz1');
+		await aliceQuiz1.fill('92');
+		const aliceQuiz1El = aliceQuiz1.element() as HTMLInputElement;
+		aliceQuiz1El.focus();
+		aliceQuiz1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true })
+		);
+
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.value).toBe('b');
+			expect(findMutationCall('esl/grades:patchGradeCells')).toBeDefined();
+		});
+		expect(findMutationCall('esl/grades:patchGradeCells')?.[1]).toMatchObject({
+			patches: [{ studentId: 'stu_3', colKey: 'quiz1', value: 92 }]
+		});
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.toContain('Bob');
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.not.toContain('Alice');
+
+		// Enter returns focus to Bob's quiz1 cell (remembering last-used column)
+		searchInput.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		const bobQuiz1El = page.getByTestId('grades.cell.stu_4.quiz1').element() as HTMLInputElement;
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(bobQuiz1El);
+		});
+
+		// Modifier combos and IME composition inside a grade cell are NOT intercepted
+		bobQuiz1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
+		);
+		bobQuiz1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true, cancelable: true })
+		);
+		bobQuiz1El.dispatchEvent(
+			new KeyboardEvent('keydown', {
+				key: 'a',
+				isComposing: true,
+				bubbles: true,
+				cancelable: true
+			})
+		);
+		expect(document.activeElement).toBe(bobQuiz1El);
+		expect(searchInput.value).toBe('b');
+
+		// Escape inside grade cell blurs cell WITHOUT clearing filter; second Escape clears filter
+		bobQuiz1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).not.toBe(bobQuiz1El);
+		});
+		expect(searchInput.value).toBe('b');
+
+		document.body.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(searchInput.value).toBe('');
+		});
+
+		// Comma-separated ASCII and full-width Chinese commas match multiple students
+		await page.getByTestId('private-workspace.search').fill('alice, bob');
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.toContain('Alice');
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.toContain('Bob');
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.not.toContain('Jason L.');
+
+		await page.getByTestId('private-workspace.search').fill('陳愛麗，吳鮑伯');
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.toContain('Alice');
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.toContain('Bob');
+		await expect
+			.poll(
+				() => page.getByTestId('grades.table').element().querySelector('tbody')?.textContent ?? ''
+			)
+			.not.toContain('Jason L.');
+
+		// / inside a grade cell focuses and selects search input
+		const aliceWb1El = page.getByTestId('grades.cell.stu_3.wb1').element() as HTMLInputElement;
+		aliceWb1El.focus();
+		aliceWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.selectionStart).toBe(0);
+			expect(searchInput.selectionEnd).toBe(searchInput.value.length);
+		});
+
+		// Interception works from Semester <select>
+		const semesterSelect = page
+			.getByTestId('grades.semester-select')
+			.element() as HTMLSelectElement;
+		semesterSelect.focus();
+		semesterSelect.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.value).toBe('j');
+		});
+
+		// Interception works from number inputs (Bell Curve Mean), skipping History textarea and Demerit note
+		await page.getByTestId('grades.bell-curve-toggle').click();
+		const meanInput = page
+			.getByTestId('grades.bell-curve-panel')
+			.element()
+			.querySelector('input[type="number"]') as HTMLInputElement;
+		meanInput.focus();
+		meanInput.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.value).toBe('b');
+		});
+
+		// History tab: comma filter works, Attendance <select> intercepts, Lesson note textarea does NOT
+		await page.getByTestId('private-workspace.search').fill('alice, bob');
+		await page.getByTestId('private-workspace.tab-history').click();
+		await expect.element(page.getByTestId('private-history.row.stu_3')).toBeInTheDocument();
+		await expect.element(page.getByTestId('private-history.row.stu_4')).toBeInTheDocument();
+		await expect.element(page.getByTestId('private-history.row.stu_1')).not.toBeInTheDocument();
+
+		const noteInput = page
+			.getByTestId('private-history.note-input')
+			.element() as HTMLTextAreaElement;
+		noteInput.focus();
+		noteInput.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true })
+		);
+		expect(document.activeElement).toBe(noteInput);
+		expect(searchInput.value).toBe('alice, bob');
+
+		const attSelect = page.getByLabelText('Attendance for Alice').element() as HTMLSelectElement;
+		attSelect.focus();
+		attSelect.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.value).toBe('a');
+		});
+
+		// Demerits tab: comma filter works across queue & ledger, threshold number input intercepts, optional note does NOT
+		await page.getByTestId('private-workspace.search').fill('alice, jason');
+		await page.getByTestId('private-workspace.tab-demerits').click();
+		await expect
+			.element(page.getByTestId('private-demerits.queue-item.stu_3:noBook'))
+			.toBeInTheDocument();
+		await expect.element(page.getByTestId('private-demerits.row.dem_1')).toBeInTheDocument();
+
+		const optionalNote = page
+			.getByLabelText('Optional demerit note for Alice')
+			.element() as HTMLInputElement;
+		optionalNote.focus();
+		optionalNote.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true })
+		);
+		expect(document.activeElement).toBe(optionalNote);
+		expect(searchInput.value).toBe('alice, jason');
+
+		const thresholdInput = page
+			.getByTestId('private-demerits.threshold-m')
+			.element() as HTMLInputElement;
+		thresholdInput.focus();
+		thresholdInput.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.value).toBe('j');
+		});
+		await expect
+			.element(page.getByTestId('private-demerits.queue-item.stu_3:noBook'))
+			.not.toBeInTheDocument();
+		await expect.element(page.getByTestId('private-demerits.row.dem_1')).toBeInTheDocument();
+	});
+
+	it('opens Q/E behavior modals, supports Zhuyin keys, custom temp points, toast discretion, animations, and activity reversal', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		// Monday 2026-09-07 09:15 Asia/Taipei (Period 2: in class)
+		vi.setSystemTime(new Date('2026-09-07T01:15:00Z'));
+
+		const sessionWithEvents = {
+			_id: 'sess_1',
+			classId: 'class_g8_clil',
+			semesterId: 'sem_1',
+			date: '2026-09-07',
+			entries: [
+				{ studentId: 'stu_1', schoolStudentId: '100001', att: 'present', plus: 3, minus: 0 }
+			],
+			behaviorEvents: [
+				{
+					eventId: 'ev_1',
+					opId: 'op_1',
+					studentId: 'stu_1',
+					schoolStudentId: '100001',
+					polarity: 'positive',
+					points: 3,
+					behaviorId: 'pos-great',
+					label: 'Great answer',
+					isTemp: false,
+					at: Date.parse('2026-09-07T01:12:00Z'),
+					by: 'user_teacher_1'
+				},
+				{
+					eventId: 'ev_2',
+					opId: 'op_2',
+					studentId: 'stu_1',
+					schoolStudentId: '100001',
+					polarity: 'negative',
+					points: 1,
+					label: 'Chatting / Talking',
+					isTemp: false,
+					at: Date.parse('2026-09-07T01:13:00Z'),
+					by: 'user_teacher_1',
+					reversedAt: Date.parse('2026-09-07T01:14:00Z'),
+					reversedBy: 'user_teacher_1'
+				}
+			],
+			updatedAt: 1000,
+			updatedBy: 'user_teacher_1'
+		};
+
+		const behaviorSetsSpy = vi.fn(() =>
+			queryResult({
+				classes: [
+					{
+						classId: 'class_g8_clil',
+						name: 'G8 Elementary CLIL',
+						type: 'CLIL',
+						cohortYear: '2026-2027',
+						status: 'active',
+						canEditTarget: true,
+						hasCustomBehaviors: false,
+						behaviors: cloneDefaultClassroomBehaviors(),
+						hasCustomRewards: false,
+						rewards: cloneDefaultClassroomRewards()
+					},
+					{
+						classId: 'class_g8_comm',
+						name: 'G8 Elementary Comm',
+						type: 'Comm',
+						cohortYear: '2026-2027',
+						status: 'active',
+						canEditTarget: true,
+						hasCustomBehaviors: true,
+						behaviors: cloneDefaultClassroomBehaviors(),
+						hasCustomRewards: false,
+						rewards: cloneDefaultClassroomRewards()
+					}
+				]
+			})
+		);
+
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/classroom:getSession': queryResult(sessionWithEvents),
+					'esl/classroom:listClassBehaviorSets': behaviorSetsSpy
+				})
+			)
+		);
+
+		const view = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+
+		// Select Jason L. and press Q -> modal opens -> press physical KeyG with Zhuyin IME key 'ㄕ'
+		await page.getByTestId('seat-cell.0.0').getByRole('button').click();
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'ㄆ', bubbles: true }));
+		await expect.element(page.getByTestId('classroom.behavior-modal')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('classroom.behavior-modal'))
+			.toHaveAttribute('data-polarity', 'positive');
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG', key: 'ㄕ', bubbles: true }));
+
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:awardBehavior')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:awardBehavior')?.[1]).toMatchObject({
+			studentIds: ['stu_1'],
+			polarity: 'positive',
+			points: 3,
+			behaviorId: 'pos-great',
+			label: 'Great answer',
+			isTemp: false
+		});
+		await expect.element(page.getByTestId('classroom.behavior-modal')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.award-toast')).toBeInTheDocument();
+		await expect.element(page.getByTestId('seat-pop.stu_1')).toBeInTheDocument();
+
+		// Custom / temp award via Space -> points -> Enter (blank reason defaults) & auto-clears selection
+		mockMutation.mockClear();
+		await page.getByTestId('seat-cell.0.0').getByRole('button').click();
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Equal', bubbles: true }));
+		await expect.element(page.getByTestId('classroom.behavior-modal')).toBeInTheDocument();
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+		await page.getByTestId('classroom.behavior-custom.points').fill('5');
+		await page.getByTestId('classroom.behavior-custom.submit').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:awardBehavior')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:awardBehavior')?.[1]).toMatchObject({
+			polarity: 'positive',
+			points: 5,
+			isTemp: true,
+			label: 'Custom bonus'
+		});
+		await expect
+			.element(page.getByTestId('seat-cell.0.0').getByRole('button'))
+			.toHaveAttribute('aria-pressed', 'false');
+
+		// Redeem (R) modal blocks unaffordable reward (45 pts for stu_1 with 30 pts) and allows affordable (15 pts)
+		mockMutation.mockClear();
+		await page.getByTestId('seat-cell.0.0').getByRole('button').click();
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', bubbles: true }));
+		await expect.element(page.getByTestId('classroom.redeem-modal')).toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.reward-option.rew-seats')).toBeDisabled();
+		await page.getByTestId('classroom.reward-option.rew-song').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:redeemReward')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:redeemReward')?.[1]).toMatchObject({
+			studentIds: ['stu_1'],
+			points: 15,
+			rewardId: 'rew-song',
+			label: 'Play a song'
+		});
+
+		// Recent Activity shows active & reversed events and reverses ev_1 out of order
+		await page.getByTestId('classroom.activity-toggle').click();
+		await expect.element(page.getByTestId('classroom.activity-dialog')).toBeInTheDocument();
+		await expect
+			.poll(() => page.getByTestId('classroom.activity-dialog').element().textContent ?? '')
+			.toContain('Reversed');
+		await page.getByTestId('classroom.activity.reverse.ev_1').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:reverseBehaviorEvent')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:reverseBehaviorEvent')?.[1]).toMatchObject({
+			eventId: 'ev_1'
+		});
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+
+		// Gear Class Setup dialog: 4 tabs (Positive, Negative, Rewards, Shortcuts), load/copy behaviors
+		await page.getByTestId('classroom.settings-open').click();
+		await expect.element(page.getByTestId('classroom.setup-dialog')).toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.setup.tab-positive')).toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.setup.tab-negative')).toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.setup.tab-rewards')).toBeInTheDocument();
+		await expect.element(page.getByTestId('classroom.setup.tab-shortcuts')).toBeInTheDocument();
+		expect(behaviorSetsSpy).toHaveBeenCalledWith({ classId: 'class_g8_clil' });
+		await page
+			.getByTestId('classroom.behavior-transport.import-select')
+			.selectOptions('class_g8_comm');
+		await page.getByTestId('classroom.behavior-transport.load').click();
+		await page.getByTestId('classroom.behavior-transport.target.class_g8_comm').click();
+		await page.getByTestId('classroom.behavior-transport.copy').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:copyClassBehaviors')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:copyClassBehaviors')?.[1]).toMatchObject({
+			sourceClassId: 'class_g8_clil',
+			targetClassIds: ['class_g8_comm']
+		});
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+		view.unmount();
+
+		// When Show Disruptors is off, negative toast hides student name & reason
+		mockMutation.mockClear();
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/classroom:getSettings': queryResult({
+						thresholdM: 3,
+						thresholdW: 3,
+						demeritPointCap: 3,
+						showDisruptorsOnProjector: false,
+						showMissBadgesOnProjector: true,
+						behaviors: cloneDefaultClassroomBehaviors(),
+						hasCustomBehaviors: false
+					})
+				})
+			)
+		);
+		render(ClassroomDetailPage);
+		await page.getByTestId('seat-cell.0.0').getByRole('button').click();
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', bubbles: true }));
+		await expect
+			.element(page.getByTestId('classroom.behavior-modal'))
+			.toHaveAttribute('data-polarity', 'negative');
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyC', bubbles: true }));
+		await vi.waitFor(() => {
+			expect(page.getByTestId('classroom.award-toast').element().textContent ?? '').toContain(
+				'Score updated'
+			);
+		});
+		expect(page.getByTestId('classroom.award-toast').element().textContent ?? '').not.toContain(
+			'Chatting'
+		);
+	});
+
+	it('defaults off-class Live Board and Private History to last class date and awards/reverses in History', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		// Tuesday 2026-09-08 12:30 Asia/Taipei (class meets Mon P2 -> last class is Mon 2026-09-07)
+		vi.setSystemTime(new Date('2026-09-08T04:30:00Z'));
+
+		const sessionWithEvent = {
+			_id: 'sess_1',
+			classId: 'class_g8_clil',
+			semesterId: 'sem_1',
+			date: '2026-09-07',
+			entries: [
+				{ studentId: 'stu_3', schoolStudentId: '100003', att: 'present', plus: 2, minus: 0 }
+			],
+			behaviorEvents: [
+				{
+					eventId: 'hist_ev_1',
+					opId: 'hist_op_1',
+					studentId: 'stu_3',
+					schoolStudentId: '100003',
+					polarity: 'positive',
+					points: 2,
+					behaviorId: 'pos-active',
+					label: 'Active participation',
+					isTemp: false,
+					at: Date.parse('2026-09-07T01:12:00Z'),
+					by: 'user_teacher_1'
+				}
+			],
+			updatedAt: 1000,
+			updatedBy: 'user_teacher_1'
+		};
+
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/classroom:getSession': queryResult(sessionWithEvent)
+				})
+			)
+		);
+
+		render(ClassroomDetailPage);
+		// Off-class auto-lands in Private; History defaults to Last class (Sep. 7)
+		await page.getByTestId('private-workspace.tab-history').click();
+		await expect
+			.element(page.getByTestId('private-history.date-2026-09-07'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.poll(() => page.getByTestId('private-history.date-2026-09-07').element().textContent ?? '')
+			.toContain('Last class (Sep. 7)');
+
+		// Expand Alice's behavior event and reverse it
+		await page.getByTestId('private-history.expand.stu_3').click();
+		await expect.element(page.getByTestId('private-history.event.hist_ev_1')).toBeInTheDocument();
+		await page.getByTestId('private-history.reverse.hist_ev_1').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:reverseBehaviorEvent')).toBeDefined();
+		});
+
+		// Add positive behavior via modal in History
+		await page.getByTestId('private-history.add-pos.stu_3').click();
+		await expect.element(page.getByTestId('classroom.behavior-modal')).toBeInTheDocument();
+		await page.getByTestId('classroom.behavior-option.pos-teamwork').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:awardBehavior')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:awardBehavior')?.[1]).toMatchObject({
+			date: '2026-09-07',
+			studentIds: ['stu_3'],
+			points: 2,
+			label: 'Teamwork'
+		});
+
+		// Switch to Live Board -> defaulted to last class with off-class banner and Switch to Today
+		await page.getByTestId('seating.mode-classroom').click();
+		await expect.element(page.getByTestId('classroom.past-banner')).toBeInTheDocument();
+		await expect
+			.poll(() => page.getByTestId('classroom.past-banner').element().textContent ?? '')
+			.toContain('Off-class · Defaulted to last class (Sep. 7)');
+		await page.getByTestId('classroom.return-today').click();
+		await expect.element(page.getByTestId('classroom.past-banner')).not.toBeInTheDocument();
+	});
+
+	it('suppresses seat hover borders while pointer-dragging with Drag Select off, and wires Group Presets + Group Seat Chart + Regular/Group toggle', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-09-07T01:15:00Z'));
+
+		const sessionWithGroupSeats = {
+			_id: 'sess_1',
+			classId: 'class_g8_clil',
+			semesterId: 'sem_1',
+			date: '2026-09-07',
+			entries: [
+				{ studentId: 'stu_1', schoolStudentId: '100001', att: 'present', plus: 3, minus: 0 },
+				{ studentId: 'stu_3', schoolStudentId: '100003', att: 'present', plus: 1, minus: 0 }
+			],
+			groups: {
+				kind: 'pairs' as const,
+				teams: [
+					{ id: 't1', name: 'Team 1', color: '#059669', studentIds: ['stu_1', 'stu_3'] },
+					{ id: 't2', name: 'Team 2', color: '#2563eb', studentIds: ['stu_4'] }
+				],
+				seats: [
+					{ seatId: 'r0c0', studentId: 'stu_1', x: 0, y: 0 },
+					{ seatId: 'r0c1', studentId: 'stu_3', x: 1, y: 0 },
+					{ seatId: 'r0c2', studentId: 'stu_4', x: 2, y: 0 }
+				]
+			},
+			updatedAt: 1000,
+			updatedBy: 'user_teacher_1'
+		};
+
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/classroom:getSession': queryResult(sessionWithGroupSeats),
+					'esl/classroom:listGroupPresets': queryResult([
+						{
+							_id: 'preset_1',
+							classId: 'class_g8_clil',
+							name: 'Speaking Pairs',
+							kind: 'pairs',
+							teams: sessionWithGroupSeats.groups.teams,
+							seats: sessionWithGroupSeats.groups.seats,
+							createdAt: 100,
+							updatedAt: 200
+						}
+					])
+				})
+			)
+		);
+
+		render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+
+		// Drag Select off -> pointerdown on a seat suppresses hover borders across all seat cards until pointerup
+		const seatBtn = page.getByTestId('seat-cell.0.0').getByRole('button').element();
+		seatBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+		await expect
+			.element(page.getByTestId('seat-cell.0.2').getByRole('button'))
+			.toHaveAttribute('data-hover-suppressed', 'true');
+		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+		await expect
+			.element(page.getByTestId('seat-cell.0.2').getByRole('button'))
+			.toHaveAttribute('data-hover-suppressed', 'false');
+
+		// 1-click Regular | Group toggle switches seating modes cleanly on the Live Board
+		await expect.element(page.getByTestId('classroom.seat-mode-toggle')).toBeInTheDocument();
+		await page.getByTestId('classroom.seat-mode.group').click();
+		await expect
+			.element(page.getByTestId('seat-grid.classroom'))
+			.toHaveAttribute('data-seat-mode', 'group');
+
+		// Opening Group Maker while Live Board is in Group mode defaults to Clustered AND preserves true regular seats
+		await page.getByTestId('classroom.tool.groups').click();
+		await expect.element(page.getByTestId('classroom.groups-overlay')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('classroom.groups.seat-chart'))
+			.toHaveAttribute('data-chart-mode', 'clustered');
+		await page.getByTestId('classroom.groups.chart-mode-regular').click();
+		await expect
+			.poll(() => page.getByTestId('groups.seat.0.1').element().textContent ?? '')
+			.toContain('Jason W.');
+		await page.getByTestId('classroom.groups.chart-mode-clustered').click();
+		await page.getByRole('button', { name: 'Close group maker' }).click();
+		await expect.element(page.getByTestId('classroom.groups-overlay')).not.toBeInTheDocument();
+
+		await page.getByTestId('classroom.seat-mode.regular').click();
+		await expect
+			.element(page.getByTestId('seat-grid.classroom'))
+			.toHaveAttribute('data-seat-mode', 'regular');
+
+		// Group Maker: load preset, save new preset, inspect Group Seat Chart + 180° Student view, save as seating plan, and apply to Today's Board
+		await page.getByTestId('classroom.tool.groups').click();
+		await expect.element(page.getByTestId('classroom.groups-overlay')).toBeInTheDocument();
+		await page.getByTestId('classroom.groups.preset-select').selectOptions('preset_1');
+		await page.getByTestId('classroom.groups.preset-name').fill('Exam Review Teams');
+		await page.getByTestId('classroom.groups.preset-save').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:saveGroupPreset')).toBeDefined();
+		});
+
+		await page.getByTestId('classroom.groups.tab-seats').click();
+		await expect.element(page.getByTestId('classroom.groups.seat-chart-view')).toBeInTheDocument();
+		await page.getByTestId('classroom.groups.save-seating-plan').click();
+		await page.getByTestId('classroom.groups.plan-name-input').fill('Group Plan A');
+		await page.getByTestId('classroom.groups.plan-name-confirm').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/seating:createChart')).toBeDefined();
+		});
+		expect(findMutationCall('esl/seating:createChart')?.[1]).toMatchObject({
+			classId: 'class_g8_clil',
+			name: 'Group Plan A',
+			setActive: false
+		});
+
+		await page.getByTestId('classroom.groups.use-today-board').click();
+		await expect.element(page.getByTestId('classroom.groups-overlay')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('seat-grid.classroom'))
+			.toHaveAttribute('data-seat-mode', 'group');
+	});
+});

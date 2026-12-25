@@ -1,6 +1,15 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { departmentValidator } from './shared/departments';
+import {
+	brawlArenaConfigValidator,
+	brawlArenaStateValidator,
+	gameGradeValidator,
+	gameQuestionKindValidator,
+	gameTemplateIdValidator,
+	gameTrackValidator,
+	gameVisibilityValidator
+} from './games/_validators';
 
 export default defineSchema({
 	users: defineTable({
@@ -1111,5 +1120,361 @@ export default defineSchema({
 		lastCommandError: v.optional(v.string()),
 		lastCommandAt: v.optional(v.number()),
 		reportedAt: v.number()
-	}).index('by_displayId', ['displayId'])
+	}).index('by_displayId', ['displayId']),
+
+	// ---------------------------------------------------------------------
+	// Review Games module (department-ready; ESL-only in v1, ADR-0034)
+	// ---------------------------------------------------------------------
+	// Explicitly excluded from ESL_SNAPSHOT_TABLES so ESL roster/schedule
+	// restores never wipe teacher-authored games.
+
+	game_sets: defineTable({
+		department: departmentValidator,
+		ownerId: v.id('users'),
+		title: v.string(),
+		description: v.optional(v.string()),
+		visibility: gameVisibilityValidator,
+		grade: v.optional(gameGradeValidator),
+		track: v.optional(gameTrackValidator),
+		unit: v.optional(v.string()),
+		units: v.optional(v.array(v.number())),
+		tags: v.array(v.string()),
+		questionCount: v.number(),
+		forkedFromSetId: v.optional(v.id('game_sets')),
+		forkedFromAuthorName: v.optional(v.string()),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_department_owner', ['department', 'ownerId'])
+		.index('by_department_visibility', ['department', 'visibility'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	game_questions: defineTable({
+		setId: v.id('game_sets'),
+		department: departmentValidator,
+		order: v.number(),
+		kind: gameQuestionKindValidator,
+		prompt: v.string(),
+		options: v.optional(v.array(v.string())),
+		correctIndices: v.optional(v.array(v.number())),
+		keepOptionOrder: v.optional(v.boolean()),
+		modelAnswer: v.optional(v.string()),
+		imageStorageId: v.optional(v.id('_storage')),
+		timeLimitSec: v.optional(v.number()),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_setId_order', ['setId', 'order'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	game_media_refs: defineTable({
+		storageId: v.id('_storage'),
+		refKind: v.union(v.literal('question'), v.literal('session')),
+		refId: v.string(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_storageId', ['storageId'])
+		.index('by_ref', ['refKind', 'refId'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	game_presets: defineTable({
+		department: departmentValidator,
+		ownerId: v.id('users'),
+		title: v.string(),
+		templateId: gameTemplateIdValidator,
+		setIds: v.array(v.id('game_sets')),
+		config: brawlArenaConfigValidator,
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_department_owner', ['department', 'ownerId'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	esl_classroom_sessions: defineTable({
+		classId: v.id('esl_classes'),
+		semesterId: v.id('esl_semesters'),
+		date: v.string(),
+		attendanceTakenAt: v.optional(v.number()),
+		entries: v.array(
+			v.object({
+				studentId: v.id('esl_students'),
+				schoolStudentId: v.string(),
+				att: v.optional(
+					v.union(
+						v.literal('present'),
+						v.literal('absent'),
+						v.literal('late'),
+						v.literal('excused_late')
+					)
+				),
+				lateAt: v.optional(v.number()),
+				plus: v.optional(v.number()),
+				minus: v.optional(v.number()),
+				game: v.optional(v.number()),
+				redeemed: v.optional(v.number()),
+				noBook: v.optional(v.boolean()),
+				noHw: v.optional(v.boolean())
+			})
+		),
+		groups: v.optional(
+			v.object({
+				kind: v.union(v.literal('pairs'), v.literal('n_groups'), v.literal('size_k')),
+				teams: v.array(
+					v.object({
+						id: v.string(),
+						name: v.string(),
+						color: v.string(),
+						studentIds: v.array(v.id('esl_students'))
+					})
+				),
+				seats: v.optional(
+					v.array(
+						v.object({
+							seatId: v.string(),
+							studentId: v.id('esl_students'),
+							x: v.number(),
+							y: v.number()
+						})
+					)
+				)
+			})
+		),
+		behaviorEvents: v.optional(
+			v.array(
+				v.object({
+					eventId: v.string(),
+					opId: v.string(),
+					studentId: v.id('esl_students'),
+					schoolStudentId: v.string(),
+					polarity: v.union(v.literal('positive'), v.literal('negative')),
+					points: v.number(),
+					behaviorId: v.optional(v.string()),
+					offense: v.optional(v.union(v.literal('noBook'), v.literal('noHw'))),
+					label: v.string(),
+					isTemp: v.boolean(),
+					at: v.number(),
+					by: v.id('users'),
+					reversedAt: v.optional(v.number()),
+					reversedBy: v.optional(v.id('users'))
+				})
+			)
+		),
+		redemptionEvents: v.optional(
+			v.array(
+				v.object({
+					eventId: v.string(),
+					opId: v.string(),
+					studentId: v.id('esl_students'),
+					schoolStudentId: v.string(),
+					points: v.number(),
+					rewardId: v.optional(v.string()),
+					label: v.string(),
+					isTemp: v.boolean(),
+					at: v.number(),
+					by: v.id('users'),
+					reversedAt: v.optional(v.number()),
+					reversedBy: v.optional(v.id('users'))
+				})
+			)
+		),
+		recentOps: v.optional(
+			v.array(
+				v.object({
+					opId: v.string(),
+					description: v.string(),
+					at: v.number(),
+					by: v.id('users'),
+					prevAttendanceTakenAt: v.optional(v.union(v.number(), v.null())),
+					prevEntries: v.array(
+						v.object({
+							studentId: v.id('esl_students'),
+							schoolStudentId: v.string(),
+							att: v.optional(
+								v.union(
+									v.literal('present'),
+									v.literal('absent'),
+									v.literal('late'),
+									v.literal('excused_late')
+								)
+							),
+							lateAt: v.optional(v.number()),
+							plus: v.optional(v.number()),
+							minus: v.optional(v.number()),
+							game: v.optional(v.number()),
+							redeemed: v.optional(v.number()),
+							noBook: v.optional(v.boolean()),
+							noHw: v.optional(v.boolean())
+						})
+					)
+				})
+			)
+		),
+		updatedAt: v.number(),
+		updatedBy: v.id('users'),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_class_date', ['classId', 'date'])
+		.index('by_class_semester_date', ['classId', 'semesterId', 'date'])
+		.index('by_semester', ['semesterId'])
+		.index('by_e2eTag', ['e2eTag']),
+	esl_group_presets: defineTable({
+		classId: v.id('esl_classes'),
+		name: v.string(),
+		kind: v.union(v.literal('pairs'), v.literal('n_groups'), v.literal('size_k')),
+		teams: v.array(
+			v.object({
+				id: v.string(),
+				name: v.string(),
+				color: v.string(),
+				studentIds: v.array(v.id('esl_students'))
+			})
+		),
+		seats: v.optional(
+			v.array(
+				v.object({
+					seatId: v.string(),
+					studentId: v.id('esl_students'),
+					x: v.number(),
+					y: v.number()
+				})
+			)
+		),
+		createdBy: v.id('users'),
+		updatedBy: v.id('users'),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_classId', ['classId'])
+		.index('by_e2eTag', ['e2eTag']),
+	esl_demerits: defineTable({
+		classId: v.id('esl_classes'),
+		semesterId: v.id('esl_semesters'),
+		studentId: v.id('esl_students'),
+		schoolStudentId: v.string(),
+		trigger: v.union(v.literal('noBook'), v.literal('noHw')),
+		kind: v.union(v.literal('point'), v.literal('official')),
+		consumedDates: v.array(v.string()),
+		note: v.optional(v.string()),
+		issuedAt: v.number(),
+		issuedBy: v.id('users'),
+		revokedAt: v.optional(v.number()),
+		revokedBy: v.optional(v.id('users')),
+		revokeReason: v.optional(v.string()),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_class_semester', ['classId', 'semesterId'])
+		.index('by_class_semester_student', ['classId', 'semesterId', 'studentId'])
+		.index('by_semester', ['semesterId'])
+		.index('by_e2eTag', ['e2eTag']),
+	esl_classroom_settings: defineTable({
+		classId: v.id('esl_classes'),
+		thresholdM: v.number(),
+		thresholdW: v.number(),
+		demeritPointCap: v.number(),
+		showDisruptorsOnProjector: v.boolean(),
+		showMissBadgesOnProjector: v.boolean(),
+		bellCurveMean: v.optional(v.number()),
+		bellCurveSd: v.optional(v.number()),
+		bellCurveMin: v.optional(v.number()),
+		bellCurveMax: v.optional(v.number()),
+		bellCurveWeightM: v.optional(v.number()),
+		bellCurveWeightW: v.optional(v.number()),
+		bellCurveWeightLate: v.optional(v.number()),
+		behaviors: v.optional(
+			v.array(
+				v.object({
+					id: v.string(),
+					polarity: v.union(v.literal('positive'), v.literal('negative')),
+					label: v.string(),
+					points: v.number(),
+					shortcutCode: v.string()
+				})
+			)
+		),
+		rewards: v.optional(
+			v.array(
+				v.object({
+					id: v.string(),
+					label: v.string(),
+					points: v.number(),
+					shortcutCode: v.string()
+				})
+			)
+		),
+		updatedAt: v.number(),
+		updatedBy: v.id('users'),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_classId', ['classId'])
+		.index('by_e2eTag', ['e2eTag']),
+	esl_grades: defineTable({
+		classId: v.id('esl_classes'),
+		semesterId: v.id('esl_semesters'),
+		examAnchor: v.string(),
+		scheme: v.union(v.literal('clil'), v.literal('comm'), v.literal('g10')),
+		rows: v.array(
+			v.object({
+				studentId: v.id('esl_students'),
+				schoolStudentId: v.string(),
+				scores: v.record(v.string(), v.number())
+			})
+		),
+		updatedAt: v.number(),
+		updatedBy: v.id('users'),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_class_semester_anchor', ['classId', 'semesterId', 'examAnchor'])
+		.index('by_class_semester', ['classId', 'semesterId'])
+		.index('by_semester', ['semesterId'])
+		.index('by_e2eTag', ['e2eTag']),
+	esl_teacher_preferences: defineTable({
+		userId: v.id('users'),
+		shortcuts: v.record(v.string(), v.string()),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_userId', ['userId'])
+		.index('by_e2eTag', ['e2eTag']),
+
+	game_sessions: defineTable({
+		department: departmentValidator,
+		ownerId: v.id('users'),
+		presetId: v.optional(v.id('game_presets')),
+		sourceSetIds: v.array(v.id('game_sets')),
+		title: v.string(),
+		eslClassId: v.optional(v.id('esl_classes')),
+		classLabel: v.optional(v.string()),
+		templateId: gameTemplateIdValidator,
+		status: v.union(v.literal('active'), v.literal('finished')),
+		config: brawlArenaConfigValidator,
+		state: brawlArenaStateValidator,
+		teamRosters: v.optional(
+			v.array(
+				v.object({
+					teamId: v.string(),
+					memberStudentIds: v.array(v.id('esl_students')),
+					memberNames: v.array(v.string())
+				})
+			)
+		),
+		classroomAward: v.optional(
+			v.object({
+				classId: v.id('esl_classes'),
+				date: v.string(),
+				teamIds: v.array(v.string()),
+				points: v.number(),
+				awardedAt: v.number(),
+				awardedBy: v.id('users')
+			})
+		),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_department_owner_updatedAt', ['department', 'ownerId', 'updatedAt'])
+		.index('by_e2eTag', ['e2eTag'])
 });

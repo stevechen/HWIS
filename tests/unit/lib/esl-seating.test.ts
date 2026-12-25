@@ -15,6 +15,7 @@ import {
 	placeOrSwapSeat,
 	randomizeFrontPackedSeats,
 	splitCompactMeetDate,
+	suggestGroupedSeats,
 	unseatStudent
 } from '$convex/shared/esl_seating';
 
@@ -237,6 +238,260 @@ describe('esl_seating pure domain logic', () => {
 
 			expect(result.seats).toHaveLength(2);
 			expect(result.overlappingStudentIds).toHaveLength(2);
+		});
+	});
+
+	describe('suggestGroupedSeats', () => {
+		function isFourWayConnected(coords: { x: number; y: number }[]): boolean {
+			if (coords.length <= 1) return true;
+			const key = (c: { x: number; y: number }) => `${c.x},${c.y}`;
+			const all = new Set(coords.map(key));
+			const seen = new Set<string>([key(coords[0])]);
+			const queue = [coords[0]];
+			while (queue.length > 0) {
+				const cur = queue.shift()!;
+				for (const [dx, dy] of [
+					[1, 0],
+					[-1, 0],
+					[0, 1],
+					[0, -1]
+				]) {
+					const next = { x: cur.x + dx, y: cur.y + dy };
+					const k = key(next);
+					if (all.has(k) && !seen.has(k)) {
+						seen.add(k);
+						queue.push(next);
+					}
+				}
+			}
+			return seen.size === coords.length;
+		}
+
+		it('places teams into contiguous 4-way clusters and minimizes cross-team avoid conflicts', () => {
+			const teams = [
+				{ id: 't1', studentIds: ['a1', 'a2', 'a3', 'a4'] },
+				{ id: 't2', studentIds: ['b1', 'b2', 'b3', 'b4'] },
+				{ id: 't3', studentIds: ['c1', 'c2', 'c3', 'c4'] }
+			];
+			const avoidGroups = [
+				{ id: 'av1', studentIds: ['a1', 'b1'] },
+				{ id: 'av2', studentIds: ['b2', 'c2'] }
+			];
+
+			const result = suggestGroupedSeats({
+				teams,
+				avoidGroups,
+				cols: 6,
+				rows: 5,
+				rng: createSeededRng(7)
+			});
+
+			expect(result.seats).toHaveLength(12);
+			expect(result.unseatedIds).toEqual([]);
+			expect(result.conflicts).toEqual([]);
+			for (const team of teams) {
+				const coords = result.seats
+					.filter((s) => team.studentIds.includes(s.studentId))
+					.map((s) => ({ x: s.x, y: s.y }));
+				expect(isFourWayConnected(coords)).toBe(true);
+			}
+		});
+
+		it('handles unavoidable same-team avoid pairs gracefully and reports overflow in unseatedIds', () => {
+			const teams = [
+				{ id: 't1', studentIds: ['a1', 'a2'] },
+				{ id: 't2', studentIds: ['b1', 'b2'] }
+			];
+			const sameTeamConflict = suggestGroupedSeats({
+				teams,
+				avoidGroups: [{ id: 'same', studentIds: ['a1', 'a2'] }],
+				cols: 2,
+				rows: 2,
+				rng: createSeededRng(11)
+			});
+			expect(sameTeamConflict.seats).toHaveLength(4);
+			expect(sameTeamConflict.conflicts).toHaveLength(1);
+
+			const overflow = suggestGroupedSeats({
+				teams: [{ id: 'big', studentIds: ['s1', 's2', 's3', 's4', 's5'] }],
+				avoidGroups: [],
+				cols: 2,
+				rows: 2,
+				rng: createSeededRng(13)
+			});
+			expect(overflow.seats).toHaveLength(4);
+			expect(overflow.unseatedIds).toEqual(['s5']);
+		});
+
+		function boundingBoxFor(coords: { x: number; y: number }[]) {
+			const xs = coords.map((c) => c.x);
+			const ys = coords.map((c) => c.y);
+			return {
+				w: Math.max(...xs) - Math.min(...xs) + 1,
+				h: Math.max(...ys) - Math.min(...ys) + 1
+			};
+		}
+
+		function makeTeams(total: number, sizes: readonly number[]) {
+			const teams: { id: string; studentIds: string[] }[] = [];
+			let cursor = 1;
+			for (let t = 0; t < sizes.length; t++) {
+				const studentIds: string[] = [];
+				for (let k = 0; k < sizes[t] && cursor <= total; k++) {
+					studentIds.push(`s${cursor}`);
+					cursor += 1;
+				}
+				teams.push({ id: `t${t + 1}`, studentIds });
+			}
+			return teams;
+		}
+
+		it('builds tight compact 2D clusters without 1×4 flat strips across realistic class sizes', () => {
+			// 16 students into 4 teams of 4 -> four 2×2 blocks
+			const teams16 = makeTeams(16, [4, 4, 4, 4]);
+			const res16 = suggestGroupedSeats({
+				teams: teams16,
+				avoidGroups: [],
+				cols: 6,
+				rows: 5,
+				rng: createSeededRng(101)
+			});
+			expect(res16.seats).toHaveLength(16);
+			expect(res16.conflicts).toEqual([]);
+			for (const team of teams16) {
+				const coords = res16.seats
+					.filter((s) => team.studentIds.includes(s.studentId))
+					.map((s) => ({ x: s.x, y: s.y }));
+				expect(isFourWayConnected(coords)).toBe(true);
+				const box = boundingBoxFor(coords);
+				expect(box.w).toBeLessThanOrEqual(2);
+				expect(box.h).toBeLessThanOrEqual(2);
+			}
+
+			// 20 students into 5 teams of 4 -> five 2×2 blocks
+			const teams20 = makeTeams(20, [4, 4, 4, 4, 4]);
+			const res20 = suggestGroupedSeats({
+				teams: teams20,
+				avoidGroups: [],
+				cols: 6,
+				rows: 5,
+				rng: createSeededRng(202)
+			});
+			expect(res20.seats).toHaveLength(20);
+			expect(res20.conflicts).toEqual([]);
+			for (const team of teams20) {
+				const coords = res20.seats
+					.filter((s) => team.studentIds.includes(s.studentId))
+					.map((s) => ({ x: s.x, y: s.y }));
+				expect(isFourWayConnected(coords)).toBe(true);
+				const box = boundingBoxFor(coords);
+				expect(box.w).toBeLessThanOrEqual(2);
+				expect(box.h).toBeLessThanOrEqual(2);
+			}
+
+			// 24 students into 4 teams of 6 -> four 3×2 blocks
+			const teams24 = makeTeams(24, [6, 6, 6, 6]);
+			const res24 = suggestGroupedSeats({
+				teams: teams24,
+				avoidGroups: [],
+				cols: 6,
+				rows: 5,
+				rng: createSeededRng(303)
+			});
+			expect(res24.seats).toHaveLength(24);
+			expect(res24.conflicts).toEqual([]);
+			for (const team of teams24) {
+				const coords = res24.seats
+					.filter((s) => team.studentIds.includes(s.studentId))
+					.map((s) => ({ x: s.x, y: s.y }));
+				expect(isFourWayConnected(coords)).toBe(true);
+				const box = boundingBoxFor(coords);
+				expect(Math.max(box.w, box.h)).toBeLessThanOrEqual(3);
+				expect(Math.min(box.w, box.h)).toBeLessThanOrEqual(2);
+			}
+
+			// 25 students into 5 teams of 5 -> connected, max bbox dim <= 3
+			const teams25 = makeTeams(25, [5, 5, 5, 5, 5]);
+			const res25 = suggestGroupedSeats({
+				teams: teams25,
+				avoidGroups: [],
+				cols: 6,
+				rows: 5,
+				rng: createSeededRng(404)
+			});
+			expect(res25.seats).toHaveLength(25);
+			expect(res25.conflicts).toEqual([]);
+			for (const team of teams25) {
+				const coords = res25.seats
+					.filter((s) => team.studentIds.includes(s.studentId))
+					.map((s) => ({ x: s.x, y: s.y }));
+				expect(isFourWayConnected(coords)).toBe(true);
+				const box = boundingBoxFor(coords);
+				expect(Math.max(box.w, box.h)).toBeLessThanOrEqual(3);
+			}
+
+			// 30 students into 6 teams of 5 (100% full grid) -> all seated, connected, 0 conflicts
+			const teams30 = makeTeams(30, [5, 5, 5, 5, 5, 5]);
+			const res30 = suggestGroupedSeats({
+				teams: teams30,
+				avoidGroups: [],
+				cols: 6,
+				rows: 5,
+				rng: createSeededRng(505)
+			});
+			expect(res30.seats).toHaveLength(30);
+			expect(res30.unseatedIds).toEqual([]);
+			expect(res30.conflicts).toEqual([]);
+			for (const team of teams30) {
+				const coords = res30.seats
+					.filter((s) => team.studentIds.includes(s.studentId))
+					.map((s) => ({ x: s.x, y: s.y }));
+				expect(isFourWayConnected(coords)).toBe(true);
+			}
+
+			// 20 students into 10 pairs -> every pair 4-way adjacent, 0 conflicts
+			const pairs20 = makeTeams(20, [2, 2, 2, 2, 2, 2, 2, 2, 2, 2]);
+			const resPairs = suggestGroupedSeats({
+				teams: pairs20,
+				avoidGroups: [],
+				cols: 6,
+				rows: 5,
+				rng: createSeededRng(606)
+			});
+			expect(resPairs.seats).toHaveLength(20);
+			expect(resPairs.conflicts).toEqual([]);
+			for (const team of pairs20) {
+				const coords = resPairs.seats
+					.filter((s) => team.studentIds.includes(s.studentId))
+					.map((s) => ({ x: s.x, y: s.y }));
+				expect(isFourWayConnected(coords)).toBe(true);
+			}
+		});
+
+		it('resolves multiple cross-team avoid groups while keeping all clusters connected', () => {
+			// Put each keep-apart pair in separate teams across 20 students / 5 teams.
+			const teams = makeTeams(20, [4, 4, 4, 4, 4]);
+			const avoidGroups = [
+				{ id: 'av1', studentIds: ['s1', 's5'] },
+				{ id: 'av2', studentIds: ['s2', 's9'] },
+				{ id: 'av3', studentIds: ['s6', 's13'] },
+				{ id: 'av4', studentIds: ['s10', 's17'] }
+			];
+			const result = suggestGroupedSeats({
+				teams,
+				avoidGroups,
+				cols: 6,
+				rows: 5,
+				rng: createSeededRng(707)
+			});
+			expect(result.seats).toHaveLength(20);
+			expect(result.conflicts).toEqual([]);
+			for (const team of teams) {
+				const coords = result.seats
+					.filter((s) => team.studentIds.includes(s.studentId))
+					.map((s) => ({ x: s.x, y: s.y }));
+				expect(isFourWayConnected(coords)).toBe(true);
+			}
 		});
 	});
 

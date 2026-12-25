@@ -34,6 +34,10 @@
 		onSeatClick?: (student: SeatingStudent) => void;
 		/** Optional ClassDojo overlay slot inside each occupied seat card. */
 		cardExtra?: Snippet<[SeatingStudent]>;
+		/** Print mode: stretch vertically when Notes panel is hidden. */
+		printFillHeight?: boolean;
+		/** Print mode: scale labels up when Date Grid is hidden. */
+		printFullWidth?: boolean;
 	}
 
 	let {
@@ -51,7 +55,9 @@
 		onRemoveSeat,
 		onToggleNoisy,
 		onSeatClick,
-		cardExtra
+		cardExtra,
+		printFillHeight = false,
+		printFullWidth = false
 	}: Props = $props();
 
 	let draggingStudentId = $state<Id<'esl_students'> | null>(null);
@@ -145,7 +151,9 @@
 	class={mode === 'student'
 		? 'flex h-full min-h-0 flex-col gap-3'
 		: mode === 'print'
-			? 'flex flex-col gap-1.5'
+			? printFillHeight
+				? 'flex h-full min-h-0 flex-1 flex-col gap-1.5'
+				: 'flex flex-col gap-1.5'
 			: 'flex flex-col gap-3'}
 >
 	{#if axes.blackboardPosition === 'top'}
@@ -161,12 +169,16 @@
 		class={mode === 'student'
 			? 'grid min-h-0 flex-1 gap-3'
 			: mode === 'print'
-				? 'grid gap-1.5'
+				? printFillHeight
+					? 'grid min-h-0 flex-1 gap-2'
+					: 'grid gap-1.5'
 				: mode === 'classroom'
 					? 'grid gap-3'
 					: 'grid gap-2'}
 		style={`grid-template-columns: repeat(${cols}, minmax(0, 1fr));${
-			mode === 'student' ? ` grid-template-rows: repeat(${rows}, minmax(0, 1fr));` : ''
+			mode === 'student' || (mode === 'print' && printFillHeight)
+				? ` grid-template-rows: repeat(${rows}, minmax(0, 1fr));`
+				: ''
 		}`}
 	>
 		{#each axes.rowIndices as y (y)}
@@ -210,8 +222,18 @@
 					<div
 						data-testid={`print-seat.${y}.${x}`}
 						class={student
-							? 'flex h-16 items-start justify-start rounded border border-slate-700 bg-white p-1 text-left text-[10px] leading-tight font-semibold break-words text-slate-900'
-							: 'h-16 rounded border border-dashed border-slate-300 bg-slate-50/70'}
+							? printFillHeight && printFullWidth
+								? 'flex h-full min-h-16 items-start justify-start rounded-md border-2 border-slate-700 bg-white p-2.5 text-left text-base leading-tight font-bold break-words text-slate-900'
+								: printFillHeight
+									? 'flex h-full min-h-16 items-start justify-start rounded border border-slate-700 bg-white p-1.5 text-left text-xs leading-tight font-semibold break-words text-slate-900'
+									: printFullWidth
+										? 'flex h-20 items-start justify-start rounded border-2 border-slate-700 bg-white p-2 text-left text-sm leading-tight font-semibold break-words text-slate-900'
+										: 'flex h-16 items-start justify-start rounded border border-slate-700 bg-white p-1 text-left text-[10px] leading-tight font-semibold break-words text-slate-900'
+							: printFillHeight
+								? 'h-full min-h-16 rounded border border-dashed border-slate-300 bg-slate-50/70'
+								: printFullWidth
+									? 'h-20 rounded border border-dashed border-slate-300 bg-slate-50/70'
+									: 'h-16 rounded border border-dashed border-slate-300 bg-slate-50/70'}
 					>
 						{#if student}
 							<span>{label}</span>

@@ -42,7 +42,18 @@ const ESL_TARGET_TABLES = new Set([
 	'esl_students',
 	'teacher_notes',
 	'esl_seating_charts',
-	'esl_seating_rules'
+	'esl_seating_rules',
+	'esl_classroom_sessions',
+	'esl_group_presets',
+	'esl_demerits',
+	'esl_classroom_settings',
+	'esl_grades',
+	'esl_teacher_preferences',
+	'game_sets',
+	'game_questions',
+	'game_media_refs',
+	'game_presets',
+	'game_sessions'
 ]);
 
 // AuthIds created by the test seeding mutations (dataFactory, testE2E, etc.).
@@ -579,6 +590,48 @@ async function deleteEslByTag(teardown: TeardownContext) {
 		.collect()) {
 		seatingRuleIds.add(rule._id);
 	}
+	const classroomSessionIds = new Set<Id<'esl_classroom_sessions'>>();
+	for (const row of await ctx.db
+		.query('esl_classroom_sessions')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		classroomSessionIds.add(row._id);
+	}
+	const groupPresetIds = new Set<Id<'esl_group_presets'>>();
+	for (const row of await ctx.db
+		.query('esl_group_presets')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		groupPresetIds.add(row._id);
+	}
+	const demeritIds = new Set<Id<'esl_demerits'>>();
+	for (const row of await ctx.db
+		.query('esl_demerits')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		demeritIds.add(row._id);
+	}
+	const classroomSettingIds = new Set<Id<'esl_classroom_settings'>>();
+	for (const row of await ctx.db
+		.query('esl_classroom_settings')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		classroomSettingIds.add(row._id);
+	}
+	const gradeIds = new Set<Id<'esl_grades'>>();
+	for (const row of await ctx.db
+		.query('esl_grades')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		gradeIds.add(row._id);
+	}
+	const teacherPrefIds = new Set<Id<'esl_teacher_preferences'>>();
+	for (const row of await ctx.db
+		.query('esl_teacher_preferences')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		teacherPrefIds.add(row._id);
+	}
 	for (const cls of classes) {
 		for (const note of await ctx.db
 			.query('teacher_notes')
@@ -604,7 +657,67 @@ async function deleteEslByTag(teardown: TeardownContext) {
 			.collect()) {
 			seatingRuleIds.add(rule._id);
 		}
+		for (const row of await ctx.db
+			.query('esl_classroom_sessions')
+			.withIndex('by_class_date', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			classroomSessionIds.add(row._id);
+		}
+		for (const row of await ctx.db
+			.query('esl_group_presets')
+			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			groupPresetIds.add(row._id);
+		}
+		for (const row of await ctx.db
+			.query('esl_demerits')
+			.withIndex('by_class_semester', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			demeritIds.add(row._id);
+		}
+		for (const row of await ctx.db
+			.query('esl_classroom_settings')
+			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			classroomSettingIds.add(row._id);
+		}
+		for (const row of await ctx.db
+			.query('esl_grades')
+			.withIndex('by_class_semester', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			gradeIds.add(row._id);
+		}
 	}
+	for (const id of classroomSessionIds) {
+		await ctx.db.delete(id);
+	}
+	if (classroomSessionIds.size > 0) {
+		bump(teardown, 'esl_classroom_sessions', classroomSessionIds.size);
+	}
+	for (const id of groupPresetIds) {
+		await ctx.db.delete(id);
+	}
+	if (groupPresetIds.size > 0) {
+		bump(teardown, 'esl_group_presets', groupPresetIds.size);
+	}
+	for (const id of demeritIds) {
+		await ctx.db.delete(id);
+	}
+	if (demeritIds.size > 0) bump(teardown, 'esl_demerits', demeritIds.size);
+	for (const id of classroomSettingIds) {
+		await ctx.db.delete(id);
+	}
+	if (classroomSettingIds.size > 0) {
+		bump(teardown, 'esl_classroom_settings', classroomSettingIds.size);
+	}
+	for (const id of gradeIds) {
+		await ctx.db.delete(id);
+	}
+	if (gradeIds.size > 0) bump(teardown, 'esl_grades', gradeIds.size);
+	for (const id of teacherPrefIds) {
+		await ctx.db.delete(id);
+	}
+	if (teacherPrefIds.size > 0) bump(teardown, 'esl_teacher_preferences', teacherPrefIds.size);
 	for (const id of seatingChartIds) {
 		await ctx.db.delete(id);
 	}
@@ -665,6 +778,107 @@ async function deleteEslByTag(teardown: TeardownContext) {
 		await ctx.db.delete(semester._id);
 	}
 	if (semesters.length > 0) bump(teardown, 'esl_semesters', semesters.length);
+
+	await deleteGamesByTag(teardown);
+}
+
+async function sweepUnreferencedGameMedia(
+	ctx: MutationCtx,
+	candidateStorageIds: ReadonlySet<Id<'_storage'>>
+) {
+	for (const storageId of candidateStorageIds) {
+		const remaining = await ctx.db
+			.query('game_media_refs')
+			.withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+			.first();
+		if (!remaining) {
+			await ctx.storage.delete(storageId);
+		}
+	}
+}
+
+/**
+ * Deletes tagged Review Games records (questions, sets, and media refs) and
+ * sweeps any `_storage` blobs left with zero remaining references.
+ */
+async function deleteGamesByTag(teardown: TeardownContext) {
+	const { ctx, e2eTag } = teardown;
+	const candidateStorageIds = new Set<Id<'_storage'>>();
+
+	const sets = await ctx.db
+		.query('game_sets')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect();
+
+	const sessions = await ctx.db
+		.query('game_sessions')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect();
+	const presets = await ctx.db
+		.query('game_presets')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect();
+
+	const questionIds = new Set<Id<'game_questions'>>();
+	for (const q of await ctx.db
+		.query('game_questions')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		questionIds.add(q._id);
+	}
+	for (const set of sets) {
+		for (const q of await ctx.db
+			.query('game_questions')
+			.withIndex('by_setId_order', (q) => q.eq('setId', set._id))
+			.collect()) {
+			questionIds.add(q._id);
+		}
+	}
+
+	const refIds = new Set<Id<'game_media_refs'>>();
+	for (const ref of await ctx.db
+		.query('game_media_refs')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		refIds.add(ref._id);
+		candidateStorageIds.add(ref.storageId);
+	}
+	for (const questionId of questionIds) {
+		for (const ref of await ctx.db
+			.query('game_media_refs')
+			.withIndex('by_ref', (q) => q.eq('refKind', 'question').eq('refId', questionId))
+			.collect()) {
+			refIds.add(ref._id);
+			candidateStorageIds.add(ref.storageId);
+		}
+	}
+
+	for (const session of sessions) {
+		for (const ref of await ctx.db
+			.query('game_media_refs')
+			.withIndex('by_ref', (q) => q.eq('refKind', 'session').eq('refId', session._id))
+			.collect()) {
+			refIds.add(ref._id);
+			candidateStorageIds.add(ref.storageId);
+		}
+	}
+
+	for (const id of refIds) await ctx.db.delete(id);
+	if (refIds.size > 0) bump(teardown, 'game_media_refs', refIds.size);
+
+	for (const session of sessions) await ctx.db.delete(session._id);
+	if (sessions.length > 0) bump(teardown, 'game_sessions', sessions.length);
+
+	for (const preset of presets) await ctx.db.delete(preset._id);
+	if (presets.length > 0) bump(teardown, 'game_presets', presets.length);
+
+	for (const id of questionIds) await ctx.db.delete(id);
+	if (questionIds.size > 0) bump(teardown, 'game_questions', questionIds.size);
+
+	for (const set of sets) await ctx.db.delete(set._id);
+	if (sets.length > 0) bump(teardown, 'game_sets', sets.length);
+
+	await sweepUnreferencedGameMedia(ctx, candidateStorageIds);
 }
 
 /**
@@ -743,6 +957,48 @@ async function deleteEslSweep(teardown: TeardownContext) {
 		.collect()) {
 		seatingRuleIds.add(rule._id);
 	}
+	const classroomSessionIds = new Set<Id<'esl_classroom_sessions'>>();
+	for (const row of await ctx.db
+		.query('esl_classroom_sessions')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		classroomSessionIds.add(row._id);
+	}
+	const groupPresetIds = new Set<Id<'esl_group_presets'>>();
+	for (const row of await ctx.db
+		.query('esl_group_presets')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		groupPresetIds.add(row._id);
+	}
+	const demeritIds = new Set<Id<'esl_demerits'>>();
+	for (const row of await ctx.db
+		.query('esl_demerits')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		demeritIds.add(row._id);
+	}
+	const classroomSettingIds = new Set<Id<'esl_classroom_settings'>>();
+	for (const row of await ctx.db
+		.query('esl_classroom_settings')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		classroomSettingIds.add(row._id);
+	}
+	const gradeIds = new Set<Id<'esl_grades'>>();
+	for (const row of await ctx.db
+		.query('esl_grades')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		gradeIds.add(row._id);
+	}
+	const teacherPrefIds = new Set<Id<'esl_teacher_preferences'>>();
+	for (const row of await ctx.db
+		.query('esl_teacher_preferences')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		teacherPrefIds.add(row._id);
+	}
 	for (const cls of classes) {
 		for (const note of await ctx.db
 			.query('teacher_notes')
@@ -768,7 +1024,67 @@ async function deleteEslSweep(teardown: TeardownContext) {
 			.collect()) {
 			seatingRuleIds.add(rule._id);
 		}
+		for (const row of await ctx.db
+			.query('esl_classroom_sessions')
+			.withIndex('by_class_date', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			classroomSessionIds.add(row._id);
+		}
+		for (const row of await ctx.db
+			.query('esl_group_presets')
+			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			groupPresetIds.add(row._id);
+		}
+		for (const row of await ctx.db
+			.query('esl_demerits')
+			.withIndex('by_class_semester', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			demeritIds.add(row._id);
+		}
+		for (const row of await ctx.db
+			.query('esl_classroom_settings')
+			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			classroomSettingIds.add(row._id);
+		}
+		for (const row of await ctx.db
+			.query('esl_grades')
+			.withIndex('by_class_semester', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			gradeIds.add(row._id);
+		}
 	}
+	for (const id of classroomSessionIds) {
+		await ctx.db.delete(id);
+	}
+	if (classroomSessionIds.size > 0) {
+		bump(teardown, 'esl_classroom_sessions', classroomSessionIds.size);
+	}
+	for (const id of groupPresetIds) {
+		await ctx.db.delete(id);
+	}
+	if (groupPresetIds.size > 0) {
+		bump(teardown, 'esl_group_presets', groupPresetIds.size);
+	}
+	for (const id of demeritIds) {
+		await ctx.db.delete(id);
+	}
+	if (demeritIds.size > 0) bump(teardown, 'esl_demerits', demeritIds.size);
+	for (const id of classroomSettingIds) {
+		await ctx.db.delete(id);
+	}
+	if (classroomSettingIds.size > 0) {
+		bump(teardown, 'esl_classroom_settings', classroomSettingIds.size);
+	}
+	for (const id of gradeIds) {
+		await ctx.db.delete(id);
+	}
+	if (gradeIds.size > 0) bump(teardown, 'esl_grades', gradeIds.size);
+	for (const id of teacherPrefIds) {
+		await ctx.db.delete(id);
+	}
+	if (teacherPrefIds.size > 0) bump(teardown, 'esl_teacher_preferences', teacherPrefIds.size);
 	for (const id of seatingChartIds) {
 		await ctx.db.delete(id);
 	}
@@ -829,6 +1145,62 @@ async function deleteEslSweep(teardown: TeardownContext) {
 		await ctx.db.delete(semester._id);
 	}
 	if (semesters.length > 0) bump(teardown, 'esl_semesters', semesters.length);
+
+	await deleteGamesSweep(teardown);
+}
+
+async function deleteGamesSweep(teardown: TeardownContext) {
+	const { ctx } = teardown;
+	const candidateStorageIds = new Set<Id<'_storage'>>();
+
+	const refs = await ctx.db
+		.query('game_media_refs')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const ref of refs) {
+		candidateStorageIds.add(ref.storageId);
+		await ctx.db.delete(ref._id);
+	}
+	if (refs.length > 0) bump(teardown, 'game_media_refs', refs.length);
+
+	const questions = await ctx.db
+		.query('game_questions')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const q of questions) {
+		if (q.imageStorageId) candidateStorageIds.add(q.imageStorageId);
+		await ctx.db.delete(q._id);
+	}
+	if (questions.length > 0) bump(teardown, 'game_questions', questions.length);
+
+	const sessions = await ctx.db
+		.query('game_sessions')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const session of sessions) {
+		await ctx.db.delete(session._id);
+	}
+	if (sessions.length > 0) bump(teardown, 'game_sessions', sessions.length);
+
+	const presets = await ctx.db
+		.query('game_presets')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const preset of presets) {
+		await ctx.db.delete(preset._id);
+	}
+	if (presets.length > 0) bump(teardown, 'game_presets', presets.length);
+
+	const sets = await ctx.db
+		.query('game_sets')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect();
+	for (const set of sets) {
+		await ctx.db.delete(set._id);
+	}
+	if (sets.length > 0) bump(teardown, 'game_sets', sets.length);
+
+	await sweepUnreferencedGameMedia(ctx, candidateStorageIds);
 }
 
 /**
@@ -1146,7 +1518,18 @@ export const verifyCleanTeardown = query({
 			'teacher_notes',
 			'esl_class_meetings',
 			'esl_students',
-			'esl_teacher_availability'
+			'esl_teacher_availability',
+			'esl_classroom_sessions',
+			'esl_group_presets',
+			'esl_demerits',
+			'esl_classroom_settings',
+			'esl_grades',
+			'esl_teacher_preferences',
+			'game_sets',
+			'game_questions',
+			'game_media_refs',
+			'game_presets',
+			'game_sessions'
 		] as const;
 		for (const table of tables) {
 			const docs = await ctx.db.query(table).collect();

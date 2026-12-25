@@ -7,7 +7,7 @@ import {
 	type SeatingLayout
 } from '$convex/shared/esl_seating';
 
-export type SeatingViewMode = 'classroom' | 'edit' | 'student' | 'paper';
+export type SeatingViewMode = 'classroom' | 'private' | 'edit' | 'student' | 'paper';
 
 export type SeatingStudent = {
 	_id: Id<'esl_students'>;

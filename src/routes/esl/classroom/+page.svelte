@@ -1,13 +1,36 @@
 <script lang="ts">
-	import { CalendarClock, LayoutGrid, MapPin, Users } from '@lucide/svelte';
+	import { ArrowRight, CalendarClock, LayoutGrid, MapPin, Radio, Users } from '@lucide/svelte';
 	import { api } from '$convex/_generated/api';
+	import { formatEslMonthDay } from '$convex/shared/esl_classroom';
 	import * as Card from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
+	import { taipeiDate, taipeiNow, toMinutes } from '$lib/esl/time';
 
 	let scope = $state<'mine' | 'all'>('mine');
 	let includeArchived = $state(false);
+	let now = $state(new Date());
+
+	$effect(() => {
+		const timer = setInterval(() => {
+			now = new Date();
+		}, 30_000);
+		return () => clearInterval(timer);
+	});
+
+	const todayDate = $derived(taipeiDate(now));
+	const minutesNow = $derived(taipeiNow(now).minutes);
+
+	const hubStatus = useEslQuery(api.esl.classroom.getHubScheduleStatus, () => ({
+		todayDate,
+		minutesNow
+	}));
+	const currentClass = $derived(hubStatus.data?.currentClass ?? null);
+	const currentClassStartingSoon = $derived(
+		currentClass?.startTime ? minutesNow < toMinutes(currentClass.startTime) : false
+	);
+	const nextClass = $derived(hubStatus.data?.nextClass ?? null);
 
 	const classesQuery = useEslQuery(api.esl.seating.listClassroomClasses, () => ({
 		scope,
@@ -75,6 +98,93 @@
 			</label>
 		</div>
 	</div>
+
+	{#if currentClass}
+		<a
+			href={`/esl/classroom/${currentClass.classId}`}
+			data-testid="esl-classroom.banner-current"
+			class="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-500/50 bg-emerald-50 p-4 text-emerald-950 shadow-sm transition-all hover:border-emerald-600 hover:bg-emerald-100/80 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-50 dark:hover:bg-emerald-950/80"
+		>
+			<div class="flex items-start gap-3">
+				<span
+					class="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950"
+				>
+					<Radio class="size-4" />
+				</span>
+				<div class="space-y-0.5">
+					<div class="flex flex-wrap items-center gap-2">
+						<span
+							class="text-xs font-semibold tracking-wide text-emerald-700 uppercase dark:text-emerald-300"
+						>
+							{currentClassStartingSoon ? 'Starting Soon' : 'Current Class'}
+						</span>
+						<span class="text-muted-foreground text-xs">
+							P{currentClass.period}{#if currentClass.startTime && currentClass.endTime}
+								· {currentClass.startTime}–{currentClass.endTime}
+							{/if}
+						</span>
+					</div>
+					<div class="text-lg leading-snug font-bold">{currentClass.className}</div>
+					{#if currentClass.room}
+						<div
+							class="inline-flex items-center gap-1 text-xs text-emerald-800 dark:text-emerald-200"
+						>
+							<MapPin class="size-3" />
+							{currentClass.room}
+						</div>
+					{/if}
+				</div>
+			</div>
+			<span
+				class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white dark:bg-emerald-500 dark:text-emerald-950"
+			>
+				Open class
+				<ArrowRight class="size-4" />
+			</span>
+		</a>
+	{:else if nextClass}
+		<a
+			href={`/esl/classroom/${nextClass.classId}`}
+			data-testid="esl-classroom.banner-next"
+			class="border-border bg-card mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4 shadow-xs transition-all hover:border-emerald-500/60 hover:shadow-md"
+		>
+			<div class="flex items-start gap-3">
+				<span
+					class="bg-muted text-muted-foreground mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg"
+				>
+					<CalendarClock class="size-4" />
+				</span>
+				<div class="space-y-0.5">
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
+							Up Next
+						</span>
+						<span class="text-muted-foreground text-xs">
+							{#if nextClass.date !== todayDate}
+								{formatEslMonthDay(nextClass.date)} ·
+							{/if}
+							P{nextClass.period}{#if nextClass.startTime && nextClass.endTime}
+								· {nextClass.startTime}–{nextClass.endTime}
+							{/if}
+						</span>
+					</div>
+					<div class="text-base leading-snug font-semibold">{nextClass.className}</div>
+					{#if nextClass.room}
+						<div class="text-muted-foreground inline-flex items-center gap-1 text-xs">
+							<MapPin class="size-3" />
+							{nextClass.room}
+						</div>
+					{/if}
+				</div>
+			</div>
+			<span
+				class="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300"
+			>
+				Open
+				<ArrowRight class="size-4" />
+			</span>
+		</a>
+	{/if}
 
 	{#if loading}
 		<p data-testid="esl-classroom.loading" class="text-muted-foreground mt-8 text-sm">

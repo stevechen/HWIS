@@ -16,6 +16,7 @@ import {
 } from '../shared/esl_seating';
 import { displayStaffName } from '../shared/staff_name';
 import type { EslDay } from '../shared/esl_timetable';
+import { resolveSemesterForDate } from '../shared/esl_classroom';
 
 const seatingLayoutValidator = v.union(
 	v.object({
@@ -322,7 +323,8 @@ export const listClassroomClasses = query({
 export const getWorkspace = query({
 	args: {
 		classId: v.id('esl_classes'),
-		semesterId: v.optional(v.id('esl_semesters'))
+		semesterId: v.optional(v.id('esl_semesters')),
+		today: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
 		const viewer = await requireEslStaff(ctx);
@@ -360,6 +362,9 @@ export const getWorkspace = query({
 		const sortedSemesters = [...semesters].sort((a, b) => a.startDate.localeCompare(b.startDate));
 		const chosenSemester =
 			(args.semesterId ? sortedSemesters.find((s) => s._id === args.semesterId) : undefined) ??
+			(args.today && /^\d{4}-\d{2}-\d{2}$/.test(args.today)
+				? resolveSemesterForDate(sortedSemesters, args.today)
+				: sortedSemesters[0]) ??
 			sortedSemesters[0] ??
 			null;
 
@@ -409,6 +414,7 @@ export const getWorkspace = query({
 				_id: cohort._id,
 				year: cohort.year,
 				grade: cohort.grade,
+				level: cohort.level ?? null,
 				label: cohortLabel(cohort),
 				status: cohort.status
 			},

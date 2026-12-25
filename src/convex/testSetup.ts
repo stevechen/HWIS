@@ -165,13 +165,13 @@ export const setupTestUsers = mutation({
 					...(spec.departmentRoles ? { departmentRoles: spec.departmentRoles } : {})
 				});
 			} else {
-				// `departmentRoles` is set on the patch as well as the insert, so a
-				// user who once held a different department role does not keep it: a
-				// stale grant would silently widen what a test can reach.
+				// `departmentRoles` is set on the patch as well as the insert (passing
+				// `undefined` explicitly unsets it in Convex), so a user who once held
+				// a different department role does not keep a stale grant.
 				await ctx.db.patch(existingProfile._id, {
 					role: spec.role,
 					status: 'active',
-					...(spec.departmentRoles ? { departmentRoles: spec.departmentRoles } : {})
+					departmentRoles: spec.departmentRoles
 				});
 			}
 

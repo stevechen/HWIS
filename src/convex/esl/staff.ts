@@ -283,6 +283,11 @@ export const deleteUser = mutation({
 			.filter((q) => q.eq(q.field('userId'), args.userId))
 			.collect();
 		for (const s of sessions) await ctx.db.delete(s._id);
+		const preferences = await ctx.db
+			.query('esl_teacher_preferences')
+			.withIndex('by_userId', (q) => q.eq('userId', args.userId))
+			.first();
+		if (preferences) await ctx.db.delete(preferences._id);
 
 		// Best-effort cleanup of linked Better Auth identity so the deleted user
 		// cannot reuse an orphaned Better Auth session.
