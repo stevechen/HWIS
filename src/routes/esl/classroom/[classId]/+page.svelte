@@ -1,21 +1,25 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { useConvexClient } from 'convex-svelte';
 	import {
 		AlertTriangle,
 		ArrowLeft,
 		Check,
+		ChevronDown,
 		Copy,
 		FileText,
 		History,
 		Image as ImageIcon,
 		LayoutGrid,
+		Lock,
 		Monitor,
 		Pencil,
 		Plus,
 		Redo2,
 		RotateCcw,
 		Save,
+		ShieldAlert,
 		Shuffle,
 		Star,
 		Trash2,
@@ -27,6 +31,9 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
+	import { taipeiDate, taipeiNow } from '$lib/esl/time';
+	import { evaluateClassTimeStatus, resolveLastClassDate } from '$convex/shared/esl_classroom';
+	import { buildTeacherDayRows } from '$convex/shared/esl_schedule_join';
 	import {
 		DEFAULT_GRID_LAYOUT,
 		buildPaperStudentNames,
@@ -38,6 +45,9 @@
 		type GridCoordinate,
 		type SeatPlacement
 	} from '$convex/shared/esl_seating';
+	import LiveClassroomBoard from '$lib/components/esl/classroom/LiveClassroomBoard.svelte';
+	import PrivateGradesTab from '$lib/components/esl/classroom/PrivateGradesTab.svelte';
+	import PrivateWorkspaceShell from '$lib/components/esl/classroom/PrivateWorkspaceShell.svelte';
 	import AvoidGroupsPanel from '$lib/components/esl/seating/AvoidGroupsPanel.svelte';
 	import DuplicateNamesPrompt from '$lib/components/esl/seating/DuplicateNamesPrompt.svelte';
 	import NoisyStudentsPanel from '$lib/components/esl/seating/NoisyStudentsPanel.svelte';
@@ -56,22 +66,58 @@
 
 	const classId = $derived(page.params.classId as Id<'esl_classes'>);
 
+	let now = $state(new Date());
+	$effect(() => {
+		const id = setInterval(() => {
+			now = new Date();
+		}, 30_000);
+		return () => clearInterval(id);
+	});
+	const todayDate = $derived(taipeiDate(now));
+	const minutesNow = $derived(taipeiNow(now).minutes);
+
 	let pickedSemesterId = $state<Id<'esl_semesters'> | undefined>(undefined);
+	let lastClassId = $state<string | null>(null);
+	$effect(() => {
+		if (lastClassId !== null && lastClassId !== classId) {
+			pickedSemesterId = undefined;
+		}
+		lastClassId = classId;
+	});
 
 	const workspaceQuery = useEslQuery(api.esl.seating.getWorkspace, () =>
 		classId
 			? {
 					classId,
-					...(pickedSemesterId ? { semesterId: pickedSemesterId } : {})
+					...(pickedSemesterId ? { semesterId: pickedSemesterId } : { today: todayDate })
 				}
 			: 'skip'
 	);
 
+	const myClassesQuery = useEslQuery(api.esl.seating.listClassroomClasses, () => ({
+		scope: 'mine' as const,
+		includeArchived: false
+	}));
+
+	const hubStatusQuery = useEslQuery(api.esl.classroom.getHubScheduleStatus, () => ({
+		todayDate,
+		minutesNow
+	}));
+
 	const workspace = $derived(workspaceQuery.data ?? null);
 	const loading = $derived(workspaceQuery.isLoading);
 
-	// `null` = auto: Classroom Mode when a saved chart exists (or read-only), Edit Mode when no saved chart exists yet.
+	let classSwitcherOpen = $state(false);
+	let externalViewingDate = $state<string | null>(null);
+	let showPrivacyConfirmDialog = $state(false);
+	let privateConfirmedForPeriod = $state(false);
+	let classEndedBanner = $state(false);
+
+	// `null` = auto: resolved once per class load (Edit if no chart; Private if active semester & off-class; else Classroom).
 	let manualMode = $state<SeatingViewMode | null>(null);
+	let initialAutoResolvedForClassId = $state<string | null>(null);
+	let initialAutoMode = $state<SeatingViewMode>('classroom');
+	let prevTimeStatus: 'in_class' | 'period_ended' | 'off_class' | null = null;
 	let selectedChartId = $state<Id<'esl_seating_charts'> | null>(null);
 	let creatingNewDraft = $state(false);
 
@@ -127,9 +173,138 @@
 
 	const currentLayout = $derived(activeChart?.layout ?? DEFAULT_GRID_LAYOUT);
 	const canEdit = $derived(workspace?.canEdit ?? false);
+	const myClasses = $derived(myClassesQuery.data?.classes ?? []);
+	const isAssignedTeacher = $derived(
+		workspace?.class.teacherId != null &&
+			myClassesQuery.data?.viewerId !== undefined &&
+			workspace.class.teacherId === myClassesQuery.data.viewerId
+	);
+	const liveNowClassId = $derived(hubStatusQuery.data?.currentClass?.classId ?? null);
+
+	const isInActiveSemesterToday = $derived.by(() => {
+		const sem = workspace?.selectedSemester;
+		if (!sem) return false;
+		if (todayDate < sem.startDate) return false;
+		if (sem.derivedEnd !== null && todayDate > sem.derivedEnd) return false;
+		return true;
+	});
+
+	const fullSemesterRows = $derived.by(() => {
+		const sem = workspace?.selectedSemester;
+		if (!workspace || !sem || workspace.meetings.length === 0) {
+			return [];
+		}
+		const semesterEnd =
+			sem.derivedEnd && sem.derivedEnd >= sem.startDate
+				? sem.derivedEnd
+				: todayDate >= sem.startDate
+					? todayDate
+					: sem.startDate;
+		return buildTeacherDayRows({
+			meetings: workspace.meetings.map((m) => ({
+				classId: workspace.class._id,
+				type: workspace.class.type,
+				cohortGrade: workspace.cohort.grade,
+				day: m.day,
+				period: m.period
+			})),
+			events: workspace.semesterEvents,
+			semesterStart: sem.startDate,
+			semesterEnd,
+			term: sem.term,
+			fromDate: sem.startDate,
+			toDate: semesterEnd
+		});
+	});
+
+	const semesterRowsToToday = $derived(fullSemesterRows.filter((row) => row.date <= todayDate));
+
+	const scheduledClassDates = $derived(
+		[
+			...new Set(
+				fullSemesterRows
+					.filter(
+						(row) =>
+							row.status === 'teaching' ||
+							row.status === 'oral_exam' ||
+							(row.status === 'partial' && !row.outOfWindow)
+					)
+					.map((row) => row.date)
+			)
+		].sort()
+	);
+
+	const classTimeStatus = $derived.by(() => {
+		const sem = workspace?.selectedSemester;
+		if (!workspace || !sem || workspace.meetings.length === 0 || !isInActiveSemesterToday) {
+			return {
+				status: 'off_class' as const,
+				activePeriod: null,
+				nextPeriod: null,
+				nextDate: null
+			};
+		}
+		return evaluateClassTimeStatus({
+			rows: semesterRowsToToday,
+			classId: workspace.class._id,
+			todayDate,
+			minutesNow
+		});
+	});
+
+	const scheduledLastClassDate = $derived.by(() => {
+		const sem = workspace?.selectedSemester;
+		if (!workspace || !sem || semesterRowsToToday.length === 0) return null;
+		const resolved = resolveLastClassDate({
+			rows: semesterRowsToToday,
+			classId: workspace.class._id,
+			todayDate,
+			minutesNow
+		});
+		return resolved.source === 'schedule' ? resolved.date : null;
+	});
+
+	const autoModeForCurrentTime = $derived<SeatingViewMode>(
+		charts.length === 0 && canEdit
+			? 'edit'
+			: canEdit && isInActiveSemesterToday && classTimeStatus.status !== 'in_class'
+				? 'private'
+				: 'classroom'
+	);
+
+	$effect(() => {
+		if (!workspace || workspace.class._id !== classId) return;
+		if (initialAutoResolvedForClassId === workspace.class._id) return;
+		initialAutoResolvedForClassId = workspace.class._id;
+		manualMode = null;
+		externalViewingDate = null;
+		privateConfirmedForPeriod = false;
+		classEndedBanner = false;
+		showPrivacyConfirmDialog = false;
+		prevTimeStatus = classTimeStatus.status;
+		initialAutoMode = autoModeForCurrentTime;
+	});
+
+	// Never auto-switch projected Live Class into Private on bell transition.
+	$effect(() => {
+		const status = classTimeStatus.status;
+		if (status === 'in_class' && prevTimeStatus !== 'in_class') {
+			privateConfirmedForPeriod = false;
+			classEndedBanner = false;
+		} else if (
+			prevTimeStatus === 'in_class' &&
+			status === 'period_ended' &&
+			(manualMode ?? initialAutoMode) === 'classroom'
+		) {
+			classEndedBanner = true;
+		}
+		prevTimeStatus = status;
+	});
 
 	const defaultMode = $derived<SeatingViewMode>(
-		charts.length > 0 || !canEdit ? 'classroom' : 'edit'
+		initialAutoResolvedForClassId === workspace?.class._id
+			? initialAutoMode
+			: autoModeForCurrentTime
 	);
 	const viewMode = $derived<SeatingViewMode>(manualMode ?? defaultMode);
 
@@ -289,15 +464,42 @@
 	function handleSwitchMode(target: SeatingViewMode) {
 		if (target === viewMode) return;
 		if (
+			target === 'private' &&
+			classTimeStatus.status === 'in_class' &&
+			!privateConfirmedForPeriod
+		) {
+			showPrivacyConfirmDialog = true;
+			return;
+		}
+		if (
 			viewMode === 'edit' &&
-			target === 'classroom' &&
-			(draftDirty || creatingNewDraft) &&
+			(target === 'classroom' || target === 'private') &&
 			draftDirty &&
-			!window.confirm('Discard unsaved seating changes and return to Classroom?')
+			!window.confirm('Discard unsaved seating changes and leave Edit Mode?')
 		) {
 			return;
 		}
-		if (viewMode === 'edit' && target === 'classroom') {
+		if (viewMode === 'edit' && (target === 'classroom' || target === 'private')) {
+			if (creatingNewDraft) {
+				creatingNewDraft = false;
+				draftDirty = false;
+				loadedChartKey = null;
+			} else if (draftDirty) {
+				handleDiscard();
+			}
+		}
+		if (target === 'private') {
+			classEndedBanner = false;
+		}
+		selectedStudentId = null;
+		manualMode = target;
+	}
+
+	function confirmOpenPrivate() {
+		privateConfirmedForPeriod = true;
+		showPrivacyConfirmDialog = false;
+		classEndedBanner = false;
+		if (viewMode === 'edit') {
 			if (creatingNewDraft) {
 				creatingNewDraft = false;
 				draftDirty = false;
@@ -307,7 +509,7 @@
 			}
 		}
 		selectedStudentId = null;
-		manualMode = target;
+		manualMode = 'private';
 	}
 
 	const avoidOverlapPlans = $derived(
@@ -685,6 +887,23 @@
 				Classroom
 			</button>
 		{/if}
+		{#if canEdit}
+			<button
+				type="button"
+				role="tab"
+				aria-selected={viewMode === 'private'}
+				data-testid="seating.mode-private"
+				class={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${
+					viewMode === 'private'
+						? 'bg-background text-foreground shadow-xs'
+						: 'text-muted-foreground hover:text-foreground'
+				}`}
+				onclick={() => handleSwitchMode('private')}
+			>
+				<Lock class="size-3.5" />
+				Private
+			</button>
+		{/if}
 		<button
 			type="button"
 			role="tab"
@@ -777,9 +996,11 @@
 		</div>
 	</div>
 {:else}
-	<!-- Unified Classroom / Paper / Edit Layout with one consistent top-right 1-click mode switcher -->
+	<!-- Unified Classroom / Private / Paper / Edit Layout with one consistent top-right 1-click mode switcher -->
 	<div
-		class="mx-auto w-full max-w-6xl space-y-4 p-6 sm:p-8 print:m-0 print:max-w-none print:space-y-0 print:p-0"
+		class={`mx-auto w-full space-y-4 p-6 sm:p-8 print:m-0 print:max-w-none print:space-y-0 print:p-0 ${
+			viewMode === 'classroom' || viewMode === 'private' ? 'max-w-[1440px]' : 'max-w-6xl'
+		}`}
 	>
 		<header class="flex flex-wrap items-center justify-between gap-3 print:hidden">
 			<div class="flex min-w-0 items-center gap-2.5">
@@ -792,12 +1013,77 @@
 				</a>
 				<div class="min-w-0">
 					<div class="flex flex-wrap items-center gap-2">
-						<h1
-							data-testid="seating.class-title"
-							class="truncate text-xl font-bold text-emerald-900 sm:text-2xl dark:text-emerald-100"
-						>
-							{workspace.class.name}
-						</h1>
+						{#if myClasses.length > 1}
+							<Popover.Root bind:open={classSwitcherOpen}>
+								<Popover.Trigger>
+									{#snippet child({ props })}
+										<button
+											{...props}
+											type="button"
+											class="hover:bg-muted inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-left transition-colors"
+										>
+											{#if liveNowClassId === workspace.class._id}
+												<span class="size-2 shrink-0 rounded-full bg-emerald-500" title="Live now"
+												></span>
+											{/if}
+											<h1
+												data-testid="seating.class-title"
+												class="truncate text-xl font-bold text-emerald-900 sm:text-2xl dark:text-emerald-100"
+											>
+												{workspace.class.name}
+											</h1>
+											<ChevronDown class="text-muted-foreground size-4 shrink-0" />
+										</button>
+									{/snippet}
+								</Popover.Trigger>
+								<Popover.Content align="start" class="w-72 p-1.5">
+									<div class="max-h-72 space-y-0.5 overflow-y-auto">
+										{#each myClasses as cls (cls._id)}
+											<button
+												type="button"
+												class={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
+													cls._id === workspace.class._id
+														? 'bg-emerald-50 font-semibold text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-100'
+														: 'hover:bg-muted'
+												}`}
+												onclick={() => {
+													classSwitcherOpen = false;
+													if (cls._id !== workspace.class._id) {
+														void goto(`/esl/classroom/${cls._id}`);
+													}
+												}}
+											>
+												<div class="min-w-0">
+													<div class="flex items-center gap-1.5 truncate">
+														{#if liveNowClassId === cls._id}
+															<span class="size-2 shrink-0 rounded-full bg-emerald-500"></span>
+														{/if}
+														<span class="truncate">{cls.name}</span>
+													</div>
+													{#if cls.meetingsSummary || cls.room}
+														<div class="text-muted-foreground truncate text-[11px]">
+															{[cls.room, cls.meetingsSummary].filter(Boolean).join(' · ')}
+														</div>
+													{/if}
+												</div>
+												{#if liveNowClassId === cls._id}
+													<Badge variant="outline" class="shrink-0 text-[10px] text-emerald-700">
+														Live
+													</Badge>
+												{/if}
+											</button>
+										{/each}
+									</div>
+								</Popover.Content>
+							</Popover.Root>
+						{:else}
+							<h1
+								data-testid="seating.class-title"
+								class="truncate text-xl font-bold text-emerald-900 sm:text-2xl dark:text-emerald-100"
+							>
+								{workspace.class.name}
+							</h1>
+						{/if}
 						{#if workspace.class.room}
 							<Badge variant="secondary" class="shrink-0">{workspace.class.room}</Badge>
 						{/if}
@@ -820,27 +1106,83 @@
 		</header>
 
 		{#if viewMode === 'classroom'}
-			<SeatGrid
-				mode="classroom"
+			<LiveClassroomBoard
+				classId={workspace.class._id}
+				semesterId={workspace.selectedSemester?._id ?? null}
+				{todayDate}
+				{externalViewingDate}
+				onViewingDateChange={(date) => {
+					externalViewingDate = date;
+				}}
 				layout={currentLayout}
 				seats={draftSeats}
-				{studentsById}
+				{students}
 				labelByStudentId={displayNames.displayNameById}
+				{canEdit}
+				{isAssignedTeacher}
+				{classEndedBanner}
+				isInClass={classTimeStatus.status === 'in_class'}
+				{scheduledLastClassDate}
+				{scheduledClassDates}
+				className={workspace.class.name}
+				classType={workspace.class.type}
+				cohortGrade={workspace.cohort.grade}
+				cohortLevel={workspace.cohort.level ?? null}
+				{avoidGroups}
+				noisyStudentIds={noisyDraft}
+				activePeriod={classTimeStatus.activePeriod}
+				onRequestPrivate={() => handleSwitchMode('private')}
+				onResumeClass={() => {
+					classEndedBanner = false;
+				}}
 			/>
-
-			{#if unseatedActiveStudents.length > 0}
-				<div
-					data-testid="seating.classroom-unseated"
-					class="border-border bg-muted/30 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs"
-				>
-					<span class="text-muted-foreground font-medium">Unseated:</span>
-					{#each unseatedActiveStudents as student (student._id)}
-						<span class="bg-card border-border rounded-md border px-2 py-0.5 font-medium">
-							{studentDisplayName(student, displayNames.displayNameById)}
-						</span>
-					{/each}
-				</div>
-			{/if}
+		{:else if viewMode === 'private'}
+			<PrivateWorkspaceShell
+				classId={workspace.class._id}
+				semesterId={workspace.selectedSemester?._id ?? null}
+				{todayDate}
+				{students}
+				labelByStudentId={displayNames.displayNameById}
+				{canEdit}
+				{isAssignedTeacher}
+				isDuringClass={classTimeStatus.status === 'in_class'}
+				{scheduledLastClassDate}
+				onVisitDate={(date) => {
+					externalViewingDate = date;
+					manualMode = 'classroom';
+				}}
+			>
+				{#snippet gradesTab({
+					sortMode,
+					searchQuery,
+					searchActive,
+					orderedStudents,
+					filteredStudents,
+					registerFocusFirstCell
+				})}
+					<PrivateGradesTab
+						classId={workspace.class._id}
+						classType={workspace.class.type}
+						cohortGrade={workspace.cohort.grade}
+						{todayDate}
+						semesters={workspace.semesters}
+						selectedSemester={workspace.selectedSemester}
+						semesterEvents={workspace.semesterEvents}
+						meetings={workspace.meetings}
+						onSelectSemester={(id) => {
+							pickedSemesterId = id;
+						}}
+						{sortMode}
+						{searchQuery}
+						{searchActive}
+						{orderedStudents}
+						{filteredStudents}
+						labelByStudentId={displayNames.displayNameById}
+						{canEdit}
+						{registerFocusFirstCell}
+					/>
+				{/snippet}
+			</PrivateWorkspaceShell>
 		{:else if viewMode === 'paper'}
 			<PaperPrintSheet
 				classId={workspace.class._id}
@@ -1365,4 +1707,37 @@
 			nameDialog = { ...nameDialog, open };
 		}}
 	/>
+
+	{#if showPrivacyConfirmDialog}
+		<div
+			class="fixed inset-0 z-2600 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+			role="dialog"
+			aria-modal="true"
+			data-testid="seating.privacy-confirm-dialog"
+		>
+			<div class="bg-background border-border w-full max-w-md rounded-2xl border p-6 shadow-2xl">
+				<div class="flex items-center gap-2 text-amber-600">
+					<ShieldAlert class="size-5" />
+					<h2 class="text-lg font-bold text-slate-950 dark:text-slate-100">
+						Switch to Private View?
+					</h2>
+				</div>
+				<p class="text-muted-foreground mt-2 text-sm">
+					Class is currently in session. Pause or blank your projector before opening private
+					grades, history, or demerits.
+				</p>
+				<div class="mt-5 flex justify-end gap-2">
+					<Button
+						variant="outline"
+						onclick={() => {
+							showPrivacyConfirmDialog = false;
+						}}
+					>
+						Cancel
+					</Button>
+					<Button onclick={confirmOpenPrivate}>Projector is paused — Open Private</Button>
+				</div>
+			</div>
+		</div>
+	{/if}
 {/if}

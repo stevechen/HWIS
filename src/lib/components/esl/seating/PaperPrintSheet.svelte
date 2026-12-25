@@ -108,6 +108,8 @@
 
 	let extraColumns = $state(3);
 	let pickedBlockKey = $state<string | null>(null);
+	let showNotes = $state(true);
+	let showDateGrid = $state(true);
 
 	const blocks = $derived.by(() => {
 		if (!selectedSemester) return [];
@@ -190,52 +192,75 @@
 				</div>
 			{/if}
 
-			<div class="flex flex-col gap-1">
-				<Label for="paper-block">Block</Label>
-				{#if blocks.length > 0 && selectedBlock}
-					<select
-						id="paper-block"
-						data-testid="seating.paper-block"
-						class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
-						value={selectedBlock.key}
-						onchange={(e) => {
-							pickedBlockKey = e.currentTarget.value;
-						}}
-					>
-						{#each blocks as block (block.key)}
-							<option value={block.key}>
-								{block.label} ({formatCompactMeetDate(block.startDate)}–{formatCompactMeetDate(
-									block.endDate
-								)} · {block.meetDates.length} meets){block.key === upcomingBlockKey
-									? ' · Suggested'
-									: ''}
-							</option>
-						{/each}
-					</select>
-				{:else}
-					<span class="text-muted-foreground flex h-9 items-center text-xs">
-						No semester dates scheduled yet
-					</span>
-				{/if}
-			</div>
+			{#if showDateGrid}
+				<div class="flex flex-col gap-1">
+					<Label for="paper-block">Block</Label>
+					{#if blocks.length > 0 && selectedBlock}
+						<select
+							id="paper-block"
+							data-testid="seating.paper-block"
+							class="border-input bg-background h-9 rounded-md border px-2.5 text-sm"
+							value={selectedBlock.key}
+							onchange={(e) => {
+								pickedBlockKey = e.currentTarget.value;
+							}}
+						>
+							{#each blocks as block (block.key)}
+								<option value={block.key}>
+									{block.label} ({formatCompactMeetDate(block.startDate)}–{formatCompactMeetDate(
+										block.endDate
+									)} · {block.meetDates.length} meets){block.key === upcomingBlockKey
+										? ' · Suggested'
+										: ''}
+								</option>
+							{/each}
+						</select>
+					{:else}
+						<span class="text-muted-foreground flex h-9 items-center text-xs">
+							No semester dates scheduled yet
+						</span>
+					{/if}
+				</div>
 
-			<div class="flex flex-col gap-1">
-				<Label for="paper-extra-cols">Extra columns (0–{MAX_EXTRA_PRINT_COLUMNS})</Label>
-				<Input
-					id="paper-extra-cols"
-					data-testid="seating.paper-extra-cols"
-					type="number"
-					min={0}
-					max={MAX_EXTRA_PRINT_COLUMNS}
-					class="h-9 w-24"
-					value={extraColumns}
-					oninput={(e) => {
-						const parsed = Number.parseInt(e.currentTarget.value, 10);
-						extraColumns = Number.isNaN(parsed)
-							? 0
-							: Math.min(MAX_EXTRA_PRINT_COLUMNS, Math.max(0, parsed));
-					}}
-				/>
+				<div class="flex flex-col gap-1">
+					<Label for="paper-extra-cols">Extra columns (0–{MAX_EXTRA_PRINT_COLUMNS})</Label>
+					<Input
+						id="paper-extra-cols"
+						data-testid="seating.paper-extra-cols"
+						type="number"
+						min={0}
+						max={MAX_EXTRA_PRINT_COLUMNS}
+						class="h-9 w-24"
+						value={extraColumns}
+						oninput={(e) => {
+							const parsed = Number.parseInt(e.currentTarget.value, 10);
+							extraColumns = Number.isNaN(parsed)
+								? 0
+								: Math.min(MAX_EXTRA_PRINT_COLUMNS, Math.max(0, parsed));
+						}}
+					/>
+				</div>
+			{/if}
+
+			<div class="flex items-center gap-4 pb-1.5">
+				<label class="flex cursor-pointer items-center gap-1.5 text-sm font-medium select-none">
+					<input
+						type="checkbox"
+						class="size-4"
+						bind:checked={showNotes}
+						data-testid="seating.paper-show-notes"
+					/>
+					Show Notes
+				</label>
+				<label class="flex cursor-pointer items-center gap-1.5 text-sm font-medium select-none">
+					<input
+						type="checkbox"
+						class="size-4"
+						bind:checked={showDateGrid}
+						data-testid="seating.paper-show-date-grid"
+					/>
+					Show Date Grid
+				</label>
 			</div>
 
 			<div class="flex min-w-64 flex-1 flex-col gap-1">
@@ -282,15 +307,15 @@
 					{sheetTitle}
 				</h2>
 				<span class="shrink-0 text-xs font-medium text-slate-600">
-					{#if selectedBlock}
+					{#if showDateGrid && selectedBlock}
 						{selectedBlock.label} ·
 					{/if}
 					{planName}
 				</span>
 			</header>
 
-			<!-- Body: Left = Seat Grid + Notes whitespace stretching to bottom, Right = Full alphabetical student table -->
-			<div class="paper-body grid min-h-0 flex-1 gap-4">
+			<!-- Body: Left = Seat Grid (+ optional Notes), Right = optional student date grid -->
+			<div class={['grid min-h-0 flex-1 gap-4', showDateGrid ? 'paper-body' : 'grid-cols-1']}>
 				<div class="flex h-full min-h-0 flex-col gap-3">
 					<SeatGrid
 						mode="print"
@@ -298,87 +323,93 @@
 						{seats}
 						{studentsById}
 						labelByStudentId={displayNameById}
+						printFillHeight={!showNotes}
+						printFullWidth={!showDateGrid}
 					/>
 
-					<div
-						data-testid="seating.paper-notes"
-						class="flex min-h-24 flex-1 flex-col rounded-md border border-slate-400 bg-white p-2.5"
-					>
-						<span class="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
-							Notes
-						</span>
-					</div>
+					{#if showNotes}
+						<div
+							data-testid="seating.paper-notes"
+							class="flex min-h-24 flex-1 flex-col rounded-md border border-slate-400 bg-white p-2.5"
+						>
+							<span class="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+								Notes
+							</span>
+						</div>
+					{/if}
 				</div>
 
-				<div class="flex min-h-0 flex-col">
-					<table
-						data-testid="seating.paper-table"
-						class="paper-table border-collapse text-slate-950"
-						style={`--cell-size: ${cellSizePx}px; --date-font: ${dateFontSizePx}px;`}
-					>
-						<thead>
-							<tr>
-								<th
-									class="name-col border border-slate-600 bg-slate-100 px-1.5 text-left text-[11px] font-bold"
-								>
-									Student
-								</th>
-								{#each meetDates as date (date)}
-									{@const parts = splitCompactMeetDate(date)}
+				{#if showDateGrid}
+					<div class="flex min-h-0 flex-col">
+						<table
+							data-testid="seating.paper-table"
+							class="paper-table border-collapse text-slate-950"
+							style={`--cell-size: ${cellSizePx}px; --date-font: ${dateFontSizePx}px;`}
+						>
+							<thead>
+								<tr>
 									<th
-										data-testid={`seating.paper-date.${date}`}
-										class="square-col border border-slate-600 bg-slate-100 p-0 font-bold"
+										class="name-col border border-slate-600 bg-slate-100 px-1.5 text-left text-[11px] font-bold"
 									>
-										<div class="diag-date">
-											<svg
-												class="diag-line"
-												viewBox="0 0 100 100"
-												preserveAspectRatio="none"
-												aria-hidden="true"
-											>
-												<line
-													x1="0"
-													y1="100"
-													x2="100"
-													y2="0"
-													stroke="currentColor"
-													stroke-width="1"
-													vector-effect="non-scaling-stroke"
-												/>
-											</svg>
-											<span class="diag-month">{parts.month}</span>
-											<span class="diag-day">{parts.day}</span>
-										</div>
+										Student
 									</th>
-								{/each}
-								{#each Array.from({ length: clampedExtraCols }, (_, idx) => idx) as idx (idx)}
-									<th
-										data-testid={`seating.paper-extra-col.${idx}`}
-										class="square-col border border-slate-600 bg-white p-0"
-									></th>
-								{/each}
-							</tr>
-						</thead>
-						<tbody>
-							{#each paperRows as row, rowIdx (row.studentId)}
-								<tr class={rowIdx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
-									<td
-										data-testid={`seating.paper-student.${row.studentId}`}
-										class="name-col truncate border border-slate-600 px-1.5 text-left text-[11px] font-semibold"
-									>
-										{row.displayName}
-									</td>
 									{#each meetDates as date (date)}
-										<td class="square-col border border-slate-600 p-0"></td>
+										{@const parts = splitCompactMeetDate(date)}
+										<th
+											data-testid={`seating.paper-date.${date}`}
+											class="square-col border border-slate-600 bg-slate-100 p-0 font-bold"
+										>
+											<div class="diag-date">
+												<svg
+													class="diag-line"
+													viewBox="0 0 100 100"
+													preserveAspectRatio="none"
+													aria-hidden="true"
+												>
+													<line
+														x1="0"
+														y1="100"
+														x2="100"
+														y2="0"
+														stroke="currentColor"
+														stroke-width="1"
+														vector-effect="non-scaling-stroke"
+													/>
+												</svg>
+												<span class="diag-month">{parts.month}</span>
+												<span class="diag-day">{parts.day}</span>
+											</div>
+										</th>
 									{/each}
 									{#each Array.from({ length: clampedExtraCols }, (_, idx) => idx) as idx (idx)}
-										<td class="square-col border border-slate-600 p-0"></td>
+										<th
+											data-testid={`seating.paper-extra-col.${idx}`}
+											class="square-col border border-slate-600 bg-white p-0"
+										></th>
 									{/each}
 								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
+							</thead>
+							<tbody>
+								{#each paperRows as row, rowIdx (row.studentId)}
+									<tr class={rowIdx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
+										<td
+											data-testid={`seating.paper-student.${row.studentId}`}
+											class="name-col truncate border border-slate-600 px-1.5 text-left text-[11px] font-semibold"
+										>
+											{row.displayName}
+										</td>
+										{#each meetDates as date (date)}
+											<td class="square-col border border-slate-600 p-0"></td>
+										{/each}
+										{#each Array.from({ length: clampedExtraCols }, (_, idx) => idx) as idx (idx)}
+											<td class="square-col border border-slate-600 p-0"></td>
+										{/each}
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/if}
 			</div>
 		</div>
 	</div>

@@ -594,6 +594,11 @@ export const deleteUserAfter5Years = mutation({
 			}
 		}
 
+		const preferences = await ctx.db
+			.query('esl_teacher_preferences')
+			.withIndex('by_userId', (q) => q.eq('userId', args.userId))
+			.first();
+		if (preferences) await ctx.db.delete(preferences._id);
 		await ctx.db.delete(args.userId);
 
 		return { success: true, message: 'User and linked auth account permanently deleted' };
