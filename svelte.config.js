@@ -9,14 +9,14 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
  * @param {string} dstDir
  * @returns {number}
  */
-function copyPrivateMediaFiles(srcDir, dstDir) {
+function copyFilesByExtension(srcDir, dstDir, extensions) {
 	let copied = 0;
 	for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
 		const srcPath = path.join(srcDir, entry.name);
 		const dstPath = path.join(dstDir, entry.name);
 		if (entry.isDirectory()) {
-			copied += copyPrivateMediaFiles(srcPath, dstPath);
-		} else if (entry.isFile() && (entry.name.endsWith('.webp') || entry.name.endsWith('.mp3'))) {
+			copied += copyFilesByExtension(srcPath, dstPath, extensions);
+		} else if (entry.isFile() && extensions.some((ext) => entry.name.endsWith(ext))) {
 			fs.mkdirSync(dstDir, { recursive: true });
 			fs.copyFileSync(srcPath, dstPath);
 			copied += 1;
@@ -49,11 +49,31 @@ const vercelWithPrivateGameAssets = {
 		}
 
 		const destDir = path.join(targetFuncDir, 'private', 'games', 'brawl-arena');
-		const copied = copyPrivateMediaFiles(sourceDir, destDir);
+		const copied = copyFilesByExtension(sourceDir, destDir, ['.webp', '.mp3']);
 		if (copied === 0) {
 			throw new Error(`No private Brawl Arena media assets found in ${sourceDir}`);
 		}
 		builder.log.minor(`Bundled ${copied} private Brawl Arena assets into serverless function`);
+
+		const classroomSourceDir = path.resolve('private/classroom/models');
+		if (fs.existsSync(classroomSourceDir)) {
+			const classroomRouteFuncPath = path.resolve(
+				'.vercel/output/functions/api/esl/classroom-assets/[...path].func'
+			);
+			const classroomTargetFuncDir = fs.existsSync(classroomRouteFuncPath)
+				? fs.realpathSync(classroomRouteFuncPath)
+				: fallbackFuncPath;
+			if (!fs.existsSync(classroomTargetFuncDir)) {
+				throw new Error(
+					`Failed to bundle private classroom models: missing ${classroomTargetFuncDir}`
+				);
+			}
+			const classroomDestDir = path.join(classroomTargetFuncDir, 'private', 'classroom', 'models');
+			const copiedModels = copyFilesByExtension(classroomSourceDir, classroomDestDir, ['.glb']);
+			builder.log.minor(
+				`Bundled ${copiedModels} private classroom 3D models into serverless function`
+			);
+		}
 	}
 };
 

@@ -137,21 +137,20 @@ export function computeUnconsumedMissDates(
 ) {
 	return [...new Set(missDates)].filter((d) => !consumedDates.has(d)).sort();
 }
-export function computeRankings(
-	entries: readonly { studentId: string; name: string; netPoints: number }[],
-	direction: 'positive' | 'negative'
-) {
-	const sorted = entries
+export function computeRankings<T extends { studentId: string; name: string; netPoints: number }>(
+	entries: readonly T[],
+	direction: 'positive' | 'negative',
+	limit = 5
+): T[] {
+	if (limit <= 0) return [];
+	return entries
 		.filter((e) => (direction === 'positive' ? e.netPoints > 0 : e.netPoints < 0))
-		.sort((a, b) =>
-			direction === 'positive' ? b.netPoints - a.netPoints : a.netPoints - b.netPoints
-		);
-	const cutoff = sorted[Math.min(2, sorted.length - 1)]?.netPoints;
-	return sorted.filter((e) =>
-		direction === 'positive'
-			? e.netPoints >= (cutoff ?? Infinity)
-			: e.netPoints <= (cutoff ?? -Infinity)
-	);
+		.sort((a, b) => {
+			const diff = direction === 'positive' ? b.netPoints - a.netPoints : a.netPoints - b.netPoints;
+			if (diff !== 0) return diff;
+			return a.name.localeCompare(b.name) || a.studentId.localeCompare(b.studentId);
+		})
+		.slice(0, limit);
 }
 export function computeBellCurveSuggestions(
 	entries: readonly { studentId: string; rawScore: number; hasActivity: boolean }[],
@@ -198,6 +197,14 @@ export function buildCopyColumnPayload(
 	};
 }
 export type ClassroomAttendance = 'present' | 'absent' | 'late' | 'excused_late';
+export type ClassroomViewMode = '3d' | 'grid';
+export const DEFAULT_CLASSROOM_VIEW_MODE: ClassroomViewMode = '3d';
+
+export const SYSTEM_CHANGE_CHARACTER_REWARD_ID = 'rew-character';
+
+export function isChangeCharacterRewardId(id?: string): boolean {
+	return id === SYSTEM_CHANGE_CHARACTER_REWARD_ID;
+}
 
 export const DEFAULT_SHORTCUT_CODES = {
 	plus: 'KeyQ',
@@ -409,6 +416,12 @@ export const DEFAULT_CLASSROOM_REWARDS: readonly ClassroomRewardPreset[] = [
 		label: 'Change seats',
 		points: 45,
 		shortcutCode: 'KeyC'
+	},
+	{
+		id: SYSTEM_CHANGE_CHARACTER_REWARD_ID,
+		label: 'Change character',
+		points: 15,
+		shortcutCode: 'KeyA'
 	}
 ] as const;
 
@@ -554,6 +567,21 @@ export const DEFAULT_CLASSROOM_BEHAVIORS: readonly ClassroomBehaviorPreset[] = [
 		shortcutCode: 'KeyS'
 	}
 ] as const;
+
+export const DEFAULT_DOUBLE_TAP_BEHAVIOR_ID = 'pos-active';
+
+export function resolveDoubleTapBehavior(
+	behaviors: readonly ClassroomBehaviorPreset[],
+	doubleTapBehaviorId?: string | null
+): ClassroomBehaviorPreset | null {
+	if (doubleTapBehaviorId) {
+		const exact = behaviors.find((preset) => preset.id === doubleTapBehaviorId);
+		if (exact) return exact;
+	}
+	const defaultPreset = behaviors.find((preset) => preset.id === DEFAULT_DOUBLE_TAP_BEHAVIOR_ID);
+	if (defaultPreset) return defaultPreset;
+	return behaviors.find((preset) => preset.polarity === 'positive') ?? behaviors[0] ?? null;
+}
 
 export function ensureSystemBehaviors(
 	behaviors: readonly ClassroomBehaviorPreset[]

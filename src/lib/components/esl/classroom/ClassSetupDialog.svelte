@@ -4,6 +4,7 @@
 		ArrowUp,
 		Check,
 		Copy,
+		Dices,
 		Download,
 		Gift,
 		Keyboard,
@@ -12,10 +13,12 @@
 		Plus,
 		RotateCcw,
 		Settings,
+		Sparkles,
 		ThumbsDown,
 		ThumbsUp,
 		Trash2,
-		X
+		X,
+		Zap
 	} from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -23,6 +26,7 @@
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
 	import {
+		DEFAULT_DOUBLE_TAP_BEHAVIOR_ID,
 		DEFAULT_SHORTCUT_CODES,
 		MAX_BEHAVIOR_LABEL_LENGTH,
 		MAX_BEHAVIORS_PER_POLARITY,
@@ -36,6 +40,7 @@
 		cloneDefaultClassroomRewards,
 		isBehaviorModalReservedCode,
 		isSystemBehaviorId,
+		resolveDoubleTapBehavior,
 		suggestBehaviorShortcutCode,
 		validateClassroomBehaviors,
 		validateClassroomRewards,
@@ -44,16 +49,18 @@
 		type ClassroomRewardPreset,
 		type ClassroomShortcutAction
 	} from '$convex/shared/esl_classroom';
+	import { CLASSROOM_CHARACTER_CREDITS } from '$convex/shared/esl_classroom_characters';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { formatShortcutKeycap, validateShortcutBinding } from '$lib/esl/classroom-shortcuts';
 
-	export type ClassSetupTab = 'positive' | 'negative' | 'rewards' | 'shortcuts';
+	export type ClassSetupTab = 'positive' | 'negative' | 'rewards' | 'shortcuts' | 'characters';
 
 	interface Props {
 		classId: Id<'esl_classes'>;
 		className: string;
 		behaviors: readonly ClassroomBehaviorPreset[];
 		hasCustomBehaviors: boolean;
+		doubleTapBehaviorId?: string | null;
 		rewards: readonly ClassroomRewardPreset[];
 		hasCustomRewards: boolean;
 		shortcuts: Readonly<Record<string, string>>;
@@ -67,6 +74,7 @@
 		className,
 		behaviors,
 		hasCustomBehaviors,
+		doubleTapBehaviorId = null,
 		rewards,
 		hasCustomRewards,
 		shortcuts,
@@ -127,6 +135,7 @@
 	let behaviorDraft = $state<ClassroomBehaviorPreset[]>(
 		untrack(() => behaviors.map((preset) => ({ ...preset })))
 	);
+	let doubleTapDraft = $state<string | null>(untrack(() => doubleTapBehaviorId ?? null));
 	let pendingBehaviorReset = $state(false);
 	let capturingBehaviorId = $state<string | null>(null);
 	const autoBehaviorShortcutIds = new SvelteSet<string>();
@@ -150,10 +159,19 @@
 	const copyTargetIds = new SvelteSet<Id<'esl_classes'>>();
 	let saving = $state(false);
 	let copying = $state(false);
+	let rerollingCharacters = $state(false);
+	let confirmRerollCharacters = $state(false);
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
 
-	const isBehaviorDirty = $derived.by(() => {
+	const resolvedDoubleTap = $derived(resolveDoubleTapBehavior(behaviorDraft, doubleTapDraft));
+	const effectiveDoubleTapId = $derived(resolvedDoubleTap?.id ?? null);
+	const baselineDoubleTapId = $derived(
+		resolveDoubleTapBehavior(behaviors, doubleTapBehaviorId)?.id ?? null
+	);
+	const isDoubleTapDirty = $derived(effectiveDoubleTapId !== baselineDoubleTapId);
+
+	const isBehaviorListDirty = $derived.by(() => {
 		if (pendingBehaviorReset) return hasCustomBehaviors;
 		if (behaviorDraft.length !== behaviors.length) return true;
 		return behaviorDraft.some((item, index) => {
@@ -168,6 +186,7 @@
 			);
 		});
 	});
+	const isBehaviorDirty = $derived(isBehaviorListDirty || isDoubleTapDirty);
 
 	const isRewardDirty = $derived.by(() => {
 		if (pendingRewardReset) return hasCustomRewards;
@@ -204,7 +223,9 @@
 			? isBehaviorDirty
 			: activeTab === 'rewards'
 				? isRewardDirty
-				: isShortcutDirty
+				: activeTab === 'shortcuts'
+					? isShortcutDirty
+					: false
 	);
 
 	const activePolarity = $derived<ClassroomBehaviorPolarity>(
@@ -230,8 +251,32 @@
 		capturingBehaviorId = null;
 		capturingRewardId = null;
 		capturingShortcutAction = null;
+		confirmRerollCharacters = false;
 		errorMessage = null;
 		statusMessage = null;
+	}
+
+	async function handleRerollAllCharacters() {
+		if (rerollingCharacters) return;
+		if (!confirmRerollCharacters) {
+			confirmRerollCharacters = true;
+			errorMessage = null;
+			statusMessage = null;
+			return;
+		}
+		rerollingCharacters = true;
+		errorMessage = null;
+		statusMessage = null;
+		try {
+			await client.mutation(api.esl.classroom.rerollClassCharacters, { classId });
+			confirmRerollCharacters = false;
+			statusMessage = 'Re-rolled characters for every active student in this class.';
+			onSaved?.();
+		} catch (error) {
+			errorMessage = error instanceof Error ? error.message : 'Could not re-roll characters.';
+		} finally {
+			rerollingCharacters = false;
+		}
 	}
 
 	function makeId(prefix: string): string {
@@ -321,6 +366,7 @@
 	function deleteBehavior(id: string) {
 		if (isSystemBehaviorId(id)) return;
 		behaviorDraft = behaviorDraft.filter((item) => item.id !== id);
+		if (doubleTapDraft === id) doubleTapDraft = null;
 		autoBehaviorShortcutIds.delete(id);
 		if (capturingBehaviorId === id) capturingBehaviorId = null;
 		pendingBehaviorReset = false;
@@ -481,6 +527,7 @@
 		errorMessage = null;
 		if (activeTab === 'positive' || activeTab === 'negative') {
 			behaviorDraft = cloneDefaultClassroomBehaviors();
+			doubleTapDraft = null;
 			autoBehaviorShortcutIds.clear();
 			capturingBehaviorId = null;
 			pendingBehaviorReset = true;
@@ -508,6 +555,7 @@
 			statusMessage = `Loaded rewards from ${source.name}. Click Save to apply.`;
 		} else {
 			behaviorDraft = source.behaviors.map((preset) => ({ ...preset }));
+			doubleTapDraft = source.doubleTapBehaviorId ?? null;
 			autoBehaviorShortcutIds.clear();
 			pendingBehaviorReset = false;
 			statusMessage = `Loaded behavior set from ${source.name}. Click Save to apply.`;
@@ -522,8 +570,24 @@
 
 	async function persistBehaviors(): Promise<boolean> {
 		if (pendingBehaviorReset) {
-			await client.mutation(api.esl.classroom.saveClassBehaviors, { classId, behaviors: null });
+			await client.mutation(api.esl.classroom.saveClassBehaviors, {
+				classId,
+				behaviors: null,
+				doubleTapBehaviorId:
+					doubleTapDraft && doubleTapDraft !== DEFAULT_DOUBLE_TAP_BEHAVIOR_ID
+						? doubleTapDraft
+						: null
+			});
 			pendingBehaviorReset = false;
+			return true;
+		}
+		if (!isBehaviorListDirty) {
+			if (isDoubleTapDirty) {
+				await client.mutation(api.esl.classroom.saveDoubleTapBehavior, {
+					classId,
+					behaviorId: effectiveDoubleTapId
+				});
+			}
 			return true;
 		}
 		const normalized: ClassroomBehaviorPreset[] = behaviorDraft.map((item) => ({
@@ -537,7 +601,11 @@
 			errorMessage = validationError;
 			return false;
 		}
-		await client.mutation(api.esl.classroom.saveClassBehaviors, { classId, behaviors: normalized });
+		await client.mutation(api.esl.classroom.saveClassBehaviors, {
+			classId,
+			behaviors: normalized,
+			doubleTapBehaviorId: effectiveDoubleTapId
+		});
 		behaviorDraft = normalized;
 		autoBehaviorShortcutIds.clear();
 		return true;
@@ -738,6 +806,22 @@
 						<Keyboard class="size-3.5" aria-hidden="true" />
 						Shortcuts
 					</button>
+					<button
+						type="button"
+						role="tab"
+						aria-selected={activeTab === 'characters'}
+						data-testid="classroom.setup.tab-characters"
+						class={[
+							'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold transition-colors',
+							activeTab === 'characters'
+								? 'bg-background text-emerald-800 shadow-xs dark:text-emerald-300'
+								: 'text-muted-foreground hover:text-foreground'
+						]}
+						onclick={() => switchTab('characters')}
+					>
+						<Sparkles class="size-3.5" aria-hidden="true" />
+						Characters
+					</button>
 				</div>
 
 				{#if activeTab === 'positive' || activeTab === 'negative'}
@@ -766,6 +850,36 @@
 			</div>
 
 			{#if activeTab === 'positive' || activeTab === 'negative'}
+				<div
+					class="border-border bg-muted/40 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+				>
+					<span class="flex items-center gap-1.5 font-semibold">
+						<Zap class="size-3.5 text-amber-500" aria-hidden="true" />
+						Double-tap seat quick award
+					</span>
+					<select
+						aria-label="Double-tap seat behavior"
+						data-testid="classroom.setup.double-tap-select"
+						class="border-input bg-background h-8 rounded-md border px-2 text-xs font-medium"
+						value={effectiveDoubleTapId ?? ''}
+						onchange={(event) => {
+							doubleTapDraft = event.currentTarget.value || null;
+							errorMessage = null;
+							statusMessage = null;
+						}}
+					>
+						<optgroup label="Positive">
+							{#each behaviorDraft.filter((b) => b.polarity === 'positive') as opt (opt.id)}
+								<option value={opt.id}>{opt.label || 'Untitled'} (+{opt.points})</option>
+							{/each}
+						</optgroup>
+						<optgroup label="Negative">
+							{#each behaviorDraft.filter((b) => b.polarity === 'negative') as opt (opt.id)}
+								<option value={opt.id}>{opt.label || 'Untitled'} (−{opt.points})</option>
+							{/each}
+						</optgroup>
+					</select>
+				</div>
 				<div class="flex flex-col gap-2">
 					{#each visibleBehaviors as row, idx (row.id)}
 						{@const isSystem = isSystemBehaviorId(row.id)}
@@ -832,6 +946,30 @@
 									class="border-input bg-background h-9 w-16 rounded-md border px-2 text-center text-sm font-bold tabular-nums"
 								/>
 							</label>
+
+							<button
+								type="button"
+								aria-label={`Set ${row.label || 'behavior'} as double-tap quick award`}
+								aria-pressed={effectiveDoubleTapId === row.id}
+								title={effectiveDoubleTapId === row.id
+									? 'Active double-tap quick award'
+									: 'Use for double-tap quick award'}
+								data-testid={`classroom.behavior-manager.double-tap.${row.id}`}
+								class={[
+									'inline-flex h-9 items-center gap-1 rounded-md border px-2 text-xs font-semibold transition-colors',
+									effectiveDoubleTapId === row.id
+										? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+										: 'border-border bg-background text-muted-foreground hover:text-foreground hover:border-amber-400'
+								]}
+								onclick={() => {
+									doubleTapDraft = row.id;
+									errorMessage = null;
+									statusMessage = null;
+								}}
+							>
+								<Zap class="size-3.5" aria-hidden="true" />
+								2×
+							</button>
 
 							<button
 								type="button"
@@ -970,6 +1108,70 @@
 						</p>
 					{/each}
 				</div>
+			{:else if activeTab === 'characters'}
+				<section class="border-border bg-card flex flex-col gap-3 rounded-xl border p-4">
+					<div class="flex flex-wrap items-start justify-between gap-3">
+						<div class="space-y-1">
+							<h3 class="text-sm font-bold">Re-roll All Student Characters</h3>
+							<p class="text-muted-foreground text-xs">
+								Randomly assigns a fresh unique standard character (animals &amp; monsters) to every
+								active student in this class. Unlocked special models will be replaced too.
+							</p>
+						</div>
+						<div class="flex items-center gap-2">
+							{#if confirmRerollCharacters}
+								<button
+									type="button"
+									class="border-border hover:bg-muted h-9 rounded-lg border px-3 text-xs font-medium"
+									onclick={() => (confirmRerollCharacters = false)}
+								>
+									Cancel
+								</button>
+							{/if}
+							<button
+								type="button"
+								disabled={rerollingCharacters}
+								data-testid="classroom.setup.reroll-characters"
+								class={[
+									'inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold text-white disabled:opacity-50',
+									confirmRerollCharacters
+										? 'bg-rose-600 hover:bg-rose-700'
+										: 'bg-emerald-600 hover:bg-emerald-700'
+								]}
+								onclick={() => {
+									void handleRerollAllCharacters();
+								}}
+							>
+								{#if rerollingCharacters}
+									<Loader class="size-3.5 animate-spin" aria-hidden="true" />
+								{:else}
+									<Dices class="size-3.5" aria-hidden="true" />
+								{/if}
+								{confirmRerollCharacters ? 'Confirm Re-roll All' : 'Re-roll All Characters'}
+							</button>
+						</div>
+					</div>
+				</section>
+
+				<section class="border-border bg-muted/35 flex flex-col gap-2 rounded-xl border p-4">
+					<h3 class="text-sm font-bold">3D Character Credits</h3>
+					<ul class="space-y-2 text-xs">
+						{#each CLASSROOM_CHARACTER_CREDITS as credit (credit.title)}
+							<li class="text-muted-foreground leading-relaxed">
+								<span class="text-foreground font-semibold">{credit.title}:</span>
+								{credit.attribution}
+								<a
+									href={credit.url}
+									target="_blank"
+									rel="noreferrer"
+									class="text-emerald-700 underline hover:text-emerald-800 dark:text-emerald-300"
+								>
+									{credit.license}
+								</a>
+							</li>
+						{/each}
+					</ul>
+				</section>
 			{:else}
 				<p class="text-muted-foreground text-sm">
 					Shortcuts follow physical key positions so they keep working with Zhuyin (注音) active.
@@ -1026,7 +1228,7 @@
 				</div>
 			{/if}
 
-			{#if activeTab !== 'shortcuts'}
+			{#if activeTab !== 'shortcuts' && activeTab !== 'characters'}
 				<section
 					class="border-border bg-muted/35 flex flex-col gap-3 rounded-xl border p-4"
 					data-testid="classroom.behavior-transport"
@@ -1135,36 +1337,40 @@
 				{/if}
 			</p>
 			<div class="flex items-center gap-2">
-				<button
-					type="button"
-					disabled={(activeTab === 'shortcuts' && isShortcutDefault) || saving || copying}
-					data-testid="classroom.setup.reset"
-					class="border-border hover:bg-muted inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium disabled:opacity-50"
-					onclick={handleReset}
-				>
-					<RotateCcw class="size-4" aria-hidden="true" />
-					Reset defaults
-				</button>
+				{#if activeTab !== 'characters'}
+					<button
+						type="button"
+						disabled={(activeTab === 'shortcuts' && isShortcutDefault) || saving || copying}
+						data-testid="classroom.setup.reset"
+						class="border-border hover:bg-muted inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium disabled:opacity-50"
+						onclick={handleReset}
+					>
+						<RotateCcw class="size-4" aria-hidden="true" />
+						Reset defaults
+					</button>
+				{/if}
 				<button
 					type="button"
 					disabled={saving || copying}
 					class="border-border hover:bg-muted h-9 rounded-lg border px-3 text-sm font-medium disabled:opacity-50"
 					onclick={onClose}
 				>
-					Cancel
+					{activeTab === 'characters' ? 'Done' : 'Cancel'}
 				</button>
-				<button
-					type="button"
-					disabled={!activeTabDirty || saving || copying}
-					data-testid="classroom.setup.save"
-					class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-sm font-semibold disabled:opacity-50"
-					onclick={handleSave}
-				>
-					{#if saving}
-						<Loader class="size-4 animate-spin" aria-hidden="true" />
-					{/if}
-					Save
-				</button>
+				{#if activeTab !== 'characters'}
+					<button
+						type="button"
+						disabled={!activeTabDirty || saving || copying}
+						data-testid="classroom.setup.save"
+						class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-sm font-semibold disabled:opacity-50"
+						onclick={handleSave}
+					>
+						{#if saving}
+							<Loader class="size-4 animate-spin" aria-hidden="true" />
+						{/if}
+						Save
+					</button>
+				{/if}
 			</div>
 		</footer>
 	</div>

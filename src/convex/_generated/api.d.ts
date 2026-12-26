@@ -77,6 +77,7 @@ import type * as shared_drive_backup_target from "../shared/drive_backup_target.
 import type * as shared_enrichment from "../shared/enrichment.js";
 import type * as shared_esl_advancement from "../shared/esl_advancement.js";
 import type * as shared_esl_classroom from "../shared/esl_classroom.js";
+import type * as shared_esl_classroom_characters from "../shared/esl_classroom_characters.js";
 import type * as shared_esl_cohorts from "../shared/esl_cohorts.js";
 import type * as shared_esl_dates from "../shared/esl_dates.js";
 import type * as shared_esl_events from "../shared/esl_events.js";
@@ -193,6 +194,7 @@ declare const fullApi: ApiFromModules<{
   "shared/enrichment": typeof shared_enrichment;
   "shared/esl_advancement": typeof shared_esl_advancement;
   "shared/esl_classroom": typeof shared_esl_classroom;
+  "shared/esl_classroom_characters": typeof shared_esl_classroom_characters;
   "shared/esl_cohorts": typeof shared_esl_cohorts;
   "shared/esl_dates": typeof shared_esl_dates;
   "shared/esl_events": typeof shared_esl_events;

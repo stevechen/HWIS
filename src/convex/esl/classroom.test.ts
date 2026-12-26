@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { api } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
 import {
+	cloneDefaultClassroomBehaviors,
 	ensureSystemBehaviors,
 	SYSTEM_NO_BOOK_BEHAVIOR_ID,
 	SYSTEM_NO_HW_BEHAVIOR_ID
@@ -819,6 +820,89 @@ describe('esl/classroom Convex functions', () => {
 		).rejects.toThrow(/read-only/i);
 	});
 
+	it('manages doubleTapBehaviorId independently, on saveClassBehaviors, and during copyClassBehaviors', async () => {
+		const { t, classId } = await setup();
+		auth('class-admin');
+		const { classIds: otherCohortClassIds } = await t.mutation(api.esl.cohorts.create, {
+			year: YEAR,
+			grade: 8,
+			level: 'Elementary',
+			classNumber: '1'
+		});
+		const secondClassId = otherCohortClassIds[0];
+		const teacherId = await t.run(
+			async (ctx) =>
+				(await ctx.db
+					.query('users')
+					.filter((q) => q.eq(q.field('authId'), 'class-teacher'))
+					.first())!._id
+		);
+		await t.mutation(api.esl.classes.assignTeacher, { id: secondClassId, teacherId });
+		auth('class-teacher');
+
+		// Initially null and default behaviors
+		const initial = await t.query(api.esl.classroom.getSettings, { classId });
+		expect(initial.hasCustomBehaviors).toBe(false);
+		expect(initial.doubleTapBehaviorId).toBeNull();
+
+		// Appointing a double-tap behavior does not flip hasCustomBehaviors
+		await t.mutation(api.esl.classroom.saveDoubleTapBehavior, {
+			classId,
+			behaviorId: 'pos-great'
+		});
+		const afterAppoint = await t.query(api.esl.classroom.getSettings, { classId });
+		expect(afterAppoint.hasCustomBehaviors).toBe(false);
+		expect(afterAppoint.doubleTapBehaviorId).toBe('pos-great');
+
+		// Reject unknown behavior id
+		await expect(
+			t.mutation(api.esl.classroom.saveDoubleTapBehavior, {
+				classId,
+				behaviorId: 'does-not-exist'
+			})
+		).rejects.toThrow(/Double-tap behavior/i);
+
+		// Copy propagates doubleTapBehaviorId even without custom behavior list
+		await t.mutation(api.esl.classroom.copyClassBehaviors, {
+			sourceClassId: classId,
+			targetClassIds: [secondClassId]
+		});
+		const copiedSettings = await t.query(api.esl.classroom.getSettings, {
+			classId: secondClassId
+		});
+		expect(copiedSettings.hasCustomBehaviors).toBe(false);
+		expect(copiedSettings.doubleTapBehaviorId).toBe('pos-great');
+
+		// Saving custom behaviors without the old double-tap id clears it automatically
+		const withoutGreat = cloneDefaultClassroomBehaviors().filter((b) => b.id !== 'pos-great');
+		await t.mutation(api.esl.classroom.saveClassBehaviors, {
+			classId,
+			behaviors: withoutGreat
+		});
+		expect(
+			(await t.query(api.esl.classroom.getSettings, { classId })).doubleTapBehaviorId
+		).toBeNull();
+
+		// Explicit doubleTapBehaviorId passed to saveClassBehaviors persists
+		await t.mutation(api.esl.classroom.saveClassBehaviors, {
+			classId,
+			behaviors: withoutGreat,
+			doubleTapBehaviorId: 'pos-english'
+		});
+		expect((await t.query(api.esl.classroom.getSettings, { classId })).doubleTapBehaviorId).toBe(
+			'pos-english'
+		);
+
+		// Resetting via saveDoubleTapBehavior(null) clears it
+		await t.mutation(api.esl.classroom.saveDoubleTapBehavior, {
+			classId,
+			behaviorId: null
+		});
+		expect(
+			(await t.query(api.esl.classroom.getSettings, { classId })).doubleTapBehaviorId
+		).toBeNull();
+	});
+
 	it('saves roll call with lateAt timestamps, preserves across late/excused_late, clears on present/absent, and undoes', async () => {
 		const { t, classId, semesterId, studentIds } = await setup();
 		auth('class-teacher');
@@ -1096,5 +1180,181 @@ describe('esl/classroom Convex functions', () => {
 
 		await t.mutation(api.esl.classroom.deleteGroupPreset, { presetId });
 		expect(await t.query(api.esl.classroom.listGroupPresets, { classId })).toEqual([]);
+	});
+
+	it('auto-seeds standard characters, swaps for teachers, atomically redeems/unlocks, reverses/undoes character changes, and persists view mode', async () => {
+		const { t, classId, semesterId, studentIds } = await setup();
+		auth('class-teacher');
+
+		// Default view mode is 3d and persists updates
+		expect((await t.query(api.esl.classroom.getTeacherPreferences, {})).classroomViewMode).toBe(
+			'3d'
+		);
+		await t.mutation(api.esl.classroom.saveClassroomViewMode, { classroomViewMode: 'grid' });
+		expect((await t.query(api.esl.classroom.getTeacherPreferences, {})).classroomViewMode).toBe(
+			'grid'
+		);
+
+		// Auto-seed assigns unique standard characters (no unlockables)
+		const seeded = await t.mutation(api.esl.classroom.ensureStudentCharacters, { classId });
+		expect(seeded.changed).toBe(true);
+		const charA = seeded.studentCharacters[studentIds[0]];
+		const charB = seeded.studentCharacters[studentIds[1]];
+		expect(charA).toBeTruthy();
+		expect(charB).toBeTruthy();
+		expect(charA).not.toBe(charB);
+		expect(['mini_knight', 'scout_bot', 'spooky_cat', 'mocha_cat']).not.toContain(charA);
+		expect(['mini_knight', 'scout_bot', 'spooky_cat', 'mocha_cat']).not.toContain(charB);
+
+		// Second call is a no-op
+		const repeat = await t.mutation(api.esl.classroom.ensureStudentCharacters, { classId });
+		expect(repeat.changed).toBe(false);
+
+		// Strict set rejects taken character; allowSwap swaps both students
+		await expect(
+			t.mutation(api.esl.classroom.setStudentCharacter, {
+				classId,
+				studentId: studentIds[0],
+				characterId: charB,
+				allowSwap: false
+			})
+		).rejects.toThrow(/already taken/i);
+		const swapped = await t.mutation(api.esl.classroom.setStudentCharacter, {
+			classId,
+			studentId: studentIds[0],
+			characterId: charB,
+			allowSwap: true
+		});
+		expect(swapped.swappedWithStudentId).toBe(studentIds[1]);
+		expect(swapped.studentCharacters[studentIds[0]]).toBe(charB);
+		expect(swapped.studentCharacters[studentIds[1]]).toBe(charA);
+
+		// Earn 35 points for stu_0 so they can unlock mini_knight (30 pts)
+		await t.mutation(api.esl.classroom.awardBehavior, {
+			classId,
+			semesterId,
+			date: '2025-09-01',
+			opId: 'char-earn',
+			studentIds: [studentIds[0]],
+			polarity: 'positive',
+			points: 10,
+			label: 'Bonus 1',
+			isTemp: true
+		});
+		await t.mutation(api.esl.classroom.awardBehavior, {
+			classId,
+			semesterId,
+			date: '2025-09-01',
+			opId: 'char-earn-2',
+			studentIds: [studentIds[0]],
+			polarity: 'positive',
+			points: 20,
+			label: 'Bonus 2',
+			isTemp: true
+		});
+
+		// Reject taken character on redeem (does not charge points)
+		await expect(
+			t.mutation(api.esl.classroom.redeemCharacterChange, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'rc-taken',
+				studentId: studentIds[0],
+				points: 15,
+				rewardId: 'rew-character',
+				label: 'Change character',
+				isTemp: false,
+				characterId: charA
+			})
+		).rejects.toThrow(/already taken/i);
+
+		// Reject unlock when balance < cost
+		await expect(
+			t.mutation(api.esl.classroom.redeemCharacterChange, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'rc-poor',
+				studentId: studentIds[1],
+				points: 30,
+				rewardId: 'rew-character',
+				label: 'Unlock Mini Knight',
+				isTemp: false,
+				characterId: 'mini_knight'
+			})
+		).rejects.toThrow(/spendable points/i);
+
+		// Atomically unlock mini_knight (30 pts) for stu_0
+		const unlock = await t.mutation(api.esl.classroom.redeemCharacterChange, {
+			classId,
+			semesterId,
+			date: '2025-09-02',
+			opId: 'rc-unlock',
+			studentId: studentIds[0],
+			points: 30,
+			rewardId: 'rew-character',
+			label: 'Unlock Mini Knight',
+			isTemp: false,
+			characterId: 'mini_knight'
+		});
+		expect(unlock.applied).toBe(true);
+		expect(
+			(await t.query(api.esl.classroom.getSettings, { classId })).studentCharacters[studentIds[0]]
+		).toBe('mini_knight');
+		expect(
+			(await t.query(api.esl.classroom.getSemesterBalances, { classId, semesterId }))[studentIds[0]]
+				.spendable
+		).toBe(0);
+
+		// Re-seed preserves owned unlockable mini_knight
+		const reseed = await t.mutation(api.esl.classroom.ensureStudentCharacters, { classId });
+		expect(reseed.studentCharacters[studentIds[0]]).toBe('mini_knight');
+
+		// reverseRedemptionEvent refunds points AND restores prevCharacterId (charB)
+		await t.mutation(api.esl.classroom.reverseRedemptionEvent, {
+			classId,
+			date: '2025-09-02',
+			eventId: unlock.eventIds[0]
+		});
+		expect(
+			(await t.query(api.esl.classroom.getSettings, { classId })).studentCharacters[studentIds[0]]
+		).toBe(charB);
+		expect(
+			(await t.query(api.esl.classroom.getSemesterBalances, { classId, semesterId }))[studentIds[0]]
+				.spendable
+		).toBe(30);
+
+		// Redeem again and undoLastOp refunds AND restores too
+		await t.mutation(api.esl.classroom.redeemCharacterChange, {
+			classId,
+			semesterId,
+			date: '2025-09-02',
+			opId: 'rc-unlock-2',
+			studentId: studentIds[0],
+			points: 30,
+			rewardId: 'rew-character',
+			label: 'Unlock Scout Bot',
+			isTemp: false,
+			characterId: 'scout_bot'
+		});
+		expect(
+			(await t.query(api.esl.classroom.getSettings, { classId })).studentCharacters[studentIds[0]]
+		).toBe('scout_bot');
+		await t.mutation(api.esl.classroom.undoLastOp, { classId, date: '2025-09-02' });
+		expect(
+			(await t.query(api.esl.classroom.getSettings, { classId })).studentCharacters[studentIds[0]]
+		).toBe(charB);
+		expect(
+			(await t.query(api.esl.classroom.getSemesterBalances, { classId, semesterId }))[studentIds[0]]
+				.spendable
+		).toBe(30);
+
+		// Re-roll reassigns all active students uniquely from standard pool
+		const rerolled = await t.mutation(api.esl.classroom.rerollClassCharacters, { classId });
+		expect(Object.keys(rerolled.studentCharacters)).toHaveLength(studentIds.length);
+		expect(['mini_knight', 'scout_bot', 'spooky_cat', 'mocha_cat']).not.toContain(
+			rerolled.studentCharacters[studentIds[0]]
+		);
 	});
 });

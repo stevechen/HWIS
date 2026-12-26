@@ -86,6 +86,8 @@ const redemptionEventBackupValidator = v.object({
 	rewardId: v.optional(v.string()),
 	label: v.string(),
 	isTemp: v.boolean(),
+	prevCharacterId: v.optional(v.string()),
+	newCharacterId: v.optional(v.string()),
 	at: v.number(),
 	reversedAt: v.optional(v.number())
 });
@@ -158,13 +160,16 @@ const settingsBackupRecordValidator = v.object({
 	bellCurveWeightW: v.optional(v.number()),
 	bellCurveWeightLate: v.optional(v.number()),
 	behaviors: v.optional(v.array(behaviorPresetBackupValidator)),
-	rewards: v.optional(v.array(rewardPresetBackupValidator))
+	doubleTapBehaviorId: v.optional(v.string()),
+	rewards: v.optional(v.array(rewardPresetBackupValidator)),
+	studentCharacters: v.optional(v.record(v.string(), v.string()))
 });
 
 const teacherPrefsBackupRecordValidator = v.object({
 	table: v.literal('esl_teacher_preferences'),
 	userAuthId: v.optional(v.string()),
-	shortcuts: v.record(v.string(), v.string())
+	shortcuts: v.record(v.string(), v.string()),
+	classroomViewMode: v.optional(v.union(v.literal('3d'), v.literal('grid')))
 });
 
 const classroomBackupRecordValidator = v.union(
@@ -246,6 +251,8 @@ type ClassroomBackupRecord =
 				rewardId?: string;
 				label: string;
 				isTemp: boolean;
+				prevCharacterId?: string;
+				newCharacterId?: string;
 				at: number;
 				reversedAt?: number;
 			}[];
@@ -309,17 +316,20 @@ type ClassroomBackupRecord =
 				points: number;
 				shortcutCode: string;
 			}[];
+			doubleTapBehaviorId?: string;
 			rewards?: {
 				id: string;
 				label: string;
 				points: number;
 				shortcutCode: string;
 			}[];
+			studentCharacters?: Record<string, string>;
 	  }
 	| {
 			table: 'esl_teacher_preferences';
 			userAuthId?: string;
 			shortcuts: Record<string, string>;
+			classroomViewMode?: '3d' | 'grid';
 	  };
 
 async function buildClassKey(
@@ -508,6 +518,8 @@ export const exportClassroomPage = query({
 					...(ev.rewardId !== undefined ? { rewardId: ev.rewardId } : {}),
 					label: ev.label,
 					isTemp: ev.isTemp,
+					...(ev.prevCharacterId !== undefined ? { prevCharacterId: ev.prevCharacterId } : {}),
+					...(ev.newCharacterId !== undefined ? { newCharacterId: ev.newCharacterId } : {}),
 					at: ev.at,
 					...(ev.reversedAt !== undefined ? { reversedAt: ev.reversedAt } : {})
 				}));
@@ -624,6 +636,16 @@ export const exportClassroomPage = query({
 			for (const doc of page.page) {
 				const ck = await buildClassKey(ctx, doc.classId);
 				if (!ck || ck.year !== semester.year) continue;
+				let studentCharacters: Record<string, string> | undefined;
+				if (doc.studentCharacters) {
+					studentCharacters = {};
+					for (const [studentId, characterId] of Object.entries(doc.studentCharacters)) {
+						const student = await ctx.db.get(studentId as Id<'esl_students'>);
+						if (student) {
+							studentCharacters[student.schoolStudentId] = characterId;
+						}
+					}
+				}
 				records.push({
 					table: 'esl_classroom_settings',
 					classKey: ck,
@@ -644,9 +666,13 @@ export const exportClassroomPage = query({
 					...(doc.behaviors !== undefined
 						? { behaviors: doc.behaviors.map((preset) => ({ ...preset })) }
 						: {}),
+					...(doc.doubleTapBehaviorId !== undefined
+						? { doubleTapBehaviorId: doc.doubleTapBehaviorId }
+						: {}),
 					...(doc.rewards !== undefined
 						? { rewards: doc.rewards.map((preset) => ({ ...preset })) }
-						: {})
+						: {}),
+					...(studentCharacters !== undefined ? { studentCharacters } : {})
 				});
 			}
 		} else {
@@ -659,7 +685,10 @@ export const exportClassroomPage = query({
 				records.push({
 					table: 'esl_teacher_preferences',
 					...(user?.authId ? { userAuthId: user.authId } : {}),
-					shortcuts: { ...doc.shortcuts }
+					shortcuts: { ...doc.shortcuts },
+					...(doc.classroomViewMode !== undefined
+						? { classroomViewMode: doc.classroomViewMode }
+						: {})
 				});
 			}
 		}
@@ -716,6 +745,9 @@ export const restoreClassroomBatch = mutation({
 				if (existing) {
 					await ctx.db.patch(existing._id, {
 						shortcuts: { ...rec.shortcuts },
+						...(rec.classroomViewMode !== undefined
+							? { classroomViewMode: rec.classroomViewMode }
+							: {}),
 						updatedAt: now,
 						...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
 					});
@@ -724,6 +756,9 @@ export const restoreClassroomBatch = mutation({
 					await ctx.db.insert('esl_teacher_preferences', {
 						userId: user._id,
 						shortcuts: { ...rec.shortcuts },
+						...(rec.classroomViewMode !== undefined
+							? { classroomViewMode: rec.classroomViewMode }
+							: {}),
 						updatedAt: now,
 						...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
 					});
@@ -745,6 +780,21 @@ export const restoreClassroomBatch = mutation({
 					.query('esl_classroom_settings')
 					.withIndex('by_classId', (q) => q.eq('classId', klass._id))
 					.first();
+				let studentCharacters: Record<string, string> | undefined;
+				if (rec.studentCharacters) {
+					studentCharacters = {};
+					for (const [schoolStudentId, characterId] of Object.entries(rec.studentCharacters)) {
+						const student = await resolveStudent(
+							ctx,
+							semester.year,
+							klass.cohortId,
+							schoolStudentId
+						);
+						if (student) {
+							studentCharacters[student._id] = characterId;
+						}
+					}
+				}
 				const fields = {
 					thresholdM: rec.thresholdM,
 					thresholdW: rec.thresholdW,
@@ -763,9 +813,13 @@ export const restoreClassroomBatch = mutation({
 					...(rec.behaviors !== undefined
 						? { behaviors: rec.behaviors.map((preset) => ({ ...preset })) }
 						: {}),
+					...(rec.doubleTapBehaviorId !== undefined
+						? { doubleTapBehaviorId: rec.doubleTapBehaviorId }
+						: {}),
 					...(rec.rewards !== undefined
 						? { rewards: rec.rewards.map((preset) => ({ ...preset })) }
 						: {}),
+					...(studentCharacters !== undefined ? { studentCharacters } : {}),
 					updatedAt: now,
 					updatedBy: viewer._id
 				};
@@ -958,6 +1012,8 @@ export const restoreClassroomBatch = mutation({
 							...(ev.rewardId !== undefined ? { rewardId: ev.rewardId } : {}),
 							label: ev.label,
 							isTemp: ev.isTemp,
+							...(ev.prevCharacterId !== undefined ? { prevCharacterId: ev.prevCharacterId } : {}),
+							...(ev.newCharacterId !== undefined ? { newCharacterId: ev.newCharacterId } : {}),
 							at: ev.at,
 							by: viewer._id,
 							...(ev.reversedAt !== undefined

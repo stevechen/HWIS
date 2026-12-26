@@ -16,6 +16,7 @@
 		polarity: ClassroomBehaviorPolarity;
 		targetLabels: readonly string[];
 		behaviors: readonly ClassroomBehaviorPreset[];
+		doubleTapBehaviorId?: string | null;
 		canManage?: boolean;
 		busy?: boolean;
 		onSelectPreset: (preset: ClassroomBehaviorPreset) => void | Promise<void>;
@@ -29,6 +30,7 @@
 		polarity,
 		targetLabels,
 		behaviors,
+		doubleTapBehaviorId = null,
 		canManage = false,
 		busy = false,
 		onSelectPreset,
@@ -246,14 +248,24 @@
 									>
 										{formatShortcutKeycap(preset.shortcutCode)}
 									</kbd>
-									<span
-										class={[
-											'rounded-full px-2 py-0.5 text-sm font-extrabold tabular-nums transition-transform group-hover:scale-110',
-											isPositive ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-										]}
-									>
-										{sign}{preset.points}
-									</span>
+									<div class="flex items-center gap-1">
+										{#if preset.id === doubleTapBehaviorId}
+											<span
+												class="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200"
+												title="Double-tap seat quick award"
+											>
+												2×
+											</span>
+										{/if}
+										<span
+											class={[
+												'rounded-full px-2 py-0.5 text-sm font-extrabold tabular-nums transition-transform group-hover:scale-110',
+												isPositive ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+											]}
+										>
+											{sign}{preset.points}
+										</span>
+									</div>
 								</div>
 								<span class="text-foreground text-sm leading-snug font-bold">{preset.label}</span>
 							</button>

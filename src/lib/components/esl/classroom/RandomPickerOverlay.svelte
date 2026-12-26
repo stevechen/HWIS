@@ -9,6 +9,7 @@
 		type ClassroomBehaviorPolarity,
 		type ClassroomBehaviorPreset
 	} from '$convex/shared/esl_classroom';
+	import { getClassroomCharacter } from '$convex/shared/esl_classroom_characters';
 	import { formatShortcutKeycap, resolveShortcutAction } from '$lib/esl/classroom-shortcuts';
 	import BehaviorAwardModal from './BehaviorAwardModal.svelte';
 
@@ -17,6 +18,7 @@
 		label: string;
 		isAbsent: boolean;
 		points: number;
+		characterId?: string;
 	}
 
 	interface BehaviorAwardPayload {
@@ -67,6 +69,7 @@
 	let pickedSet = new SvelteSet<Id<'esl_students'>>();
 	let pickedId = $state<Id<'esl_students'> | null>(null);
 	let previewLabel = $state<string | null>(null);
+	let previewCharacterId = $state<string | null>(null);
 	let returnedLabel = $state<string | null>(null);
 	let spinning = $state(false);
 	let cycleRestarted = $state(false);
@@ -155,6 +158,7 @@
 			recentHistory = [];
 			pickedId = null;
 			previewLabel = null;
+			previewCharacterId = null;
 			returnedLabel = null;
 			spinning = false;
 			cycleRestarted = false;
@@ -177,6 +181,7 @@
 				clearSpinTimers();
 				spinning = false;
 				previewLabel = null;
+				previewCharacterId = null;
 				awardFeedback = null;
 				awardError = null;
 				behaviorModalPolarity = null;
@@ -206,6 +211,7 @@
 		clearSpinTimers();
 		spinning = false;
 		previewLabel = null;
+		previewCharacterId = null;
 		pickedId = chosen.id;
 		if (noRepeat) {
 			pickedSet.add(chosen.id);
@@ -251,6 +257,7 @@
 			}
 			lastIndex = idx;
 			previewLabel = eligibleStudents[idx].label;
+			previewCharacterId = eligibleStudents[idx].characterId ?? null;
 		};
 
 		pickPreviewLabel();
@@ -480,13 +487,35 @@
 						{/if}
 					</p>
 				{:else if spinning}
+					{@const previewChar = previewCharacterId
+						? getClassroomCharacter(previewCharacterId)
+						: null}
+					{#if previewChar}
+						<img
+							src={previewChar.thumbnailPath}
+							alt=""
+							aria-hidden="true"
+							class="size-24 object-contain opacity-85 drop-shadow-lg sm:size-28"
+						/>
+					{/if}
 					<p
 						class="text-[clamp(2.5rem,9vw,5.5rem)] leading-tight font-extrabold tracking-tight text-violet-200"
 					>
 						{previewLabel}
 					</p>
 				{:else if pickedStudent}
+					{@const pickedChar = pickedStudent.characterId
+						? getClassroomCharacter(pickedStudent.characterId)
+						: null}
 					<div class="flex flex-col items-center gap-3">
+						{#if pickedChar}
+							<img
+								src={pickedChar.thumbnailPath}
+								alt={pickedChar.name}
+								data-testid="classroom.picker.portrait"
+								class="size-28 object-contain drop-shadow-[0_10px_20px_rgba(139,92,246,0.45)] sm:size-36"
+							/>
+						{/if}
 						<p
 							class="text-[clamp(2.75rem,10vw,6rem)] leading-tight font-extrabold tracking-tight text-white"
 						>

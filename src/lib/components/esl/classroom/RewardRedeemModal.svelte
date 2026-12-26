@@ -7,6 +7,7 @@
 		MAX_REWARD_POINTS,
 		MIN_REWARD_POINTS,
 		defaultCustomRewardLabel,
+		isChangeCharacterRewardId,
 		type ClassroomRewardPreset
 	} from '$convex/shared/esl_classroom';
 	import { formatShortcutKeycap } from '$lib/esl/classroom-shortcuts';
@@ -108,7 +109,8 @@
 		}
 
 		const match = rewards.find((reward) => reward.shortcutCode === event.code);
-		if (match && !busy && targets.length > 0 && minBalance >= match.points) {
+		const singleStudentOk = !match || !isChangeCharacterRewardId(match.id) || targets.length === 1;
+		if (match && !busy && targets.length > 0 && singleStudentOk && minBalance >= match.points) {
 			event.preventDefault();
 			event.stopPropagation();
 			void onSelectReward(match);
@@ -208,7 +210,9 @@
 					<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
 						{#each rewards as reward, index (reward.id)}
 							{@const shortage = reward.points - minBalance}
-							{@const canAfford = targets.length > 0 && shortage <= 0}
+							{@const needsSingleStudent =
+								isChangeCharacterRewardId(reward.id) && targets.length !== 1}
+							{@const canAfford = targets.length > 0 && !needsSingleStudent && shortage <= 0}
 							<button
 								type="button"
 								disabled={busy || !canAfford}
@@ -243,7 +247,11 @@
 								</div>
 								<div class="flex flex-col gap-0.5">
 									<span class="text-foreground text-sm leading-snug font-bold">{reward.label}</span>
-									{#if !canAfford && targets.length > 0}
+									{#if needsSingleStudent}
+										<span class="text-xs font-medium text-amber-700 dark:text-amber-300">
+											Select 1 student
+										</span>
+									{:else if !canAfford && targets.length > 0}
 										<span class="text-xs font-medium text-rose-600 dark:text-rose-400">
 											Need {shortage} more
 										</span>

@@ -17,15 +17,18 @@ import {
 	evaluateClassTimeStatus,
 	formatEslMonthDay,
 	GRADE_COLUMNS_BY_SCHEME,
+	isChangeCharacterRewardId,
 	isDefaultClassroomEntry,
 	isSystemBehaviorId,
 	normalizeTeacherShortcuts,
 	offenseForBehaviorId,
+	resolveDoubleTapBehavior,
 	resolveLastClassDate,
 	resolveNextClassDate,
 	resolveSemesterForDate,
 	schemeForClassType,
 	suggestBehaviorShortcutCode,
+	SYSTEM_CHANGE_CHARACTER_REWARD_ID,
 	SYSTEM_NO_BOOK_BEHAVIOR_ID,
 	SYSTEM_NO_HW_BEHAVIOR_ID,
 	validateClassroomBehaviors,
@@ -167,14 +170,42 @@ describe('ESL classroom pure helpers', () => {
 			)
 		).toEqual(['2026-02-01']);
 	});
-	it('returns top three rankings including ties in either direction', () => {
-		const rows = [8, 7, 7, 6, 0, -2, -3, -3, -4].map((netPoints, i) => ({
-			studentId: `${i}`,
-			name: `${i}`,
-			netPoints
-		}));
-		expect(computeRankings(rows, 'positive').map((x) => x.netPoints)).toEqual([8, 7, 7]);
-		expect(computeRankings(rows, 'negative').map((x) => x.netPoints)).toEqual([-4, -3, -3]);
+	it('caps positive and negative rankings at 5 with alphabetical tiebreak and supports custom limit', () => {
+		const rows = [
+			{ studentId: 's1', name: 'Zoe', netPoints: 5 },
+			{ studentId: 's2', name: 'Amy', netPoints: 8 },
+			{ studentId: 's3', name: 'Ben', netPoints: 7 },
+			{ studentId: 's4', name: 'Cara', netPoints: 7 },
+			{ studentId: 's5', name: 'Dan', netPoints: 5 },
+			{ studentId: 's6', name: 'Eli', netPoints: 5 },
+			{ studentId: 's7', name: 'Zero', netPoints: 0 },
+			{ studentId: 'n1', name: 'Zack', netPoints: -3 },
+			{ studentId: 'n2', name: 'Mia', netPoints: -5 },
+			{ studentId: 'n3', name: 'Liam', netPoints: -4 },
+			{ studentId: 'n4', name: 'Noah', netPoints: -4 },
+			{ studentId: 'n5', name: 'Aria', netPoints: -3 },
+			{ studentId: 'n6', name: 'Eva', netPoints: -3 }
+		];
+		expect(computeRankings(rows, 'positive').map((x) => `${x.name}:${x.netPoints}`)).toEqual([
+			'Amy:8',
+			'Ben:7',
+			'Cara:7',
+			'Dan:5',
+			'Eli:5'
+		]);
+		expect(computeRankings(rows, 'negative').map((x) => `${x.name}:${x.netPoints}`)).toEqual([
+			'Mia:-5',
+			'Liam:-4',
+			'Noah:-4',
+			'Aria:-3',
+			'Eva:-3'
+		]);
+		expect(computeRankings(rows, 'positive', 3).map((x) => `${x.name}:${x.netPoints}`)).toEqual([
+			'Amy:8',
+			'Ben:7',
+			'Cara:7'
+		]);
+		expect(computeRankings(rows, 'positive', 0)).toEqual([]);
 	});
 	it('handles bell curve small/flat samples, clamping and zero activity exclusion', () => {
 		const entries = [
@@ -302,8 +333,11 @@ describe('ESL classroom pure helpers', () => {
 		expect(cloneDefaultClassroomRewards().map((r) => [r.label, r.points])).toEqual([
 			['Play a song', 15],
 			['Eat snack', 30],
-			['Change seats', 45]
+			['Change seats', 45],
+			['Change character', 15]
 		]);
+		expect(isChangeCharacterRewardId(SYSTEM_CHANGE_CHARACTER_REWARD_ID)).toBe(true);
+		expect(isChangeCharacterRewardId('rew-song')).toBe(false);
 		expect(
 			validateClassroomRewards([{ id: 'r1', label: '   ', points: 10, shortcutCode: 'KeyA' }])
 		).toMatch(/empty/i);
@@ -457,5 +491,17 @@ describe('ESL classroom pure helpers', () => {
 				recordedDates: []
 			})
 		).toEqual({ date: '2026-12-24', source: 'today', isToday: true });
+	});
+
+	it('resolves double-tap behavior defaulting to pos-active with safe fallbacks', () => {
+		const defaults = cloneDefaultClassroomBehaviors();
+		expect(resolveDoubleTapBehavior(defaults)?.id).toBe('pos-active');
+		expect(resolveDoubleTapBehavior(defaults, null)?.id).toBe('pos-active');
+		expect(resolveDoubleTapBehavior(defaults, 'pos-great')?.id).toBe('pos-great');
+		expect(resolveDoubleTapBehavior(defaults, 'neg-chatting')?.id).toBe('neg-chatting');
+		expect(resolveDoubleTapBehavior(defaults, 'missing-id')?.id).toBe('pos-active');
+		const withoutDefault = defaults.filter((preset) => preset.id !== 'pos-active');
+		expect(resolveDoubleTapBehavior(withoutDefault, 'missing-id')?.id).toBe(withoutDefault[0].id);
+		expect(resolveDoubleTapBehavior([])).toBeNull();
 	});
 });

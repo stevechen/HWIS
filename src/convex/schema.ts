@@ -1273,6 +1273,8 @@ export default defineSchema({
 					rewardId: v.optional(v.string()),
 					label: v.string(),
 					isTemp: v.boolean(),
+					prevCharacterId: v.optional(v.string()),
+					newCharacterId: v.optional(v.string()),
 					at: v.number(),
 					by: v.id('users'),
 					reversedAt: v.optional(v.number()),
@@ -1395,6 +1397,7 @@ export default defineSchema({
 				})
 			)
 		),
+		doubleTapBehaviorId: v.optional(v.string()),
 		rewards: v.optional(
 			v.array(
 				v.object({
@@ -1405,6 +1408,7 @@ export default defineSchema({
 				})
 			)
 		),
+		studentCharacters: v.optional(v.record(v.string(), v.string())),
 		updatedAt: v.number(),
 		updatedBy: v.id('users'),
 		e2eTag: v.optional(v.string())
@@ -1434,6 +1438,7 @@ export default defineSchema({
 	esl_teacher_preferences: defineTable({
 		userId: v.id('users'),
 		shortcuts: v.record(v.string(), v.string()),
+		classroomViewMode: v.optional(v.union(v.literal('3d'), v.literal('grid'))),
 		updatedAt: v.number(),
 		e2eTag: v.optional(v.string())
 	})

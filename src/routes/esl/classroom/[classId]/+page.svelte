@@ -108,6 +108,7 @@
 	const loading = $derived(workspaceQuery.isLoading);
 
 	let classSwitcherOpen = $state(false);
+	let presenterMode = $state(false);
 	let externalViewingDate = $state<string | null>(null);
 	let showPrivacyConfirmDialog = $state(false);
 	let privateConfirmedForPeriod = $state(false);
@@ -308,6 +309,12 @@
 	);
 	const viewMode = $derived<SeatingViewMode>(manualMode ?? defaultMode);
 
+	$effect(() => {
+		if (viewMode !== 'classroom' && presenterMode) {
+			presenterMode = false;
+		}
+	});
+
 	const students = $derived<SeatingStudent[]>(workspace?.students ?? []);
 	const activeStudents = $derived(students.filter((s) => s.status === 'active'));
 	const studentsById = $derived(new Map(students.map((s) => [s._id, s])));
@@ -491,6 +498,9 @@
 		if (target === 'private') {
 			classEndedBanner = false;
 		}
+		if (target !== 'classroom') {
+			presenterMode = false;
+		}
 		selectedStudentId = null;
 		manualMode = target;
 	}
@@ -499,6 +509,7 @@
 		privateConfirmedForPeriod = true;
 		showPrivacyConfirmDialog = false;
 		classEndedBanner = false;
+		presenterMode = false;
 		if (viewMode === 'edit') {
 			if (creatingNewDraft) {
 				creatingNewDraft = false;
@@ -998,11 +1009,16 @@
 {:else}
 	<!-- Unified Classroom / Private / Paper / Edit Layout with one consistent top-right 1-click mode switcher -->
 	<div
-		class={`mx-auto w-full space-y-4 p-6 sm:p-8 print:m-0 print:max-w-none print:space-y-0 print:p-0 ${
-			viewMode === 'classroom' || viewMode === 'private' ? 'max-w-[1440px]' : 'max-w-6xl'
-		}`}
+		data-presenter-mode={viewMode === 'classroom' && presenterMode ? 'true' : 'false'}
+		class={viewMode === 'classroom'
+			? presenterMode
+				? 'bg-background fixed inset-0 z-2000 flex h-dvh w-full flex-col gap-2 overflow-hidden px-3 py-2 sm:px-4 sm:py-3 print:static print:inset-auto print:z-auto print:m-0 print:block print:h-auto print:min-h-0 print:max-w-none print:space-y-0 print:overflow-visible print:p-0'
+				: 'flex h-[calc(100dvh-6.75rem)] min-h-[540px] w-full flex-col gap-2.5 overflow-hidden px-3 py-2 sm:px-4 sm:py-3 print:m-0 print:block print:h-auto print:min-h-0 print:max-w-none print:space-y-0 print:overflow-visible print:p-0'
+			: `mx-auto w-full space-y-4 p-6 sm:p-8 print:m-0 print:max-w-none print:space-y-0 print:p-0 ${
+					viewMode === 'private' ? 'max-w-[1440px]' : 'max-w-6xl'
+				}`}
 	>
-		<header class="flex flex-wrap items-center justify-between gap-3 print:hidden">
+		<header class="flex shrink-0 flex-wrap items-center justify-between gap-3 print:hidden">
 			<div class="flex min-w-0 items-center gap-2.5">
 				<a
 					href="/esl/classroom"
@@ -1036,7 +1052,7 @@
 										</button>
 									{/snippet}
 								</Popover.Trigger>
-								<Popover.Content align="start" class="w-72 p-1.5">
+								<Popover.Content align="start" class="z-2100 w-72 p-1.5">
 									<div class="max-h-72 space-y-0.5 overflow-y-auto">
 										{#each myClasses as cls (cls._id)}
 											<button
@@ -1131,6 +1147,10 @@
 				{avoidGroups}
 				noisyStudentIds={noisyDraft}
 				activePeriod={classTimeStatus.activePeriod}
+				{presenterMode}
+				onTogglePresenter={() => {
+					presenterMode = !presenterMode;
+				}}
 				onRequestPrivate={() => handleSwitchMode('private')}
 				onResumeClass={() => {
 					classEndedBanner = false;

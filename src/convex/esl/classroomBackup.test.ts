@@ -213,7 +213,8 @@ describe('esl/classroomBackup', () => {
 		});
 		await t.mutation(api.esl.classroom.saveClassBehaviors, {
 			classId,
-			behaviors: customBehaviors
+			behaviors: customBehaviors,
+			doubleTapBehaviorId: customBehaviors[0].id
 		});
 		await t.mutation(api.esl.classroom.saveClassRewards, {
 			classId,
@@ -260,10 +261,72 @@ describe('esl/classroomBackup', () => {
 			]
 		});
 
+		// Seed character assignments + redeem character change (records prevCharacterId/newCharacterId)
+		await t.mutation(api.esl.classroom.setStudentCharacter, {
+			classId,
+			studentId: studentIds[0],
+			characterId: 'cat',
+			allowSwap: true
+		});
+		await t.mutation(api.esl.classroom.setStudentCharacter, {
+			classId,
+			studentId: studentIds[1],
+			characterId: 'panda',
+			allowSwap: true
+		});
+		await t.mutation(api.esl.classroom.awardBehavior, {
+			classId,
+			semesterId,
+			date: '2025-09-01',
+			opId: 'beh-backup-earn',
+			studentIds: [studentIds[0]],
+			polarity: 'positive',
+			points: 10,
+			label: 'Earn 1',
+			isTemp: true
+		});
+		await t.mutation(api.esl.classroom.awardBehavior, {
+			classId,
+			semesterId,
+			date: '2025-09-01',
+			opId: 'beh-backup-earn-2',
+			studentIds: [studentIds[0]],
+			polarity: 'positive',
+			points: 10,
+			label: 'Earn 2',
+			isTemp: true
+		});
+		await t.mutation(api.esl.classroom.awardBehavior, {
+			classId,
+			semesterId,
+			date: '2025-09-01',
+			opId: 'beh-backup-earn-3',
+			studentIds: [studentIds[0]],
+			polarity: 'positive',
+			points: 10,
+			label: 'Earn 3',
+			isTemp: true
+		});
+		await t.mutation(api.esl.classroom.redeemCharacterChange, {
+			classId,
+			semesterId,
+			date: '2025-09-01',
+			opId: 'red-backup-char',
+			studentId: studentIds[0],
+			points: 30,
+			rewardId: 'rew-character',
+			label: 'Unlock Mini Knight',
+			isTemp: false,
+			characterId: 'mini_knight'
+		});
+
 		// Seed teacher preferences
 		mockAuthUser({ authId: 'backup-teacher' });
 		await t.mutation(api.esl.classroom.saveTeacherPreferences, {
 			shortcuts: { plus: 'KeyJ' }
+		});
+		await t.mutation(api.esl.classroom.saveClassroomViewMode, {
+			classroomViewMode: 'grid'
 		});
 		mockAuthUser({ authId: 'backup-admin' });
 
@@ -358,12 +421,19 @@ describe('esl/classroomBackup', () => {
 		expect(restoredSession?.groups?.kind).toBe('pairs');
 		expect(restoredSession?.groups?.teams[0].studentIds).toEqual(newStudentIds);
 		expect(restoredSession?.entries.find((e) => e.schoolStudentId === '10002')?.plus).toBe(1);
-		expect(restoredSession?.behaviorEvents).toHaveLength(1);
+		expect(restoredSession?.behaviorEvents).toHaveLength(4);
 		expect(restoredSession?.behaviorEvents?.[0]).toMatchObject({
 			eventId: awarded.eventIds[0],
 			studentId: newStudentIds[0],
 			label: 'Great answer',
 			points: 3
+		});
+		expect(restoredSession?.redemptionEvents?.[0]).toMatchObject({
+			studentId: newStudentIds[0],
+			label: 'Unlock Mini Knight',
+			points: 30,
+			prevCharacterId: 'cat',
+			newCharacterId: 'mini_knight'
 		});
 
 		const restoredDemerits = await t.query(api.esl.classroom.listDemerits, {
@@ -396,8 +466,13 @@ describe('esl/classroomBackup', () => {
 			bellCurveWeightLate: 0.5,
 			hasCustomBehaviors: true,
 			behaviors: customBehaviors,
+			doubleTapBehaviorId: customBehaviors[0].id,
 			hasCustomRewards: true,
-			rewards: customRewards
+			rewards: customRewards,
+			studentCharacters: {
+				[newStudentIds[0]]: 'mini_knight',
+				[newStudentIds[1]]: 'panda'
+			}
 		});
 		const restoredPresets = await t.query(api.esl.classroom.listGroupPresets, {
 			classId: newClassId
@@ -412,6 +487,7 @@ describe('esl/classroomBackup', () => {
 		mockAuthUser({ authId: 'backup-teacher' });
 		const restoredPrefs = await t.query(api.esl.classroom.getTeacherPreferences, {});
 		expect(restoredPrefs.shortcuts.plus).toBe('KeyJ');
+		expect(restoredPrefs.classroomViewMode).toBe('grid');
 
 		// Re-run restore -> idempotent
 		mockAuthUser({ authId: 'backup-admin' });

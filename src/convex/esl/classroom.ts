@@ -6,6 +6,7 @@ import { isEslAdmin } from '../shared/authorization';
 import { isValidEslDate, nextEslDate } from '../shared/esl_dates';
 import {
 	DEFAULT_CLASSROOM_SETTINGS,
+	DEFAULT_CLASSROOM_VIEW_MODE,
 	DEFAULT_SHORTCUT_CODES,
 	MAX_BEHAVIOR_LABEL_LENGTH,
 	MAX_CUSTOM_BEHAVIOR_POINTS,
@@ -31,6 +32,12 @@ import {
 	type ClassroomBehaviorPreset,
 	type ClassroomRewardPreset
 } from '../shared/esl_classroom';
+import {
+	assignMissingStudentCharacters,
+	isValidClassroomCharacterId,
+	rerollAllStudentCharacters,
+	resolveCharacterAssignmentChange
+} from '../shared/esl_classroom_characters';
 import {
 	buildTeacherDayRows,
 	type ScheduleDayRow,
@@ -340,6 +347,35 @@ function adjustStudentRedeemed(
 	else entry.redeemed = next;
 }
 
+async function revertCharacterRedemptionIfApplicable(
+	ctx: MutationCtx,
+	classId: Id<'esl_classes'>,
+	studentId: Id<'esl_students'>,
+	prevCharacterId: string | undefined,
+	newCharacterId: string | undefined,
+	viewerId: Id<'users'>,
+	now: number
+) {
+	if (!newCharacterId) return;
+	const settings = await ctx.db
+		.query('esl_classroom_settings')
+		.withIndex('by_classId', (q) => q.eq('classId', classId))
+		.first();
+	if (!settings?.studentCharacters) return;
+	if (settings.studentCharacters[studentId] !== newCharacterId) return;
+	const nextCharacters: Record<string, string> = { ...settings.studentCharacters };
+	if (prevCharacterId && isValidClassroomCharacterId(prevCharacterId)) {
+		nextCharacters[studentId] = prevCharacterId;
+	} else {
+		delete nextCharacters[studentId];
+	}
+	await ctx.db.patch(settings._id, {
+		studentCharacters: nextCharacters,
+		updatedAt: now,
+		updatedBy: viewerId
+	});
+}
+
 export const getSettings = query({
 	args: { classId: v.id('esl_classes') },
 	handler: async (ctx, args) => {
@@ -353,8 +389,10 @@ export const getSettings = query({
 			...saved,
 			behaviors: ensureSystemBehaviors(saved?.behaviors ?? cloneDefaultClassroomBehaviors()),
 			hasCustomBehaviors: saved?.behaviors !== undefined,
+			doubleTapBehaviorId: saved?.doubleTapBehaviorId ?? null,
 			rewards: saved?.rewards ?? cloneDefaultClassroomRewards(),
-			hasCustomRewards: saved?.rewards !== undefined
+			hasCustomRewards: saved?.rewards !== undefined,
+			studentCharacters: saved?.studentCharacters ?? {}
 		};
 	}
 });
@@ -474,6 +512,7 @@ export const saveClassBehaviors = mutation({
 	args: {
 		classId: v.id('esl_classes'),
 		behaviors: v.union(v.array(behaviorPresetValidator), v.null()),
+		doubleTapBehaviorId: v.optional(v.union(v.string(), v.null())),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
@@ -484,9 +523,36 @@ export const saveClassBehaviors = mutation({
 			.first();
 		const now = Date.now();
 		if (args.behaviors === null) {
+			const defaults = cloneDefaultClassroomBehaviors();
+			let nextDoubleTapId: string | undefined;
+			if (args.doubleTapBehaviorId === null) {
+				nextDoubleTapId = undefined;
+			} else if (typeof args.doubleTapBehaviorId === 'string') {
+				const trimmed = args.doubleTapBehaviorId.trim();
+				if (trimmed && !defaults.some((preset) => preset.id === trimmed)) {
+					throw new Error('Double-tap behavior must match one of the configured behaviors.');
+				}
+				nextDoubleTapId = trimmed || undefined;
+			} else {
+				nextDoubleTapId =
+					existing?.doubleTapBehaviorId &&
+					defaults.some((preset) => preset.id === existing.doubleTapBehaviorId)
+						? existing.doubleTapBehaviorId
+						: undefined;
+			}
 			if (existing) {
 				await ctx.db.patch(existing._id, {
 					behaviors: undefined,
+					doubleTapBehaviorId: nextDoubleTapId,
+					updatedAt: now,
+					updatedBy: viewer._id,
+					...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+				});
+			} else if (nextDoubleTapId !== undefined) {
+				await ctx.db.insert('esl_classroom_settings', {
+					classId: args.classId,
+					...DEFAULT_CLASSROOM_SETTINGS,
+					doubleTapBehaviorId: nextDoubleTapId,
 					updatedAt: now,
 					updatedBy: viewer._id,
 					...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
@@ -503,9 +569,26 @@ export const saveClassBehaviors = mutation({
 		}));
 		const validationError = validateClassroomBehaviors(normalized);
 		if (validationError) throw new Error(validationError);
+		let nextDoubleTapId: string | undefined;
+		if (args.doubleTapBehaviorId === null) {
+			nextDoubleTapId = undefined;
+		} else if (typeof args.doubleTapBehaviorId === 'string') {
+			const trimmed = args.doubleTapBehaviorId.trim();
+			if (trimmed && !normalized.some((preset) => preset.id === trimmed)) {
+				throw new Error('Double-tap behavior must match one of the configured behaviors.');
+			}
+			nextDoubleTapId = trimmed || undefined;
+		} else {
+			nextDoubleTapId =
+				existing?.doubleTapBehaviorId &&
+				normalized.some((preset) => preset.id === existing.doubleTapBehaviorId)
+					? existing.doubleTapBehaviorId
+					: undefined;
+		}
 		if (existing) {
 			await ctx.db.patch(existing._id, {
 				behaviors: normalized,
+				doubleTapBehaviorId: nextDoubleTapId,
 				updatedAt: now,
 				updatedBy: viewer._id,
 				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
@@ -515,6 +598,49 @@ export const saveClassBehaviors = mutation({
 				classId: args.classId,
 				...DEFAULT_CLASSROOM_SETTINGS,
 				behaviors: normalized,
+				doubleTapBehaviorId: nextDoubleTapId,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		}
+		return null;
+	}
+});
+
+export const saveDoubleTapBehavior = mutation({
+	args: {
+		classId: v.id('esl_classes'),
+		behaviorId: v.union(v.string(), v.null()),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const { viewer } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		const existing = await ctx.db
+			.query('esl_classroom_settings')
+			.withIndex('by_classId', (q) => q.eq('classId', args.classId))
+			.first();
+		const availableBehaviors = ensureSystemBehaviors(
+			existing?.behaviors ?? cloneDefaultClassroomBehaviors()
+		);
+		const trimmed = args.behaviorId === null ? null : args.behaviorId.trim();
+		if (trimmed !== null && !availableBehaviors.some((preset) => preset.id === trimmed)) {
+			throw new Error('Double-tap behavior must match one of the configured behaviors.');
+		}
+		const nextValue = trimmed === null ? undefined : trimmed;
+		const now = Date.now();
+		if (existing) {
+			await ctx.db.patch(existing._id, {
+				doubleTapBehaviorId: nextValue,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		} else if (nextValue !== undefined) {
+			await ctx.db.insert('esl_classroom_settings', {
+				classId: args.classId,
+				...DEFAULT_CLASSROOM_SETTINGS,
+				doubleTapBehaviorId: nextValue,
 				updatedAt: now,
 				updatedBy: viewer._id,
 				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
@@ -555,6 +681,7 @@ export const copyClassBehaviors = mutation({
 			.withIndex('by_classId', (q) => q.eq('classId', args.sourceClassId))
 			.first();
 		const sourceBehaviors = sourceSettings?.behaviors;
+		const sourceDoubleTapId = sourceSettings?.doubleTapBehaviorId;
 		const now = Date.now();
 		for (const targetId of uniqueTargets) {
 			const existing = await ctx.db
@@ -565,15 +692,17 @@ export const copyClassBehaviors = mutation({
 			if (existing) {
 				await ctx.db.patch(existing._id, {
 					behaviors: cloned,
+					doubleTapBehaviorId: sourceDoubleTapId,
 					updatedAt: now,
 					updatedBy: viewer._id,
 					...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
 				});
-			} else if (cloned !== undefined) {
+			} else if (cloned !== undefined || sourceDoubleTapId !== undefined) {
 				await ctx.db.insert('esl_classroom_settings', {
 					classId: targetId,
 					...DEFAULT_CLASSROOM_SETTINGS,
 					behaviors: cloned,
+					doubleTapBehaviorId: sourceDoubleTapId,
 					updatedAt: now,
 					updatedBy: viewer._id,
 					...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
@@ -639,6 +768,7 @@ export const listClassBehaviorSets = query({
 						cls.status === 'active' && (cls.teacherId === viewer._id || isEslAdmin(viewer)),
 					hasCustomBehaviors: saved?.behaviors !== undefined,
 					behaviors: ensureSystemBehaviors(saved?.behaviors ?? cloneDefaultClassroomBehaviors()),
+					doubleTapBehaviorId: saved?.doubleTapBehaviorId ?? null,
 					hasCustomRewards: saved?.rewards !== undefined,
 					rewards: saved?.rewards ?? cloneDefaultClassroomRewards()
 				};
@@ -676,7 +806,182 @@ export const getTeacherPreferences = query({
 			.query('esl_teacher_preferences')
 			.withIndex('by_userId', (q) => q.eq('userId', viewer._id))
 			.first();
-		return { shortcuts: normalizeTeacherShortcuts(doc?.shortcuts) };
+		return {
+			shortcuts: normalizeTeacherShortcuts(doc?.shortcuts),
+			classroomViewMode: doc?.classroomViewMode ?? DEFAULT_CLASSROOM_VIEW_MODE
+		};
+	}
+});
+
+export const saveClassroomViewMode = mutation({
+	args: {
+		classroomViewMode: v.union(v.literal('3d'), v.literal('grid')),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const viewer = await requireEslStaff(ctx);
+		const existing = await ctx.db
+			.query('esl_teacher_preferences')
+			.withIndex('by_userId', (q) => q.eq('userId', viewer._id))
+			.first();
+		const now = Date.now();
+		if (existing) {
+			await ctx.db.patch(existing._id, {
+				classroomViewMode: args.classroomViewMode,
+				updatedAt: now,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		} else {
+			await ctx.db.insert('esl_teacher_preferences', {
+				userId: viewer._id,
+				shortcuts: normalizeTeacherShortcuts(undefined),
+				classroomViewMode: args.classroomViewMode,
+				updatedAt: now,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		}
+		return null;
+	}
+});
+
+export const ensureStudentCharacters = mutation({
+	args: {
+		classId: v.id('esl_classes'),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		const students = await ctx.db
+			.query('esl_students')
+			.withIndex('by_cohortId', (q) => q.eq('cohortId', classRecord.cohortId))
+			.take(500);
+		const activeIds = students.filter((s) => s.status === 'active').map((s) => s._id);
+		const existingSettings = await ctx.db
+			.query('esl_classroom_settings')
+			.withIndex('by_classId', (q) => q.eq('classId', args.classId))
+			.first();
+		const { next, changed } = assignMissingStudentCharacters({
+			studentIds: activeIds,
+			existing: existingSettings?.studentCharacters ?? {}
+		});
+		if (changed) {
+			const now = Date.now();
+			if (existingSettings) {
+				await ctx.db.patch(existingSettings._id, {
+					studentCharacters: next,
+					updatedAt: now,
+					updatedBy: viewer._id,
+					...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+				});
+			} else {
+				await ctx.db.insert('esl_classroom_settings', {
+					classId: args.classId,
+					...DEFAULT_CLASSROOM_SETTINGS,
+					studentCharacters: next,
+					updatedAt: now,
+					updatedBy: viewer._id,
+					...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+				});
+			}
+		}
+		return { studentCharacters: next, changed };
+	}
+});
+
+export const setStudentCharacter = mutation({
+	args: {
+		classId: v.id('esl_classes'),
+		studentId: v.id('esl_students'),
+		characterId: v.string(),
+		allowSwap: v.optional(v.boolean()),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		const students = await ctx.db
+			.query('esl_students')
+			.withIndex('by_cohortId', (q) => q.eq('cohortId', classRecord.cohortId))
+			.take(500);
+		const student = students.find((s) => s._id === args.studentId);
+		if (!student) {
+			throw new Error('Student does not belong to this cohort.');
+		}
+		const activeIds = students.filter((s) => s.status === 'active').map((s) => s._id);
+		const existingSettings = await ctx.db
+			.query('esl_classroom_settings')
+			.withIndex('by_classId', (q) => q.eq('classId', args.classId))
+			.first();
+		const result = resolveCharacterAssignmentChange({
+			existing: existingSettings?.studentCharacters ?? {},
+			activeStudentIds: activeIds,
+			studentId: args.studentId,
+			characterId: args.characterId,
+			mode: args.allowSwap ? 'allow_swap' : 'strict_unique'
+		});
+		if (!result.ok) {
+			throw new Error(result.error);
+		}
+		const now = Date.now();
+		if (existingSettings) {
+			await ctx.db.patch(existingSettings._id, {
+				studentCharacters: result.next,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		} else {
+			await ctx.db.insert('esl_classroom_settings', {
+				classId: args.classId,
+				...DEFAULT_CLASSROOM_SETTINGS,
+				studentCharacters: result.next,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		}
+		return {
+			studentCharacters: result.next,
+			swappedWithStudentId: result.swappedWithStudentId as Id<'esl_students'> | null
+		};
+	}
+});
+
+export const rerollClassCharacters = mutation({
+	args: {
+		classId: v.id('esl_classes'),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		const students = await ctx.db
+			.query('esl_students')
+			.withIndex('by_cohortId', (q) => q.eq('cohortId', classRecord.cohortId))
+			.take(500);
+		const activeIds = students.filter((s) => s.status === 'active').map((s) => s._id);
+		const next = rerollAllStudentCharacters({ studentIds: activeIds });
+		const existingSettings = await ctx.db
+			.query('esl_classroom_settings')
+			.withIndex('by_classId', (q) => q.eq('classId', args.classId))
+			.first();
+		const now = Date.now();
+		if (existingSettings) {
+			await ctx.db.patch(existingSettings._id, {
+				studentCharacters: next,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		} else {
+			await ctx.db.insert('esl_classroom_settings', {
+				classId: args.classId,
+				...DEFAULT_CLASSROOM_SETTINGS,
+				studentCharacters: next,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		}
+		return { studentCharacters: next };
 	}
 });
 export const getSemesterBalances = query({
@@ -1436,6 +1741,214 @@ export const redeemReward = mutation({
 	}
 });
 
+export const redeemCharacterChange = mutation({
+	args: {
+		classId: v.id('esl_classes'),
+		semesterId: v.id('esl_semesters'),
+		date: v.string(),
+		opId: v.string(),
+		studentId: v.id('esl_students'),
+		points: v.number(),
+		rewardId: v.optional(v.string()),
+		label: v.optional(v.string()),
+		isTemp: v.boolean(),
+		characterId: v.string(),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		if (!isValidEslDate(args.date)) throw new Error('Date must be YYYY-MM-DD.');
+		if (!isValidClassroomCharacterId(args.characterId)) {
+			throw new Error('Unknown character ID.');
+		}
+		if (
+			!Number.isInteger(args.points) ||
+			args.points < MIN_REWARD_POINTS ||
+			args.points > MAX_REWARD_POINTS
+		) {
+			throw new Error(
+				`Points must be an integer from ${MIN_REWARD_POINTS} to ${MAX_REWARD_POINTS}.`
+			);
+		}
+		const trimmedLabel = (args.label ?? '').trim();
+		if (!trimmedLabel && !args.isTemp) {
+			throw new Error('Reward label cannot be empty.');
+		}
+		const resolvedLabel = trimmedLabel || defaultCustomRewardLabel();
+		if (resolvedLabel.length > MAX_REWARD_LABEL_LENGTH) {
+			throw new Error(`Reward label must be at most ${MAX_REWARD_LABEL_LENGTH} characters.`);
+		}
+
+		const existing = await ctx.db
+			.query('esl_classroom_sessions')
+			.withIndex('by_class_date', (q) => q.eq('classId', args.classId).eq('date', args.date))
+			.first();
+		const existingSettings = await ctx.db
+			.query('esl_classroom_settings')
+			.withIndex('by_classId', (q) => q.eq('classId', args.classId))
+			.first();
+		if (
+			existing?.recentOps?.some((o) => o.opId === args.opId) ||
+			existing?.redemptionEvents?.some((ev) => ev.opId === args.opId)
+		) {
+			return {
+				sessionId: existing._id,
+				applied: false,
+				eventIds: [],
+				label: resolvedLabel,
+				studentCharacters: existingSettings?.studentCharacters ?? {}
+			};
+		}
+
+		const students = await ctx.db
+			.query('esl_students')
+			.withIndex('by_cohortId', (q) => q.eq('cohortId', classRecord.cohortId))
+			.take(500);
+		const student = students.find((s) => s._id === args.studentId);
+		if (!student) {
+			throw new Error('Student does not belong to this cohort.');
+		}
+		const activeIds = students.filter((s) => s.status === 'active').map((s) => s._id);
+
+		const existingCharacters = existingSettings?.studentCharacters ?? {};
+		const prevCharacterId =
+			existingCharacters[args.studentId] &&
+			isValidClassroomCharacterId(existingCharacters[args.studentId])
+				? existingCharacters[args.studentId]
+				: undefined;
+		const changeResult = resolveCharacterAssignmentChange({
+			existing: existingCharacters,
+			activeStudentIds: activeIds,
+			studentId: args.studentId,
+			characterId: args.characterId,
+			mode: 'strict_unique'
+		});
+		if (!changeResult.ok) {
+			throw new Error(changeResult.error);
+		}
+
+		// Compute true semester spendable balance server-side before allowing redemption.
+		const semesterSessions = await ctx.db
+			.query('esl_classroom_sessions')
+			.withIndex('by_class_semester_date', (q) =>
+				q.eq('classId', args.classId).eq('semesterId', args.semesterId)
+			)
+			.take(500);
+		let spendable = 0;
+		for (const session of semesterSessions) {
+			for (const entry of session.entries) {
+				if (entry.studentId !== args.studentId) continue;
+				spendable +=
+					(entry.plus ?? 0) + (entry.game ?? 0) - (entry.minus ?? 0) - (entry.redeemed ?? 0);
+			}
+		}
+		if (spendable < args.points) {
+			const name = student.englishName?.trim() || student.chineseName || 'Student';
+			throw new Error(
+				`${name} only has ${spendable} spendable points (needs ${args.points} for "${resolvedLabel}").`
+			);
+		}
+
+		const now = Date.now();
+		const entries = existing?.entries ?? [];
+		const byStudent = new Map(entries.map((e) => [e.studentId, { ...e }]));
+		const existingEntry = byStudent.get(args.studentId);
+		const prevEntries = [
+			existingEntry ?? {
+				studentId: args.studentId,
+				schoolStudentId: student.schoolStudentId
+			}
+		];
+		const entry = existingEntry
+			? { ...existingEntry }
+			: { studentId: args.studentId, schoolStudentId: student.schoolStudentId };
+		adjustStudentRedeemed(entry, args.points);
+		byStudent.set(args.studentId, entry);
+
+		const eventId = `${args.opId}:r0`;
+		const newEvent: NonNullable<Doc<'esl_classroom_sessions'>['redemptionEvents']>[number] = {
+			eventId,
+			opId: args.opId,
+			studentId: args.studentId,
+			schoolStudentId: student.schoolStudentId,
+			points: args.points,
+			...(args.rewardId ? { rewardId: args.rewardId } : {}),
+			label: resolvedLabel,
+			isTemp: args.isTemp,
+			...(prevCharacterId !== undefined ? { prevCharacterId } : {}),
+			newCharacterId: args.characterId,
+			at: now,
+			by: viewer._id
+		};
+
+		const recentOps = [
+			...(existing?.recentOps ?? []),
+			{
+				opId: args.opId,
+				description: `Redeemed ${args.points} ${resolvedLabel}`,
+				at: now,
+				by: viewer._id,
+				prevAttendanceTakenAt: existing?.attendanceTakenAt ?? null,
+				prevEntries
+			}
+		].slice(-20);
+		const nextEntries = [...byStudent.values()].filter((e) => !isDefaultClassroomEntry(e));
+		const nextRedemptionEvents = [...(existing?.redemptionEvents ?? []), newEvent];
+
+		let sessionId: Id<'esl_classroom_sessions'>;
+		if (existing) {
+			await ctx.db.patch(existing._id, {
+				semesterId: args.semesterId,
+				entries: nextEntries,
+				redemptionEvents: nextRedemptionEvents,
+				recentOps,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+			sessionId = existing._id;
+		} else {
+			sessionId = await ctx.db.insert('esl_classroom_sessions', {
+				classId: args.classId,
+				semesterId: args.semesterId,
+				date: args.date,
+				entries: nextEntries,
+				redemptionEvents: nextRedemptionEvents,
+				recentOps,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		}
+
+		if (existingSettings) {
+			await ctx.db.patch(existingSettings._id, {
+				studentCharacters: changeResult.next,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		} else {
+			await ctx.db.insert('esl_classroom_settings', {
+				classId: args.classId,
+				...DEFAULT_CLASSROOM_SETTINGS,
+				studentCharacters: changeResult.next,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		}
+
+		return {
+			sessionId,
+			applied: true,
+			eventIds: [eventId],
+			label: resolvedLabel,
+			studentCharacters: changeResult.next
+		};
+	}
+});
+
 export const reverseRedemptionEvent = mutation({
 	args: {
 		classId: v.id('esl_classes'),
@@ -1481,6 +1994,15 @@ export const reverseRedemptionEvent = mutation({
 			updatedAt: now,
 			updatedBy: viewer._id
 		});
+		await revertCharacterRedemptionIfApplicable(
+			ctx,
+			args.classId,
+			target.studentId,
+			target.prevCharacterId,
+			target.newCharacterId,
+			viewer._id,
+			now
+		);
 		return {
 			reversed: true,
 			studentId: target.studentId,
@@ -1644,6 +2166,15 @@ export const undoLastOp = mutation({
 						if (isDefaultClassroomEntry(entry)) byStudent.delete(ev.studentId);
 						else byStudent.set(ev.studentId, entry);
 					}
+					await revertCharacterRedemptionIfApplicable(
+						ctx,
+						args.classId,
+						ev.studentId,
+						ev.prevCharacterId,
+						ev.newCharacterId,
+						viewer._id,
+						now
+					);
 				}
 				await ctx.db.patch(doc._id, {
 					entries: [...byStudent.values()],

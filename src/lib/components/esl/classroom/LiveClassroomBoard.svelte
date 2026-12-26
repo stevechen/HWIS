@@ -1,23 +1,25 @@
 <script lang="ts">
 	import {
+		Box,
 		CalendarDays,
 		Check,
 		ClipboardCheck,
 		Clock,
-		Eye,
-		EyeOff,
 		Flame,
 		Gamepad2,
 		Gift,
 		History,
+		LayoutGrid,
+		Maximize2,
+		Minimize2,
 		Minus,
 		NotebookPen,
-		Paintbrush,
 		PanelRightClose,
 		PanelRightOpen,
 		Plus,
 		Settings,
 		Shuffle,
+		Sparkles,
 		Timer,
 		TriangleAlert,
 		Trophy,
@@ -37,16 +39,25 @@
 		DEFAULT_CLASSROOM_BEHAVIORS,
 		DEFAULT_CLASSROOM_REWARDS,
 		DEFAULT_CLASSROOM_SETTINGS,
+		DEFAULT_CLASSROOM_VIEW_MODE,
 		DEFAULT_SHORTCUT_CODES,
 		computeRankings,
 		computeUnconsumedMissDates,
 		formatEslMonthDay,
+		isChangeCharacterRewardId,
 		normalizeTeacherShortcuts,
+		resolveDoubleTapBehavior,
 		type ClassroomAttendance,
 		type ClassroomBehaviorPolarity,
 		type ClassroomRewardPreset,
-		type ClassroomShortcutAction
+		type ClassroomShortcutAction,
+		type ClassroomViewMode
 	} from '$convex/shared/esl_classroom';
+	import {
+		deterministicCharacterForStudent,
+		getClassroomCharacter,
+		isValidClassroomCharacterId
+	} from '$convex/shared/esl_classroom_characters';
 	import {
 		DEFAULT_SEATING_COLS,
 		DEFAULT_SEATING_ROWS,
@@ -62,8 +73,11 @@
 		shouldIgnoreShortcutEvent
 	} from '$lib/esl/classroom-shortcuts';
 	import { taipeiDate } from '$lib/esl/time';
+	import { playClassroomSfx } from '$lib/esl/classroom-characters/audio';
 	import BehaviorAwardModal from './BehaviorAwardModal.svelte';
+	import CharacterPickerModal from './CharacterPickerModal.svelte';
 	import ClassNotesDrawer from './ClassNotesDrawer.svelte';
+	import ClassroomScene3D from './ClassroomScene3D.svelte';
 	import ClassSetupDialog, { type ClassSetupTab } from './ClassSetupDialog.svelte';
 	import ClockTimerOverlay from './ClockTimerOverlay.svelte';
 	import GamesDrawerOverlay from './GamesDrawerOverlay.svelte';
@@ -119,6 +133,8 @@
 		avoidGroups?: readonly { studentIds: readonly Id<'esl_students'>[] }[];
 		noisyStudentIds?: readonly Id<'esl_students'>[];
 		activePeriod?: number | null;
+		presenterMode?: boolean;
+		onTogglePresenter?: () => void;
 		onRequestPrivate?: () => void;
 		onOpenTool?: (tool: ClassroomTool) => void;
 		onResumeClass?: () => void;
@@ -147,6 +163,8 @@
 		avoidGroups = [],
 		noisyStudentIds = [],
 		activePeriod = null,
+		presenterMode = false,
+		onTogglePresenter,
 		onRequestPrivate,
 		onOpenTool,
 		onResumeClass
@@ -197,15 +215,16 @@
 	let lastBoardClassId = $state(untrack(() => classId));
 	let seatMode = $state<'regular' | 'group'>('regular');
 
-	// Selection, paint mode, roll call & overlay state
+	// Selection, roll call & overlay state
 	const selected = new SvelteSet<StudentId>();
-	let paintMode = $state(false);
-	let suppressHoverWhileDragging = $state(false);
 	let rollCallMode = $state(false);
-	let preRollCallPaintMode = $state(false);
 	let rollCallDraft = $state<Record<string, RollCallDraftEntry>>({});
 	let rollCallUndoStack = $state<Array<Record<string, RollCallDraftEntry>>>([]);
-	let railOpen = $state(true);
+	let railOpen = $state(
+		typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+			? window.matchMedia('(min-width: 1024px)').matches
+			: true
+	);
 	let notesDrawerOpen = $state(false);
 	let setupDialogTab = $state<ClassSetupTab | null>(null);
 	let behaviorModalPolarity = $state<ClassroomBehaviorPolarity | null>(null);
@@ -213,6 +232,20 @@
 	let activityDrawerOpen = $state(false);
 	let activeTool = $state<ClassroomTool | null>(null);
 	let pendingGameGroups = $state<readonly ClassroomGroupTeam[] | null>(null);
+	let viewModeOverride = $state<ClassroomViewMode | null>(null);
+	let webglUnavailable = $state(false);
+	let characterPickerTargetId = $state<StudentId | null>(null);
+	let pendingCharacterRedeem = $state<{
+		studentId: StudentId;
+		reward: ClassroomRewardPreset;
+	} | null>(null);
+	let lastAutoSeedKey = $state<string | null>(null);
+	let sceneEffectSignal = $state<{
+		studentIds: readonly StudentId[];
+		kind: SeatEffect['kind'];
+		big: boolean;
+		seq: number;
+	} | null>(null);
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
 	let inFlight = $state(0);
@@ -276,6 +309,8 @@
 
 	const classBehaviors = $derived(settingsQuery.data?.behaviors ?? DEFAULT_CLASSROOM_BEHAVIORS);
 	const hasCustomBehaviors = $derived(settingsQuery.data?.hasCustomBehaviors ?? false);
+	const doubleTapBehaviorId = $derived(settingsQuery.data?.doubleTapBehaviorId ?? null);
+	const doubleTapBehavior = $derived(resolveDoubleTapBehavior(classBehaviors, doubleTapBehaviorId));
 	const classRewards = $derived<readonly ClassroomRewardPreset[]>(
 		settingsQuery.data?.rewards ?? DEFAULT_CLASSROOM_REWARDS
 	);
@@ -284,66 +319,42 @@
 	const shortcuts = $derived<Record<ClassroomShortcutAction, string>>(
 		normalizeTeacherShortcuts(preferencesQuery.data?.shortcuts)
 	);
+	const effectiveViewMode = $derived<ClassroomViewMode>(
+		webglUnavailable
+			? 'grid'
+			: (viewModeOverride ??
+					preferencesQuery.data?.classroomViewMode ??
+					DEFAULT_CLASSROOM_VIEW_MODE)
+	);
+	const persistedCharacters = $derived<Readonly<Record<string, string>>>(
+		settingsQuery.data?.studentCharacters ?? {}
+	);
+
+	async function setClassroomViewMode(mode: ClassroomViewMode) {
+		if (mode === '3d' && webglUnavailable) return;
+		viewModeOverride = mode;
+		if (!canEdit) return;
+		try {
+			await client.mutation(api.esl.classroom.saveClassroomViewMode, {
+				classroomViewMode: mode
+			});
+		} catch (error) {
+			errorMessage = error instanceof Error ? error.message : 'Could not save view preference.';
+		}
+	}
 
 	function keycap(action: ClassroomShortcutAction): string {
 		if (action === 'help') return 'Shift+?';
 		return formatShortcutKeycap(shortcuts[action] ?? DEFAULT_SHORTCUT_CODES[action]);
 	}
 
-	// ── Settings (with optimistic projector toggles) ────────────────────────────
-	type ProjectorPatch = {
-		showDisruptorsOnProjector?: boolean;
-		showMissBadgesOnProjector?: boolean;
-	};
-	let settingsOverride = $state<ProjectorPatch>({});
-
+	// ── Settings ────────────────────────────────────────────────────────────────
 	const thresholdM = $derived(
 		settingsQuery.data?.thresholdM ?? DEFAULT_CLASSROOM_SETTINGS.thresholdM
 	);
 	const thresholdW = $derived(
 		settingsQuery.data?.thresholdW ?? DEFAULT_CLASSROOM_SETTINGS.thresholdW
 	);
-	const showDisruptors = $derived(
-		settingsOverride.showDisruptorsOnProjector ??
-			settingsQuery.data?.showDisruptorsOnProjector ??
-			DEFAULT_CLASSROOM_SETTINGS.showDisruptorsOnProjector
-	);
-	const showMissBadges = $derived(
-		settingsOverride.showMissBadgesOnProjector ??
-			settingsQuery.data?.showMissBadgesOnProjector ??
-			DEFAULT_CLASSROOM_SETTINGS.showMissBadgesOnProjector
-	);
-
-	async function saveProjectorSetting(patch: ProjectorPatch) {
-		if (!canEdit) return;
-		settingsOverride = { ...settingsOverride, ...patch };
-		const saved = settingsQuery.data;
-		const defaults = DEFAULT_CLASSROOM_SETTINGS;
-		try {
-			await client.mutation(api.esl.classroom.saveSettings, {
-				classId,
-				thresholdM: saved?.thresholdM ?? defaults.thresholdM,
-				thresholdW: saved?.thresholdW ?? defaults.thresholdW,
-				demeritPointCap: saved?.demeritPointCap ?? defaults.demeritPointCap,
-				showDisruptorsOnProjector: showDisruptors,
-				showMissBadgesOnProjector: showMissBadges,
-				bellCurveMean: saved?.bellCurveMean ?? defaults.bellCurveMean,
-				bellCurveSd: saved?.bellCurveSd ?? defaults.bellCurveSd,
-				bellCurveMin: saved?.bellCurveMin ?? defaults.bellCurveMin,
-				bellCurveMax: saved?.bellCurveMax ?? defaults.bellCurveMax,
-				bellCurveWeightM: saved?.bellCurveWeightM ?? defaults.bellCurveWeightM,
-				bellCurveWeightW: saved?.bellCurveWeightW ?? defaults.bellCurveWeightW,
-				bellCurveWeightLate: saved?.bellCurveWeightLate ?? defaults.bellCurveWeightLate
-			});
-		} catch (error) {
-			errorMessage = error instanceof Error ? error.message : 'Could not save projector settings.';
-		} finally {
-			const next: ProjectorPatch = { ...settingsOverride };
-			if ('showDisruptorsOnProjector' in patch) delete next.showDisruptorsOnProjector;
-			if ('showMissBadgesOnProjector' in patch) delete next.showMissBadgesOnProjector;
-			settingsOverride = next;
-		}
-	}
 
 	// ── Roster, session & balances ──────────────────────────────────────────────
 	const activeStudents = $derived(students.filter((student) => student.status === 'active'));
@@ -422,14 +433,80 @@
 			netPoints: todayNetPoints(student._id)
 		}))
 	);
-	const topPerformers = $derived(computeRankings(rankingEntries, 'positive'));
-	const disruptors = $derived(computeRankings(rankingEntries, 'negative'));
+	const topPerformers = $derived(computeRankings(rankingEntries, 'positive', 5));
+	const topPerformerIds = $derived.by(() => {
+		if (topPerformers.length === 0) return new Set<string>();
+		const cutoff = topPerformers[Math.min(2, topPerformers.length - 1)].netPoints;
+		return new Set(
+			topPerformers.filter((entry) => entry.netPoints >= cutoff).map((entry) => entry.studentId)
+		);
+	});
+	const disruptors = $derived(computeRankings(rankingEntries, 'negative', 5));
+
+	const effectiveCharacterByStudentId = $derived.by(() => {
+		const map = new SvelteMap<StudentId, string>();
+		const used = new SvelteSet<string>();
+		for (const student of activeStudents) {
+			const assigned = persistedCharacters[student._id];
+			if (assigned && isValidClassroomCharacterId(assigned)) {
+				map.set(student._id, assigned);
+				used.add(assigned);
+			}
+		}
+		for (const student of activeStudents) {
+			if (map.has(student._id)) continue;
+			const fallback = deterministicCharacterForStudent(student._id, used);
+			map.set(student._id, fallback);
+			used.add(fallback);
+		}
+		return map;
+	});
+
+	const characterPickerOwnerMap = $derived.by(() => {
+		const map = new SvelteMap<string, string>();
+		for (const student of activeStudents) {
+			if (student._id === characterPickerTargetId) continue;
+			const charId = effectiveCharacterByStudentId.get(student._id);
+			if (charId) {
+				map.set(charId, studentDisplayName(student, labelByStudentId));
+			}
+		}
+		return map;
+	});
+
+	const characterPickerTargetStudent = $derived(
+		characterPickerTargetId ? (activeStudentById.get(characterPickerTargetId) ?? null) : null
+	);
+
+	// Silently auto-seed unique standard characters for unassigned active students (editors only).
+	$effect(() => {
+		if (!canEdit || settingsQuery.data === undefined || activeStudents.length === 0) return;
+		const missingIds = activeStudents
+			.filter((student) => {
+				const assigned = persistedCharacters[student._id];
+				return !assigned || !isValidClassroomCharacterId(assigned);
+			})
+			.map((student) => student._id)
+			.sort();
+		if (missingIds.length === 0) return;
+		const seedKey = `${classId}:${missingIds.join(',')}`;
+		if (untrack(() => lastAutoSeedKey === seedKey)) return;
+		lastAutoSeedKey = seedKey;
+		void client.mutation(api.esl.classroom.ensureStudentCharacters, { classId }).catch(() => {
+			// Ignore auto-seed errors so classroom interactions remain unblocked.
+		});
+	});
 
 	const lastClass = $derived(priorQuery.data?.mostRecentPrior ?? null);
-	const absentLastClassNames = $derived(
+	const absentLastClassIds = $derived(new Set<StudentId>(lastClass?.absentStudentIds ?? []));
+	const absentLastClassStudents = $derived(
 		(lastClass?.absentStudentIds ?? []).map((id) => {
 			const student = students.find((candidate) => candidate._id === id);
-			return student ? studentDisplayName(student, labelByStudentId) : 'Former student';
+			return {
+				studentId: id,
+				name: student ? studentDisplayName(student, labelByStudentId) : 'Former student',
+				isActive: activeStudentById.has(id)
+			};
 		})
 	);
 
@@ -555,8 +632,11 @@
 		studentIds: readonly StudentId[],
 		kind: SeatEffect['kind'],
 		text: string,
-		sparkle: boolean
+		sparkle: boolean,
+		bigEffect = sparkle
 	) {
+		effectSeq += 1;
+		sceneEffectSignal = { studentIds: [...studentIds], kind, big: bigEffect, seq: effectSeq };
 		for (const studentId of studentIds) {
 			const prevTimer = effectTimers.get(studentId);
 			if (prevTimer !== undefined) clearTimeout(prevTimer);
@@ -604,19 +684,63 @@
 			id: student._id,
 			label: studentDisplayName(student, labelByStudentId),
 			isAbsent: entryByStudent.get(student._id)?.att === 'absent',
-			points: spendablePoints(student._id)
+			points: spendablePoints(student._id),
+			characterId: effectiveCharacterByStudentId.get(student._id)
 		}))
 	);
 
+	const DOUBLE_TAP_WINDOW_MS = 350;
 	let painting = false;
 	let paintAdd = true;
+	let lastTap: { studentId: StudentId; at: number; dragged: boolean } | null = null;
 
 	const canAct = $derived(canEdit && semesterId !== null);
 	const selectedCount = $derived(selected.size);
 
 	function toggleSelected(studentId: StudentId) {
+		lastTap = null;
 		if (selected.has(studentId)) selected.delete(studentId);
 		else selected.add(studentId);
+	}
+
+	function activeNonAbsentMembersOf(team: ClassroomGroupTeam): StudentId[] {
+		return team.studentIds.filter(
+			(id) => activeStudentById.has(id) && displayAttendanceFor(id).att !== 'absent'
+		);
+	}
+
+	function isTeamSelected(team: ClassroomGroupTeam): boolean {
+		const members = activeNonAbsentMembersOf(team);
+		return members.length > 0 && members.every((id) => selected.has(id));
+	}
+
+	function toggleTeamSelection(team: ClassroomGroupTeam) {
+		lastTap = null;
+		const members = activeNonAbsentMembersOf(team);
+		if (members.length === 0) return;
+		if (members.every((id) => selected.has(id))) {
+			for (const id of members) selected.delete(id);
+		} else {
+			for (const id of members) selected.add(id);
+		}
+	}
+
+	function clearSelectionFromEmptySpace() {
+		lastTap = null;
+		if (selected.size > 0) selected.clear();
+	}
+
+	function handleGridStagePointerDown(event: PointerEvent) {
+		if (event.button !== 0) return;
+		const target = event.target;
+		if (target instanceof Element && target.closest('[data-paint-student-id]')) return;
+		clearSelectionFromEmptySpace();
+	}
+
+	function handleWindowPointerDown(event: PointerEvent) {
+		const target = event.target;
+		if (target instanceof Element && target.closest('[data-paint-student-id]')) return;
+		lastTap = null;
 	}
 
 	function applyPaint(studentId: StudentId) {
@@ -625,20 +749,45 @@
 	}
 
 	function handleSeatClick(event: MouseEvent, studentId: StudentId) {
-		if (paintMode && event.detail !== 0) return;
+		if (event.detail !== 0) return;
 		toggleSelected(studentId);
 	}
 
 	function handleSeatPointerDown(event: PointerEvent, studentId: StudentId) {
-		if (!paintMode) {
-			suppressHoverWhileDragging = true;
-			return;
-		}
+		if (event.button !== 0) return;
 		event.preventDefault();
 		const target = event.currentTarget;
 		if (target instanceof Element && target.hasPointerCapture(event.pointerId)) {
 			target.releasePointerCapture(event.pointerId);
 		}
+		const now = performance.now();
+		if (
+			canAct &&
+			!rollCallMode &&
+			doubleTapBehavior !== null &&
+			lastTap !== null &&
+			!lastTap.dragged &&
+			lastTap.studentId === studentId &&
+			now - lastTap.at <= DOUBLE_TAP_WINDOW_MS
+		) {
+			lastTap = null;
+			painting = false;
+			selected.delete(studentId);
+			const preset = doubleTapBehavior;
+			void handleAwardBehavior(
+				[studentId],
+				{
+					polarity: preset.polarity,
+					points: preset.points,
+					behaviorId: preset.id,
+					label: preset.label,
+					isTemp: false
+				},
+				{ closeModal: false, clearSelection: false }
+			).catch(() => {});
+			return;
+		}
+		lastTap = { studentId, at: now, dragged: false };
 		painting = true;
 		paintAdd = !selected.has(studentId);
 		applyPaint(studentId);
@@ -651,12 +800,16 @@
 		const id = card?.dataset.paintStudentId;
 		if (!id) return;
 		const student = activeStudents.find((candidate) => candidate._id === id);
-		if (student) applyPaint(student._id);
+		if (student) {
+			if (lastTap && student._id !== lastTap.studentId) {
+				lastTap.dragged = true;
+			}
+			applyPaint(student._id);
+		}
 	}
 
 	function stopPainting() {
 		painting = false;
-		suppressHoverWhileDragging = false;
 	}
 
 	function selectAllNonAbsent() {
@@ -676,8 +829,7 @@
 	// ── In-place Roll Call mode ────────────────────────────────────────────────
 	function enterRollCall() {
 		if (!canAct || rollCallMode) return;
-		preRollCallPaintMode = paintMode;
-		paintMode = true;
+		lastTap = null;
 		const nextDraft: Record<string, RollCallDraftEntry> = {};
 		for (const student of activeStudents) {
 			const existing = entryByStudent.get(student._id);
@@ -699,7 +851,6 @@
 	function exitRollCallLocal() {
 		if (!rollCallMode) return;
 		rollCallMode = false;
-		paintMode = preRollCallPaintMode;
 		rollCallDraft = {};
 		rollCallUndoStack = [];
 		selected.clear();
@@ -769,9 +920,6 @@
 		label: string,
 		skippedCount = 0
 	): string {
-		if (polarity === 'negative' && !showDisruptors) {
-			return 'Score updated';
-		}
 		const sign = polarity === 'positive' ? '+' : '−';
 		let base: string;
 		if (studentIds.length === 1) {
@@ -824,11 +972,19 @@
 				);
 				statusMessage = summary;
 				showToast(summary, payload.polarity, true);
+				playClassroomSfx(
+					payload.polarity === 'positive'
+						? payload.points >= 3
+							? 'positive_big'
+							: 'positive'
+						: 'negative'
+				);
 				triggerSeatEffects(
 					appliedIds,
 					payload.polarity,
-					payload.polarity === 'negative' && !showDisruptors ? '−' : `${sign}${payload.points}`,
-					payload.polarity === 'positive' && payload.points >= 3
+					`${sign}${payload.points}`,
+					payload.polarity === 'positive' && payload.points >= 3,
+					payload.polarity === 'positive' ? payload.points >= 3 : payload.points >= 2
 				);
 			}
 			if (options.closeModal) behaviorModalPolarity = null;
@@ -868,10 +1024,86 @@
 			statusMessage = summary;
 			showToast(summary, 'redeem', true);
 			triggerSeatEffects(studentIds, 'redeem', `−${payload.points}`, false);
+			playClassroomSfx('redeem');
 			redeemModalOpen = false;
 			selected.clear();
 		} catch (error) {
 			errorMessage = error instanceof Error ? error.message : 'Could not redeem points.';
+		} finally {
+			inFlight--;
+		}
+	}
+
+	function openTeacherCharacterPicker(studentId: StudentId) {
+		if (!canEdit || rollCallMode) return;
+		pendingCharacterRedeem = null;
+		characterPickerTargetId = studentId;
+	}
+
+	function closeCharacterPicker() {
+		characterPickerTargetId = null;
+		pendingCharacterRedeem = null;
+	}
+
+	async function handleCharacterPickerConfirm(
+		characterId: string,
+		effectiveCost: number,
+		isUnlock: boolean
+	) {
+		const targetId = characterPickerTargetId;
+		if (!targetId) return;
+		const charName = getClassroomCharacter(characterId).name;
+		const student = activeStudentById.get(targetId);
+		const studentName = student ? studentDisplayName(student, labelByStudentId) : 'Student';
+		errorMessage = null;
+		inFlight++;
+		try {
+			if (pendingCharacterRedeem && semesterId) {
+				const reward = pendingCharacterRedeem.reward;
+				const label = isUnlock ? `Unlock ${charName}` : reward.label;
+				await client.mutation(api.esl.classroom.redeemCharacterChange, {
+					classId,
+					semesterId,
+					date: viewingDate,
+					opId: newOpId(),
+					studentId: targetId,
+					points: effectiveCost,
+					rewardId: reward.id,
+					label,
+					isTemp: false,
+					characterId
+				});
+				const summary = isUnlock
+					? `${studentName} unlocked ${charName} (−${effectiveCost} pts)`
+					: `${studentName} switched to ${charName} (−${effectiveCost} pts)`;
+				statusMessage = summary;
+				showToast(summary, 'redeem', true);
+				triggerSeatEffects([targetId], 'redeem', `−${effectiveCost}`, true);
+				playClassroomSfx('redeem');
+				selected.clear();
+			} else {
+				const res = await client.mutation(api.esl.classroom.setStudentCharacter, {
+					classId,
+					studentId: targetId,
+					characterId,
+					allowSwap: true
+				});
+				const summary = res?.swappedWithStudentId
+					? `Swapped ${studentName} to ${charName}`
+					: `${studentName} is now ${charName}`;
+				statusMessage = summary;
+				showToast(summary, 'reverse', false);
+				triggerSeatEffects(
+					res?.swappedWithStudentId ? [targetId, res.swappedWithStudentId] : [targetId],
+					'reverse',
+					'⇄',
+					false
+				);
+				playClassroomSfx('swap');
+			}
+			closeCharacterPicker();
+		} catch (error) {
+			errorMessage = error instanceof Error ? error.message : 'Could not change character.';
 		} finally {
 			inFlight--;
 		}
@@ -961,6 +1193,7 @@
 		if (
 			behaviorModalPolarity !== null ||
 			redeemModalOpen ||
+			characterPickerTargetId !== null ||
 			setupDialogTab !== null ||
 			activityDrawerOpen ||
 			activeTool !== null
@@ -978,6 +1211,7 @@
 		) {
 			return;
 		}
+		lastTap = null;
 
 		// Scoped Roll Call shortcuts: A Absent, L Late, E Excused Late, P Present, Z Undo, Esc Cancel.
 		if (rollCallMode) {
@@ -1067,6 +1301,7 @@
 
 <svelte:window
 	onkeydown={handleWindowKeydown}
+	onpointerdown={handleWindowPointerDown}
 	onpointerup={stopPainting}
 	onpointercancel={stopPainting}
 />
@@ -1100,6 +1335,9 @@
 	{@const effect = seatEffects.get(student._id)}
 	{@const groupInfo =
 		effectiveSeatMode === 'group' ? groupTeamByStudentId.get(student._id) : undefined}
+	{@const isReturning =
+		absentLastClassIds.has(student._id) &&
+		(attState.att === 'present' || attState.att === 'late' || attState.att === 'excused_late')}
 	<div class="relative size-full overflow-visible">
 		<button
 			type="button"
@@ -1107,12 +1345,10 @@
 			style:border-color={groupInfo && !isSelected && !effect ? groupInfo.team.color : undefined}
 			class={[
 				'bg-card focus-visible:ring-ring relative flex size-full touch-manipulation flex-col justify-between gap-1 rounded-lg border text-left transition select-none focus:outline-none focus-visible:ring-2',
-				compact ? 'min-h-14 min-w-28 px-2 py-1.5' : 'min-h-20 p-2',
+				compact ? 'min-h-14 min-w-28 px-2 py-1.5' : 'min-h-16 p-2',
 				isSelected
 					? 'border-primary bg-primary/10 ring-primary ring-2'
-					: suppressHoverWhileDragging
-						? 'border-border'
-						: 'border-border hover:border-primary/50',
+					: 'border-border hover:border-primary/50',
 				attState.att === 'absent' && 'opacity-45',
 				effect?.kind === 'positive' && 'animate-seat-positive-hit z-10 border-emerald-500',
 				effect?.kind === 'negative' && 'animate-seat-negative-hit z-10 border-rose-500',
@@ -1124,9 +1360,14 @@
 			data-paint-student-id={student._id}
 			data-attendance={attState.att ?? 'unmarked'}
 			data-seat-effect={effect?.kind ?? ''}
-			data-hover-suppressed={suppressHoverWhileDragging ? 'true' : 'false'}
 			onclick={(event) => handleSeatClick(event, student._id)}
 			onpointerdown={(event) => handleSeatPointerDown(event, student._id)}
+			oncontextmenu={(event) => {
+				if (canEdit && !rollCallMode) {
+					event.preventDefault();
+					openTeacherCharacterPicker(student._id);
+				}
+			}}
 		>
 			<span class="flex items-center justify-between gap-1">
 				<span class="flex items-center gap-1">
@@ -1167,6 +1408,15 @@
 							aria-hidden="true"
 						></span>
 					{/if}
+					{#if isReturning}
+						<span
+							class="rounded-full bg-sky-100 px-1.5 text-[10px] font-semibold text-sky-800 dark:bg-sky-900 dark:text-sky-100"
+							title="Absent last class — back today"
+							data-testid={`seat-returning.${student._id}`}
+						>
+							Back
+						</span>
+					{/if}
 				</span>
 
 				<span class="flex items-center gap-1">
@@ -1182,7 +1432,7 @@
 						<span
 							data-testid={`seat-balance.${student._id}`}
 							class={[
-								'rounded-full px-1.5 text-xs font-bold tabular-nums',
+								'rounded-full px-2 py-0.5 text-sm font-black tabular-nums',
 								balance > 0
 									? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100'
 									: 'bg-rose-100 text-rose-800 dark:bg-rose-900 dark:text-rose-100',
@@ -1199,7 +1449,7 @@
 					attState.att === 'absent' && 'line-through'
 				]}>{name}</span
 			>
-			{#if showMissBadges && misses}
+			{#if misses}
 				<span class="flex gap-1">
 					{#if misses.m > 0}
 						<span
@@ -1265,9 +1515,9 @@
 	</div>
 {/snippet}
 
-<div class="flex min-h-0 flex-1 flex-col gap-3" data-testid="classroom.live-board">
+<div class="flex min-h-0 flex-1 flex-col gap-2.5" data-testid="classroom.live-board">
 	<!-- Top bar -->
-	<div class="flex flex-wrap items-center gap-2">
+	<div class="flex shrink-0 flex-wrap items-center gap-2">
 		<label class="flex items-center gap-2 text-sm">
 			<CalendarDays class="text-muted-foreground size-4" aria-hidden="true" />
 			<select
@@ -1346,45 +1596,49 @@
 		{/if}
 
 		<div class="ml-auto flex flex-wrap items-center gap-2">
-			{#if canAct}
-				<span class="text-muted-foreground text-sm" aria-live="polite">
-					{selectedCount} selected
-				</span>
-				{#if !rollCallMode}
-					<button
-						type="button"
-						class="border-border hover:bg-muted inline-flex h-9 items-center gap-1 rounded-md border px-3 text-sm"
-						onclick={selectAllNonAbsent}
-						data-testid="classroom.select-all"
-					>
-						Select all {@render kbd(keycap('selectAll'))}
-					</button>
-				{/if}
+			<div
+				class="bg-muted inline-flex rounded-lg p-0.5 text-xs font-semibold"
+				role="group"
+				aria-label="Classroom view mode"
+				data-testid="classroom.view-mode-toggle"
+			>
 				<button
 					type="button"
-					class="border-border hover:bg-muted inline-flex h-9 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-50"
-					disabled={selectedCount === 0}
-					onclick={() => selected.clear()}
-					data-testid="classroom.clear-selection"
-				>
-					Clear {@render kbd(keycap('clear'))}
-				</button>
-				<button
-					type="button"
+					disabled={webglUnavailable}
+					aria-pressed={effectiveViewMode === '3d'}
+					data-testid="classroom.view-mode.3d"
 					class={[
-						'inline-flex h-9 items-center gap-1 rounded-md border px-3 text-sm',
-						paintMode
-							? 'border-primary bg-primary text-primary-foreground'
-							: 'border-border hover:bg-muted'
+						'inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors disabled:opacity-40',
+						effectiveViewMode === '3d'
+							? 'bg-background text-foreground shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'
 					]}
-					title="Drag across seats to select multiple students"
-					aria-pressed={paintMode}
-					onclick={() => (paintMode = !paintMode)}
-					data-testid="classroom.paint-mode"
+					onclick={() => {
+						void setClassroomViewMode('3d');
+					}}
 				>
-					<Paintbrush class="size-4" aria-hidden="true" /> Drag Select
+					<Box class="size-3.5" aria-hidden="true" />
+					3D
 				</button>
-			{/if}
+				<button
+					type="button"
+					aria-pressed={effectiveViewMode === 'grid'}
+					data-testid="classroom.view-mode.grid"
+					class={[
+						'inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors',
+						effectiveViewMode === 'grid'
+							? 'bg-background text-foreground shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'
+					]}
+					onclick={() => {
+						void setClassroomViewMode('grid');
+					}}
+				>
+					<LayoutGrid class="size-3.5" aria-hidden="true" />
+					Grid
+				</button>
+			</div>
+
 			<button
 				type="button"
 				class="border-border hover:bg-muted inline-flex h-9 items-center gap-1 rounded-md border px-3 text-sm"
@@ -1400,19 +1654,40 @@
 				{/if}
 				{@render kbd(keycap('rail'))}
 			</button>
+			{#if onTogglePresenter}
+				<button
+					type="button"
+					class={[
+						'inline-flex h-9 items-center gap-1 rounded-md border px-2.5 text-sm transition-colors',
+						presenterMode
+							? 'border-primary bg-primary text-primary-foreground'
+							: 'border-border hover:bg-muted'
+					]}
+					aria-pressed={presenterMode}
+					aria-label={presenterMode ? 'Exit fullscreen classroom' : 'Fullscreen classroom'}
+					title={presenterMode ? 'Exit fullscreen' : 'Fullscreen classroom'}
+					onclick={onTogglePresenter}
+					data-testid="classroom.presenter-toggle"
+				>
+					{#if presenterMode}
+						<Minimize2 class="size-4" aria-hidden="true" />
+					{:else}
+						<Maximize2 class="size-4" aria-hidden="true" />
+					{/if}
+				</button>
+			{/if}
 		</div>
 	</div>
 
 	<!-- Banners -->
 	{#if rollCallMode}
 		<div
-			class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400 bg-emerald-50 px-4 py-2 text-sm text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-100"
+			class="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400 bg-emerald-50 px-4 py-2 text-sm text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-100"
 			role="status"
 			data-testid="classroom.roll-call-banner"
 		>
 			<span class="font-medium">
-				Roll Call mode — Drag Select is on. Unmarked students preview as Present until you click
-				<strong>Done</strong>.
+				Roll Call mode — Unmarked students preview as Present until you click <strong>Done</strong>.
 			</span>
 			<span class="text-xs opacity-80">
 				Select seats then press <kbd class="font-mono">A</kbd> Absent ·
@@ -1422,7 +1697,7 @@
 		</div>
 	{:else if isViewingPast}
 		<div
-			class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+			class="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
 			role="status"
 			data-testid="classroom.past-banner"
 		>
@@ -1444,7 +1719,7 @@
 		</div>
 	{:else if classEndedBanner}
 		<div
-			class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 text-sm text-sky-900 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100"
+			class="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 text-sm text-sky-900 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100"
 			role="status"
 			data-testid="classroom.ended-banner"
 		>
@@ -1474,7 +1749,7 @@
 
 	{#if errorMessage}
 		<div
-			class="border-destructive/40 bg-destructive/10 text-destructive flex items-center justify-between gap-2 rounded-lg border px-4 py-2 text-sm"
+			class="border-destructive/40 bg-destructive/10 text-destructive flex shrink-0 items-center justify-between gap-2 rounded-lg border px-4 py-2 text-sm"
 			role="alert"
 			data-testid="classroom.action-error"
 		>
@@ -1493,86 +1768,157 @@
 	{/if}
 
 	{#if canEdit && !semesterId}
-		<p class="text-muted-foreground text-sm" data-testid="classroom.no-semester">
+		<p class="text-muted-foreground shrink-0 text-sm" data-testid="classroom.no-semester">
 			No semester covers this date — attendance and points are read-only.
 		</p>
 	{/if}
 
-	<!-- 78/22 split -->
+	<!-- Main stage + slim 12rem side rail -->
 	<div
-		class={[
-			'grid min-h-0 flex-1 gap-3',
-			railOpen && 'lg:grid-cols-[minmax(0,78fr)_minmax(15rem,22fr)]'
-		]}
+		class={['relative grid min-h-0 flex-1 gap-3', railOpen && 'lg:grid-cols-[minmax(0,1fr)_12rem]']}
 	>
-		<div class="flex min-w-0 flex-col gap-3">
-			<div
-				class={[
-					'border-border bg-muted/30 flex flex-col gap-2 rounded-xl border p-3',
-					paintMode ? 'touch-none' : 'touch-manipulation'
-				]}
-				data-testid="seat-grid.classroom"
-				data-blackboard="bottom"
-				data-seat-mode={effectiveSeatMode}
-				onpointermove={handleGridPointerMove}
-				role="group"
-				aria-label="Seating chart, teacher view"
-			>
-				{#if hasSeatedStudents}
-					<div
-						class="grid gap-2"
-						style:grid-template-columns={`auto repeat(${cols}, minmax(0, 1fr))`}
-					>
-						{#each axes.rowIndices as y (y)}
-							<div
-								class="bg-muted text-muted-foreground flex items-center justify-center self-stretch rounded-md px-1.5 text-xs font-semibold"
-								aria-hidden="true"
-							>
-								R{y + 1}
-							</div>
-							{#each axes.colIndices as x (x)}
-								{@const seat = seatByCoord.get(`${x},${y}`)}
-								{@const student = seat ? activeStudentById.get(seat.studentId) : undefined}
-								<div data-testid={`seat-cell.${y}.${x}`} data-student-id={student?._id ?? ''}>
-									{#if student}
-										{@render seatCard(student, false)}
-									{:else}
-										<div
-											class="border-border/60 size-full min-h-20 rounded-lg border border-dashed"
-											aria-hidden="true"
-										></div>
-									{/if}
-								</div>
-							{/each}
-						{/each}
-					</div>
-				{:else}
-					<div class="grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-2">
-						{#each activeStudents as student (student._id)}
-							<div data-student-id={student._id}>
-								{@render seatCard(student, false)}
-							</div>
-						{:else}
-							<p class="text-muted-foreground col-span-full py-8 text-center text-sm">
-								No active students in this class.
-							</p>
-						{/each}
-					</div>
-				{/if}
+		<div class="flex min-h-0 min-w-0 flex-col gap-2">
+			{#if effectiveSeatMode === 'group' && savedSessionGroups && savedSessionGroups.teams.length > 0}
 				<div
-					class="rounded-md bg-emerald-900 py-1.5 text-center text-xs font-semibold tracking-widest text-emerald-50 uppercase dark:bg-emerald-950"
-					data-testid="seat-grid.blackboard"
+					class="flex shrink-0 flex-wrap items-center gap-1.5"
+					role="group"
+					aria-label="Select team"
+					data-testid="classroom.team-select-bar"
 				>
-					Blackboard
+					<span class="text-muted-foreground text-xs font-semibold">Teams:</span>
+					{#each savedSessionGroups.teams as team, idx (team.id)}
+						{@const allSelected = isTeamSelected(team)}
+						<button
+							type="button"
+							aria-pressed={allSelected}
+							data-testid={`classroom.team-select.${team.id}`}
+							style:background-color={allSelected ? team.color : undefined}
+							style:border-color={team.color}
+							class={[
+								'inline-flex h-7 items-center gap-1.5 rounded-full border-2 px-2.5 text-xs font-bold transition-colors',
+								allSelected
+									? 'text-white shadow-xs'
+									: 'bg-background text-foreground hover:bg-muted'
+							]}
+							onclick={() => toggleTeamSelection(team)}
+						>
+							{#if !allSelected}
+								<span
+									class="size-2 rounded-full"
+									style:background-color={team.color}
+									aria-hidden="true"
+								></span>
+							{/if}
+							T{idx + 1}
+						</button>
+					{/each}
 				</div>
-			</div>
+			{/if}
+
+			{#if effectiveViewMode === '3d'}
+				<ClassroomScene3D
+					{cols}
+					{rows}
+					{axes}
+					{visibleSeats}
+					{activeStudents}
+					{activeStudentById}
+					{labelByStudentId}
+					characterByStudentId={effectiveCharacterByStudentId}
+					{selected}
+					{topPerformerIds}
+					{absentLastClassIds}
+					{seatEffects}
+					{missCountsByStudent}
+					{groupTeamByStudentId}
+					{effectiveSeatMode}
+					{rollCallMode}
+					{canEdit}
+					{thresholdM}
+					{thresholdW}
+					{hasSeatedStudents}
+					getAttendance={displayAttendanceFor}
+					getSpendableBalance={spendablePoints}
+					{formatTimeHHMM}
+					onSeatClick={handleSeatClick}
+					onSeatPointerDown={handleSeatPointerDown}
+					onGridPointerMove={handleGridPointerMove}
+					onClearSelection={clearSelectionFromEmptySpace}
+					onOpenCharacterPicker={openTeacherCharacterPicker}
+					onWebglUnavailable={() => {
+						webglUnavailable = true;
+					}}
+					lastEffectSignal={sceneEffectSignal}
+					paused={activeTool !== null ||
+						setupDialogTab !== null ||
+						activityDrawerOpen ||
+						characterPickerTargetId !== null}
+				/>
+			{:else}
+				<div
+					class="border-border bg-muted/30 flex min-h-0 flex-1 touch-none flex-col gap-2 overflow-y-auto rounded-xl border p-3"
+					data-testid="seat-grid.classroom"
+					data-blackboard="bottom"
+					data-seat-mode={effectiveSeatMode}
+					onpointerdown={handleGridStagePointerDown}
+					onpointermove={handleGridPointerMove}
+					role="group"
+					aria-label="Seating chart, teacher view"
+				>
+					{#if hasSeatedStudents}
+						<div
+							class="grid flex-1 gap-x-3 gap-y-2"
+							style:grid-template-columns={`auto repeat(${cols}, minmax(0, 1fr))`}
+							style:grid-auto-rows="minmax(4rem, 1fr)"
+						>
+							{#each axes.rowIndices as y (y)}
+								<div
+									class="bg-muted text-muted-foreground flex items-center justify-center self-stretch rounded-md px-1.5 text-xs font-semibold"
+									aria-hidden="true"
+								>
+									R{y + 1}
+								</div>
+								{#each axes.colIndices as x (x)}
+									{@const seat = seatByCoord.get(`${x},${y}`)}
+									{@const student = seat ? activeStudentById.get(seat.studentId) : undefined}
+									<div data-testid={`seat-cell.${y}.${x}`} data-student-id={student?._id ?? ''}>
+										{#if student}
+											{@render seatCard(student, false)}
+										{:else}
+											<div
+												class="border-border/60 size-full min-h-16 rounded-lg border border-dashed"
+												aria-hidden="true"
+											></div>
+										{/if}
+									</div>
+								{/each}
+							{/each}
+						</div>
+					{:else}
+						<div class="grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-2">
+							{#each activeStudents as student (student._id)}
+								<div data-student-id={student._id}>
+									{@render seatCard(student, false)}
+								</div>
+							{:else}
+								<p class="text-muted-foreground col-span-full py-8 text-center text-sm">
+									No active students in this class.
+								</p>
+							{/each}
+						</div>
+					{/if}
+					<div
+						class="shrink-0 rounded-md bg-emerald-900 py-1.5 text-center text-xs font-semibold tracking-widest text-emerald-50 uppercase dark:bg-emerald-950"
+						data-testid="seat-grid.blackboard"
+					>
+						Blackboard
+					</div>
+				</div>
+			{/if}
 
 			{#if hasSeatedStudents && unseatedStudents.length > 0}
 				<div
-					class={[
-						'border-border flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-2',
-						paintMode ? 'touch-none' : 'touch-manipulation'
-					]}
+					class="border-border flex shrink-0 touch-none flex-wrap items-center gap-2 rounded-lg border border-dashed p-2"
 					data-testid="seating.classroom-unseated"
 					onpointermove={handleGridPointerMove}
 					role="group"
@@ -1590,7 +1936,7 @@
 
 		{#if railOpen}
 			<aside
-				class="flex min-w-0 flex-col gap-3"
+				class="max-lg:bg-background/95 max-lg:border-border flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:w-52 max-lg:rounded-xl max-lg:border max-lg:p-2 max-lg:shadow-xl max-lg:backdrop-blur"
 				aria-label="Class insights"
 				data-testid="classroom.rail"
 			>
@@ -1603,11 +1949,24 @@
 					{:else}
 						<ol class="flex flex-col gap-1">
 							{#each topPerformers as entry (entry.studentId)}
-								<li class="flex justify-between text-sm">
-									<span class="truncate">{entry.name}</span>
-									<span class="font-semibold text-emerald-700 tabular-nums dark:text-emerald-300"
-										>+{entry.netPoints}</span
+								<li>
+									<button
+										type="button"
+										aria-pressed={selected.has(entry.studentId)}
+										data-testid={`classroom.rail.top-performer.${entry.studentId}`}
+										onclick={() => toggleSelected(entry.studentId)}
+										class={[
+											'flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-sm transition-colors',
+											selected.has(entry.studentId)
+												? 'bg-primary/15 text-primary font-medium'
+												: 'hover:bg-muted'
+										]}
 									>
+										<span class="truncate">{entry.name}</span>
+										<span class="font-semibold text-emerald-700 tabular-nums dark:text-emerald-300"
+											>+{entry.netPoints}</span
+										>
+									</button>
 								</li>
 							{/each}
 						</ol>
@@ -1615,41 +1974,32 @@
 				</section>
 
 				<section class="border-border rounded-xl border p-3" data-testid="classroom.top-disruptors">
-					<div class="mb-2 flex items-center justify-between">
-						<h3 class="flex items-center gap-1.5 text-sm font-semibold">
-							<Flame class="size-4 text-rose-500" aria-hidden="true" /> Disruptors
-						</h3>
-						{#if canEdit}
-							<button
-								type="button"
-								class="hover:bg-muted inline-flex size-8 items-center justify-center rounded-md"
-								aria-label={showDisruptors
-									? 'Hide disruptors on projector'
-									: 'Show disruptors on projector'}
-								aria-pressed={showDisruptors}
-								onclick={() => saveProjectorSetting({ showDisruptorsOnProjector: !showDisruptors })}
-								data-testid="classroom.disruptors-eye"
-							>
-								{#if showDisruptors}
-									<Eye class="size-4" aria-hidden="true" />
-								{:else}
-									<EyeOff class="size-4" aria-hidden="true" />
-								{/if}
-							</button>
-						{/if}
-					</div>
-					{#if !showDisruptors}
-						<p class="text-muted-foreground text-sm">Hidden on projector.</p>
-					{:else if disruptors.length === 0}
+					<h3 class="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+						<Flame class="size-4 text-rose-500" aria-hidden="true" /> Disruptors
+					</h3>
+					{#if disruptors.length === 0}
 						<p class="text-muted-foreground text-sm">No deductions yet.</p>
 					{:else}
 						<ol class="flex flex-col gap-1">
 							{#each disruptors as entry (entry.studentId)}
-								<li class="flex justify-between text-sm">
-									<span class="truncate">{entry.name}</span>
-									<span class="font-semibold text-rose-700 tabular-nums dark:text-rose-300"
-										>{entry.netPoints}</span
+								<li>
+									<button
+										type="button"
+										aria-pressed={selected.has(entry.studentId)}
+										data-testid={`classroom.rail.disruptor.${entry.studentId}`}
+										onclick={() => toggleSelected(entry.studentId)}
+										class={[
+											'flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-sm transition-colors',
+											selected.has(entry.studentId)
+												? 'bg-primary/15 text-primary font-medium'
+												: 'hover:bg-muted'
+										]}
 									>
+										<span class="truncate">{entry.name}</span>
+										<span class="font-semibold text-rose-700 tabular-nums dark:text-rose-300"
+											>{entry.netPoints}</span
+										>
+									</button>
 								</li>
 							{/each}
 						</ol>
@@ -1667,64 +2017,74 @@
 						<p class="text-muted-foreground text-sm">
 							No attendance recorded for {formatEslMonthDay(lastClass.date)}
 						</p>
-					{:else if absentLastClassNames.length === 0}
+					{:else if absentLastClassStudents.length === 0}
 						<p class="text-sm text-emerald-700 dark:text-emerald-300">Full attendance last class</p>
 					{:else}
 						<ul class="flex flex-wrap gap-1">
-							{#each absentLastClassNames as name, index (index)}
-								<li class="bg-muted rounded-full px-2 py-0.5 text-sm">{name}</li>
+							{#each absentLastClassStudents as item (item.studentId)}
+								<li>
+									{#if item.isActive}
+										<button
+											type="button"
+											aria-pressed={selected.has(item.studentId)}
+											data-testid={`classroom.rail.absent-last.${item.studentId}`}
+											onclick={() => toggleSelected(item.studentId)}
+											class={[
+												'rounded-full px-2 py-0.5 text-sm transition-colors',
+												selected.has(item.studentId)
+													? 'bg-primary text-primary-foreground font-medium'
+													: 'bg-muted hover:bg-muted/80'
+											]}
+										>
+											{item.name}
+										</button>
+									{:else}
+										<span class="bg-muted rounded-full px-2 py-0.5 text-sm">{item.name}</span>
+									{/if}
+								</li>
 							{/each}
 						</ul>
 					{/if}
 				</section>
-
-				{#if canEdit}
-					<section
-						class="border-border rounded-xl border p-3"
-						data-testid="classroom.projector-visibility"
-					>
-						<h3 class="mb-2 text-sm font-semibold">Projector Visibility</h3>
-						<label class="flex items-center justify-between gap-2 py-1 text-sm">
-							Show M/W badges
-							<input
-								type="checkbox"
-								class="size-4"
-								checked={showMissBadges}
-								onchange={(event) =>
-									saveProjectorSetting({ showMissBadgesOnProjector: event.currentTarget.checked })}
-								data-testid="classroom.toggle-miss-badges"
-							/>
-						</label>
-						<label class="flex items-center justify-between gap-2 py-1 text-sm">
-							Show Disruptors
-							<input
-								type="checkbox"
-								class="size-4"
-								checked={showDisruptors}
-								onchange={(event) =>
-									saveProjectorSetting({ showDisruptorsOnProjector: event.currentTarget.checked })}
-								data-testid="classroom.toggle-disruptors"
-							/>
-						</label>
-					</section>
-				{/if}
 			</aside>
 		{/if}
 	</div>
 
 	<!-- Bottom action & tools dock -->
 	<div
-		class="border-border bg-background/95 sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-xl border p-2 shadow-lg backdrop-blur"
+		class="border-border bg-background/95 sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center gap-2 rounded-xl border p-2 shadow-lg backdrop-blur"
 		data-testid="classroom.dock"
 	>
 		{#if rollCallMode}
 			<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Roll call actions">
+				<span
+					class={[
+						'inline-flex h-9 items-center rounded-full px-2.5 text-xs font-semibold tabular-nums',
+						selectedCount > 0 ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+					]}
+					aria-live="polite"
+					data-testid="classroom.selection-count"
+				>
+					{selectedCount} selected
+				</span>
+				<button
+					type="button"
+					class="border-border hover:bg-muted inline-flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs disabled:opacity-50"
+					disabled={selectedCount === 0}
+					onclick={() => {
+						lastTap = null;
+						selected.clear();
+					}}
+					data-testid="classroom.clear-selection"
+				>
+					Clear {@render kbd(keycap('clear'))}
+				</button>
 				<button
 					type="button"
 					disabled={selectedCount === 0}
 					onclick={() => applyRollCallStatus('absent')}
 					data-testid="classroom.roll-call.absent"
-					class="border-border hover:bg-muted inline-flex h-11 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium disabled:opacity-40"
+					class="border-border hover:bg-muted inline-flex h-10 items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium disabled:opacity-40"
 				>
 					<UserX class="size-4" aria-hidden="true" />
 					Absent {@render kbd('A')}
@@ -1734,7 +2094,7 @@
 					disabled={selectedCount === 0}
 					onclick={() => applyRollCallStatus('late')}
 					data-testid="classroom.roll-call.late"
-					class="inline-flex h-11 items-center gap-1.5 rounded-lg border border-amber-500/50 px-3 text-sm font-medium text-amber-700 hover:bg-amber-50 disabled:opacity-40 dark:text-amber-300 dark:hover:bg-amber-950"
+					class="inline-flex h-10 items-center gap-1.5 rounded-lg border border-amber-500/50 px-2.5 text-sm font-medium text-amber-700 hover:bg-amber-50 disabled:opacity-40 dark:text-amber-300 dark:hover:bg-amber-950"
 				>
 					<Clock class="size-4" aria-hidden="true" />
 					Late {@render kbd('L')}
@@ -1744,7 +2104,7 @@
 					disabled={selectedCount === 0}
 					onclick={() => applyRollCallStatus('excused_late')}
 					data-testid="classroom.roll-call.excused-late"
-					class="inline-flex h-11 items-center gap-1.5 rounded-lg border border-sky-500/50 px-3 text-sm font-medium text-sky-700 hover:bg-sky-50 disabled:opacity-40 dark:text-sky-300 dark:hover:bg-sky-950"
+					class="inline-flex h-10 items-center gap-1.5 rounded-lg border border-sky-500/50 px-2.5 text-sm font-medium text-sky-700 hover:bg-sky-50 disabled:opacity-40 dark:text-sky-300 dark:hover:bg-sky-950"
 				>
 					<Clock class="size-4" aria-hidden="true" />
 					Excused Late {@render kbd('E')}
@@ -1754,7 +2114,7 @@
 					disabled={selectedCount === 0}
 					onclick={() => applyRollCallStatus('present')}
 					data-testid="classroom.roll-call.present"
-					class="inline-flex h-11 items-center gap-1.5 rounded-lg border border-emerald-600/40 px-3 text-sm font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 dark:text-emerald-300 dark:hover:bg-emerald-950"
+					class="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-600/40 px-2.5 text-sm font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 dark:text-emerald-300 dark:hover:bg-emerald-950"
 				>
 					<UserCheck class="size-4" aria-hidden="true" />
 					Present {@render kbd('P')}
@@ -1764,7 +2124,7 @@
 					disabled={rollCallUndoStack.length === 0}
 					onclick={undoRollCall}
 					data-testid="classroom.roll-call.undo"
-					class="border-border hover:bg-muted inline-flex h-11 items-center gap-1.5 rounded-lg border px-3 text-sm disabled:opacity-40"
+					class="border-border hover:bg-muted inline-flex h-10 items-center gap-1.5 rounded-lg border px-2.5 text-sm disabled:opacity-40"
 				>
 					<Undo2 class="size-4" aria-hidden="true" />
 					Undo {@render kbd('Z')}
@@ -1776,7 +2136,7 @@
 					type="button"
 					onclick={exitRollCallLocal}
 					data-testid="classroom.roll-call.cancel"
-					class="border-border hover:bg-muted inline-flex h-11 items-center gap-1.5 rounded-lg border px-4 text-sm font-medium"
+					class="border-border hover:bg-muted inline-flex h-10 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium"
 				>
 					Cancel {@render kbd('Esc')}
 				</button>
@@ -1785,7 +2145,7 @@
 					disabled={inFlight > 0}
 					onclick={() => void commitRollCall()}
 					data-testid="classroom.roll-call.done"
-					class="inline-flex h-11 items-center gap-1.5 rounded-lg bg-emerald-600 px-5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+					class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
 				>
 					<Check class="size-4" aria-hidden="true" />
 					Done
@@ -1793,10 +2153,45 @@
 			</div>
 		{:else}
 			{#if canAct}
+				<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Selection">
+					<span
+						class={[
+							'inline-flex h-9 items-center rounded-full px-2.5 text-xs font-semibold tabular-nums',
+							selectedCount > 0 ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+						]}
+						aria-live="polite"
+						data-testid="classroom.selection-count"
+					>
+						{selectedCount} selected
+					</span>
+					<button
+						type="button"
+						class="border-border hover:bg-muted inline-flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs"
+						onclick={() => {
+							lastTap = null;
+							selectAllNonAbsent();
+						}}
+						data-testid="classroom.select-all"
+					>
+						Select all {@render kbd(keycap('selectAll'))}
+					</button>
+					<button
+						type="button"
+						class="border-border hover:bg-muted inline-flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs disabled:opacity-50"
+						disabled={selectedCount === 0}
+						onclick={() => {
+							lastTap = null;
+							selected.clear();
+						}}
+						data-testid="classroom.clear-selection"
+					>
+						Clear {@render kbd(keycap('clear'))}
+					</button>
+				</div>
 				<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Student actions">
 					<button
 						type="button"
-						class="inline-flex h-11 touch-manipulation items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white select-none hover:bg-emerald-700 disabled:pointer-events-none disabled:opacity-40"
+						class="inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 text-sm font-medium text-white select-none hover:bg-emerald-700 disabled:pointer-events-none disabled:opacity-40"
 						disabled={selectedCount === 0}
 						onclick={() => (behaviorModalPolarity = 'positive')}
 						data-testid="classroom.action.plus"
@@ -1806,7 +2201,7 @@
 					</button>
 					<button
 						type="button"
-						class="inline-flex h-11 touch-manipulation items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-sm font-medium text-white select-none hover:bg-rose-700 disabled:pointer-events-none disabled:opacity-40"
+						class="inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg bg-rose-600 px-2.5 text-sm font-medium text-white select-none hover:bg-rose-700 disabled:pointer-events-none disabled:opacity-40"
 						disabled={selectedCount === 0}
 						onclick={() => (behaviorModalPolarity = 'negative')}
 						data-testid="classroom.action.minus"
@@ -1816,7 +2211,7 @@
 					</button>
 					<button
 						type="button"
-						class="inline-flex h-11 touch-manipulation items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-sm font-medium text-white select-none hover:bg-amber-700 disabled:pointer-events-none disabled:opacity-40"
+						class="inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 text-sm font-medium text-white select-none hover:bg-amber-700 disabled:pointer-events-none disabled:opacity-40"
 						disabled={selectedCount === 0}
 						onclick={() => (redeemModalOpen = true)}
 						data-testid="classroom.action.redeem"
@@ -1824,11 +2219,25 @@
 						<Gift class="size-4" aria-hidden="true" />
 						Redeem {@render kbd(keycap('redeem'))}
 					</button>
+					{#if selectedCount === 1}
+						<button
+							type="button"
+							class="border-border hover:bg-muted inline-flex h-10 touch-manipulation items-center gap-1 rounded-lg border px-2.5 text-sm font-medium select-none"
+							onclick={() => {
+								const only = [...selected][0];
+								if (only) openTeacherCharacterPicker(only);
+							}}
+							data-testid="classroom.change-character"
+						>
+							<Sparkles class="size-3.5 text-amber-500" aria-hidden="true" />
+							Character
+						</button>
+					{/if}
 				</div>
 				<div class="flex flex-wrap items-center gap-1.5">
 					<button
 						type="button"
-						class="border-border hover:bg-muted inline-flex h-11 touch-manipulation items-center gap-1.5 rounded-lg border px-3 text-sm select-none"
+						class="border-border hover:bg-muted inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none"
 						onclick={undoLast}
 						data-testid="classroom.undo"
 					>
@@ -1837,7 +2246,7 @@
 					<button
 						type="button"
 						class={[
-							'inline-flex h-11 touch-manipulation items-center gap-1.5 rounded-lg border px-3 text-sm select-none',
+							'inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none',
 							activityDrawerOpen ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'
 						]}
 						aria-pressed={activityDrawerOpen}
@@ -1860,7 +2269,7 @@
 					<button
 						type="button"
 						class={[
-							'inline-flex h-11 touch-manipulation items-center gap-1.5 rounded-lg border px-3 text-sm select-none',
+							'inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none',
 							activeTool === button.tool
 								? 'border-primary bg-primary/10'
 								: 'border-border hover:bg-muted'
@@ -1877,7 +2286,7 @@
 				<button
 					type="button"
 					class={[
-						'relative inline-flex h-11 touch-manipulation items-center gap-1.5 rounded-lg border px-3 text-sm select-none',
+						'relative inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none',
 						notesDrawerOpen ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'
 					]}
 					aria-pressed={notesDrawerOpen}
@@ -1896,7 +2305,7 @@
 				{#if canEdit}
 					<button
 						type="button"
-						class="border-border hover:bg-muted inline-flex size-11 touch-manipulation items-center justify-center rounded-lg border select-none"
+						class="border-border hover:bg-muted inline-flex size-10 touch-manipulation items-center justify-center rounded-lg border select-none"
 						aria-label="Class setup"
 						title="Class Setup (Behaviors, Rewards, Shortcuts)"
 						onclick={() => (setupDialogTab = 'positive')}
@@ -1954,6 +2363,7 @@
 	polarity={behaviorModalPolarity ?? 'positive'}
 	targetLabels={modalTargetLabels}
 	behaviors={classBehaviors}
+	doubleTapBehaviorId={doubleTapBehavior?.id ?? null}
 	canManage={canEdit}
 	busy={inFlight > 0}
 	onSelectPreset={(preset) => {
@@ -1999,6 +2409,15 @@
 	canManage={canEdit}
 	busy={inFlight > 0}
 	onSelectReward={(reward) => {
+		if (isChangeCharacterRewardId(reward.id) && selected.size === 1) {
+			const only = [...selected][0];
+			if (only) {
+				redeemModalOpen = false;
+				pendingCharacterRedeem = { studentId: only, reward };
+				characterPickerTargetId = only;
+				return;
+			}
+		}
 		void handleRedeemReward([...selected], {
 			points: reward.points,
 			rewardId: reward.id,
@@ -2022,12 +2441,31 @@
 	}}
 />
 
+<CharacterPickerModal
+	open={characterPickerTargetId !== null && characterPickerTargetStudent !== null}
+	mode={pendingCharacterRedeem ? 'redeem' : 'teacher'}
+	studentName={characterPickerTargetStudent
+		? studentDisplayName(characterPickerTargetStudent, labelByStudentId)
+		: 'Student'}
+	currentCharacterId={characterPickerTargetId
+		? (effectiveCharacterByStudentId.get(characterPickerTargetId) ?? 'cat')
+		: 'cat'}
+	ownerNameByCharacterId={characterPickerOwnerMap}
+	studentBalance={characterPickerTargetId ? spendablePoints(characterPickerTargetId) : 0}
+	redeemCost={pendingCharacterRedeem?.reward.points ?? 15}
+	redeemLabel={pendingCharacterRedeem?.reward.label ?? 'Change character'}
+	busy={inFlight > 0}
+	onConfirm={handleCharacterPickerConfirm}
+	onClose={closeCharacterPicker}
+/>
+
 {#if setupDialogTab !== null}
 	<ClassSetupDialog
 		{classId}
 		{className}
 		behaviors={classBehaviors}
 		{hasCustomBehaviors}
+		{doubleTapBehaviorId}
 		rewards={classRewards}
 		{hasCustomRewards}
 		{shortcuts}
