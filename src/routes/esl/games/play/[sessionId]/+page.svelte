@@ -124,6 +124,7 @@
 		state={sessionQuery.data.state}
 		imageUrls={sessionQuery.data.imageUrls}
 		teamRosters={sessionQuery.data.teamRosters}
+		studentCharacters={sessionQuery.data.studentCharacters}
 		classroomAward={sessionQuery.data.classroomAward}
 		canAwardClassroom={Boolean(
 			sessionQuery.data.eslClassId && sessionQuery.data.teamRosters?.length

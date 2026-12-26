@@ -1,20 +1,23 @@
 <script lang="ts" module>
-	export type BrawlTeamRoster = {
-		teamId: string;
-		memberStudentIds: readonly string[];
-		memberNames: readonly string[];
-	};
+	export type { BrawlTeamRoster } from '$lib/games/brawl-roster';
 </script>
 
 <script lang="ts">
 	import type { TeamState } from '$convex/shared/games/types';
 	import { SvelteMap } from 'svelte/reactivity';
+	import {
+		resolveRosterMembers,
+		speakerIndexForTeam,
+		type BrawlTeamRoster
+	} from '$lib/games/brawl-roster';
 	import MascotAvatar from '$lib/components/games/MascotAvatar.svelte';
+	import StudentCharacterAvatar from './StudentCharacterAvatar.svelte';
 
 	let {
 		teams,
 		activeTeamIndex,
 		teamRosters = null,
+		studentCharacters = null,
 		onSelectTeam,
 		onAdjustScore,
 		onSelectMember
@@ -22,6 +25,7 @@
 		teams: TeamState[];
 		activeTeamIndex: number;
 		teamRosters?: readonly BrawlTeamRoster[] | null;
+		studentCharacters?: Readonly<Record<string, string>> | null;
 		onSelectTeam: (index: number) => void;
 		onAdjustScore: (index: number, delta: number) => void;
 		onSelectMember?: (teamIndex: number, memberIndex: number) => void;
@@ -31,17 +35,12 @@
 	const twoRows = $derived(teams.length >= 7);
 	const gridCols = $derived(twoRows ? Math.ceil(teams.length / 2) : Math.max(2, teams.length));
 	const rosterByTeamId = $derived.by(() => {
-		const map = new SvelteMap<string, readonly string[]>();
+		const map = new SvelteMap<string, BrawlTeamRoster>();
 		for (const roster of teamRosters ?? []) {
-			map.set(roster.teamId, roster.memberNames);
+			map.set(roster.teamId, roster);
 		}
 		return map;
 	});
-
-	function speakerIndex(team: TeamState, memberCount: number): number {
-		if (memberCount <= 0) return -1;
-		return (((team.memberTurnIndex ?? 0) % memberCount) + memberCount) % memberCount;
-	}
 </script>
 
 <div
@@ -56,8 +55,8 @@
 	>
 		{#each teams as team, idx (team.id)}
 			{@const isActive = idx === activeTeamIndex}
-			{@const memberNames = rosterByTeamId.get(team.id) ?? []}
-			{@const currentSpeakerIdx = speakerIndex(team, memberNames.length)}
+			{@const members = resolveRosterMembers(rosterByTeamId.get(team.id), studentCharacters)}
+			{@const currentSpeakerIdx = speakerIndexForTeam(team, members.length)}
 			<div
 				class="relative flex min-w-0 flex-col rounded-2xl border-2 transition-all {twoRows
 					? 'gap-[clamp(2px,0.3dvh,4px)] px-[clamp(6px,0.6vw,10px)] py-[clamp(4px,0.5dvh,7px)]'
@@ -92,17 +91,17 @@
 					</span>
 				</button>
 
-				{#if memberNames.length > 0}
+				{#if members.length > 0}
 					<div
 						data-testid={`brawl.team-roster-${idx}`}
 						class="flex flex-wrap gap-1"
 						role="group"
 						aria-label={`${team.name} members`}
 					>
-						{#each memberNames as memberName, memberIdx (`${memberIdx}:${memberName}`)}
-							{@const isSpeaker = memberIdx === currentSpeakerIdx}
+						{#each members as member (`${member.index}:${member.studentId || member.name}`)}
+							{@const isSpeaker = member.index === currentSpeakerIdx}
 							{@const chipClass = [
-								'inline-flex items-center rounded-md border leading-tight transition-colors',
+								'inline-flex items-center gap-1 rounded-md border leading-tight transition-colors',
 								twoRows
 									? 'px-1.5 py-0.5 text-[clamp(10px,1.1dvh,12px)]'
 									: 'px-2 py-0.5 text-[clamp(11px,1.35dvh,15px)]',
@@ -118,10 +117,16 @@
 									class={[...chipClass, 'cursor-pointer hover:border-amber-300/80']}
 									data-current-speaker={isSpeaker ? 'true' : undefined}
 									aria-current={isSpeaker && isActive ? 'true' : undefined}
-									aria-label={`Set ${memberName} as next speaker for ${team.name}`}
-									onclick={() => onSelectMember(idx, memberIdx)}
+									aria-label={`Set ${member.name} as next speaker for ${team.name}`}
+									onclick={() => onSelectMember(idx, member.index)}
 								>
-									{memberName}
+									{#if isSpeaker}
+										<StudentCharacterAvatar
+											character={member.character}
+											class="shrink-0 {twoRows ? 'size-4' : 'size-5'}"
+										/>
+									{/if}
+									<span>{member.name}</span>
 								</button>
 							{:else}
 								<span
@@ -129,7 +134,13 @@
 									data-current-speaker={isSpeaker ? 'true' : undefined}
 									aria-current={isSpeaker && isActive ? 'true' : undefined}
 								>
-									{memberName}
+									{#if isSpeaker}
+										<StudentCharacterAvatar
+											character={member.character}
+											class="shrink-0 {twoRows ? 'size-4' : 'size-5'}"
+										/>
+									{/if}
+									<span>{member.name}</span>
 								</span>
 							{/if}
 						{/each}

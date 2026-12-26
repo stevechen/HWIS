@@ -389,3 +389,35 @@ export function resolveCharacterAssignmentChange(args: {
 	next[args.studentId] = args.characterId;
 	return { ok: true, next, swappedWithStudentId: null };
 }
+
+/**
+ * Resolves live classroom character IDs for a roster of student IDs.
+ * Keeps valid persisted assignments and assigns deterministic, non-colliding
+ * fallbacks for unassigned students (matching the live classroom board).
+ */
+export function resolveRosterStudentCharacters(args: {
+	studentIds: readonly string[];
+	persisted?: Readonly<Record<string, string>> | null;
+}): Record<string, string> {
+	const persisted = args.persisted ?? {};
+	const used = new Set<string>();
+	for (const charId of Object.values(persisted)) {
+		if (isValidClassroomCharacterId(charId)) {
+			used.add(charId);
+		}
+	}
+
+	const resolved: Record<string, string> = {};
+	for (const studentId of args.studentIds) {
+		if (resolved[studentId] !== undefined) continue;
+		const assigned = persisted[studentId];
+		if (assigned && isValidClassroomCharacterId(assigned)) {
+			resolved[studentId] = assigned;
+		} else {
+			const fallback = deterministicCharacterForStudent(studentId, used);
+			resolved[studentId] = fallback;
+			used.add(fallback);
+		}
+	}
+	return resolved;
+}

@@ -433,8 +433,8 @@ describe('Brawl Arena core engine', () => {
 	});
 
 	it('resolves default and overridden question countdowns and preserves timeLimitSec on shuffle', () => {
-		expect(getDefaultQuestionTimeLimitSec('multiple_choice')).toBe(10);
-		expect(getDefaultQuestionTimeLimitSec('open_prompt')).toBe(20);
+		expect(getDefaultQuestionTimeLimitSec('multiple_choice')).toBe(20);
+		expect(getDefaultQuestionTimeLimitSec('open_prompt')).toBe(30);
 
 		const defaultMc: QuestionSnapshot = {
 			kind: 'multiple_choice',
@@ -456,8 +456,8 @@ describe('Brawl Arena core engine', () => {
 			timeLimitSec: 0
 		};
 
-		expect(resolveQuestionTimerSec(defaultMc, undefined)).toBe(10);
-		expect(resolveQuestionTimerSec(defaultOpen, undefined)).toBe(20);
+		expect(resolveQuestionTimerSec(defaultMc, undefined)).toBe(20);
+		expect(resolveQuestionTimerSec(defaultOpen, undefined)).toBe(30);
 		expect(resolveQuestionTimerSec(customMc, undefined)).toBe(15);
 		expect(resolveQuestionTimerSec(disabledOpen, undefined)).toBe(0);
 		expect(resolveQuestionTimerSec(customMc, 0)).toBe(0);

@@ -18,6 +18,7 @@ import {
 import { isEslAdmin } from '../shared/authorization';
 import { isValidEslDate } from '../shared/esl_dates';
 import { resolveSemesterForDate } from '../shared/esl_classroom';
+import { resolveRosterStudentCharacters } from '../shared/esl_classroom_characters';
 import { filterCompatibleQuestions, getGameTemplate } from '../shared/games/registry';
 import {
 	applyTeacherOverride,
@@ -185,6 +186,21 @@ export const getSession = query({
 			if (url) imageUrls[ref.storageId] = url;
 		}
 
+		let studentCharacters: Record<string, string> = {};
+		if (session.teamRosters?.length) {
+			const eslClassId = session.eslClassId;
+			const settings = eslClassId
+				? await ctx.db
+						.query('esl_classroom_settings')
+						.withIndex('by_classId', (q) => q.eq('classId', eslClassId))
+						.first()
+				: null;
+			studentCharacters = resolveRosterStudentCharacters({
+				studentIds: session.teamRosters.flatMap((r) => r.memberStudentIds),
+				persisted: settings?.studentCharacters
+			});
+		}
+
 		return {
 			_id: session._id,
 			title: session.title,
@@ -197,6 +213,7 @@ export const getSession = query({
 			config: session.config,
 			state: session.state,
 			teamRosters: session.teamRosters ?? null,
+			studentCharacters,
 			classroomAward: session.classroomAward ?? null,
 			imageUrls,
 			createdAt: session.createdAt,

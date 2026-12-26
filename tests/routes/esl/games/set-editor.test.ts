@@ -280,13 +280,13 @@ describe('Question Set Editor page', () => {
 		expect(beforeUnload.defaultPrevented).toBe(true);
 	});
 
-	it('displays default 10s/20s timer badges and saves custom, off (0), and default countdowns', async () => {
+	it('displays default 20s/30s timer badges and saves custom, off (0), and default countdowns', async () => {
 		render(SetEditorPage);
 
 		await expect.element(page.getByText('Questions (2)')).toBeInTheDocument();
 		const badges = page.getByTestId('question-card.timer-badge');
-		await expect.element(badges.nth(0)).toHaveTextContent('10s');
-		await expect.element(badges.nth(1)).toHaveTextContent('20s');
+		await expect.element(badges.nth(0)).toHaveTextContent('20s');
+		await expect.element(badges.nth(1)).toHaveTextContent('30s');
 
 		const q1Timer = page.getByLabelText('Question 1 countdown seconds');
 		await q1Timer.fill('301');
@@ -309,8 +309,8 @@ describe('Question Set Editor page', () => {
 		expect(lastSavedQuestions()[0]).toMatchObject({ questionId: 'q_1', timeLimitSec: 0 });
 		await expect.element(page.getByTestId('set-editor.save-top')).toBeEnabled();
 
-		await page.getByRole('button', { name: 'Use default (10s)' }).click();
-		await expect.element(badges.nth(0)).toHaveTextContent('10s');
+		await page.getByRole('button', { name: 'Use default (20s)' }).click();
+		await expect.element(badges.nth(0)).toHaveTextContent('20s');
 		await page.getByTestId('set-editor.save-top').click();
 		await vi.waitFor(() => expect(mockMutation).toHaveBeenCalledTimes(3));
 		const defaultQuestion = lastSavedQuestions()[0];

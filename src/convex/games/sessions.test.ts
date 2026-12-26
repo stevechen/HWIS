@@ -483,6 +483,40 @@ describe('Review Games presets & live sessions', () => {
 		expect(loaded.state.undoStack.length).toBeGreaterThan(0);
 		expect('teamRosters' in loaded.state.undoStack[0]).toBe(false);
 
+		// Sessions without teamRosters return empty studentCharacters
+		const noRosterLoaded = await t.query(api.games.sessions.getSession, {
+			sessionId: classASessionNoRosters
+		});
+		expect(noRosterLoaded.studentCharacters).toEqual({});
+
+		// Team-connected sessions get deterministic non-colliding fallback characters
+		const fallbackChars = loaded.studentCharacters;
+		expect(Object.keys(fallbackChars).sort()).toEqual(
+			[studentIds[0], studentIds[1], studentIds[2]].sort()
+		);
+		expect(new Set(Object.values(fallbackChars)).size).toBe(3);
+
+		// Live character sync: updating classroom character immediately reflects in getSession
+		await t.mutation(api.esl.classroom.setStudentCharacter, {
+			classId: classA,
+			studentId: studentIds[0],
+			characterId: 'panda'
+		});
+		await t.mutation(api.esl.classroom.setStudentCharacter, {
+			classId: classA,
+			studentId: studentIds[2],
+			characterId: 'mini_knight'
+		});
+		const afterCharChange = await t.query(api.games.sessions.getSession, {
+			sessionId: classASessionWithRosters
+		});
+		expect(afterCharChange.teamRosters).toEqual(teamRosters);
+		expect(afterCharChange.studentCharacters[studentIds[0]]).toBe('panda');
+		expect(afterCharChange.studentCharacters[studentIds[2]]).toBe('mini_knight');
+		expect(afterCharChange.studentCharacters[studentIds[1]]).toBeTruthy();
+		expect(afterCharChange.studentCharacters[studentIds[1]]).not.toBe('panda');
+		expect(afterCharChange.studentCharacters[studentIds[1]]).not.toBe('mini_knight');
+
 		// Verify listSessionsForClass scoping & hasRosters
 		const listed = await t.query(api.games.sessions.listSessionsForClass, { eslClassId: classA });
 		expect(listed.map((s) => s._id).sort()).toEqual(

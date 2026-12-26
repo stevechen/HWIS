@@ -3,8 +3,8 @@ export type GameTemplateId = 'brawl_arena';
 export type QuestionKind = 'multiple_choice' | 'open_prompt';
 
 export const DEFAULT_QUESTION_TIME_LIMIT_SEC: Record<QuestionKind, number> = {
-	multiple_choice: 10,
-	open_prompt: 20
+	multiple_choice: 20,
+	open_prompt: 30
 };
 
 export const MIN_QUESTION_TIME_LIMIT_SEC = 0; // 0 = no timer for this question

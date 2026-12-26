@@ -49,6 +49,7 @@ interface ConfettiParticle {
 }
 
 const CELEBRATE_DURATION = 0.85;
+const WRONG_DURATION = 0.72;
 const DRAG_HOLD_SECONDS = 2.5;
 const CONFETTI_COLORS = [0xfacc15, 0x34d399, 0x38bdf8, 0xf472b6, 0xfb923c, 0xa78bfa] as const;
 
@@ -92,6 +93,7 @@ export class CharacterPickerPreviewEngine {
 	private loadToken = 0;
 
 	private celebrateAge = -1;
+	private wrongAge = -1;
 	private elapsed = 0;
 	private lastFrameTime = 0;
 	private lastRenderTime = 0;
@@ -429,6 +431,7 @@ export class CharacterPickerPreviewEngine {
 				this.userYawOffset = 0;
 				this.dragReleaseAge = DRAG_HOLD_SECONDS + 1;
 				this.celebrateAge = -1;
+				this.wrongAge = -1;
 
 				if (tpl.animations.length > 0) {
 					const mixer = new this.THREE.AnimationMixer(cloned);
@@ -489,12 +492,25 @@ export class CharacterPickerPreviewEngine {
 
 	public triggerCelebrate() {
 		if (this.disposed || !this.activeModelRoot) return;
+		this.wrongAge = -1;
 		this.celebrateAge = 0;
 		if (this.activeSequence) this.activeSequence.setSpeedMultiplier(1.5);
 		else if (this.activeClipAction) {
 			this.activeClipAction.timeScale = 1.5;
 		}
 		this.spawnConfetti(18);
+	}
+
+	public triggerWrong() {
+		if (this.disposed || !this.activeModelRoot) return;
+		if (this.celebrateAge >= 0) {
+			this.celebrateAge = -1;
+			if (this.activeSequence) this.activeSequence.setSpeedMultiplier(1);
+			else if (this.activeClipAction) {
+				this.activeClipAction.timeScale = getSelectedClipTimeScale(this.activeCharacterId);
+			}
+		}
+		this.wrongAge = 0;
 	}
 
 	private spawnConfetti(count: number) {
@@ -606,9 +622,9 @@ export class CharacterPickerPreviewEngine {
 			: applyStandardShowcaseMotion(t);
 
 		let offsetY = delta.offsetY;
-		const rotX = delta.rotX;
+		let rotX = delta.rotX;
 		let rotY = delta.rotY;
-		const rotZ = delta.rotZ;
+		let rotZ = delta.rotZ;
 		let scaleX = 1 + delta.scaleX;
 		let scaleY = 1 + delta.scaleY;
 		let scaleZ = 1 + delta.scaleZ;
@@ -641,6 +657,23 @@ export class CharacterPickerPreviewEngine {
 				else if (this.activeClipAction) {
 					this.activeClipAction.timeScale = getSelectedClipTimeScale(this.activeCharacterId);
 				}
+			}
+		}
+
+		if (this.wrongAge >= 0) {
+			this.wrongAge += dt;
+			const p = Math.min(1, this.wrongAge / WRONG_DURATION);
+			const decay = 1 - p;
+			const droop = Math.sin(p * Math.PI);
+			rotY += Math.sin(p * Math.PI * 5) * 0.34 * decay;
+			rotX += droop * 0.16;
+			rotZ += Math.sin(p * Math.PI * 5) * 0.08 * decay;
+			scaleY -= droop * 0.1;
+			scaleX += droop * 0.06;
+			scaleZ += droop * 0.06;
+			offsetY -= droop * 0.06;
+			if (p >= 1) {
+				this.wrongAge = -1;
 			}
 		}
 

@@ -856,7 +856,12 @@ describe('ESL Classroom Live & Private Workspace', () => {
 		});
 		await expect
 			.poll(() => page.getByTestId('brawl.podium').element().textContent ?? '')
-			.toContain('Jason L. · Alice');
+			.toContain('Jason L.');
+		await expect
+			.poll(() => page.getByTestId('brawl.podium').element().textContent ?? '')
+			.toContain('Alice');
+		const podiumRoster = page.getByTestId('brawl.podium-roster-t1').element();
+		expect(podiumRoster.querySelectorAll('img')).toHaveLength(2);
 		await page.getByTestId('brawl.award-2').click();
 		expect(onAwardWinners).toHaveBeenCalledWith(['t1'], 2);
 		podiumView.unmount();

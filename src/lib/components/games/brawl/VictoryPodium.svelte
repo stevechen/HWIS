@@ -12,13 +12,15 @@
 	import type { PodiumStanding } from '$convex/shared/games/types';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
+	import { resolveRosterMembers, type BrawlTeamRoster } from '$lib/games/brawl-roster';
 	import MascotAvatar from '$lib/components/games/MascotAvatar.svelte';
+	import StudentCharacterAvatar from './StudentCharacterAvatar.svelte';
 	import { ArrowLeft, Award, CheckCircle2, RotateCcw } from '@lucide/svelte';
-	import type { BrawlTeamRoster } from './TeamScoreboardDock.svelte';
 
 	let {
 		standings,
 		teamRosters = null,
+		studentCharacters = null,
 		classroomAward = null,
 		canAwardClassroom = false,
 		awardingClassroom = false,
@@ -29,6 +31,7 @@
 	}: {
 		standings: PodiumStanding[];
 		teamRosters?: readonly BrawlTeamRoster[] | null;
+		studentCharacters?: Readonly<Record<string, string>> | null;
 		classroomAward?: BrawlClassroomAward | null;
 		canAwardClassroom?: boolean;
 		awardingClassroom?: boolean;
@@ -42,16 +45,16 @@
 	const others = $derived(standings.slice(3));
 
 	const rosterByTeamId = $derived.by(() => {
-		const map = new SvelteMap<string, readonly string[]>();
+		const map = new SvelteMap<string, BrawlTeamRoster>();
 		for (const roster of teamRosters ?? []) {
-			map.set(roster.teamId, roster.memberNames);
+			map.set(roster.teamId, roster);
 		}
 		return map;
 	});
 
 	const winningTeamIds = $derived(standings.filter((s) => s.rank === 1).map((s) => s.team.id));
 	const winnersHaveRosters = $derived(
-		winningTeamIds.some((id) => (rosterByTeamId.get(id)?.length ?? 0) > 0)
+		winningTeamIds.some((id) => (rosterByTeamId.get(id)?.memberNames.length ?? 0) > 0)
 	);
 
 	const RANK_STYLE: Record<number, string> = {
@@ -89,7 +92,7 @@
 
 	<div class="grid min-h-0 w-full flex-1 grid-cols-3 gap-[clamp(14px,2vw,36px)]">
 		{#each topThree as entry (entry.team.id)}
-			{@const memberNames = rosterByTeamId.get(entry.team.id) ?? []}
+			{@const members = resolveRosterMembers(rosterByTeamId.get(entry.team.id), studentCharacters)}
 			<div
 				class="flex h-full min-h-0 flex-col items-center justify-center gap-[clamp(8px,1.6dvh,22px)] overflow-hidden rounded-3xl border-4 p-[clamp(14px,2.4vmin,36px)] shadow-xl backdrop-blur-md {RANK_STYLE[
 					entry.rank
@@ -100,19 +103,40 @@
 				>
 					#{entry.rank}
 				</span>
-				<MascotAvatar mascotId={entry.team.mascotId} class="size-[clamp(76px,16dvh,180px)]" />
-				<div class="flex max-w-full flex-col items-center gap-1">
+				<MascotAvatar
+					mascotId={entry.team.mascotId}
+					class={members.length > 0
+						? 'size-[clamp(62px,12.5dvh,148px)]'
+						: 'size-[clamp(76px,16dvh,180px)]'}
+				/>
+				<div class="flex max-w-full flex-col items-center gap-1.5">
 					<div
 						class="max-w-full truncate text-[clamp(24px,3.6dvh,46px)] leading-tight font-black text-white"
 					>
 						{entry.team.name}
 					</div>
-					{#if memberNames.length > 0}
-						<p
-							class="line-clamp-2 max-w-full text-[clamp(13px,1.7dvh,20px)] font-medium text-slate-200/90"
+					{#if members.length > 0}
+						{@const largeRoster = members.length >= 5}
+						<div
+							data-testid={`brawl.podium-roster-${entry.team.id}`}
+							class="flex max-h-[14dvh] max-w-full flex-wrap items-center justify-center gap-1.5 overflow-y-auto px-1"
 						>
-							{memberNames.join(' · ')}
-						</p>
+							{#each members as member (`${member.index}:${member.studentId || member.name}`)}
+								<span
+									class="inline-flex items-center gap-1 rounded-full border border-slate-400/35 bg-slate-950/65 font-semibold text-slate-100 shadow-xs {largeRoster
+										? 'py-0.5 pr-2 pl-0.5 text-[clamp(11px,1.35dvh,15px)]'
+										: 'py-0.5 pr-2.5 pl-1 text-[clamp(12px,1.6dvh,18px)]'}"
+								>
+									<StudentCharacterAvatar
+										character={member.character}
+										class="shrink-0 {largeRoster
+											? 'size-[clamp(18px,2.3dvh,24px)]'
+											: 'size-[clamp(22px,3dvh,32px)]'}"
+									/>
+									<span class="truncate">{member.name}</span>
+								</span>
+							{/each}
+						</div>
 					{/if}
 				</div>
 				<div
@@ -135,7 +159,10 @@
 						: 'grid-cols-2 gap-3 sm:grid-cols-3'}"
 		>
 			{#each others as entry (entry.team.id)}
-				{@const memberNames = rosterByTeamId.get(entry.team.id) ?? []}
+				{@const members = resolveRosterMembers(
+					rosterByTeamId.get(entry.team.id),
+					studentCharacters
+				)}
 				{@const compactOther = others.length >= 5}
 				<div
 					class="flex min-w-0 items-center justify-between gap-2 rounded-2xl border-2 border-slate-700 bg-slate-900/90 text-white shadow backdrop-blur-sm {compactOther
@@ -152,14 +179,25 @@
 						/>
 						<div class="min-w-0 text-left">
 							<span class="block truncate font-bold">{entry.team.name}</span>
-							{#if memberNames.length > 0}
-								<span
-									class="block truncate font-medium text-slate-300 {compactOther
-										? 'text-[clamp(10px,1.1dvh,12px)]'
-										: 'text-[clamp(12px,1.4dvh,16px)]'}"
+							{#if members.length > 0}
+								<div
+									data-testid={`brawl.podium-roster-${entry.team.id}`}
+									class="mt-0.5 flex flex-wrap items-center gap-1"
 								>
-									{memberNames.join(' · ')}
-								</span>
+									{#each members as member (`${member.index}:${member.studentId || member.name}`)}
+										<span
+											class="inline-flex items-center gap-1 rounded-full bg-slate-800/90 font-medium text-slate-200 {compactOther
+												? 'py-0.5 pr-1.5 pl-0.5 text-[clamp(10px,1.1dvh,12px)]'
+												: 'py-0.5 pr-2 pl-0.5 text-[clamp(11px,1.3dvh,14px)]'}"
+										>
+											<StudentCharacterAvatar
+												character={member.character}
+												class="shrink-0 {compactOther ? 'size-4' : 'size-5'}"
+											/>
+											<span class="truncate">{member.name}</span>
+										</span>
+									{/each}
+								</div>
 							{/if}
 						</div>
 					</div>

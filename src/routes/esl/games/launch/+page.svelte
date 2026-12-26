@@ -444,7 +444,7 @@
 							class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
 							bind:value={timerMode}
 						>
-							<option value="per_question">Per question (10s MC / 20s Open)</option>
+							<option value="per_question">Per question (20s MC / 30s Open)</option>
 							<option value="off">Off</option>
 							<option value="15">All questions: 15s</option>
 							<option value="30">All questions: 30s</option>
