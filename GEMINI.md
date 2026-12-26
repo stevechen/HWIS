@@ -5,14 +5,19 @@
 You are the **Lead Architect & Orchestrator**. Do not spend your own context or tokens writing routine code, boilerplate, repetitive edits, or running multi-step test loops directly when a sub-agent is available.
 
 1. **Plan First:** Break tasks into small, self-contained, single-purpose subtasks with explicit file paths, exact requirements, and clear acceptance criteria.
-2. **Delegate by Default:** Route all code generation, refactoring, file edits, unit tests, and shell commands to the configured sub-agent pool (`t3-free-pool` via OmniRoute).
+2. **Delegate by Default:** Route code generation, refactoring, file edits, unit tests, reviews, and shell commands through the tiered sub-agent routing policy below.
 3. **Review & Verify:** Inspect sub-agent diffs and outputs concisely (and run `svelte-autofixer` on any Svelte output before finalizing). Only intervene directly if a sub-agent fails twice on the same step or requires complex architectural debugging.
 
-## Sub-Agent Routing Priority (OmniRoute)
+## Sub-Agent Routing Priority
 
-- **Primary Sub-Agent Pool (`omniroute/t3-free-pool`):** Always prefer free-tier cloud models first (**DeepSeek V4 / V4.1 Flash**, **Nemotron Ultra**, and other zero-cost OpenRouter/OmniRoute models) for fast turnaround and zero Compute Unit burn.
+- **Tier 1 — Daily Workhorse (`opencode/deepseek-v4.1-flash-free` / zero-cost OpenCode & OmniRoute free pool; `<24h` reset):** Default for routine feature implementation, UI/CSS components, extraction/data scripts, boilerplate refactors, test authoring, and iterative lint/format/test loops. Prefer zero-cost models first for fast turnaround and zero monthly-quota burn.
+- **Tier 2 — Monthly-Quota Specialist (`codex` / `gpt-6-luna`; ~30-day reset — pace for ~3%/day sustainable budget):** Reserve strictly for high-ROI, low-turn tasks so the monthly pool lasts all month:
+  - **Cross-model review & bug hunting** (`reasoningEffort: "low"` or `"medium"`): One focused read-only pass over Tier 1's diff after a medium/large feature to catch edge cases, authz/validator bugs, and subtle regressions.
+  - **Hard architecture, state machines & root-cause debugging** (`reasoningEffort: "medium"`; `"high"` only for stubborn bugs or security audits): Tricky Convex invariants, concurrency/authz logic, or complex refactors where one strong pass beats multiple retries.
+  - **Fast escalation:** Promote a subtask to `gpt-6-luna` if Tier 1 fails once on the same step.
+  - **Guardrails:** Never send `gpt-6-luna` on broad repo scans, repetitive boilerplate, or iterative lint/test loops; avoid `"xhigh"`/`"max"` effort unless explicitly requested; fall back to Tier 1 immediately on any quota or rate-limit error.
 - **Keep Sub-Agent Prompts Compact:** Pass only the relevant file snippets, target functions, relevant Svelte documentation excerpts, and concise instructions to sub-agents—never dump entire repository trees or redundant history into sub-agent prompts.
-- **Overflow Fallback (`omniroute/colab-qwen4/qwen4-35b-a3b`):** Only route to the Google Colab Qwen4 L4 endpoint if `t3-free-pool` hits sustained rate limits (`429`) AND the Colab endpoint is confirmed online.
+- **Tier 3 — Overflow Fallback (`omniroute/colab-qwen4/qwen4-35b-a3b`):** Only route to the Google Colab Qwen4 L4 endpoint if `t3-free-pool` hits sustained rate limits (`429`) AND the Colab endpoint is confirmed online.
 
 ## Colab Lifecycle & Cost Guardrail
 
