@@ -10,8 +10,9 @@ import {
 	type GameAccess
 } from './_auth';
 import {
-	brawlArenaConfigValidator,
+	gameConfigValidator,
 	gameTemplateIdValidator,
+	roadRunnerActionValidator,
 	teamSetupValidator,
 	teamRosterValidator
 } from './_validators';
@@ -19,7 +20,12 @@ import { isEslAdmin } from '../shared/authorization';
 import { isValidEslDate } from '../shared/esl_dates';
 import { resolveSemesterForDate } from '../shared/esl_classroom';
 import { resolveRosterStudentCharacters } from '../shared/esl_classroom_characters';
-import { filterCompatibleQuestions, getGameTemplate } from '../shared/games/registry';
+import {
+	createInitialGameState,
+	filterCompatibleQuestions,
+	getGameTemplate,
+	validateGameConfig
+} from '../shared/games/registry';
 import {
 	applyTeacherOverride,
 	computePodiumStandings,
@@ -33,7 +39,22 @@ import {
 	submitMcAnswer,
 	type BrawlMiniGameStepAction
 } from '../shared/games/brawl_arena';
-import type { BrawlArenaState, QuestionSnapshot } from '../shared/games/types';
+import {
+	applyRoadRunnerTeacherOverride,
+	judgeRoadRunnerOpenAnswer,
+	playRoadRunnerAction,
+	resolveRoadRunnerWrongAnswer,
+	revealRoadRunnerOpenAnswer,
+	submitRoadRunnerMcAnswer
+} from '../shared/games/road_runner';
+import {
+	isBrawlArenaConfig,
+	isBrawlArenaState,
+	isRoadRunnerConfig,
+	isRoadRunnerState,
+	type GameState,
+	type QuestionSnapshot
+} from '../shared/games/types';
 
 async function assertSessionOwner(
 	ctx: QueryCtx | MutationCtx,
@@ -54,7 +75,7 @@ async function assertSessionOwner(
 async function patchSessionState(
 	ctx: MutationCtx,
 	sessionId: Id<'game_sessions'>,
-	nextState: BrawlArenaState
+	nextState: GameState
 ): Promise<void> {
 	await ctx.db.patch(sessionId, {
 		state: nextState,
@@ -113,16 +134,18 @@ async function collectSnapshotsFromSets(
 
 async function attachUsedSessionMediaRefs(
 	ctx: MutationCtx,
-	state: BrawlArenaState,
+	state: GameState,
 	candidateStorageIds: readonly Id<'_storage'>[],
 	sessionId: Id<'game_sessions'>,
 	e2eTag?: string
 ): Promise<void> {
-	const usedStorageIds = new Set(
-		state.tiles
-			.map((t) => t.question.imageStorageId)
-			.filter((id): id is string => typeof id === 'string')
-	);
+	const questions = isRoadRunnerState(state)
+		? state.questions
+		: state.tiles.map((tile) => tile.question);
+	const usedStorageIds = new Set<string>();
+	for (const question of questions) {
+		if (question.imageStorageId) usedStorageIds.add(question.imageStorageId);
+	}
 	const typedUsed = candidateStorageIds.filter((id) => usedStorageIds.has(id));
 	if (typedUsed.length > 0) {
 		await attachMediaRefs(ctx, typedUsed, 'session', sessionId, e2eTag);
@@ -142,8 +165,25 @@ export const listMySessions = query({
 			.take(20);
 
 		return rows.map((session) => {
-			const totalTiles = session.state.tiles.length;
-			const tilesRemaining = session.state.tiles.filter((t) => !t.used).length;
+			let totalTiles: number;
+			let tilesRemaining: number;
+			let roadRunnerFields: { trapsTriggered: number; trapLimit: number } | undefined;
+			if (isRoadRunnerState(session.state)) {
+				totalTiles = session.state.questions.length;
+				tilesRemaining =
+					session.state.questionIndex >= session.state.questions.length &&
+					isRoadRunnerConfig(session.config) &&
+					session.config.recycleQuestions
+						? session.state.questions.length
+						: Math.max(0, session.state.questions.length - session.state.questionIndex);
+				roadRunnerFields = {
+					trapsTriggered: session.state.trapsTriggered,
+					trapLimit: isRoadRunnerConfig(session.config) ? session.config.trapLimit : 0
+				};
+			} else {
+				totalTiles = session.state.tiles.length;
+				tilesRemaining = session.state.tiles.filter((t) => !t.used).length;
+			}
 			const standings = computePodiumStandings(session.state.teams);
 			const leader = standings[0]?.team;
 			return {
@@ -154,6 +194,7 @@ export const listMySessions = query({
 				status: session.status,
 				totalTiles,
 				tilesRemaining,
+				...(roadRunnerFields ?? {}),
 				teamCount: session.state.teams.length,
 				leaderName: leader?.name,
 				leaderScore: leader?.score ?? 0,
@@ -229,7 +270,7 @@ export const launchSession = mutation({
 		sourceSetIds: v.array(v.id('game_sets')),
 		presetId: v.optional(v.id('game_presets')),
 		eslClassId: v.optional(v.id('esl_classes')),
-		config: brawlArenaConfigValidator,
+		config: gameConfigValidator,
 		teams: v.array(teamSetupValidator),
 		teamRosters: v.optional(v.array(teamRosterValidator)),
 		e2eTag: v.optional(v.string())
@@ -262,8 +303,11 @@ export const launchSession = mutation({
 			color: t.color.trim() || '#3b82f6'
 		}));
 
+		if (args.config.templateId !== args.templateId) {
+			throw new Error('Config template must match the game template.');
+		}
 		const template = getGameTemplate(args.templateId);
-		const configError = template.validateConfig(args.config);
+		const configError = validateGameConfig(args.config);
 		if (configError) throw new Error(configError);
 
 		const { snapshots, storageIds, firstSetTitle, firstE2eTag } = await collectSnapshotsFromSets(
@@ -285,7 +329,7 @@ export const launchSession = mutation({
 
 		const title = (args.title?.trim() || firstSetTitle || 'Review Game').slice(0, 120);
 		const e2eTag = args.e2eTag ?? firstE2eTag;
-		const initialState = template.createInitialState(compatible, sanitizedTeams, args.config);
+		const initialState = createInitialGameState(compatible, sanitizedTeams, args.config);
 		const now = Date.now();
 
 		const sessionId = await ctx.db.insert('game_sessions', {
@@ -320,6 +364,9 @@ export const selectTileMutation = mutation({
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
+		if (!isBrawlArenaState(session.state) || !isBrawlArenaConfig(session.config)) {
+			throw new Error('This action is only available for Brawl Arena sessions.');
+		}
 		const nextState = selectTile(session.state, args.tileIndex);
 		await patchSessionState(ctx, session._id, nextState);
 	}
@@ -333,7 +380,14 @@ export const submitMcAnswerMutation = mutation({
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
-		const nextState = submitMcAnswer(session.state, args.optionIndex, session.config);
+		let nextState: GameState;
+		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+			nextState = submitRoadRunnerMcAnswer(session.state, args.optionIndex);
+		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
+			nextState = submitMcAnswer(session.state, args.optionIndex, session.config);
+		} else {
+			throw new Error('Session template configuration is invalid.');
+		}
 		await patchSessionState(ctx, session._id, nextState);
 	}
 });
@@ -345,7 +399,14 @@ export const revealOpenAnswerMutation = mutation({
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
-		const nextState = revealOpenAnswer(session.state);
+		let nextState: GameState;
+		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+			nextState = revealRoadRunnerOpenAnswer(session.state);
+		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
+			nextState = revealOpenAnswer(session.state);
+		} else {
+			throw new Error('Session template configuration is invalid.');
+		}
 		await patchSessionState(ctx, session._id, nextState);
 	}
 });
@@ -358,7 +419,14 @@ export const judgeOpenAnswerMutation = mutation({
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
-		const nextState = judgeOpenAnswer(session.state, args.correct, session.config);
+		let nextState: GameState;
+		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+			nextState = judgeRoadRunnerOpenAnswer(session.state, args.correct);
+		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
+			nextState = judgeOpenAnswer(session.state, args.correct, session.config);
+		} else {
+			throw new Error('Session template configuration is invalid.');
+		}
 		await patchSessionState(ctx, session._id, nextState);
 	}
 });
@@ -374,7 +442,14 @@ export const resolveWrongAnswerMutation = mutation({
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
-		const nextState = resolveWrongAnswer(session.state, args.resolution);
+		let nextState: GameState;
+		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+			nextState = resolveRoadRunnerWrongAnswer(session.state, args.resolution, session.config);
+		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
+			nextState = resolveWrongAnswer(session.state, args.resolution);
+		} else {
+			throw new Error('Session template configuration is invalid.');
+		}
 		await patchSessionState(ctx, session._id, nextState);
 	}
 });
@@ -401,8 +476,27 @@ export const playMiniGameStepMutation = mutation({
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
+		if (!isBrawlArenaState(session.state) || !isBrawlArenaConfig(session.config)) {
+			throw new Error('This action is only available for Brawl Arena sessions.');
+		}
 		const action: BrawlMiniGameStepAction = args.action;
 		const nextState = playMiniGameStep(session.state, action);
+		await patchSessionState(ctx, session._id, nextState);
+	}
+});
+
+export const playRoadRunnerActionMutation = mutation({
+	args: {
+		sessionId: v.id('game_sessions'),
+		action: roadRunnerActionValidator
+	},
+	handler: async (ctx, args) => {
+		const access = await requireGameAccess(ctx);
+		const session = await assertSessionOwner(ctx, access, args.sessionId);
+		if (!isRoadRunnerState(session.state) || !isRoadRunnerConfig(session.config)) {
+			throw new Error('This action is only available for Road Runner sessions.');
+		}
+		const nextState = playRoadRunnerAction(session.state, args.action, session.config);
 		await patchSessionState(ctx, session._id, nextState);
 	}
 });
@@ -425,10 +519,25 @@ export const teacherOverrideMutation = mutation({
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
-		const nextState = applyTeacherOverride(session.state, args.action);
+		let nextState: GameState;
+		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+			nextState = applyRoadRunnerTeacherOverride(session.state, args.action);
+		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
+			nextState = applyTeacherOverride(session.state, args.action);
+		} else {
+			throw new Error('Session template configuration is invalid.');
+		}
 		await patchSessionState(ctx, session._id, nextState);
 	}
 });
+
+function cloneQuestionSnapshot(question: QuestionSnapshot): QuestionSnapshot {
+	return {
+		...question,
+		...(question.options ? { options: [...question.options] } : {}),
+		...(question.correctIndices ? { correctIndices: [...question.correctIndices] } : {})
+	};
+}
 
 export const playAgain = mutation({
 	args: {
@@ -442,16 +551,12 @@ export const playAgain = mutation({
 		// Re-draw from live source sets if still readable; otherwise reshuffle the existing snapshot.
 		const live = await collectSnapshotsFromSets(ctx, access, session.sourceSetIds, false);
 		const liveCompatible = filterCompatibleQuestions(template, live.snapshots);
-		const questionPool =
-			liveCompatible.length > 0
-				? liveCompatible
-				: session.state.tiles.map((t) => ({
-						...t.question,
-						...(t.question.options ? { options: [...t.question.options] } : {}),
-						...(t.question.correctIndices ? { correctIndices: [...t.question.correctIndices] } : {})
-					}));
+		const snapshotPool = isRoadRunnerState(session.state)
+			? session.state.questions.map(cloneQuestionSnapshot)
+			: session.state.tiles.map((tile) => cloneQuestionSnapshot(tile.question));
+		const questionPool = liveCompatible.length > 0 ? liveCompatible : snapshotPool;
 
-		const nextState = template.createInitialState(
+		const nextState = createInitialGameState(
 			questionPool,
 			session.state.teams.map((t) => ({
 				id: t.id,

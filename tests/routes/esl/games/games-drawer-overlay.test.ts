@@ -2,6 +2,7 @@ import { page } from 'vite-plus/test/browser';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import type { Id } from '$convex/_generated/dataModel';
+import { ARCADE_MASCOTS } from '$lib/games/mascots';
 import { createConvexQueryRouter, queryResult } from '../../../mocks/convex';
 
 const mockUseQuery = vi.fn();
@@ -372,5 +373,176 @@ describe('GamesDrawerOverlay topic quick-toggle pills', () => {
 		await expect.element(page.getByText('Vocab Set')).toBeInTheDocument();
 		await expect.element(page.getByText('Both Set')).toBeInTheDocument();
 		await expect.element(page.getByText('Stretch Grammar')).not.toBeInTheDocument();
+	});
+});
+
+describe('GamesDrawerOverlay Road Runner launch', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockMutation.mockResolvedValue('sess_road_runner');
+		mockUseQuery.mockImplementation(
+			makeQueries({
+				'games/sets:listMySets': queryResult([
+					{
+						_id: 'set_rr_1',
+						title: 'Desert Vocab',
+						tags: ['oxford discover 2'],
+						units: [1],
+						questionCount: 6
+					},
+					{
+						_id: 'set_rr_2',
+						title: 'Desert Grammar',
+						tags: ['oxford discover 2'],
+						units: [2],
+						questionCount: 4
+					}
+				])
+			})
+		);
+	});
+
+	it('launches selected sets with the Road Runner template, config, groups, and team rosters', async () => {
+		renderDrawer();
+
+		await page.getByLabelText(/Desert Vocab/).click();
+		await page.getByLabelText(/Desert Grammar/).click();
+
+		const templateButton = page.getByTestId('classroom.games.template-road_runner');
+		await templateButton.click();
+		await expect.element(templateButton).toHaveAttribute('aria-pressed', 'true');
+
+		const launchButton = page.getByRole('button', { name: 'Launch Road Runner (2 sets)' });
+		await expect.element(launchButton).toBeInTheDocument();
+		await launchButton.click();
+
+		await vi.waitFor(() => {
+			expect(mockMutation).toHaveBeenCalledTimes(1);
+			const launchArgs = mockMutation.mock.calls[0][1];
+			expect(launchArgs.templateId).toBe('road_runner');
+			expect(launchArgs.title).toBe('G8 Elementary CLIL Review (2 sets)');
+			expect(launchArgs.sourceSetIds).toEqual(['set_rr_1', 'set_rr_2']);
+			expect(launchArgs.eslClassId).toBe(CLASS_ID);
+			expect(launchArgs.config).toEqual({
+				templateId: 'road_runner',
+				trapLimit: 6,
+				tacoTimeEnabled: true,
+				recycleQuestions: false,
+				diceColor: 'green',
+				gameClockMin: 0,
+				defaultTeamCount: 3
+			});
+			expect(launchArgs.teams).toEqual([
+				{
+					id: 'g1',
+					name: 'Red Sharks',
+					mascotId: ARCADE_MASCOTS[0].id,
+					color: '#ef4444'
+				},
+				{
+					id: 'g2',
+					name: 'Blue Bolts',
+					mascotId: ARCADE_MASCOTS[1].id,
+					color: '#3b82f6'
+				},
+				{
+					id: 'g3',
+					name: 'Green Owls',
+					mascotId: ARCADE_MASCOTS[2].id,
+					color: '#10b981'
+				}
+			]);
+			expect(launchArgs.teamRosters).toEqual([
+				{ teamId: 'g1', memberStudentIds: ['stu_1'], memberNames: ['Alice'] },
+				{ teamId: 'g2', memberStudentIds: ['stu_2'], memberNames: ['Bob'] },
+				{ teamId: 'g3', memberStudentIds: ['stu_3'], memberNames: ['Cara'] }
+			]);
+			expect(mockGoto).toHaveBeenCalledWith('/esl/games/play/sess_road_runner');
+		});
+	});
+
+	it('applies inline Road Runner settings when launching a single set with Play', async () => {
+		renderDrawer();
+
+		await page.getByTestId('classroom.games.template-road_runner').click();
+		await page.getByTestId('classroom.games.rr-trap-limit').selectOptions('4');
+		await page.getByTestId('classroom.games.rr-dice-color').selectOptions('pink');
+		await page.getByTestId('classroom.games.rr-clock').selectOptions('10');
+		await page.getByTestId('classroom.games.rr-taco-time').click();
+
+		await page.getByRole('button', { name: 'Play' }).first().click();
+
+		await vi.waitFor(() => {
+			expect(mockMutation).toHaveBeenCalledTimes(1);
+			const launchArgs = mockMutation.mock.calls[0][1];
+			expect(launchArgs.templateId).toBe('road_runner');
+			expect(launchArgs.sourceSetIds).toEqual(['set_rr_1']);
+			expect(launchArgs.config).toEqual({
+				templateId: 'road_runner',
+				trapLimit: 4,
+				tacoTimeEnabled: false,
+				recycleQuestions: false,
+				diceColor: 'pink',
+				gameClockMin: 10,
+				defaultTeamCount: 3
+			});
+			expect(launchArgs.teamRosters).toHaveLength(3);
+		});
+	});
+
+	it('overrides a saved Brawl preset template to Road Runner when Road Runner is selected', async () => {
+		mockUseQuery.mockImplementation(
+			makeQueries({
+				'games/presets:listMyPresets': queryResult([
+					{
+						_id: 'preset_brawl_old',
+						title: 'Saved Brawl Pack',
+						templateId: 'brawl_arena',
+						setIds: ['set_rr_1', 'set_rr_2'],
+						totalQuestions: 10,
+						missingCount: 0,
+						config: {
+							templateId: 'brawl_arena',
+							boardSize: 8,
+							tileLabelMode: 'numbers',
+							enabledMiniGames: ['mystery_boxes'],
+							chaosEnabled: true,
+							defaultTeamCount: 4
+						}
+					}
+				])
+			})
+		);
+
+		renderDrawer();
+
+		await expect.element(page.getByRole('button', { name: 'Launch' })).toBeInTheDocument();
+		await page.getByTestId('classroom.games.template-road_runner').click();
+
+		const overrideButton = page.getByRole('button', { name: 'Play in Road Runner' });
+		await expect.element(overrideButton).toBeInTheDocument();
+		await overrideButton.click();
+
+		await vi.waitFor(() => {
+			expect(mockMutation).toHaveBeenCalledTimes(1);
+			const launchArgs = mockMutation.mock.calls[0][1];
+			expect(launchArgs.templateId).toBe('road_runner');
+			expect(launchArgs.presetId).toBeUndefined();
+			expect(launchArgs.sourceSetIds).toEqual(['set_rr_1', 'set_rr_2']);
+			expect(launchArgs.config).toEqual({
+				templateId: 'road_runner',
+				trapLimit: 6,
+				tacoTimeEnabled: true,
+				recycleQuestions: false,
+				diceColor: 'green',
+				gameClockMin: 0,
+				defaultTeamCount: 3
+			});
+			expect(launchArgs.teamRosters).toEqual([
+				{ teamId: 'g1', memberStudentIds: ['stu_1'], memberNames: ['Alice'] },
+				{ teamId: 'g2', memberStudentIds: ['stu_2'], memberNames: ['Bob'] },
+				{ teamId: 'g3', memberStudentIds: ['stu_3'], memberNames: ['Cara'] }
+			]);
+		});
 	});
 });

@@ -44,7 +44,9 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<Card.Title class="text-lg">Games</Card.Title>
-					<Card.Description>Shared question bank and Brawl Arena review games.</Card.Description>
+					<Card.Description
+						>Shared question bank, Brawl Arena, and Road Runner review games.</Card.Description
+					>
 				</Card.Header>
 			</Card.Root>
 		</a>

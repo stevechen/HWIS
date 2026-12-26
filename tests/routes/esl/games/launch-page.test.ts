@@ -283,3 +283,67 @@ describe('Launch Review Game page', () => {
 		});
 	});
 });
+
+describe('Launch Review Game page Road Runner template', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockPageUrl = new URL('http://localhost/esl/games/launch');
+		mockMutation.mockResolvedValue('sess_created');
+		mockUseQuery.mockImplementation(makeQueries());
+	});
+
+	it('saves a Road Runner preset and launches a session with the exact configured RoadRunnerConfig', async () => {
+		mockMutation.mockResolvedValueOnce('preset_rr').mockResolvedValueOnce('sess_rr');
+
+		render(LaunchPage);
+
+		await page.getByTestId('launch.template-road_runner').click();
+		await expect.element(page.getByLabelText('Trap Limit to End Game')).toBeInTheDocument();
+
+		await page.getByLabelText(/Unit 1 Vocab/).click();
+		await page.getByLabelText('Trap Limit to End Game').selectOptions('8');
+		await page.getByLabelText('Dice Color').selectOptions('pink');
+		await page.getByLabelText('Question Deck Mode').selectOptions('true');
+		await page.getByLabelText('Optional Game Clock').selectOptions('10');
+		const tacoToggle = page.getByLabelText('Taco Time Bonus Drops');
+		await expect.element(tacoToggle).toBeChecked();
+		await tacoToggle.click();
+		await expect.element(tacoToggle).not.toBeChecked();
+
+		await page
+			.getByLabelText('Save this setup as a reusable Saved Game for future sections')
+			.click();
+		await page.getByLabelText('Saved game name').fill('Road Runner Hunt');
+
+		await page.getByTestId('launch.submit').click();
+
+		const expectedConfig = {
+			templateId: 'road_runner',
+			trapLimit: 8,
+			tacoTimeEnabled: false,
+			recycleQuestions: true,
+			diceColor: 'pink',
+			gameClockMin: 10,
+			defaultTeamCount: 4
+		};
+
+		await vi.waitFor(() => {
+			expect(mockMutation).toHaveBeenCalledTimes(2);
+			const createArgs = mockMutation.mock.calls[0][1];
+			const launchArgs = mockMutation.mock.calls[1][1];
+			expect(createArgs).toMatchObject({
+				title: 'Road Runner Hunt',
+				templateId: 'road_runner',
+				setIds: ['set_1']
+			});
+			expect(createArgs.config).toEqual(expectedConfig);
+			expect(launchArgs).toMatchObject({
+				templateId: 'road_runner',
+				sourceSetIds: ['set_1'],
+				presetId: 'preset_rr'
+			});
+			expect(launchArgs.config).toEqual(expectedConfig);
+			expect(mockGoto).toHaveBeenCalledWith('/esl/games/play/sess_rr');
+		});
+	});
+});

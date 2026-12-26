@@ -1,8 +1,8 @@
 import { mutation, query } from '../_generated/server';
 import { v } from 'convex/values';
 import { assertCanReadSet, canReadSet, requireGameAccess } from './_auth';
-import { brawlArenaConfigValidator, gameTemplateIdValidator } from './_validators';
-import { getGameTemplate } from '../shared/games/registry';
+import { gameConfigValidator, gameTemplateIdValidator } from './_validators';
+import { validateGameConfig } from '../shared/games/registry';
 
 export const listMyPresets = query({
 	args: {},
@@ -58,7 +58,7 @@ export const createPreset = mutation({
 		title: v.string(),
 		templateId: gameTemplateIdValidator,
 		setIds: v.array(v.id('game_sets')),
-		config: brawlArenaConfigValidator,
+		config: gameConfigValidator,
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
@@ -75,8 +75,10 @@ export const createPreset = mutation({
 			const set = await assertCanReadSet(ctx, access, setId);
 			if (firstE2eTag === undefined && set.e2eTag) firstE2eTag = set.e2eTag;
 		}
-		const template = getGameTemplate(args.templateId);
-		const configError = template.validateConfig(args.config);
+		if (args.config.templateId !== args.templateId) {
+			throw new Error('Config template must match the preset template.');
+		}
+		const configError = validateGameConfig(args.config);
 		if (configError) throw new Error(configError);
 
 		const e2eTag = args.e2eTag ?? firstE2eTag;
@@ -100,7 +102,7 @@ export const updatePreset = mutation({
 		presetId: v.id('game_presets'),
 		title: v.optional(v.string()),
 		setIds: v.optional(v.array(v.id('game_sets'))),
-		config: v.optional(brawlArenaConfigValidator)
+		config: v.optional(gameConfigValidator)
 	},
 	handler: async (ctx, args) => {
 		const access = await requireGameAccess(ctx);
@@ -124,7 +126,10 @@ export const updatePreset = mutation({
 		}
 
 		const nextConfig = args.config ?? existing.config;
-		const configError = getGameTemplate(existing.templateId).validateConfig(nextConfig);
+		if (nextConfig.templateId !== existing.templateId) {
+			throw new Error('Config template must match the preset template.');
+		}
+		const configError = validateGameConfig(nextConfig);
 		if (configError) throw new Error(configError);
 
 		await ctx.db.patch(existing._id, {

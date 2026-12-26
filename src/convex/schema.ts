@@ -2,10 +2,10 @@ import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { departmentValidator } from './shared/departments';
 import {
-	brawlArenaConfigValidator,
-	brawlArenaStateValidator,
+	gameConfigValidator,
 	gameGradeValidator,
 	gameQuestionKindValidator,
+	gameStateValidator,
 	gameTemplateIdValidator,
 	gameTrackValidator,
 	gameVisibilityValidator
@@ -1185,7 +1185,7 @@ export default defineSchema({
 		title: v.string(),
 		templateId: gameTemplateIdValidator,
 		setIds: v.array(v.id('game_sets')),
-		config: brawlArenaConfigValidator,
+		config: gameConfigValidator,
 		createdAt: v.number(),
 		updatedAt: v.number(),
 		e2eTag: v.optional(v.string())
@@ -1455,8 +1455,8 @@ export default defineSchema({
 		classLabel: v.optional(v.string()),
 		templateId: gameTemplateIdValidator,
 		status: v.union(v.literal('active'), v.literal('finished')),
-		config: brawlArenaConfigValidator,
-		state: brawlArenaStateValidator,
+		config: gameConfigValidator,
+		state: gameStateValidator,
 		teamRosters: v.optional(
 			v.array(
 				v.object({

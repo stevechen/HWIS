@@ -2121,7 +2121,7 @@
 			<div class="flex flex-wrap items-center gap-3">
 				{#if draftTeams.length > 0 && !canLaunchBrawl}
 					<p class="text-xs font-medium text-amber-300">
-						Brawl Arena requires {MIN_TEAMS}–{MAX_TEAMS} non-empty teams.
+						Review games require {MIN_TEAMS}–{MAX_TEAMS} non-empty teams.
 					</p>
 				{/if}
 				<button
@@ -2132,7 +2132,7 @@
 					class="inline-flex min-h-10 touch-manipulation items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-black text-slate-950 transition-colors select-none hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
 				>
 					<Swords class="size-4" aria-hidden="true" />
-					<span>{launching ? 'Preparing…' : 'Launch Brawl Arena'}</span>
+					<span>{launching ? 'Preparing…' : 'Launch Review Game'}</span>
 				</button>
 			</div>
 		</footer>

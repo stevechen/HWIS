@@ -33,7 +33,6 @@ const vercelWithPrivateGameAssets = {
 	async adapt(builder) {
 		await vercelAdapter.adapt(builder);
 
-		const sourceDir = path.resolve('private/games/brawl-arena');
 		const routeFuncPath = path.resolve(
 			'.vercel/output/functions/api/esl/game-assets/[...path].func'
 		);
@@ -42,18 +41,21 @@ const vercelWithPrivateGameAssets = {
 			? fs.realpathSync(routeFuncPath)
 			: fallbackFuncPath;
 
-		if (!fs.existsSync(sourceDir) || !fs.existsSync(targetFuncDir)) {
-			throw new Error(
-				`Failed to bundle private Brawl Arena assets: missing ${sourceDir} or ${targetFuncDir}`
-			);
-		}
+		for (const slug of ['brawl-arena', 'road-runner']) {
+			const sourceDir = path.resolve('private/games', slug);
+			if (!fs.existsSync(sourceDir) || !fs.existsSync(targetFuncDir)) {
+				throw new Error(
+					`Failed to bundle private ${slug} assets: missing ${sourceDir} or ${targetFuncDir}`
+				);
+			}
 
-		const destDir = path.join(targetFuncDir, 'private', 'games', 'brawl-arena');
-		const copied = copyFilesByExtension(sourceDir, destDir, ['.webp', '.mp3']);
-		if (copied === 0) {
-			throw new Error(`No private Brawl Arena media assets found in ${sourceDir}`);
+			const destDir = path.join(targetFuncDir, 'private', 'games', slug);
+			const copied = copyFilesByExtension(sourceDir, destDir, ['.webp', '.mp3']);
+			if (copied === 0) {
+				throw new Error(`No private ${slug} media assets found in ${sourceDir}`);
+			}
+			builder.log.minor(`Bundled ${copied} private ${slug} assets into serverless function`);
 		}
-		builder.log.minor(`Bundled ${copied} private Brawl Arena assets into serverless function`);
 
 		const classroomSourceDir = path.resolve('private/classroom/models');
 		if (fs.existsSync(classroomSourceDir)) {

@@ -4,6 +4,23 @@ import { api } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
 import schema from '../schema';
 import { ESL_SNAPSHOT_TABLES } from '../shared/backup_snapshot';
+import {
+	isBrawlArenaState,
+	isRoadRunnerState,
+	type BrawlArenaState,
+	type RoadRunnerConfig,
+	type RoadRunnerState
+} from '../shared/games/types';
+
+function expectBrawlState(state: unknown): BrawlArenaState {
+	if (!isBrawlArenaState(state)) throw new Error('Expected Brawl Arena state');
+	return state;
+}
+
+function expectRoadRunnerState(state: unknown): RoadRunnerState {
+	if (!isRoadRunnerState(state)) throw new Error('Expected Road Runner state');
+	return state;
+}
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -117,7 +134,7 @@ describe('Review Games presets & live sessions', () => {
 		await t.mutation(api.games.sets.deleteSet, { setId: setB });
 
 		const loaded = await t.query(api.games.sessions.getSession, { sessionId });
-		expect(loaded.state.tiles).toHaveLength(2);
+		expect(expectBrawlState(loaded.state).tiles).toHaveLength(2);
 		expect(loaded.imageUrls[storageId]).toBeTruthy();
 
 		// Play Again still works using existing snapshot & preserves image blob
@@ -700,10 +717,10 @@ describe('Review Games presets & live sessions', () => {
 
 		const loaded = await t.query(api.games.sessions.getSession, { sessionId });
 		expect(loaded.config.timerSec).toBeUndefined();
-		const customTile = loaded.state.tiles.find(
+		const customTile = expectBrawlState(loaded.state).tiles.find(
 			(tile) => tile.question.sourceQuestionId === qCustom
 		);
-		const defaultTile = loaded.state.tiles.find(
+		const defaultTile = expectBrawlState(loaded.state).tiles.find(
 			(tile) => tile.question.prompt === 'Capital of Japan?'
 		);
 		expect(customTile?.question.timeLimitSec).toBe(18);
@@ -737,9 +754,541 @@ describe('Review Games presets & live sessions', () => {
 		});
 		await t.mutation(api.games.sessions.playAgain, { sessionId });
 		const replayed = await t.query(api.games.sessions.getSession, { sessionId });
-		const replayedCustom = replayed.state.tiles.find(
+		const replayedCustom = expectBrawlState(replayed.state).tiles.find(
 			(tile) => tile.question.sourceQuestionId === qCustom
 		);
 		expect(replayedCustom?.question.timeLimitSec).toBe(25);
+	});
+
+	const RR_CONFIG: RoadRunnerConfig = {
+		templateId: 'road_runner',
+		trapLimit: 6,
+		tacoTimeEnabled: true,
+		recycleQuestions: false,
+		diceColor: 'green',
+		gameClockMin: 0,
+		defaultTeamCount: 2
+	};
+
+	const RR_TEAMS = [
+		{ id: 't1', name: 'Red', mascotId: 'blaze', color: '#ef4444' },
+		{ id: 't2', name: 'Blue', mascotId: 'nova', color: '#3b82f6' }
+	];
+
+	const BRAWL_TEST_CONFIG = {
+		templateId: 'brawl_arena' as const,
+		boardSize: 1,
+		tileLabelMode: 'numbers' as const,
+		enabledMiniGames: ['mystery_boxes' as const],
+		chaosEnabled: false,
+		defaultTeamCount: 2
+	};
+
+	describe('Road Runner sessions', () => {
+		it('creates, updates, and launches Road Runner presets with template validation', async () => {
+			const { t, setA } = await setupSessionWorld();
+			const presetId = await t.mutation(api.games.presets.createPreset, {
+				title: 'Road Runner Pack',
+				templateId: 'road_runner',
+				setIds: [setA],
+				config: RR_CONFIG
+			});
+			const presets = await t.query(api.games.presets.listMyPresets, {});
+			expect(presets.find((preset) => preset._id === presetId)).toMatchObject({
+				templateId: 'road_runner',
+				config: { templateId: 'road_runner', trapLimit: 6 }
+			});
+
+			await expect(
+				t.mutation(api.games.presets.createPreset, {
+					title: 'Mismatched Pack',
+					templateId: 'road_runner',
+					setIds: [setA],
+					config: BRAWL_TEST_CONFIG
+				})
+			).rejects.toThrow(/match/i);
+			await expect(
+				t.mutation(api.games.presets.updatePreset, {
+					presetId,
+					config: BRAWL_TEST_CONFIG
+				})
+			).rejects.toThrow(/match/i);
+			await t.mutation(api.games.presets.updatePreset, {
+				presetId,
+				config: { ...RR_CONFIG, trapLimit: 4 }
+			});
+			const updated = await t.query(api.games.presets.listMyPresets, {});
+			expect(updated.find((preset) => preset._id === presetId)?.config).toMatchObject({
+				templateId: 'road_runner',
+				trapLimit: 4
+			});
+
+			const sessionId = await t.mutation(api.games.sessions.launchSession, {
+				title: 'RR Launch',
+				templateId: 'road_runner',
+				sourceSetIds: [setA],
+				config: { ...RR_CONFIG, trapLimit: 4 },
+				teams: RR_TEAMS
+			});
+			const loaded = await t.query(api.games.sessions.getSession, { sessionId });
+			expect(loaded.templateId).toBe('road_runner');
+			expect(loaded.config).toMatchObject({ templateId: 'road_runner', trapLimit: 4 });
+			const state = expectRoadRunnerState(loaded.state);
+			expect(state.templateId).toBe('road_runner');
+			expect(state.questions).toHaveLength(1);
+			expect(state.items).toHaveLength(10);
+			expect(state.roadRunnerNode).toBe(1);
+			expect(state.phase).toEqual({ kind: 'board' });
+
+			const list = await t.query(api.games.sessions.listMySessions, {});
+			expect(list.find((row) => row._id === sessionId)).toMatchObject({
+				templateId: 'road_runner',
+				totalTiles: 1,
+				tilesRemaining: 1,
+				trapsTriggered: 0,
+				trapLimit: 4
+			});
+
+			await expect(
+				t.mutation(api.games.sessions.selectTileMutation, { sessionId, tileIndex: 0 })
+			).rejects.toThrow(/Brawl Arena/i);
+			await expect(
+				t.mutation(api.games.sessions.launchSession, {
+					title: 'Bad Config',
+					templateId: 'road_runner',
+					sourceSetIds: [setA],
+					config: BRAWL_TEST_CONFIG,
+					teams: RR_TEAMS
+				})
+			).rejects.toThrow(/match/i);
+
+			const brawlSessionId = await t.mutation(api.games.sessions.launchSession, {
+				title: 'Brawl Guard',
+				templateId: 'brawl_arena',
+				sourceSetIds: [setA],
+				config: BRAWL_TEST_CONFIG,
+				teams: RR_TEAMS
+			});
+			await expect(
+				t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+					sessionId: brawlSessionId,
+					action: { kind: 'free_roll' }
+				})
+			).rejects.toThrow(/Road Runner/i);
+		});
+
+		it('drives Road Runner MC wrong/steal/correct, roll, move, and deck exhaustion', async () => {
+			const { t, setA } = await setupSessionWorld();
+			const sessionId = await t.mutation(api.games.sessions.launchSession, {
+				title: 'RR MC Flow',
+				templateId: 'road_runner',
+				sourceSetIds: [setA],
+				config: { ...RR_CONFIG, recycleQuestions: false },
+				teams: RR_TEAMS
+			});
+
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'ask_question' }
+			});
+			let state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			expect(state.phase.kind).toBe('question');
+			const question = state.questions[state.questionIndex];
+			expect(question.kind).toBe('multiple_choice');
+			const correct = question.correctIndices?.[0] ?? 0;
+			const wrong = correct === 0 ? 1 : 0;
+
+			await t.mutation(api.games.sessions.submitMcAnswerMutation, {
+				sessionId,
+				optionIndex: wrong
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind !== 'question') throw new Error('Expected question phase');
+			expect(state.phase.pendingWrongChoice).toBe(true);
+			expect(state.phase.eliminatedOptionIndices).toEqual([wrong]);
+
+			await t.mutation(api.games.sessions.resolveWrongAnswerMutation, {
+				sessionId,
+				resolution: { kind: 'steal', teamIndex: 1 }
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind !== 'question') throw new Error('Expected question phase');
+			expect(state.phase.isStealAttempt).toBe(true);
+			expect(state.phase.attemptingTeamIndex).toBe(1);
+			expect(state.phase.pendingWrongChoice).toBe(false);
+
+			await t.mutation(api.games.sessions.submitMcAnswerMutation, {
+				sessionId,
+				optionIndex: correct
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			expect(state.phase).toEqual({ kind: 'ready_to_roll', consumedQuestion: true });
+			expect(state.activeTeamIndex).toBe(1);
+			expect(state.questionIndex).toBe(1);
+			expect(state.questionsAnsweredCount).toBe(1);
+
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'roll_dice' }
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind !== 'moving') throw new Error('Expected moving phase');
+			expect(state.phase.diceRoll).toBeGreaterThanOrEqual(1);
+			expect(state.phase.diceRoll).toBeLessThanOrEqual(6);
+			expect(state.phase.reachableNodes.length).toBeGreaterThan(0);
+			const targetNodeId = state.phase.reachableNodes[0];
+
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'move_to_node', targetNodeId }
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind === 'taco_time') {
+				await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+					sessionId,
+					action: { kind: 'pick_taco', optionIndex: 0 }
+				});
+				state = expectRoadRunnerState(
+					(await t.query(api.games.sessions.getSession, { sessionId })).state
+				);
+			}
+			if (state.phase.kind !== 'reveal') throw new Error('Expected reveal phase');
+			expect(state.phase.consumedQuestion).toBe(true);
+
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'continue_after_reveal' }
+			});
+			const finished = await t.query(api.games.sessions.getSession, { sessionId });
+			expect(finished.status).toBe('finished');
+			const finishedState = expectRoadRunnerState(finished.state);
+			expect(finishedState.phase).toEqual({ kind: 'podium', endedByTraps: false });
+
+			const list = await t.query(api.games.sessions.listMySessions, {});
+			expect(list.find((row) => row._id === sessionId)).toMatchObject({
+				totalTiles: 1,
+				tilesRemaining: 0,
+				status: 'finished'
+			});
+		});
+
+		it('drives Road Runner open answers and recycles the deck when enabled', async () => {
+			const { t, setB } = await setupSessionWorld();
+			const sessionId = await t.mutation(api.games.sessions.launchSession, {
+				title: 'RR Open Recycle',
+				templateId: 'road_runner',
+				sourceSetIds: [setB],
+				config: { ...RR_CONFIG, recycleQuestions: true },
+				teams: RR_TEAMS
+			});
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'ask_question' }
+			});
+			let state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			expect(state.phase.kind).toBe('question');
+			expect(state.questions[state.questionIndex].kind).toBe('open_prompt');
+
+			await t.mutation(api.games.sessions.revealOpenAnswerMutation, { sessionId });
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind !== 'question') throw new Error('Expected question phase');
+			expect(state.phase.answerRevealed).toBe(true);
+
+			await t.mutation(api.games.sessions.judgeOpenAnswerMutation, {
+				sessionId,
+				correct: false
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind !== 'question') throw new Error('Expected question phase');
+			expect(state.phase.pendingWrongChoice).toBe(true);
+
+			await t.mutation(api.games.sessions.judgeOpenAnswerMutation, {
+				sessionId,
+				correct: true
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			expect(state.phase).toEqual({ kind: 'ready_to_roll', consumedQuestion: true });
+			expect(state.questionIndex).toBe(1);
+			expect(state.questionsAnsweredCount).toBe(1);
+
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'roll_dice' }
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind !== 'moving') throw new Error('Expected moving phase');
+			const target = state.phase.reachableNodes[0];
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'move_to_node', targetNodeId: target }
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind === 'taco_time') {
+				await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+					sessionId,
+					action: { kind: 'pick_taco', optionIndex: 0 }
+				});
+				state = expectRoadRunnerState(
+					(await t.query(api.games.sessions.getSession, { sessionId })).state
+				);
+			}
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'continue_after_reveal' }
+			});
+			const recycled = await t.query(api.games.sessions.getSession, { sessionId });
+			const recycledState = expectRoadRunnerState(recycled.state);
+			expect(recycled.status).toBe('active');
+			expect(recycledState.phase).toEqual({ kind: 'board' });
+			expect(recycledState.questionIndex).toBe(1);
+			expect(recycledState.questions).toHaveLength(1);
+			const list = await t.query(api.games.sessions.listMySessions, {});
+			expect(list.find((row) => row._id === sessionId)).toMatchObject({
+				tilesRemaining: 1,
+				status: 'active'
+			});
+
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'ask_question' }
+			});
+			const nextRoundState = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			expect(nextRoundState.phase.kind).toBe('question');
+			expect(nextRoundState.questionIndex).toBe(0);
+		});
+
+		it('resets on a trap, replenishes items, and restores snapshots via Undo and teacher overrides', async () => {
+			const { t, setA } = await setupSessionWorld();
+			const sessionId = await t.mutation(api.games.sessions.launchSession, {
+				title: 'RR Trap Undo',
+				templateId: 'road_runner',
+				sourceSetIds: [setA],
+				config: { ...RR_CONFIG, trapLimit: 4 },
+				teams: RR_TEAMS
+			});
+			const loaded = await t.query(api.games.sessions.getSession, { sessionId });
+			const initial = expectRoadRunnerState(loaded.state);
+			const trapItem = {
+				id: 'trap-test',
+				nodeId: 2,
+				visual: 'crate' as const,
+				payload: { kind: 'trap' as const, trapKind: 'anvil' as const, penalty: -10 }
+			};
+			await t.run(async (ctx) => {
+				await ctx.db.patch(sessionId, {
+					state: {
+						...initial,
+						teams: initial.teams.map((team, idx) =>
+							idx === 0 ? { ...team, score: 20 } : { ...team }
+						),
+						items: [trapItem],
+						nextItemSeq: 2,
+						phase: { kind: 'ready_to_roll', consumedQuestion: true }
+					}
+				});
+			});
+
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'roll_dice' }
+			});
+			let state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind !== 'moving') throw new Error('Expected moving phase');
+			expect(state.phase.reachableNodes).toContain(2);
+			await t.mutation(api.games.sessions.playRoadRunnerActionMutation, {
+				sessionId,
+				action: { kind: 'move_to_node', targetNodeId: 2 }
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			if (state.phase.kind !== 'reveal') throw new Error('Expected reveal phase');
+			expect(state.phase.outcomeKind).toBe('anvil_trap');
+			expect(state.phase.delta).toBe(-10);
+			expect(state.phase.resetToStart).toBe(true);
+			expect(state.roadRunnerNode).toBe(1);
+			expect(state.trapsTriggered).toBe(1);
+			expect(state.teams[0].score).toBe(10);
+			expect(state.items).toHaveLength(10);
+			expect(state.items.some((item) => item.nodeId === 2)).toBe(false);
+
+			await t.mutation(api.games.sessions.teacherOverrideMutation, {
+				sessionId,
+				action: { kind: 'undo' }
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			expect(state.phase).toEqual({ kind: 'board' });
+			expect(state.roadRunnerNode).toBe(1);
+			expect(state.trapsTriggered).toBe(0);
+			expect(state.teams[0].score).toBe(20);
+			expect(state.items).toEqual([trapItem]);
+
+			await t.mutation(api.games.sessions.teacherOverrideMutation, {
+				sessionId,
+				action: { kind: 'adjust_score', teamIndex: 1, delta: 7 }
+			});
+			await t.mutation(api.games.sessions.teacherOverrideMutation, {
+				sessionId,
+				action: { kind: 'set_team_member_turn', teamIndex: 0, memberIndex: 2 }
+			});
+			state = expectRoadRunnerState(
+				(await t.query(api.games.sessions.getSession, { sessionId })).state
+			);
+			expect(state.teams[1].score).toBe(7);
+			expect(state.teams[0].memberTurnIndex).toBe(2);
+
+			await t.mutation(api.games.sessions.teacherOverrideMutation, {
+				sessionId,
+				action: { kind: 'finish_game' }
+			});
+			const finished = await t.query(api.games.sessions.getSession, { sessionId });
+			expect(finished.status).toBe('finished');
+			expect(expectRoadRunnerState(finished.state).phase).toEqual({
+				kind: 'podium',
+				endedByTraps: false
+			});
+		});
+
+		it('replays Road Runner from deleted-set snapshots and awards classroom winners', async () => {
+			const { t, setA, storageId } = await setupSessionWorld();
+			const sessionId = await t.mutation(api.games.sessions.launchSession, {
+				title: 'RR Replay',
+				templateId: 'road_runner',
+				sourceSetIds: [setA],
+				config: RR_CONFIG,
+				teams: RR_TEAMS
+			});
+			const launched = await t.query(api.games.sessions.getSession, { sessionId });
+			expect(launched.imageUrls[storageId]).toBeTruthy();
+			await t.mutation(api.games.sessions.teacherOverrideMutation, {
+				sessionId,
+				action: { kind: 'adjust_score', teamIndex: 0, delta: 12 }
+			});
+			await t.mutation(api.games.sets.deleteSet, { setId: setA });
+
+			await t.mutation(api.games.sessions.playAgain, { sessionId });
+			const replayed = await t.query(api.games.sessions.getSession, { sessionId });
+			expect(replayed.status).toBe('active');
+			expect(replayed.imageUrls[storageId]).toBeTruthy();
+			const replayedState = expectRoadRunnerState(replayed.state);
+			expect(replayedState.phase).toEqual({ kind: 'board' });
+			expect(replayedState.questionIndex).toBe(0);
+			expect(replayedState.questions).toHaveLength(1);
+			expect(replayedState.questions[0].imageStorageId).toBe(storageId);
+			expect(replayedState.teams.every((team) => team.score === 0)).toBe(true);
+			expect(replayedState.items).toHaveLength(10);
+
+			// Classroom award path works for Road Runner sessions too
+			const t2 = await convexTest(schema, modules);
+			await seedEslStaff(t2, {
+				authId: 'game-admin',
+				name: 'Admin',
+				eslRole: 'admin',
+				signIn: true
+			});
+			await t2.mutation(api.esl.semesters.create, {
+				year: '2025-2026',
+				term: 'S1',
+				startDate: '2025-09-01',
+				eslRoomLimit: 'E'
+			});
+			const { cohortId, classIds } = await t2.mutation(api.esl.cohorts.create, {
+				year: '2025-2026',
+				grade: 7,
+				level: 'Elementary',
+				classNumber: '1'
+			});
+			const classId = classIds[0];
+			const teacherId = await seedEslStaff(t2, {
+				authId: 'teacher-a',
+				name: 'Alice',
+				eslRole: 'teacher',
+				signIn: false
+			});
+			await t2.mutation(api.esl.classes.assignTeacher, { id: classId, teacherId });
+			mockAuthUser({ authId: 'teacher-a' });
+			const studentId = await t2.run((ctx) =>
+				ctx.db.insert('esl_students', {
+					cohortId,
+					schoolStudentId: '30001',
+					englishName: 'Mia',
+					chineseName: 'Mia',
+					chineseClass: '01',
+					status: 'active',
+					enrolledAt: Date.now()
+				})
+			);
+			const awardSet = await t2.mutation(api.games.sets.createSet, {
+				title: 'RR Award Set',
+				visibility: 'shared'
+			});
+			await t2.mutation(api.games.questions.createQuestion, {
+				setId: awardSet,
+				kind: 'multiple_choice',
+				prompt: '2 + 2?',
+				options: ['4', '5'],
+				correctIndices: [0]
+			});
+			const classSessionId = await t2.mutation(api.games.sessions.launchSession, {
+				title: 'RR Class Session',
+				templateId: 'road_runner',
+				sourceSetIds: [awardSet],
+				eslClassId: classId,
+				config: RR_CONFIG,
+				teams: RR_TEAMS,
+				teamRosters: [{ teamId: 't1', memberStudentIds: [studentId], memberNames: ['Mia'] }]
+			});
+			const awarded = await t2.mutation(api.games.sessions.awardClassroomWinners, {
+				sessionId: classSessionId,
+				teamIds: ['t1'],
+				points: 2,
+				date: '2025-09-02'
+			});
+			expect(awarded).toEqual({ awardedStudentCount: 1, points: 2 });
+			const classSession = await t2.query(api.esl.classroom.getSession, {
+				classId,
+				date: '2025-09-02'
+			});
+			expect(classSession?.entries.find((entry) => entry.studentId === studentId)?.game).toBe(2);
+			const awardedGame = await t2.query(api.games.sessions.getSession, {
+				sessionId: classSessionId
+			});
+			expect(awardedGame.classroomAward).toMatchObject({
+				classId,
+				date: '2025-09-02',
+				teamIds: ['t1'],
+				points: 2
+			});
+		});
 	});
 });

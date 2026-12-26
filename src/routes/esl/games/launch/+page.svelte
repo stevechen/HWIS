@@ -14,21 +14,30 @@
 		MIN_BOARD_SIZE,
 		MIN_TEAMS
 	} from '$convex/shared/games/brawl_arena';
+	import { DEFAULT_ROAD_RUNNER_CONFIG } from '$convex/shared/games/road_runner';
 	import {
 		BRAWL_MINI_GAME_META,
+		isBrawlArenaConfig,
+		isRoadRunnerConfig,
 		type BrawlArenaConfig,
 		type BrawlMiniGameId,
 		type BrawlTimerOverrideSec,
-		type GameTemplateId
+		type GameConfig,
+		type GameTemplateId,
+		type RoadRunnerConfig,
+		type RoadRunnerDiceColor,
+		type RoadRunnerGameClockMin,
+		type RoadRunnerTrapLimit
 	} from '$convex/shared/games/types';
 	import {
 		formatTagLabel,
 		formatUnitsSummary,
 		isPresetBookTag
 	} from '$convex/shared/games/curriculum';
-	import { listGameTemplates } from '$lib/games/templates';
+	import { getTemplateLabel, listGameTemplates } from '$lib/games/templates';
 	import { parseWholeNumberInRange } from '$lib/games/number-input';
 	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
+	import { getRoadRunnerDiceFaceUrl, ROAD_RUNNER_ASSETS } from '$lib/games/road-runner-assets';
 	import { ARCADE_MASCOTS, DEFAULT_TEAM_NAMES } from '$lib/games/mascots';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
@@ -42,6 +51,21 @@
 
 	const client = useConvexClient();
 	const templates = listGameTemplates();
+	const ROAD_RUNNER_TEAM_COLORS = [
+		'#ef4444',
+		'#3b82f6',
+		'#10b981',
+		'#f59e0b',
+		'#8b5cf6',
+		'#ec4899',
+		'#06b6d4',
+		'#f97316',
+		'#64748b',
+		'#d946ef',
+		'#84cc16',
+		'#6366f1',
+		'#eab308'
+	] as const;
 
 	const mySetsQuery = useEslQuery(api.games.sets.listMySets, () => ({}));
 	const librarySetsQuery = useEslQuery(api.games.sets.listLibrarySets, () => ({}));
@@ -90,6 +114,26 @@
 		}
 	}
 
+	function setTrapLimit(value: string) {
+		const parsed = Number(value);
+		if (parsed === 0 || parsed === 4 || parsed === 6 || parsed === 8) rrTrapLimit = parsed;
+	}
+
+	function setDiceColor(value: string) {
+		if (value === 'green' || value === 'pink' || value === 'cyan') rrDiceColor = value;
+	}
+
+	function setGameClockMin(value: string) {
+		const parsed = Number(value);
+		if (parsed === 0 || parsed === 5 || parsed === 10 || parsed === 15 || parsed === 20) {
+			rrGameClockMin = parsed;
+		}
+	}
+
+	function selectTeamColor(teamIdx: number, color: string) {
+		teams = teams.map((t, i) => (i === teamIdx ? { ...t, color } : t));
+	}
+
 	let templateId = $state<GameTemplateId>('brawl_arena');
 	let sessionTitle = $state('');
 	let selectedSetIds = $state<Id<'game_sets'>[]>([]);
@@ -98,6 +142,11 @@
 	let chaosEnabled = $state(true);
 	let timerMode = $state<LaunchTimerMode>('per_question');
 	let enabledMiniGames = $state<BrawlMiniGameId[]>([...AVAILABLE_BRAWL_MINI_GAMES]);
+	let rrTrapLimit = $state<RoadRunnerTrapLimit>(DEFAULT_ROAD_RUNNER_CONFIG.trapLimit);
+	let rrDiceColor = $state<RoadRunnerDiceColor>(DEFAULT_ROAD_RUNNER_CONFIG.diceColor);
+	let rrRecycleQuestions = $state<boolean>(DEFAULT_ROAD_RUNNER_CONFIG.recycleQuestions);
+	let rrGameClockMin = $state<RoadRunnerGameClockMin>(DEFAULT_ROAD_RUNNER_CONFIG.gameClockMin);
+	let rrTacoTimeEnabled = $state<boolean>(DEFAULT_ROAD_RUNNER_CONFIG.tacoTimeEnabled);
 	let eslClassId = $state<string>('');
 	let saveAsPreset = $state(false);
 	let presetTitle = $state('');
@@ -132,15 +181,25 @@
 				const missingSets = preset.sets.filter((s) => s.missing);
 				droppedPresetSets = missingSets.length;
 				selectedSetIds = preset.sets.filter((s) => !s.missing).map((s) => s._id);
-				customBoardSize = String(preset.config.boardSize);
-				tileLabelMode = preset.config.tileLabelMode;
-				chaosEnabled = preset.config.chaosEnabled;
-				timerMode = timerModeFromConfig(preset.config.timerSec);
-				enabledMiniGames = preset.config.enabledMiniGames.filter((id) =>
-					AVAILABLE_BRAWL_MINI_GAMES.includes(id)
-				);
-				if (enabledMiniGames.length === 0) enabledMiniGames = [...AVAILABLE_BRAWL_MINI_GAMES];
-				setTeamCount(preset.config.defaultTeamCount);
+				if (isRoadRunnerConfig(preset.config)) {
+					rrTrapLimit = preset.config.trapLimit;
+					rrDiceColor = preset.config.diceColor;
+					rrRecycleQuestions = preset.config.recycleQuestions;
+					rrGameClockMin = preset.config.gameClockMin;
+					rrTacoTimeEnabled = preset.config.tacoTimeEnabled;
+					timerMode = timerModeFromConfig(preset.config.timerSec);
+					setTeamCount(preset.config.defaultTeamCount);
+				} else if (isBrawlArenaConfig(preset.config)) {
+					customBoardSize = String(preset.config.boardSize);
+					tileLabelMode = preset.config.tileLabelMode;
+					chaosEnabled = preset.config.chaosEnabled;
+					timerMode = timerModeFromConfig(preset.config.timerSec);
+					enabledMiniGames = preset.config.enabledMiniGames.filter((id) =>
+						AVAILABLE_BRAWL_MINI_GAMES.includes(id)
+					);
+					if (enabledMiniGames.length === 0) enabledMiniGames = [...AVAILABLE_BRAWL_MINI_GAMES];
+					setTeamCount(preset.config.defaultTeamCount);
+				}
 			}
 			return;
 		}
@@ -220,26 +279,42 @@
 		launching = true;
 		try {
 			const e2eTag = e2eTagFromUrl();
-			const parsedCustom =
-				customBoardSize === null
-					? null
-					: parseWholeNumberInRange(customBoardSize, MIN_BOARD_SIZE, MAX_BOARD_SIZE);
-			if (parsedCustom && !parsedCustom.ok) {
-				error = 'Enter a whole board size between 1 and 36.';
-				return;
-			}
-			const requestedBoardSize = parsedCustom ? parsedCustom.value : fairDefaultBoardSize;
-			const effectiveBoardSize = clampBoardSize(requestedBoardSize, availableQuestions);
 			const timerOverride = configTimerSecFromMode(timerMode);
-			const config: BrawlArenaConfig = {
-				templateId: 'brawl_arena',
-				boardSize: effectiveBoardSize,
-				tileLabelMode,
-				enabledMiniGames,
-				chaosEnabled,
-				...(timerOverride !== undefined ? { timerSec: timerOverride } : {}),
-				defaultTeamCount: teams.length
-			};
+			let config: GameConfig;
+			if (templateId === 'road_runner') {
+				const roadRunnerConfig: RoadRunnerConfig = {
+					templateId: 'road_runner',
+					trapLimit: rrTrapLimit,
+					tacoTimeEnabled: rrTacoTimeEnabled,
+					recycleQuestions: rrRecycleQuestions,
+					...(timerOverride !== undefined ? { timerSec: timerOverride } : {}),
+					diceColor: rrDiceColor,
+					gameClockMin: rrGameClockMin,
+					defaultTeamCount: teams.length
+				};
+				config = roadRunnerConfig;
+			} else {
+				const parsedCustom =
+					customBoardSize === null
+						? null
+						: parseWholeNumberInRange(customBoardSize, MIN_BOARD_SIZE, MAX_BOARD_SIZE);
+				if (parsedCustom && !parsedCustom.ok) {
+					error = 'Enter a whole board size between 1 and 36.';
+					return;
+				}
+				const requestedBoardSize = parsedCustom ? parsedCustom.value : fairDefaultBoardSize;
+				const effectiveBoardSize = clampBoardSize(requestedBoardSize, availableQuestions);
+				const brawlConfig: BrawlArenaConfig = {
+					templateId: 'brawl_arena',
+					boardSize: effectiveBoardSize,
+					tileLabelMode,
+					enabledMiniGames,
+					chaosEnabled,
+					...(timerOverride !== undefined ? { timerSec: timerOverride } : {}),
+					defaultTeamCount: teams.length
+				};
+				config = brawlConfig;
+			}
 
 			let presetId = loadedPresetId;
 			if (saveAsPreset && presetTitle.trim()) {
@@ -307,6 +382,7 @@
 				{#each templates as tpl (tpl.id)}
 					<button
 						type="button"
+						data-testid={`launch.template-${tpl.id}`}
 						class="overflow-hidden rounded-lg border p-4 text-left transition-all {templateId ===
 						tpl.id
 							? 'border-emerald-600 bg-emerald-500/10 ring-1 ring-emerald-600'
@@ -330,6 +406,37 @@
 										alt=""
 										aria-hidden="true"
 										class="h-12 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.85)]"
+									/>
+								</div>
+							</div>
+						{:else if tpl.id === 'road_runner'}
+							<div class="relative mb-3 h-24 w-full overflow-hidden rounded-md bg-amber-950">
+								<img
+									src={ROAD_RUNNER_ASSETS.backgrounds.map}
+									alt=""
+									aria-hidden="true"
+									class="size-full object-cover"
+								/>
+								<div
+									aria-hidden="true"
+									class="absolute inset-0 flex items-center justify-between gap-2 bg-slate-950/20 px-4"
+								>
+									<img
+										src={ROAD_RUNNER_ASSETS.characters.roadrunnerRunA}
+										alt=""
+										aria-hidden="true"
+										class="h-14 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]"
+									/>
+									<span
+										class="rounded bg-amber-400 px-2 py-1 text-xs font-black tracking-wide text-slate-950 uppercase shadow"
+									>
+										ROAD RUNNER
+									</span>
+									<img
+										src={ROAD_RUNNER_ASSETS.characters.coyoteQa}
+										alt=""
+										aria-hidden="true"
+										class="h-16 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]"
 									/>
 								</div>
 							</div>
@@ -404,101 +511,219 @@
 				<Card.Title class="text-base">3. Game Settings</Card.Title>
 			</Card.Header>
 			<Card.Content class="space-y-4">
-				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-					<div class="space-y-1.5">
-						<Label for="launch-title">Session Name (optional)</Label>
-						<Input
-							id="launch-title"
-							placeholder="e.g. G8 Midterm Period 2"
-							bind:value={sessionTitle}
-						/>
-					</div>
-					<div class="space-y-1.5">
-						<Label for="launch-board-size">Board Size (tiles)</Label>
-						<Input
-							id="launch-board-size"
-							type="number"
-							min={MIN_BOARD_SIZE}
-							max={MAX_BOARD_SIZE}
-							value={displayedBoardSize}
-							oninput={(e) => {
-								customBoardSize = e.currentTarget.value;
-							}}
-						/>
-					</div>
-					<div class="space-y-1.5">
-						<Label for="launch-labels">Tile Labels</Label>
-						<select
-							id="launch-labels"
-							class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-							bind:value={tileLabelMode}
-						>
-							<option value="numbers">Numbers (1, 2, 3…)</option>
-							<option value="grid">Grid (A1, A2, B1…)</option>
-						</select>
-					</div>
-					<div class="space-y-1.5">
-						<Label for="launch-timer">Question Timer</Label>
-						<select
-							id="launch-timer"
-							class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-							bind:value={timerMode}
-						>
-							<option value="per_question">Per question (20s MC / 30s Open)</option>
-							<option value="off">Off</option>
-							<option value="15">All questions: 15s</option>
-							<option value="30">All questions: 30s</option>
-							<option value="60">All questions: 60s</option>
-						</select>
-					</div>
-				</div>
-
-				<div class="grid gap-4 sm:grid-cols-2">
-					<div class="space-y-1.5">
-						<Label for="launch-class">ESL Class Label (optional)</Label>
-						<select
-							id="launch-class"
-							class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-							bind:value={eslClassId}
-						>
-							<option value="">No class label</option>
-							{#each classesQuery.data?.classes ?? [] as cls (cls._id)}
-								<option value={cls._id}>{cls.name}</option>
-							{/each}
-						</select>
-					</div>
-					<div class="flex items-end pb-1">
-						<label class="flex cursor-pointer items-center gap-2 text-sm">
-							<input
-								type="checkbox"
-								class="size-4 rounded border accent-emerald-600"
-								bind:checked={chaosEnabled}
+				{#if templateId === 'brawl_arena'}
+					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+						<div class="space-y-1.5">
+							<Label for="launch-title">Session Name (optional)</Label>
+							<Input
+								id="launch-title"
+								placeholder="e.g. G8 Midterm Period 2"
+								bind:value={sessionTitle}
 							/>
-							<span>Enable Chaos Events (Switch Points &amp; Lose All)</span>
-						</label>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-board-size">Board Size (tiles)</Label>
+							<Input
+								id="launch-board-size"
+								type="number"
+								min={MIN_BOARD_SIZE}
+								max={MAX_BOARD_SIZE}
+								value={displayedBoardSize}
+								oninput={(e) => {
+									customBoardSize = e.currentTarget.value;
+								}}
+							/>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-labels">Tile Labels</Label>
+							<select
+								id="launch-labels"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								bind:value={tileLabelMode}
+							>
+								<option value="numbers">Numbers (1, 2, 3…)</option>
+								<option value="grid">Grid (A1, A2, B1…)</option>
+							</select>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-timer">Question Timer</Label>
+							<select
+								id="launch-timer"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								bind:value={timerMode}
+							>
+								<option value="per_question">Per question (20s MC / 30s Open)</option>
+								<option value="off">Off</option>
+								<option value="15">All questions: 15s</option>
+								<option value="30">All questions: 30s</option>
+								<option value="60">All questions: 60s</option>
+							</select>
+						</div>
 					</div>
-				</div>
 
-				<div class="space-y-2">
-					<span class="text-sm font-medium">Reward Mini-Games</span>
-					<div class="grid gap-2 sm:grid-cols-2">
-						{#each AVAILABLE_BRAWL_MINI_GAMES as mgId (mgId)}
-							{@const meta = BRAWL_MINI_GAME_META[mgId]}
-							<label class="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm">
+					<div class="grid gap-4 sm:grid-cols-2">
+						<div class="space-y-1.5">
+							<Label for="launch-class">ESL Class Label (optional)</Label>
+							<select
+								id="launch-class"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								bind:value={eslClassId}
+							>
+								<option value="">No class label</option>
+								{#each classesQuery.data?.classes ?? [] as cls (cls._id)}
+									<option value={cls._id}>{cls.name}</option>
+								{/each}
+							</select>
+						</div>
+						<div class="flex items-end pb-1">
+							<label class="flex cursor-pointer items-center gap-2 text-sm">
 								<input
 									type="checkbox"
-									class="mt-0.5 size-4 rounded border accent-emerald-600"
-									checked={enabledMiniGames.includes(mgId)}
-									onchange={() => toggleMiniGame(mgId)}
+									class="size-4 rounded border accent-emerald-600"
+									bind:checked={chaosEnabled}
 								/>
-								<span>
-									<strong class="block text-sm">{meta.label}</strong>
-									<span class="text-muted-foreground text-xs">{meta.description}</span>
-								</span>
+								<span>Enable Chaos Events (Switch Points &amp; Lose All)</span>
 							</label>
-						{/each}
+						</div>
 					</div>
-				</div>
+
+					<div class="space-y-2">
+						<span class="text-sm font-medium">Reward Mini-Games</span>
+						<div class="grid gap-2 sm:grid-cols-2">
+							{#each AVAILABLE_BRAWL_MINI_GAMES as mgId (mgId)}
+								{@const meta = BRAWL_MINI_GAME_META[mgId]}
+								<label
+									class="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm"
+								>
+									<input
+										type="checkbox"
+										class="mt-0.5 size-4 rounded border accent-emerald-600"
+										checked={enabledMiniGames.includes(mgId)}
+										onchange={() => toggleMiniGame(mgId)}
+									/>
+									<span>
+										<strong class="block text-sm">{meta.label}</strong>
+										<span class="text-muted-foreground text-xs">{meta.description}</span>
+									</span>
+								</label>
+							{/each}
+						</div>
+					</div>
+				{:else}
+					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+						<div class="space-y-1.5">
+							<Label for="launch-title">Session Name (optional)</Label>
+							<Input
+								id="launch-title"
+								placeholder="e.g. G8 Midterm Period 2"
+								bind:value={sessionTitle}
+							/>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-timer">Question Timer</Label>
+							<select
+								id="launch-timer"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								bind:value={timerMode}
+							>
+								<option value="per_question">Per question (20s MC / 30s Open)</option>
+								<option value="off">Off</option>
+								<option value="15">All questions: 15s</option>
+								<option value="30">All questions: 30s</option>
+								<option value="60">All questions: 60s</option>
+							</select>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-rr-trap-limit">Trap Limit to End Game</Label>
+							<select
+								id="launch-rr-trap-limit"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								value={rrTrapLimit}
+								onchange={(e) => setTrapLimit(e.currentTarget.value)}
+							>
+								<option value="6">6 traps (Classic)</option>
+								<option value="4">4 traps (Quick)</option>
+								<option value="8">8 traps (Long)</option>
+								<option value="0">No trap game-over (traps still active)</option>
+							</select>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-rr-clock">Optional Game Clock</Label>
+							<select
+								id="launch-rr-clock"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								value={rrGameClockMin}
+								onchange={(e) => setGameClockMin(e.currentTarget.value)}
+							>
+								<option value="0">Off</option>
+								<option value="5">5 minutes</option>
+								<option value="10">10 minutes</option>
+								<option value="15">15 minutes</option>
+								<option value="20">20 minutes</option>
+							</select>
+						</div>
+					</div>
+
+					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+						<div class="space-y-1.5">
+							<Label for="launch-class">ESL Class Label (optional)</Label>
+							<select
+								id="launch-class"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								bind:value={eslClassId}
+							>
+								<option value="">No class label</option>
+								{#each classesQuery.data?.classes ?? [] as cls (cls._id)}
+									<option value={cls._id}>{cls.name}</option>
+								{/each}
+							</select>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-rr-dice-color">Dice Color</Label>
+							<div class="flex items-center gap-2">
+								<select
+									id="launch-rr-dice-color"
+									class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+									value={rrDiceColor}
+									onchange={(e) => setDiceColor(e.currentTarget.value)}
+								>
+									<option value="green">Green</option>
+									<option value="pink">Pink</option>
+									<option value="cyan">Cyan</option>
+								</select>
+								<img
+									src={getRoadRunnerDiceFaceUrl(rrDiceColor, 6)}
+									alt=""
+									aria-hidden="true"
+									class="size-9 shrink-0 rounded object-contain"
+								/>
+							</div>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-rr-deck-mode">Question Deck Mode</Label>
+							<select
+								id="launch-rr-deck-mode"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								value={rrRecycleQuestions ? 'true' : 'false'}
+								onchange={(e) => (rrRecycleQuestions = e.currentTarget.value === 'true')}
+							>
+								<option value="false">End when deck finishes</option>
+								<option value="true">Recycle questions until trap limit</option>
+							</select>
+						</div>
+						<div class="flex items-end pb-1">
+							<label class="flex cursor-pointer items-center gap-2 text-sm">
+								<input
+									id="launch-rr-taco-time"
+									type="checkbox"
+									class="size-4 rounded border accent-emerald-600"
+									bind:checked={rrTacoTimeEnabled}
+								/>
+								<span>Taco Time Bonus Drops</span>
+							</label>
+						</div>
+					</div>
+				{/if}
 			</Card.Content>
 		</Card.Root>
 
@@ -508,7 +733,8 @@
 				<div>
 					<Card.Title class="text-base">4. Customize Teams ({teams.length})</Card.Title>
 					<Card.Description class="text-xs">
-						Pick {MIN_TEAMS}–{MAX_TEAMS} standalone teams with custom names and arcade mascots.
+						Pick {MIN_TEAMS}–{MAX_TEAMS} standalone teams with custom names and
+						{templateId === 'road_runner' ? 'Sombrero colors' : 'arcade mascots'}.
 					</Card.Description>
 				</div>
 				<div class="flex items-center gap-2">
@@ -538,19 +764,47 @@
 				{#each teams as team, idx (team.id)}
 					<div class="space-y-2 rounded-lg border p-3">
 						<div class="flex items-center gap-2.5">
-							<MascotAvatar mascotId={team.mascotId} class="size-12 shrink-0" />
+							{#if templateId === 'road_runner'}
+								<span
+									class="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-full border-2"
+									style:border-color={team.color}
+									style:background-color={`${team.color}33`}
+								>
+									<img
+										src={ROAD_RUNNER_ASSETS.characters.sombrero}
+										alt=""
+										aria-hidden="true"
+										class="size-9 object-contain"
+									/>
+								</span>
+							{:else}
+								<MascotAvatar mascotId={team.mascotId} class="size-12 shrink-0" />
+							{/if}
 							<Input aria-label={`Team ${idx + 1} name`} bind:value={teams[idx].name} />
 						</div>
-						<select
-							aria-label={`Team ${idx + 1} mascot`}
-							class="border-input bg-background h-8 w-full rounded-md border px-2 text-xs"
-							value={team.mascotId}
-							onchange={(e) => selectMascot(idx, (e.currentTarget as HTMLSelectElement).value)}
-						>
-							{#each ARCADE_MASCOTS as m (m.id)}
-								<option value={m.id}>{m.name}</option>
-							{/each}
-						</select>
+						{#if templateId === 'road_runner'}
+							<select
+								aria-label={`Team ${idx + 1} color`}
+								class="border-input bg-background h-8 w-full rounded-md border px-2 text-xs"
+								value={team.color}
+								onchange={(e) => selectTeamColor(idx, e.currentTarget.value)}
+							>
+								{#each ROAD_RUNNER_TEAM_COLORS as color (color)}
+									<option value={color}>{color}</option>
+								{/each}
+							</select>
+						{:else}
+							<select
+								aria-label={`Team ${idx + 1} mascot`}
+								class="border-input bg-background h-8 w-full rounded-md border px-2 text-xs"
+								value={team.mascotId}
+								onchange={(e) => selectMascot(idx, (e.currentTarget as HTMLSelectElement).value)}
+							>
+								{#each ARCADE_MASCOTS as m (m.id)}
+									<option value={m.id}>{m.name}</option>
+								{/each}
+							</select>
+						{/if}
 					</div>
 				{/each}
 			</Card.Content>
@@ -586,7 +840,7 @@
 			<Button type="button" variant="outline" href="/esl/games">Cancel</Button>
 			<Button type="submit" size="lg" testId="launch.submit" disabled={launching}>
 				<Play class="size-4" />
-				<span>{launching ? 'Launching...' : 'Start Brawl Arena'}</span>
+				<span>{launching ? 'Launching...' : `Start ${getTemplateLabel(templateId)}`}</span>
 			</Button>
 		</div>
 	</form>

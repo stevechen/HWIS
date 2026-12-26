@@ -1,4 +1,30 @@
-export type GameTemplateId = 'brawl_arena';
+export type GameTemplateId = 'brawl_arena' | 'road_runner';
+
+export type RoadRunnerTrapLimit = 0 | 4 | 6 | 8;
+
+export type RoadRunnerDiceColor = 'green' | 'pink' | 'cyan';
+
+export type RoadRunnerGameClockMin = 0 | 5 | 10 | 15 | 20;
+
+export type RoadRunnerItemVisual =
+	| 'taco'
+	| 'burrito'
+	| 'crate'
+	| 'can_beans'
+	| 'can_soup'
+	| 'can_meatballs'
+	| 'can_ham'
+	| 'can_empty'
+	| 'can_pineapple'
+	| 'taco_bonus';
+
+export type RoadRunnerRevealOutcomeKind =
+	| 'empty'
+	| 'points'
+	| 'geyser_crate'
+	| 'anvil_trap'
+	| 'grenade_trap'
+	| 'taco_time_result';
 
 export type QuestionKind = 'multiple_choice' | 'open_prompt';
 
@@ -230,6 +256,132 @@ export type BrawlArenaState = {
 	undoStack: BrawlUndoFrame[];
 	lastBanner?: string;
 };
+
+export type RoadRunnerConfig = {
+	templateId: 'road_runner';
+	trapLimit: RoadRunnerTrapLimit;
+	tacoTimeEnabled: boolean;
+	recycleQuestions: boolean;
+	timerSec?: BrawlTimerOverrideSec;
+	diceColor: RoadRunnerDiceColor;
+	gameClockMin: RoadRunnerGameClockMin;
+	defaultTeamCount: number;
+};
+
+export type RoadRunnerItemPayload =
+	| { kind: 'points'; points: number; isGeyserCrate?: boolean }
+	| { kind: 'trap'; trapKind: 'anvil' | 'grenade'; penalty: number }
+	| { kind: 'taco_time' };
+
+export type RoadRunnerBoardItem = {
+	id: string;
+	nodeId: number;
+	visual: RoadRunnerItemVisual;
+	payload: RoadRunnerItemPayload;
+};
+
+export type RoadRunnerUndoFrame = {
+	teams: TeamState[];
+	activeTeamIndex: number;
+	roadRunnerNode: number;
+	trapsTriggered: number;
+	questionIndex: number;
+	questionsAnsweredCount: number;
+	items: RoadRunnerBoardItem[];
+	description: string;
+};
+
+export type RoadRunnerPhase =
+	| { kind: 'board' }
+	| {
+			kind: 'question';
+			eliminatedOptionIndices: number[];
+			answerRevealed: boolean;
+			pendingWrongChoice: boolean;
+			attemptingTeamIndex: number;
+			isStealAttempt: boolean;
+			wrongFeedback?: string;
+	  }
+	| { kind: 'ready_to_roll'; consumedQuestion: boolean }
+	| { kind: 'moving'; diceRoll: number; reachableNodes: number[]; consumedQuestion: boolean }
+	| {
+			kind: 'taco_time';
+			targetNodeId: number;
+			path: number[];
+			options: number[];
+			consumedQuestion: boolean;
+	  }
+	| {
+			kind: 'reveal';
+			outcomeKind: RoadRunnerRevealOutcomeKind;
+			path: number[];
+			targetNodeId: number;
+			visual?: RoadRunnerItemVisual;
+			delta: number;
+			label: string;
+			resetToStart: boolean;
+			gameOverByTraps: boolean;
+			consumedQuestion: boolean;
+	  }
+	| { kind: 'podium'; endedByTraps: boolean };
+
+export type RoadRunnerState = {
+	templateId: 'road_runner';
+	teams: TeamState[];
+	activeTeamIndex: number;
+	roadRunnerNode: number;
+	trapsTriggered: number;
+	items: RoadRunnerBoardItem[];
+	nextItemSeq: number;
+	questions: QuestionSnapshot[];
+	questionIndex: number;
+	questionsAnsweredCount: number;
+	phase: RoadRunnerPhase;
+	undoStack: RoadRunnerUndoFrame[];
+	lastBanner?: string;
+};
+
+export type RoadRunnerAction =
+	| { kind: 'ask_question' }
+	| { kind: 'free_roll' }
+	| { kind: 'roll_dice' }
+	| { kind: 'move_to_node'; targetNodeId: number }
+	| { kind: 'pick_taco'; optionIndex: number }
+	| { kind: 'continue_after_reveal' };
+
+export type GameConfig = BrawlArenaConfig | RoadRunnerConfig;
+export type GameState = BrawlArenaState | RoadRunnerState;
+
+export function isRoadRunnerConfig(config: unknown): config is RoadRunnerConfig {
+	return (
+		typeof config === 'object' &&
+		config !== null &&
+		'templateId' in config &&
+		config.templateId === 'road_runner'
+	);
+}
+
+export function isBrawlArenaConfig(config: unknown): config is BrawlArenaConfig {
+	return (
+		typeof config === 'object' &&
+		config !== null &&
+		'templateId' in config &&
+		config.templateId === 'brawl_arena'
+	);
+}
+
+export function isRoadRunnerState(state: unknown): state is RoadRunnerState {
+	return (
+		typeof state === 'object' &&
+		state !== null &&
+		'templateId' in state &&
+		state.templateId === 'road_runner'
+	);
+}
+
+export function isBrawlArenaState(state: unknown): state is BrawlArenaState {
+	return typeof state === 'object' && state !== null && 'tiles' in state;
+}
 
 export type PodiumStanding = {
 	rank: number;

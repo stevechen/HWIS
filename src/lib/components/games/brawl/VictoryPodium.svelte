@@ -25,6 +25,11 @@
 		canAwardClassroom = false,
 		awardingClassroom = false,
 		exitLabel = 'Back to Games',
+		brandImageUrl = BRAWL_ASSETS.brand.wordmark,
+		emblemImageUrl = BRAWL_ASSETS.sprites.trophy,
+		teamBadgeImageUrl,
+		subtitle,
+		testId = 'brawl.podium',
 		onAwardWinners,
 		onPlayAgain,
 		onBackToHub
@@ -36,6 +41,11 @@
 		canAwardClassroom?: boolean;
 		awardingClassroom?: boolean;
 		exitLabel?: string;
+		brandImageUrl?: string;
+		emblemImageUrl?: string;
+		teamBadgeImageUrl?: string;
+		subtitle?: string;
+		testId?: string;
 		onAwardWinners?: (teamIds: string[], points: 1 | 2) => void | Promise<void>;
 		onPlayAgain: () => void;
 		onBackToHub: () => void;
@@ -65,19 +75,19 @@
 </script>
 
 <div
-	data-testid="brawl.podium"
+	data-testid={testId}
 	class="flex h-full min-h-0 w-full flex-col items-center justify-between gap-[clamp(10px,1.8dvh,24px)] px-[clamp(16px,2.6vw,48px)] py-[clamp(12px,2dvh,28px)] text-center"
 >
 	<div class="flex shrink-0 flex-col items-center gap-[clamp(4px,0.8dvh,10px)]">
 		<div class="flex items-center gap-[clamp(12px,1.8vw,28px)]">
 			<img
-				src={BRAWL_ASSETS.brand.wordmark}
+				src={brandImageUrl}
 				alt=""
 				aria-hidden="true"
 				class="h-[clamp(30px,5dvh,62px)] object-contain drop-shadow"
 			/>
 			<img
-				src={BRAWL_ASSETS.sprites.trophy}
+				src={emblemImageUrl}
 				alt=""
 				aria-hidden="true"
 				class="size-[clamp(56px,10dvh,120px)] animate-bounce object-contain drop-shadow-xl"
@@ -88,6 +98,13 @@
 		>
 			VICTORY PODIUM!
 		</h2>
+		{#if subtitle}
+			<p
+				class="text-[clamp(15px,2.3dvh,28px)] font-bold text-amber-200 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
+			>
+				{subtitle}
+			</p>
+		{/if}
 	</div>
 
 	<div class="grid min-h-0 w-full flex-1 grid-cols-3 gap-[clamp(14px,2vw,36px)]">
@@ -103,12 +120,30 @@
 				>
 					#{entry.rank}
 				</span>
-				<MascotAvatar
-					mascotId={entry.team.mascotId}
-					class={members.length > 0
-						? 'size-[clamp(62px,12.5dvh,148px)]'
-						: 'size-[clamp(76px,16dvh,180px)]'}
-				/>
+				{#if teamBadgeImageUrl}
+					<span
+						class="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-4 shadow-lg {members.length >
+						0
+							? 'size-[clamp(62px,12.5dvh,148px)]'
+							: 'size-[clamp(76px,16dvh,180px)]'}"
+						style={`background: radial-gradient(circle at 30% 25%, color-mix(in srgb, ${entry.team.color} 60%, white), ${entry.team.color}); border-color: ${entry.team.color};`}
+					>
+						<img
+							src={teamBadgeImageUrl}
+							alt=""
+							aria-hidden="true"
+							class="size-[84%] object-contain drop-shadow"
+							draggable="false"
+						/>
+					</span>
+				{:else}
+					<MascotAvatar
+						mascotId={entry.team.mascotId}
+						class={members.length > 0
+							? 'size-[clamp(62px,12.5dvh,148px)]'
+							: 'size-[clamp(76px,16dvh,180px)]'}
+					/>
+				{/if}
 				<div class="flex max-w-full flex-col items-center gap-1.5">
 					<div
 						class="max-w-full truncate text-[clamp(24px,3.6dvh,46px)] leading-tight font-black text-white"
@@ -171,12 +206,29 @@
 				>
 					<div class="flex min-w-0 items-center gap-2">
 						<span class="shrink-0 font-mono font-bold text-slate-300">#{entry.rank}</span>
-						<MascotAvatar
-							mascotId={entry.team.mascotId}
-							class="shrink-0 {compactOther
-								? 'size-[clamp(24px,3.2dvh,34px)]'
-								: 'size-[clamp(36px,4.8dvh,52px)]'}"
-						/>
+						{#if teamBadgeImageUrl}
+							<span
+								class="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-2 shadow-xs {compactOther
+									? 'size-[clamp(24px,3.2dvh,34px)]'
+									: 'size-[clamp(36px,4.8dvh,52px)]'}"
+								style={`background: radial-gradient(circle at 30% 25%, color-mix(in srgb, ${entry.team.color} 60%, white), ${entry.team.color}); border-color: ${entry.team.color};`}
+							>
+								<img
+									src={teamBadgeImageUrl}
+									alt=""
+									aria-hidden="true"
+									class="size-[84%] object-contain drop-shadow-sm"
+									draggable="false"
+								/>
+							</span>
+						{:else}
+							<MascotAvatar
+								mascotId={entry.team.mascotId}
+								class="shrink-0 {compactOther
+									? 'size-[clamp(24px,3.2dvh,34px)]'
+									: 'size-[clamp(36px,4.8dvh,52px)]'}"
+							/>
+						{/if}
 						<div class="min-w-0 text-left">
 							<span class="block truncate font-bold">{entry.team.name}</span>
 							{#if members.length > 0}

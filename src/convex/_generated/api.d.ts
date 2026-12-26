@@ -96,6 +96,8 @@ import type * as shared_games_brawl_arena from "../shared/games/brawl_arena.js";
 import type * as shared_games_curriculum from "../shared/games/curriculum.js";
 import type * as shared_games_import_export from "../shared/games/import_export.js";
 import type * as shared_games_registry from "../shared/games/registry.js";
+import type * as shared_games_road_runner from "../shared/games/road_runner.js";
+import type * as shared_games_road_runner_map from "../shared/games/road_runner_map.js";
 import type * as shared_games_types from "../shared/games/types.js";
 import type * as shared_houses from "../shared/houses.js";
 import type * as shared_migration_plan from "../shared/migration_plan.js";
@@ -213,6 +215,8 @@ declare const fullApi: ApiFromModules<{
   "shared/games/curriculum": typeof shared_games_curriculum;
   "shared/games/import_export": typeof shared_games_import_export;
   "shared/games/registry": typeof shared_games_registry;
+  "shared/games/road_runner": typeof shared_games_road_runner;
+  "shared/games/road_runner_map": typeof shared_games_road_runner_map;
   "shared/games/types": typeof shared_games_types;
   "shared/houses": typeof shared_houses;
   "shared/migration_plan": typeof shared_migration_plan;

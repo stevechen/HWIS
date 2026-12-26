@@ -18,6 +18,7 @@
 	} from '@lucide/svelte';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
+	import { isRoadRunnerConfig } from '$convex/shared/games/types';
 	import {
 		CURRICULUM_BOOK_GROUPS,
 		CURRICULUM_UNITS,
@@ -187,11 +188,13 @@
 						<div class="min-w-0">
 							<p class="truncate text-sm font-semibold">{session.title}</p>
 							<p class="text-muted-foreground text-xs">
-								{session.tilesRemaining}/{session.totalTiles} tiles left · {session.teamCount} teams
-								{#if session.classLabel}
-									· {session.classLabel}
-								{/if}
+								{`${session.tilesRemaining}/${session.totalTiles} ${session.templateId === 'road_runner' ? 'Qs' : 'tiles'} left · ${session.teamCount} teams${session.classLabel ? ` · ${session.classLabel}` : ''}`}
 							</p>
+							{#if session.templateId === 'road_runner' && (session.trapLimit ?? 0) > 0}
+								<Badge variant="outline" class="mt-1">
+									{session.trapsTriggered ?? 0}/{session.trapLimit} traps
+								</Badge>
+							{/if}
 						</div>
 						<div class="flex shrink-0 items-center gap-1">
 							<Button size="sm" href={`/esl/games/play/${session._id}`}>
@@ -391,8 +394,17 @@
 						<Card.Header class="pb-3">
 							<Card.Title class="text-base">{preset.title}</Card.Title>
 							<Card.Description class="text-xs">
-								Brawl Arena · {preset.config.boardSize} tiles · {preset.config.defaultTeamCount} teams
-								· {preset.config.chaosEnabled ? 'Chaos On' : 'Chaos Off'}
+								{#if isRoadRunnerConfig(preset.config)}
+									Road Runner · {preset.config.trapLimit > 0
+										? `${preset.config.trapLimit} traps`
+										: 'No trap limit'} · {preset.config.defaultTeamCount} teams · {preset.config
+										.tacoTimeEnabled
+										? 'Taco Time On'
+										: 'Taco Time Off'}
+								{:else}
+									Brawl Arena · {preset.config.boardSize} tiles · {preset.config.defaultTeamCount} teams
+									· {preset.config.chaosEnabled ? 'Chaos On' : 'Chaos Off'}
+								{/if}
 							</Card.Description>
 							<div class="mt-2 flex flex-wrap gap-1.5">
 								<Badge variant="outline">{preset.totalQuestions} questions</Badge>

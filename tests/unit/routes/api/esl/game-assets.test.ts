@@ -24,7 +24,10 @@ vi.mock('$lib/server/convex-url', () => ({
 
 import {
 	clearBrawlAssetServerCache,
-	ALLOWED_BRAWL_ASSET_PATHS
+	ALLOWED_BRAWL_ASSET_PATHS,
+	ALLOWED_ROAD_RUNNER_ASSET_PATHS,
+	readPrivateGameAsset,
+	type GameAssetTemplateSlug
 } from '$lib/server/brawl-arena-assets';
 import { clearEslStaffAuthCache } from '$lib/server/esl-staff-auth';
 import { GET, HEAD } from '$src/routes/api/esl/game-assets/[...path]/+server';
@@ -57,6 +60,10 @@ describe('/api/esl/game-assets/[...path]', () => {
 
 	it('allowlists exactly 106 private Brawl Arena media files', () => {
 		expect(ALLOWED_BRAWL_ASSET_PATHS.size).toBe(106);
+	});
+
+	it('allowlists exactly 79 private Road Runner media files', () => {
+		expect(ALLOWED_ROAD_RUNNER_ASSET_PATHS.size).toBe(79);
 	});
 
 	it('returns 401 with no-store when unauthenticated even for invalid paths', async () => {
@@ -136,6 +143,77 @@ describe('/api/esl/game-assets/[...path]', () => {
 		expect(mp3Res.status).toBe(200);
 		expect(mp3Res.headers.get('content-type')).toBe('audio/mpeg');
 		expect((await mp3Res.arrayBuffer()).byteLength).toBeGreaterThan(0);
+	});
+
+	it('serves Road Runner webp and mp3 assets to active ESL staff', async () => {
+		const expectedMap = readFileSync(
+			join(process.cwd(), 'private', 'games', 'road-runner', 'backgrounds', 'map.webp')
+		);
+		const mapRes = await GET(makeEvent('road-runner/backgrounds/map.webp', { token: 'tok-esl' }));
+		expect(mapRes.status).toBe(200);
+		expect(mapRes.headers.get('content-type')).toBe('image/webp');
+		expect(mapRes.headers.get('cache-control')).toBe('private, max-age=2592000, immutable');
+		expect(mapRes.headers.get('etag')).toMatch(/^"[a-f0-9]{16}"$/);
+		expect(mapRes.headers.get('content-length')).toBe(String(expectedMap.byteLength));
+		expect(new Uint8Array(await mapRes.arrayBuffer())).toEqual(new Uint8Array(expectedMap));
+
+		const expectedMp3 = readFileSync(
+			join(process.cwd(), 'private', 'games', 'road-runner', 'sfx', 'meep-meep.mp3')
+		);
+		const mp3Res = await GET(makeEvent('road-runner/sfx/meep-meep.mp3', { token: 'tok-esl' }));
+		expect(mp3Res.status).toBe(200);
+		expect(mp3Res.headers.get('content-type')).toBe('audio/mpeg');
+		expect(mp3Res.headers.get('content-length')).toBe(String(expectedMp3.byteLength));
+		expect(new Uint8Array(await mp3Res.arrayBuffer())).toEqual(new Uint8Array(expectedMp3));
+	});
+
+	it('enforces auth first for Road Runner assets (401 unauthenticated, 403 forbidden)', async () => {
+		const unauthRes = await GET(makeEvent('road-runner/backgrounds/map.webp'));
+		expect(unauthRes.status).toBe(401);
+		expect(unauthRes.headers.get('cache-control')).toBe('no-store');
+		expect(mockConvexQuery).not.toHaveBeenCalled();
+
+		mockConvexQuery.mockResolvedValueOnce({
+			user: { role: 'student', status: 'active', enrollmentStatus: 'Enrolled' }
+		});
+		const forbiddenRes = await GET(
+			makeEvent('road-runner/sfx/meep-meep.mp3', { token: 'tok-student' })
+		);
+		expect(forbiddenRes.status).toBe(403);
+		expect(forbiddenRes.headers.get('cache-control')).toBe('no-store');
+	});
+
+	it('rejects disallowed Road Runner paths and traversal with 404', async () => {
+		const disallowed = [
+			'road-runner/ASSET_SWAP_GUIDE.md',
+			'road-runner/backgrounds/../backgrounds/map.webp',
+			'road-runner/backgrounds\\map.webp',
+			'road-runner/../brawl-arena/brand/logo.webp',
+			'road-runner/backgrounds/map.svg',
+			'road-runner/backgrounds/missing.webp',
+			'road-runner/dice/green-7.webp',
+			'road-runner/sfx/road-runner-bgm.wav'
+		];
+
+		for (const badPath of disallowed) {
+			const res = await GET(makeEvent(badPath, { token: 'tok-esl' }));
+			expect(res.status, `Expected 404 for ${badPath}`).toBe(404);
+			expect(res.headers.get('cache-control')).toBe('no-store');
+		}
+	});
+
+	it('readPrivateGameAsset rejects traversal and non-allowlisted files', async () => {
+		const badReads: Array<[GameAssetTemplateSlug, string]> = [
+			['road-runner', '../brawl-arena/brand/logo.webp'],
+			['road-runner', 'backgrounds/../backgrounds/map.webp'],
+			['road-runner', 'backgrounds\\map.webp'],
+			['road-runner', 'ASSET_SWAP_GUIDE.md'],
+			['road-runner', 'backgrounds/map.svg'],
+			['brawl-arena', '../road-runner/backgrounds/map.webp']
+		];
+		for (const [slug, relativePath] of badReads) {
+			await expect(readPrivateGameAsset(slug, relativePath)).rejects.toThrow();
+		}
 	});
 
 	it('caches the ESL staff auth decision per token so Convex profile is queried once', async () => {

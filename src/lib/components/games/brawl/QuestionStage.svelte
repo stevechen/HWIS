@@ -23,9 +23,11 @@
 		onRevealOpen,
 		onJudgeOpen,
 		onEndTurn,
-		onSteal
+		onSteal,
+		onPlaySfx,
+		onStopTimerWarn
 	}: {
-		tile: BrawlTile;
+		tile: Pick<BrawlTile, 'label' | 'question'>;
 		teams: TeamState[];
 		attemptingTeamIndex: number;
 		isStealAttempt: boolean;
@@ -42,7 +44,25 @@
 		onJudgeOpen: (correct: boolean) => void;
 		onEndTurn: () => void;
 		onSteal: (teamIndex: number) => void;
+		onPlaySfx?: (kind: 'correct' | 'wrong' | 'timerWarn') => void;
+		onStopTimerWarn?: () => void;
 	} = $props();
+
+	function playStageSfx(kind: 'correct' | 'wrong' | 'timerWarn') {
+		if (onPlaySfx) {
+			onPlaySfx(kind);
+			return;
+		}
+		playSfx(kind);
+	}
+
+	function stopTimerWarnSfx() {
+		if (onStopTimerWarn) {
+			onStopTimerWarn();
+			return;
+		}
+		stopSfx('timerWarn');
+	}
 
 	function promptSizeClass(prompt: string, hasImage: boolean): string {
 		const len = prompt.trim().length;
@@ -114,7 +134,7 @@
 		celebrating = false;
 		reaction = null;
 		clearCelebrateTimer();
-		stopSfx('timerWarn');
+		stopTimerWarnSfx();
 	});
 
 	// Run 1-second tick independently so pausing on wrong-answer / reveal / celebration preserves remaining seconds.
@@ -122,7 +142,7 @@
 		void tile.label;
 		void attemptingTeamIndex;
 		if (duration <= 0 || pendingWrongChoice || answerRevealed || expired || celebrating) {
-			stopSfx('timerWarn');
+			stopTimerWarnSfx();
 			return;
 		}
 
@@ -131,20 +151,20 @@
 			remaining = next;
 			if (warnAt > 0 && next === warnAt && !warned) {
 				warned = true;
-				playSfx('timerWarn');
+				playStageSfx('timerWarn');
 			}
 			if (next === 0) {
 				expired = true;
 				clearInterval(interval);
-				stopSfx('timerWarn');
-				playSfx('wrong');
+				stopTimerWarnSfx();
+				playStageSfx('wrong');
 				if (attemptingSpeaker) triggerReaction('wrong');
 			}
 		}, 1000);
 
 		return () => {
 			clearInterval(interval);
-			stopSfx('timerWarn');
+			stopTimerWarnSfx();
 		};
 	});
 
@@ -156,7 +176,7 @@
 	function handleOptionClick(idx: number) {
 		if (celebrating || pendingWrongChoice || eliminatedOptionIndices.includes(idx)) return;
 		const ok = (tile.question.correctIndices ?? []).includes(idx);
-		playSfx(ok ? 'correct' : 'wrong');
+		playStageSfx(ok ? 'correct' : 'wrong');
 		if (ok && attemptingSpeaker) {
 			celebrating = true;
 			triggerReaction('celebrate');
@@ -173,7 +193,7 @@
 
 	function handleJudgeClick(correct: boolean) {
 		if (celebrating || pendingWrongChoice) return;
-		playSfx(correct ? 'correct' : 'wrong');
+		playStageSfx(correct ? 'correct' : 'wrong');
 		if (correct && attemptingSpeaker) {
 			celebrating = true;
 			triggerReaction('celebrate');

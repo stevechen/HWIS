@@ -2,8 +2,8 @@ import { env } from '$env/dynamic/private';
 import {
 	matchesIfNoneMatch,
 	parseByteRange,
-	readPrivateBrawlAsset,
-	resolveAllowedBrawlAssetPath
+	readPrivateGameAsset,
+	resolveAllowedGameAssetPath
 } from '$lib/server/brawl-arena-assets';
 import { verifyActiveEslStaffToken } from '$lib/server/esl-staff-auth';
 import type { RequestEvent, RequestHandler } from './$types';
@@ -25,14 +25,14 @@ async function handleAssetRequest(event: RequestEvent, isHead: boolean): Promise
 		return new Response('Forbidden', { status: 403, headers: NO_STORE_HEADERS });
 	}
 
-	const resolved = resolveAllowedBrawlAssetPath(event.params.path ?? '');
+	const resolved = resolveAllowedGameAssetPath(event.params.path ?? '');
 	if (!resolved) {
 		return new Response('Not found', { status: 404, headers: NO_STORE_HEADERS });
 	}
 
 	let asset;
 	try {
-		asset = await readPrivateBrawlAsset(resolved.relativePath);
+		asset = await readPrivateGameAsset(resolved.templateSlug, resolved.relativePath);
 	} catch {
 		return new Response('Not found', { status: 404, headers: NO_STORE_HEADERS });
 	}

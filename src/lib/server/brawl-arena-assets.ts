@@ -2,10 +2,22 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BRAWL_ASSETS, BRAWL_ASSET_URL_PREFIX } from '$lib/games/brawl-assets';
+import {
+	ROAD_RUNNER_ASSET_URL_PREFIX,
+	listRoadRunnerAssetUrls
+} from '$lib/games/road-runner-assets';
 
 export type BrawlAssetContentType = 'image/webp' | 'audio/mpeg';
 
+export type GameAssetTemplateSlug = 'brawl-arena' | 'road-runner';
+
 export type ResolvedBrawlAsset = {
+	relativePath: string;
+	contentType: BrawlAssetContentType;
+};
+
+export type ResolvedGameAsset = {
+	templateSlug: GameAssetTemplateSlug;
 	relativePath: string;
 	contentType: BrawlAssetContentType;
 };
@@ -15,11 +27,22 @@ export type CachedPrivateAsset = {
 	etag: string;
 };
 
-const ROUTE_SEGMENT_PREFIX = 'brawl-arena/';
-const URL_STRIP_PREFIX = `${BRAWL_ASSET_URL_PREFIX}/`;
+function collectAllowedRelativePaths(
+	urls: readonly string[],
+	urlPrefix: string
+): ReadonlySet<string> {
+	const stripPrefix = `${urlPrefix}/`;
+	const allowed = new Set<string>();
+	for (const url of urls) {
+		if (url.startsWith(stripPrefix)) {
+			allowed.add(url.slice(stripPrefix.length));
+		}
+	}
+	return allowed;
+}
 
-function collectAllowedRelativePaths(): ReadonlySet<string> {
-	const urls = [
+function collectBrawlUrls(): string[] {
+	return [
 		BRAWL_ASSETS.brand.logo,
 		BRAWL_ASSETS.brand.wordmark,
 		...Object.values(BRAWL_ASSETS.mascots),
@@ -33,17 +56,24 @@ function collectAllowedRelativePaths(): ReadonlySet<string> {
 		...Object.values(BRAWL_ASSETS.sprites),
 		...Object.values(BRAWL_ASSETS.sfx)
 	];
-
-	const allowed = new Set<string>();
-	for (const url of urls) {
-		if (url.startsWith(URL_STRIP_PREFIX)) {
-			allowed.add(url.slice(URL_STRIP_PREFIX.length));
-		}
-	}
-	return allowed;
 }
 
-export const ALLOWED_BRAWL_ASSET_PATHS: ReadonlySet<string> = collectAllowedRelativePaths();
+export const ALLOWED_BRAWL_ASSET_PATHS: ReadonlySet<string> = collectAllowedRelativePaths(
+	collectBrawlUrls(),
+	BRAWL_ASSET_URL_PREFIX
+);
+
+export const ALLOWED_ROAD_RUNNER_ASSET_PATHS: ReadonlySet<string> = collectAllowedRelativePaths(
+	listRoadRunnerAssetUrls(),
+	ROAD_RUNNER_ASSET_URL_PREFIX
+);
+
+const GAME_ASSET_ALLOWLISTS: Record<GameAssetTemplateSlug, ReadonlySet<string>> = {
+	'brawl-arena': ALLOWED_BRAWL_ASSET_PATHS,
+	'road-runner': ALLOWED_ROAD_RUNNER_ASSET_PATHS
+};
+
+const GAME_ASSET_TEMPLATE_SLUGS: readonly GameAssetTemplateSlug[] = ['brawl-arena', 'road-runner'];
 
 const assetCache = new Map<string, CachedPrivateAsset>();
 
@@ -51,40 +81,80 @@ export function clearBrawlAssetServerCache(): void {
 	assetCache.clear();
 }
 
-export function resolveAllowedBrawlAssetPath(routePath: string): ResolvedBrawlAsset | null {
-	if (!routePath.startsWith(ROUTE_SEGMENT_PREFIX)) return null;
-	if (routePath.includes('..') || routePath.includes('\\') || routePath.includes('\0')) {
-		return null;
-	}
+function hasUnsafeRelativePathChars(value: string): boolean {
+	return value.includes('..') || value.includes('\\') || value.includes('\0');
+}
 
-	const relativePath = routePath.slice(ROUTE_SEGMENT_PREFIX.length);
-	if (!ALLOWED_BRAWL_ASSET_PATHS.has(relativePath)) return null;
+function isAllowedAssetExtension(relativePath: string): boolean {
+	return relativePath.endsWith('.webp') || relativePath.endsWith('.mp3');
+}
 
-	if (relativePath.endsWith('.webp')) {
-		return { relativePath, contentType: 'image/webp' };
-	}
-	if (relativePath.endsWith('.mp3')) {
-		return { relativePath, contentType: 'audio/mpeg' };
-	}
+function contentTypeFor(relativePath: string): BrawlAssetContentType | null {
+	if (relativePath.endsWith('.webp')) return 'image/webp';
+	if (relativePath.endsWith('.mp3')) return 'audio/mpeg';
 	return null;
 }
 
-export async function readPrivateBrawlAsset(relativePath: string): Promise<CachedPrivateAsset> {
-	const cached = assetCache.get(relativePath);
+export function resolveAllowedGameAssetPath(routePath: string): ResolvedGameAsset | null {
+	if (hasUnsafeRelativePathChars(routePath)) return null;
+
+	for (const templateSlug of GAME_ASSET_TEMPLATE_SLUGS) {
+		const routeSegmentPrefix = `${templateSlug}/`;
+		if (!routePath.startsWith(routeSegmentPrefix)) continue;
+
+		const relativePath = routePath.slice(routeSegmentPrefix.length);
+		if (!isAllowedAssetExtension(relativePath)) return null;
+		if (!GAME_ASSET_ALLOWLISTS[templateSlug].has(relativePath)) return null;
+
+		const contentType = contentTypeFor(relativePath);
+		if (!contentType) return null;
+
+		return { templateSlug, relativePath, contentType };
+	}
+
+	return null;
+}
+
+export function resolveAllowedBrawlAssetPath(routePath: string): ResolvedBrawlAsset | null {
+	const resolved = resolveAllowedGameAssetPath(routePath);
+	if (!resolved || resolved.templateSlug !== 'brawl-arena') return null;
+	return { relativePath: resolved.relativePath, contentType: resolved.contentType };
+}
+
+export async function readPrivateGameAsset(
+	templateSlug: GameAssetTemplateSlug,
+	relativePath: string
+): Promise<CachedPrivateAsset> {
+	const allowlist: ReadonlySet<string> | undefined = GAME_ASSET_ALLOWLISTS[templateSlug];
+	if (
+		!allowlist ||
+		hasUnsafeRelativePathChars(relativePath) ||
+		!isAllowedAssetExtension(relativePath) ||
+		!allowlist.has(relativePath)
+	) {
+		throw new Error(`Disallowed private game asset path: ${templateSlug}/${relativePath}`);
+	}
+
+	const cacheKey = `${templateSlug}/${relativePath}`;
+	const cached = assetCache.get(cacheKey);
 	if (cached) return cached;
 
-	// Read from `private/games/brawl-arena/` via `node:fs/promises` (never Vite
+	// Read from `private/games/<templateSlug>/` via `node:fs/promises` (never Vite
 	// asset imports, which SvelteKit copies into public `_app/immutable/assets/`).
 	// `svelte.config.js` bundles these `.webp`/`.mp3` files into the Vercel
 	// serverless `.func` bundle so `process.cwd()` resolves them in dev, tests,
 	// and Vercel production alike.
-	const raw = await readFile(join(process.cwd(), 'private', 'games', 'brawl-arena', relativePath));
+	const raw = await readFile(join(process.cwd(), 'private', 'games', templateSlug, relativePath));
 	const bytes = new Uint8Array(raw.byteLength);
 	bytes.set(raw);
 	const etag = `"${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}"`;
 	const entry: CachedPrivateAsset = { bytes, etag };
-	assetCache.set(relativePath, entry);
+	assetCache.set(cacheKey, entry);
 	return entry;
+}
+
+export async function readPrivateBrawlAsset(relativePath: string): Promise<CachedPrivateAsset> {
+	return readPrivateGameAsset('brawl-arena', relativePath);
 }
 
 export function matchesIfNoneMatch(header: string | null, etag: string): boolean {

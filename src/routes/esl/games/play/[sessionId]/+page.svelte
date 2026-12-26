@@ -8,9 +8,17 @@
 		BrawlMiniGameStepAction,
 		TeacherOverrideAction
 	} from '$convex/shared/games/brawl_arena';
+	import {
+		isBrawlArenaConfig,
+		isBrawlArenaState,
+		isRoadRunnerConfig,
+		isRoadRunnerState,
+		type RoadRunnerAction
+	} from '$convex/shared/games/types';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { taipeiDate } from '$lib/esl/time';
 	import BrawlArenaPlay from '$lib/components/games/brawl/BrawlArenaPlay.svelte';
+	import RoadRunnerPlay from '$lib/components/games/road-runner/RoadRunnerPlay.svelte';
 
 	const client = useConvexClient();
 	const sessionId = $derived(page.params.sessionId as Id<'game_sessions'>);
@@ -21,6 +29,20 @@
 
 	let actionError = $state('');
 	let awardingClassroom = $state(false);
+
+	const roadRunnerSession = $derived.by(() => {
+		const data = sessionQuery.data;
+		if (!data) return null;
+		if (!isRoadRunnerConfig(data.config) || !isRoadRunnerState(data.state)) return null;
+		return { data, config: data.config, state: data.state };
+	});
+
+	const brawlSession = $derived.by(() => {
+		const data = sessionQuery.data;
+		if (!data) return null;
+		if (!isBrawlArenaConfig(data.config) || !isBrawlArenaState(data.state)) return null;
+		return { data, config: data.config, state: data.state };
+	});
 
 	async function run(fn: () => Promise<unknown>) {
 		actionError = '';
@@ -61,6 +83,11 @@
 			client.mutation(api.games.sessions.playMiniGameStepMutation, { sessionId, action })
 		);
 	}
+	function handleRoadRunnerAction(action: RoadRunnerAction) {
+		void run(() =>
+			client.mutation(api.games.sessions.playRoadRunnerActionMutation, { sessionId, action })
+		);
+	}
 	function handleOverride(action: TeacherOverrideAction) {
 		void run(() =>
 			client.mutation(api.games.sessions.teacherOverrideMutation, { sessionId, action })
@@ -85,11 +112,16 @@
 			awardingClassroom = false;
 		}
 	}
+
+	function handleExit() {
+		const eslClassId = sessionQuery.data?.eslClassId;
+		void goto(eslClassId ? `/esl/classroom/${eslClassId}` : '/esl/games');
+	}
 </script>
 
 {#if sessionQuery.isLoading}
 	<div class="flex min-h-screen items-center justify-center bg-slate-950 text-white">
-		<p class="text-lg font-bold">Loading Brawl Arena...</p>
+		<p class="text-lg font-bold">Loading Review Game...</p>
 	</div>
 {:else if sessionQuery.error || !sessionQuery.data}
 	<div
@@ -117,34 +149,69 @@
 			{actionError}
 		</div>
 	{/if}
-	<BrawlArenaPlay
-		title={sessionQuery.data.title}
-		classLabel={sessionQuery.data.classLabel}
-		config={sessionQuery.data.config}
-		state={sessionQuery.data.state}
-		imageUrls={sessionQuery.data.imageUrls}
-		teamRosters={sessionQuery.data.teamRosters}
-		studentCharacters={sessionQuery.data.studentCharacters}
-		classroomAward={sessionQuery.data.classroomAward}
-		canAwardClassroom={Boolean(
-			sessionQuery.data.eslClassId && sessionQuery.data.teamRosters?.length
-		)}
-		{awardingClassroom}
-		exitLabel={sessionQuery.data.eslClassId ? 'Back to Classroom' : 'Back to Games'}
-		onAwardWinners={handleAwardWinners}
-		onSelectTile={handleSelectTile}
-		onSubmitMc={handleSubmitMc}
-		onRevealOpen={handleRevealOpen}
-		onJudgeOpen={handleJudgeOpen}
-		onResolveWrong={handleResolveWrong}
-		onMiniGameStep={handleMiniGameStep}
-		onOverride={handleOverride}
-		onPlayAgain={handlePlayAgain}
-		onExit={() =>
-			void goto(
-				sessionQuery.data?.eslClassId
-					? `/esl/classroom/${sessionQuery.data.eslClassId}`
-					: '/esl/games'
+	{#if roadRunnerSession}
+		<RoadRunnerPlay
+			title={roadRunnerSession.data.title}
+			classLabel={roadRunnerSession.data.classLabel}
+			config={roadRunnerSession.config}
+			state={roadRunnerSession.state}
+			imageUrls={roadRunnerSession.data.imageUrls}
+			teamRosters={roadRunnerSession.data.teamRosters}
+			studentCharacters={roadRunnerSession.data.studentCharacters}
+			classroomAward={roadRunnerSession.data.classroomAward}
+			canAwardClassroom={Boolean(
+				roadRunnerSession.data.eslClassId && roadRunnerSession.data.teamRosters?.length
 			)}
-	/>
+			{awardingClassroom}
+			exitLabel={roadRunnerSession.data.eslClassId ? 'Back to Classroom' : 'Back to Games'}
+			onAwardWinners={handleAwardWinners}
+			onAction={handleRoadRunnerAction}
+			onSubmitMc={handleSubmitMc}
+			onRevealOpen={handleRevealOpen}
+			onJudgeOpen={handleJudgeOpen}
+			onResolveWrong={handleResolveWrong}
+			onOverride={handleOverride}
+			onPlayAgain={handlePlayAgain}
+			onExit={handleExit}
+		/>
+	{:else if brawlSession}
+		<BrawlArenaPlay
+			title={brawlSession.data.title}
+			classLabel={brawlSession.data.classLabel}
+			config={brawlSession.config}
+			state={brawlSession.state}
+			imageUrls={brawlSession.data.imageUrls}
+			teamRosters={brawlSession.data.teamRosters}
+			studentCharacters={brawlSession.data.studentCharacters}
+			classroomAward={brawlSession.data.classroomAward}
+			canAwardClassroom={Boolean(
+				brawlSession.data.eslClassId && brawlSession.data.teamRosters?.length
+			)}
+			{awardingClassroom}
+			exitLabel={brawlSession.data.eslClassId ? 'Back to Classroom' : 'Back to Games'}
+			onAwardWinners={handleAwardWinners}
+			onSelectTile={handleSelectTile}
+			onSubmitMc={handleSubmitMc}
+			onRevealOpen={handleRevealOpen}
+			onJudgeOpen={handleJudgeOpen}
+			onResolveWrong={handleResolveWrong}
+			onMiniGameStep={handleMiniGameStep}
+			onOverride={handleOverride}
+			onPlayAgain={handlePlayAgain}
+			onExit={handleExit}
+		/>
+	{:else}
+		<div
+			class="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 p-6 text-center text-white"
+		>
+			<h1 class="text-2xl font-black text-amber-300">Unsupported game template session.</h1>
+			<button
+				type="button"
+				onclick={() => void goto('/esl/games')}
+				class="rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-black text-slate-950"
+			>
+				Back to Review Games
+			</button>
+		</div>
+	{/if}
 {/if}

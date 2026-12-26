@@ -24,6 +24,7 @@
 		MAX_TEAMS,
 		MIN_TEAMS
 	} from '$convex/shared/games/brawl_arena';
+	import { DEFAULT_ROAD_RUNNER_CONFIG } from '$convex/shared/games/road_runner';
 	import {
 		CURRICULUM_BOOK_GROUPS,
 		curriculumBookForClass,
@@ -33,9 +34,21 @@
 		isPresetTopicTag,
 		PRESET_TOPIC_LABELS
 	} from '$convex/shared/games/curriculum';
-	import type { BrawlArenaConfig } from '$convex/shared/games/types';
+	import {
+		isRoadRunnerConfig,
+		type BrawlArenaConfig,
+		type GameConfig,
+		type GameTemplateId,
+		type RoadRunnerConfig,
+		type RoadRunnerDiceColor,
+		type RoadRunnerGameClockMin,
+		type RoadRunnerTrapLimit
+	} from '$convex/shared/games/types';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
+	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 	import { ARCADE_MASCOTS, DEFAULT_TEAM_NAMES } from '$lib/games/mascots';
+	import { ROAD_RUNNER_ASSETS } from '$lib/games/road-runner-assets';
+	import { getTemplateLabel } from '$lib/games/templates';
 
 	interface GroupTeamInput {
 		id: string;
@@ -76,6 +89,7 @@
 	}: Props = $props();
 
 	const client = useConvexClient();
+	const TEMPLATE_IDS: readonly GameTemplateId[] = ['brawl_arena', 'road_runner'];
 
 	const mySetsQuery = useEslQuery(api.games.sets.listMySets, () => ({}));
 	const librarySetsQuery = useEslQuery(api.games.sets.listLibrarySets, () => ({}));
@@ -85,6 +99,11 @@
 	}));
 
 	let useClassroomGroups = $state(true);
+	let selectedTemplateId = $state<GameTemplateId>('brawl_arena');
+	let rrTrapLimit = $state<RoadRunnerTrapLimit>(DEFAULT_ROAD_RUNNER_CONFIG.trapLimit);
+	let rrDiceColor = $state<RoadRunnerDiceColor>(DEFAULT_ROAD_RUNNER_CONFIG.diceColor);
+	let rrGameClockMin = $state<RoadRunnerGameClockMin>(DEFAULT_ROAD_RUNNER_CONFIG.gameClockMin);
+	let rrTacoTimeEnabled = $state<boolean>(DEFAULT_ROAD_RUNNER_CONFIG.tacoTimeEnabled);
 	let standaloneTeamCount = $state(DEFAULT_BRAWL_CONFIG.defaultTeamCount);
 	let selectedBookOverride = $state<string | null>(null);
 	let showAllSets = $state(false);
@@ -224,23 +243,89 @@
 		}
 	}
 
+	function parseTrapLimit(value: string): RoadRunnerTrapLimit {
+		switch (value) {
+			case '0':
+				return 0;
+			case '4':
+				return 4;
+			case '8':
+				return 8;
+			default:
+				return 6;
+		}
+	}
+
+	function parseDiceColor(value: string): RoadRunnerDiceColor {
+		if (value === 'pink' || value === 'cyan') return value;
+		return 'green';
+	}
+
+	function parseGameClockMin(value: string): RoadRunnerGameClockMin {
+		switch (value) {
+			case '5':
+				return 5;
+			case '10':
+				return 10;
+			case '15':
+				return 15;
+			case '20':
+				return 20;
+			default:
+				return 0;
+		}
+	}
+
+	function buildRoadRunnerConfig(teamCount: number): RoadRunnerConfig {
+		return {
+			...DEFAULT_ROAD_RUNNER_CONFIG,
+			trapLimit: rrTrapLimit,
+			diceColor: rrDiceColor,
+			gameClockMin: rrGameClockMin,
+			tacoTimeEnabled: rrTacoTimeEnabled,
+			defaultTeamCount: teamCount
+		};
+	}
+
 	async function launchPreset(preset: (typeof presets)[number]) {
 		if (preset.totalQuestions === 0 || launching) return;
 		launching = true;
 		errorMessage = null;
 		try {
 			const { teams, teamRosters } = buildLaunchTeams();
-			const boardSize = clampBoardSize(preset.config.boardSize, preset.totalQuestions);
-			const config: BrawlArenaConfig = {
-				...preset.config,
-				boardSize,
-				defaultTeamCount: teams.length
-			};
+			const sameTemplate = preset.templateId === selectedTemplateId;
+			let config: GameConfig;
+			if (sameTemplate) {
+				if (isRoadRunnerConfig(preset.config)) {
+					config = {
+						...preset.config,
+						defaultTeamCount: teams.length
+					};
+				} else {
+					const boardSize = clampBoardSize(preset.config.boardSize, preset.totalQuestions);
+					const brawlConfig: BrawlArenaConfig = {
+						...preset.config,
+						boardSize,
+						defaultTeamCount: teams.length
+					};
+					config = brawlConfig;
+				}
+			} else if (selectedTemplateId === 'road_runner') {
+				config = buildRoadRunnerConfig(teams.length);
+			} else {
+				const boardSize = computeFairDefaultBoardSize(teams.length, preset.totalQuestions);
+				const brawlConfig: BrawlArenaConfig = {
+					...DEFAULT_BRAWL_CONFIG,
+					boardSize,
+					defaultTeamCount: teams.length
+				};
+				config = brawlConfig;
+			}
 			const sessionId = await client.mutation(api.games.sessions.launchSession, {
 				title: preset.title,
-				templateId: preset.templateId,
+				templateId: sameTemplate ? preset.templateId : selectedTemplateId,
 				sourceSetIds: [...preset.setIds],
-				presetId: preset._id,
+				...(sameTemplate ? { presetId: preset._id } : {}),
 				eslClassId: classId,
 				config,
 				teams,
@@ -263,12 +348,18 @@
 		errorMessage = null;
 		try {
 			const { teams, teamRosters } = buildLaunchTeams();
-			const boardSize = computeFairDefaultBoardSize(teams.length, totalQuestions);
-			const config: BrawlArenaConfig = {
-				...DEFAULT_BRAWL_CONFIG,
-				boardSize,
-				defaultTeamCount: teams.length
-			};
+			let config: GameConfig;
+			if (selectedTemplateId === 'road_runner') {
+				config = buildRoadRunnerConfig(teams.length);
+			} else {
+				const boardSize = computeFairDefaultBoardSize(teams.length, totalQuestions);
+				const brawlConfig: BrawlArenaConfig = {
+					...DEFAULT_BRAWL_CONFIG,
+					boardSize,
+					defaultTeamCount: teams.length
+				};
+				config = brawlConfig;
+			}
 			const title =
 				setsToLaunch.length === 1
 					? setsToLaunch[0].title
@@ -276,7 +367,7 @@
 
 			const sessionId = await client.mutation(api.games.sessions.launchSession, {
 				title,
-				templateId: 'brawl_arena',
+				templateId: selectedTemplateId,
 				sourceSetIds: setsToLaunch.map((set) => set._id),
 				eslClassId: classId,
 				config,
@@ -285,7 +376,10 @@
 			});
 			await goto(`/esl/games/play/${sessionId}`);
 		} catch (error) {
-			errorMessage = error instanceof Error ? error.message : 'Could not launch Brawl Arena.';
+			errorMessage =
+				error instanceof Error
+					? error.message
+					: `Could not launch ${getTemplateLabel(selectedTemplateId)}.`;
 		} finally {
 			launching = false;
 		}
@@ -340,6 +434,152 @@
 				<X class="size-5" aria-hidden="true" />
 			</button>
 		</header>
+
+		<!-- Pinned Game Template Picker -->
+		<section
+			aria-label="Choose game template"
+			class="shrink-0 border-b border-slate-800 bg-slate-900/95 px-5 py-3"
+		>
+			<div class="mb-2 flex items-center justify-between gap-2">
+				<span class="text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+					1. Choose Game Template
+				</span>
+				<span class="text-[11px] font-semibold text-amber-300">
+					Launching {getTemplateLabel(selectedTemplateId)}
+				</span>
+			</div>
+			<div class="grid grid-cols-2 gap-2.5" role="group" aria-label="Game template">
+				{#each TEMPLATE_IDS as id (id)}
+					{@const active = selectedTemplateId === id}
+					<button
+						type="button"
+						data-testid={`classroom.games.template-${id}`}
+						aria-pressed={active}
+						onclick={() => (selectedTemplateId = id)}
+						class="group relative overflow-hidden rounded-xl border-2 text-left transition-all select-none {active
+							? 'border-amber-400 bg-amber-500/10 ring-2 ring-amber-400/35'
+							: 'border-slate-700 bg-slate-950/80 hover:border-slate-500'}"
+					>
+						<div class="relative h-14 w-full overflow-hidden bg-slate-950">
+							{#if id === 'brawl_arena'}
+								<img
+									src={BRAWL_ASSETS.backgrounds.board}
+									alt=""
+									aria-hidden="true"
+									class="size-full object-cover"
+								/>
+								<div
+									aria-hidden="true"
+									class="absolute inset-0 flex items-center justify-center bg-slate-950/35"
+								>
+									<img
+										src={BRAWL_ASSETS.brand.wordmark}
+										alt=""
+										aria-hidden="true"
+										class="h-8 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
+									/>
+								</div>
+							{:else}
+								<img
+									src={ROAD_RUNNER_ASSETS.backgrounds.map}
+									alt=""
+									aria-hidden="true"
+									class="size-full object-cover"
+								/>
+								<div
+									aria-hidden="true"
+									class="absolute inset-0 flex items-center justify-between bg-slate-950/25 px-3"
+								>
+									<img
+										src={ROAD_RUNNER_ASSETS.characters.roadrunnerRunA}
+										alt=""
+										aria-hidden="true"
+										class="h-11 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
+									/>
+									<img
+										src={ROAD_RUNNER_ASSETS.characters.coyoteQa}
+										alt=""
+										aria-hidden="true"
+										class="h-12 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
+									/>
+								</div>
+							{/if}
+						</div>
+						<div class="flex items-center justify-between gap-1.5 px-2.5 py-1.5">
+							<span class="truncate text-xs font-black text-white">{getTemplateLabel(id)}</span>
+							{#if active}
+								<span
+									class="shrink-0 rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950"
+								>
+									Selected
+								</span>
+							{/if}
+						</div>
+					</button>
+				{/each}
+			</div>
+
+			{#if selectedTemplateId === 'road_runner'}
+				<div class="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+					<label class="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-400">
+						<span>Traps</span>
+						<select
+							aria-label="Road Runner trap limit"
+							data-testid="classroom.games.rr-trap-limit"
+							value={String(rrTrapLimit)}
+							onchange={(event) => (rrTrapLimit = parseTrapLimit(event.currentTarget.value))}
+							class="h-7 rounded-md border border-slate-700 bg-slate-950 px-1.5 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none"
+						>
+							<option value="6">6 traps</option>
+							<option value="4">4 traps</option>
+							<option value="8">8 traps</option>
+							<option value="0">No trap limit</option>
+						</select>
+					</label>
+					<label class="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-400">
+						<span>Dice</span>
+						<select
+							aria-label="Road Runner dice color"
+							data-testid="classroom.games.rr-dice-color"
+							value={rrDiceColor}
+							onchange={(event) => (rrDiceColor = parseDiceColor(event.currentTarget.value))}
+							class="h-7 rounded-md border border-slate-700 bg-slate-950 px-1.5 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none"
+						>
+							<option value="green">Green</option>
+							<option value="pink">Pink</option>
+							<option value="cyan">Cyan</option>
+						</select>
+					</label>
+					<label class="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-400">
+						<span>Clock</span>
+						<select
+							aria-label="Road Runner game clock"
+							data-testid="classroom.games.rr-clock"
+							value={String(rrGameClockMin)}
+							onchange={(event) => (rrGameClockMin = parseGameClockMin(event.currentTarget.value))}
+							class="h-7 rounded-md border border-slate-700 bg-slate-950 px-1.5 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none"
+						>
+							<option value="0">No clock</option>
+							<option value="5">5 min</option>
+							<option value="10">10 min</option>
+							<option value="15">15 min</option>
+							<option value="20">20 min</option>
+						</select>
+					</label>
+					<label
+						class="mt-3.5 flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2 text-xs font-semibold text-slate-200 select-none hover:bg-slate-800"
+					>
+						<input
+							type="checkbox"
+							bind:checked={rrTacoTimeEnabled}
+							data-testid="classroom.games.rr-taco-time"
+							class="size-3.5 accent-amber-400"
+						/>
+						<span>Taco Time</span>
+					</label>
+				</div>
+			{/if}
+		</section>
 
 		<!-- Scrollable Body -->
 		<div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
@@ -459,6 +699,14 @@
 										>
 											{session.status === 'active' ? 'Paused / Active' : 'Finished'}
 										</span>
+										<span
+											class="rounded-full px-2 py-0.5 font-semibold {session.templateId ===
+											'road_runner'
+												? 'bg-amber-500/20 text-amber-200'
+												: 'bg-sky-500/20 text-sky-200'}"
+										>
+											{getTemplateLabel(session.templateId)}
+										</span>
 										<span class="text-slate-400">{session.teamCount} teams</span>
 										{#if session.hasRosters}
 											<span
@@ -494,7 +742,17 @@
 								class="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/65 px-3.5 py-2.5"
 							>
 								<div class="min-w-0 flex-1">
-									<div class="truncate text-sm font-bold text-white">{preset.title}</div>
+									<div class="flex items-center gap-2">
+										<div class="truncate text-sm font-bold text-white">{preset.title}</div>
+										<span
+											class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold {preset.templateId ===
+											'road_runner'
+												? 'bg-amber-500/20 text-amber-200'
+												: 'bg-sky-500/20 text-sky-200'}"
+										>
+											{getTemplateLabel(preset.templateId)}
+										</span>
+									</div>
 									<p class="mt-0.5 text-xs text-slate-400">
 										{preset.totalQuestions} question{preset.totalQuestions === 1 ? '' : 's'}
 										{#if preset.missingCount > 0}
@@ -510,7 +768,11 @@
 									class="inline-flex min-h-9 shrink-0 touch-manipulation items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-black text-slate-950 transition-colors select-none hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
 								>
 									<Swords class="size-3.5" aria-hidden="true" />
-									<span>Launch</span>
+									<span>
+										{preset.templateId === selectedTemplateId
+											? 'Launch'
+											: `Play in ${getTemplateLabel(selectedTemplateId)}`}
+									</span>
 								</button>
 							</div>
 						{/each}
@@ -521,16 +783,26 @@
 			<!-- Question Sets -->
 			<section class="space-y-3">
 				<div class="flex flex-wrap items-center justify-between gap-2">
-					<h3 class="text-xs font-bold tracking-wider text-slate-400 uppercase">
-						Question Sets
-						{#if activeBookTag}
-							<span class="ml-1 font-medium text-emerald-300 normal-case">
-								For {formatTagLabel(activeBookTag)}
-							</span>
-						{:else}
-							<span class="ml-1 font-medium text-slate-400 normal-case">All books</span>
-						{/if}
-					</h3>
+					<div class="flex flex-wrap items-center gap-2">
+						<h3 class="text-xs font-bold tracking-wider text-slate-400 uppercase">
+							Question Sets
+							{#if activeBookTag}
+								<span class="ml-1 font-medium text-emerald-300 normal-case">
+									For {formatTagLabel(activeBookTag)}
+								</span>
+							{:else}
+								<span class="ml-1 font-medium text-slate-400 normal-case">All books</span>
+							{/if}
+						</h3>
+						<span
+							class="rounded-full px-2 py-0.5 text-[10px] font-bold {selectedTemplateId ===
+							'road_runner'
+								? 'bg-amber-500/20 text-amber-200'
+								: 'bg-emerald-500/20 text-emerald-200'}"
+						>
+							→ {getTemplateLabel(selectedTemplateId)}
+						</span>
+					</div>
 
 					<label
 						class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 select-none hover:bg-slate-800"
@@ -634,7 +906,10 @@
 						>
 							<Swords class="size-3.5" aria-hidden="true" />
 							<span>
-								Launch Brawl Arena ({selectedSets.length} set{selectedSets.length === 1 ? '' : 's'})
+								Launch {getTemplateLabel(selectedTemplateId)} ({selectedSets.length} set{selectedSets.length ===
+								1
+									? ''
+									: 's'})
 							</span>
 						</button>
 					</div>
@@ -710,8 +985,12 @@
 								<button
 									type="button"
 									disabled={set.questionCount === 0 || launching}
+									title={`Play in ${getTemplateLabel(selectedTemplateId)}`}
 									onclick={() => void launchFromSets([set])}
-									class="inline-flex min-h-9 shrink-0 touch-manipulation items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition-colors select-none hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+									class="inline-flex min-h-9 shrink-0 touch-manipulation items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors select-none disabled:cursor-not-allowed disabled:opacity-40 {selectedTemplateId ===
+									'road_runner'
+										? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+										: 'bg-emerald-600 text-white hover:bg-emerald-500'}"
 								>
 									<Play class="size-3.5" aria-hidden="true" />
 									<span>Play</span>

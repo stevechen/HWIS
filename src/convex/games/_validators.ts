@@ -34,7 +34,41 @@ export const gameQuestionKindValidator = v.union(
 	v.literal('open_prompt')
 );
 
-export const gameTemplateIdValidator = v.literal('brawl_arena');
+export const gameTemplateIdValidator = v.union(v.literal('brawl_arena'), v.literal('road_runner'));
+
+export const roadRunnerTrapLimitValidator = v.union(
+	v.literal(0),
+	v.literal(4),
+	v.literal(6),
+	v.literal(8)
+);
+
+export const roadRunnerDiceColorValidator = v.union(
+	v.literal('green'),
+	v.literal('pink'),
+	v.literal('cyan')
+);
+
+export const roadRunnerGameClockMinValidator = v.union(
+	v.literal(0),
+	v.literal(5),
+	v.literal(10),
+	v.literal(15),
+	v.literal(20)
+);
+
+export const roadRunnerItemVisualValidator = v.union(
+	v.literal('taco'),
+	v.literal('burrito'),
+	v.literal('crate'),
+	v.literal('can_beans'),
+	v.literal('can_soup'),
+	v.literal('can_meatballs'),
+	v.literal('can_ham'),
+	v.literal('can_empty'),
+	v.literal('can_pineapple'),
+	v.literal('taco_bonus')
+);
 
 export const brawlMiniGameIdValidator = v.union(
 	v.literal('mystery_boxes'),
@@ -77,6 +111,19 @@ export const brawlArenaConfigValidator = v.object({
 	timerSec: v.optional(v.union(v.literal(0), v.literal(15), v.literal(30), v.literal(60))),
 	defaultTeamCount: v.number()
 });
+
+export const roadRunnerConfigValidator = v.object({
+	templateId: v.literal('road_runner'),
+	trapLimit: roadRunnerTrapLimitValidator,
+	tacoTimeEnabled: v.boolean(),
+	recycleQuestions: v.boolean(),
+	timerSec: v.optional(v.union(v.literal(0), v.literal(15), v.literal(30), v.literal(60))),
+	diceColor: roadRunnerDiceColorValidator,
+	gameClockMin: roadRunnerGameClockMinValidator,
+	defaultTeamCount: v.number()
+});
+
+export const gameConfigValidator = v.union(brawlArenaConfigValidator, roadRunnerConfigValidator);
 
 export const teamSetupValidator = v.object({
 	id: v.string(),
@@ -232,6 +279,122 @@ export const brawlArenaStateValidator = v.object({
 	),
 	lastBanner: v.optional(v.string())
 });
+
+export const roadRunnerItemPayloadValidator = v.union(
+	v.object({
+		kind: v.literal('points'),
+		points: v.number(),
+		isGeyserCrate: v.optional(v.boolean())
+	}),
+	v.object({
+		kind: v.literal('trap'),
+		trapKind: v.union(v.literal('anvil'), v.literal('grenade')),
+		penalty: v.number()
+	}),
+	v.object({
+		kind: v.literal('taco_time')
+	})
+);
+
+export const roadRunnerBoardItemValidator = v.object({
+	id: v.string(),
+	nodeId: v.number(),
+	visual: roadRunnerItemVisualValidator,
+	payload: roadRunnerItemPayloadValidator
+});
+
+export const roadRunnerRevealOutcomeKindValidator = v.union(
+	v.literal('empty'),
+	v.literal('points'),
+	v.literal('geyser_crate'),
+	v.literal('anvil_trap'),
+	v.literal('grenade_trap'),
+	v.literal('taco_time_result')
+);
+
+export const roadRunnerPhaseValidator = v.union(
+	v.object({ kind: v.literal('board') }),
+	v.object({
+		kind: v.literal('question'),
+		eliminatedOptionIndices: v.array(v.number()),
+		answerRevealed: v.boolean(),
+		pendingWrongChoice: v.boolean(),
+		attemptingTeamIndex: v.number(),
+		isStealAttempt: v.boolean(),
+		wrongFeedback: v.optional(v.string())
+	}),
+	v.object({
+		kind: v.literal('ready_to_roll'),
+		consumedQuestion: v.boolean()
+	}),
+	v.object({
+		kind: v.literal('moving'),
+		diceRoll: v.number(),
+		reachableNodes: v.array(v.number()),
+		consumedQuestion: v.boolean()
+	}),
+	v.object({
+		kind: v.literal('taco_time'),
+		targetNodeId: v.number(),
+		path: v.array(v.number()),
+		options: v.array(v.number()),
+		consumedQuestion: v.boolean()
+	}),
+	v.object({
+		kind: v.literal('reveal'),
+		outcomeKind: roadRunnerRevealOutcomeKindValidator,
+		path: v.array(v.number()),
+		targetNodeId: v.number(),
+		visual: v.optional(roadRunnerItemVisualValidator),
+		delta: v.number(),
+		label: v.string(),
+		resetToStart: v.boolean(),
+		gameOverByTraps: v.boolean(),
+		consumedQuestion: v.boolean()
+	}),
+	v.object({
+		kind: v.literal('podium'),
+		endedByTraps: v.boolean()
+	})
+);
+
+export const roadRunnerStateValidator = v.object({
+	templateId: v.literal('road_runner'),
+	teams: v.array(teamStateValidator),
+	activeTeamIndex: v.number(),
+	roadRunnerNode: v.number(),
+	trapsTriggered: v.number(),
+	items: v.array(roadRunnerBoardItemValidator),
+	nextItemSeq: v.number(),
+	questions: v.array(questionSnapshotValidator),
+	questionIndex: v.number(),
+	questionsAnsweredCount: v.number(),
+	phase: roadRunnerPhaseValidator,
+	undoStack: v.array(
+		v.object({
+			teams: v.array(teamStateValidator),
+			activeTeamIndex: v.number(),
+			roadRunnerNode: v.number(),
+			trapsTriggered: v.number(),
+			questionIndex: v.number(),
+			questionsAnsweredCount: v.number(),
+			items: v.array(roadRunnerBoardItemValidator),
+			description: v.string()
+		})
+	),
+	lastBanner: v.optional(v.string())
+});
+
+export const roadRunnerActionValidator = v.union(
+	v.object({ kind: v.literal('ask_question') }),
+	v.object({ kind: v.literal('free_roll') }),
+	v.object({ kind: v.literal('roll_dice') }),
+	v.object({ kind: v.literal('move_to_node'), targetNodeId: v.number() }),
+	v.object({ kind: v.literal('pick_taco'), optionIndex: v.number() }),
+	v.object({ kind: v.literal('continue_after_reveal') })
+);
+
+export const gameStateValidator = v.union(brawlArenaStateValidator, roadRunnerStateValidator);
 
 export const MAX_SET_TITLE_LENGTH = 120;
 export const MAX_SET_DESCRIPTION_LENGTH = 500;
