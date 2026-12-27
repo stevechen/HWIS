@@ -496,7 +496,7 @@ describe('GamesDrawerOverlay Road Runner launch', () => {
 				'games/presets:listMyPresets': queryResult([
 					{
 						_id: 'preset_brawl_old',
-						title: 'Saved Brawl Pack',
+						title: 'OD2 Unit 6 Words Review (Brawl Arena)',
 						templateId: 'brawl_arena',
 						setIds: ['set_rr_1', 'set_rr_2'],
 						totalQuestions: 10,
@@ -527,6 +527,7 @@ describe('GamesDrawerOverlay Road Runner launch', () => {
 			expect(mockMutation).toHaveBeenCalledTimes(1);
 			const launchArgs = mockMutation.mock.calls[0][1];
 			expect(launchArgs.templateId).toBe('road_runner');
+			expect(launchArgs.title).toBe('OD2 Unit 6 Words Review');
 			expect(launchArgs.presetId).toBeUndefined();
 			expect(launchArgs.sourceSetIds).toEqual(['set_rr_1', 'set_rr_2']);
 			expect(launchArgs.config).toEqual({

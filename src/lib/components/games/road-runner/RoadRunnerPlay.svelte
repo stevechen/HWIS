@@ -235,6 +235,7 @@
 	<div aria-hidden="true" class="pointer-events-none fixed inset-0 -z-10 bg-stone-950/55"></div>
 
 	<header
+		aria-label={classLabel ? `${title} · ${classLabel}` : title}
 		class="flex shrink-0 flex-wrap items-center justify-between gap-x-[clamp(8px,1vw,16px)] gap-y-[clamp(4px,0.6dvh,8px)] border-b border-amber-500/35 bg-stone-950/90 px-[clamp(10px,1.4vw,22px)] py-[clamp(5px,0.8dvh,10px)] backdrop-blur-md"
 	>
 		<div class="flex min-w-0 flex-1 items-center gap-[clamp(6px,0.8vw,12px)]">
@@ -256,20 +257,6 @@
 				class="h-[clamp(30px,4.2dvh,42px)] w-auto shrink-0 object-contain drop-shadow select-none"
 				draggable="false"
 			/>
-			<div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0">
-				<h1
-					class="max-w-[clamp(140px,28vw,520px)] truncate text-[clamp(17px,2.1dvh,25px)] leading-tight font-black text-amber-300"
-				>
-					{title}
-				</h1>
-				{#if classLabel}
-					<span
-						class="shrink-0 text-[clamp(12px,1.5dvh,16px)] leading-tight font-bold text-stone-300"
-					>
-						· {classLabel}
-					</span>
-				{/if}
-			</div>
 			{#if gameState.lastBanner}
 				<div
 					role="status"

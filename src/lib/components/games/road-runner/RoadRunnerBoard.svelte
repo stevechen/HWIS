@@ -353,95 +353,100 @@
 		{/if}
 	{/each}
 
-	<!-- Layer 6: bottom-right action dock -->
+	<!-- Layer 6: bottom-left action dock (empty rock corner, clear of all stops and items) -->
 	{#if phase.kind === 'board' || phase.kind === 'ready_to_roll' || phase.kind === 'moving'}
-		<div class="absolute right-[clamp(8px,1.4vw,20px)] bottom-[clamp(8px,1.4vw,20px)] z-30">
-			{#if phase.kind === 'board'}
-				<div
-					class="flex items-center gap-3 rounded-2xl border-2 border-amber-500/45 bg-stone-950/92 p-2.5 shadow-2xl backdrop-blur-md"
-				>
-					<img
-						src={ROAD_RUNNER_ASSETS.characters.coyoteQa}
-						alt=""
-						aria-hidden="true"
-						class="h-[clamp(56px,9dvh,104px)] w-auto object-contain drop-shadow select-none"
-						draggable="false"
-					/>
-					<div class="flex flex-col gap-1.5">
-						<span
-							class="self-start rounded-full border border-amber-400/50 bg-amber-400/15 px-2.5 py-0.5 text-[clamp(11px,1.3dvh,14px)] font-black tracking-wide text-amber-200 uppercase"
-						>
-							{activeTeam?.name ?? 'Team'}'s Turn
-						</span>
-						<div class="flex flex-wrap items-center gap-2">
-							<button
-								type="button"
-								data-testid="road-runner.ask-question"
-								onclick={() => onAction({ kind: 'ask_question' })}
-								class="cursor-pointer rounded-xl border-2 border-stone-950 bg-amber-400 px-4 py-2 text-[clamp(14px,1.9dvh,21px)] font-black text-stone-950 shadow-[0_3px_0_#0f172a] hover:bg-amber-300"
-							>
-								Next Question
-							</button>
-							<button
-								type="button"
-								data-testid="road-runner.free-roll"
-								onclick={() => onAction({ kind: 'free_roll' })}
-								class="cursor-pointer rounded-xl border border-amber-500/40 bg-stone-800 px-3 py-1.5 text-[clamp(11px,1.35dvh,15px)] font-bold text-amber-100 hover:bg-stone-700"
-							>
-								Free Roll
-							</button>
-						</div>
-					</div>
-				</div>
-			{:else if phase.kind === 'ready_to_roll'}
-				<div
-					class="flex items-center gap-3 rounded-2xl border-2 border-amber-400/60 bg-stone-950/92 p-2.5 shadow-2xl backdrop-blur-md"
-				>
-					<button
-						type="button"
-						aria-label="Roll dice"
-						disabled={rolling}
-						onclick={startDiceRoll}
-						class="relative flex size-[clamp(56px,9dvh,104px)] cursor-pointer items-center justify-center rounded-2xl border-2 border-amber-400/60 bg-amber-400/15 shadow-[0_0_22px_rgba(250,204,21,0.55)] transition hover:scale-105 disabled:cursor-wait"
+		<div class="[container-type:size] pointer-events-none absolute inset-0 z-30">
+			<div
+				data-testid="road-runner.action-bar"
+				class="pointer-events-auto absolute bottom-[1.8%] left-[1.2%] max-h-[24%] max-w-[36%] overflow-hidden"
+			>
+				{#if phase.kind === 'board'}
+					<div
+						class="flex min-w-0 items-center gap-[clamp(6px,0.8cqw,12px)] rounded-2xl border-2 border-amber-500/45 bg-stone-950/92 p-[clamp(6px,0.8cqw,10px)] shadow-2xl backdrop-blur-md"
 					>
 						<img
-							src={getRoadRunnerDiceFaceUrl(config.diceColor, animatedFace)}
+							src={ROAD_RUNNER_ASSETS.characters.coyoteQa}
 							alt=""
 							aria-hidden="true"
-							class="size-[86%] object-contain select-none {rolling
-								? 'animate-spin'
-								: 'animate-pulse'}"
+							class="h-[clamp(32px,13cqh,96px)] w-auto shrink-0 object-contain drop-shadow select-none"
 							draggable="false"
 						/>
-					</button>
-					<button
-						type="button"
-						data-testid="road-runner.roll-dice"
-						disabled={rolling}
-						onclick={startDiceRoll}
-						class="cursor-pointer rounded-xl border-2 border-stone-950 bg-amber-400 px-4 py-2.5 text-[clamp(16px,2.2dvh,26px)] font-black text-stone-950 shadow-[0_4px_0_#0f172a] hover:bg-amber-300 disabled:cursor-wait disabled:opacity-70"
-					>
-						{rolling ? 'Rolling…' : 'Roll Dice!'}
-					</button>
-				</div>
-			{:else if movingPhase}
-				<div
-					class="flex items-center gap-3 rounded-2xl border-2 border-amber-400/60 bg-stone-950/92 p-2.5 shadow-2xl backdrop-blur-md"
-				>
-					<img
-						src={getRoadRunnerDiceFaceUrl(config.diceColor, movingPhase.diceRoll)}
-						alt={`Rolled ${movingPhase.diceRoll}`}
-						class="size-[clamp(48px,7.6dvh,88px)] object-contain drop-shadow select-none"
-						draggable="false"
-					/>
-					<div
-						data-testid="road-runner.move-instruction"
-						class="max-w-[clamp(220px,26vw,360px)] rounded-xl bg-amber-400/15 px-3 py-1.5 text-[clamp(13px,1.75dvh,19px)] leading-tight font-bold text-amber-100"
-					>
-						{movingInstruction}
+						<div class="flex min-w-0 flex-col gap-[clamp(3px,0.8cqh,8px)]">
+							<span
+								class="self-start truncate rounded-full border border-amber-400/50 bg-amber-400/15 px-2 py-0.5 text-[clamp(9px,1.1cqw,13px)] font-black tracking-wide text-amber-200 uppercase"
+							>
+								{activeTeam?.name ?? 'Team'}'s Turn
+							</span>
+							<div class="flex flex-wrap items-center gap-1.5">
+								<button
+									type="button"
+									data-testid="road-runner.ask-question"
+									onclick={() => onAction({ kind: 'ask_question' })}
+									class="cursor-pointer rounded-xl border-2 border-stone-950 bg-amber-400 px-[clamp(8px,1.3cqw,16px)] py-[clamp(3px,0.9cqh,8px)] text-[clamp(10px,1.35cqw,18px)] font-black text-stone-950 shadow-[0_3px_0_#0f172a] hover:bg-amber-300"
+								>
+									Next Question
+								</button>
+								<button
+									type="button"
+									data-testid="road-runner.free-roll"
+									onclick={() => onAction({ kind: 'free_roll' })}
+									class="cursor-pointer rounded-xl border border-amber-500/40 bg-stone-800 px-[clamp(6px,0.9cqw,12px)] py-[clamp(3px,0.7cqh,6px)] text-[clamp(9px,1.1cqw,14px)] font-bold text-amber-100 hover:bg-stone-700"
+								>
+									Free Roll
+								</button>
+							</div>
+						</div>
 					</div>
-				</div>
-			{/if}
+				{:else if phase.kind === 'ready_to_roll'}
+					<div
+						class="flex min-w-0 items-center gap-[clamp(6px,0.8cqw,12px)] rounded-2xl border-2 border-amber-400/60 bg-stone-950/92 p-[clamp(6px,0.8cqw,10px)] shadow-2xl backdrop-blur-md"
+					>
+						<button
+							type="button"
+							aria-label="Roll dice"
+							disabled={rolling}
+							onclick={startDiceRoll}
+							class="relative flex size-[clamp(32px,12cqh,84px)] shrink-0 cursor-pointer items-center justify-center rounded-xl border-2 border-amber-400/60 bg-amber-400/15 shadow-[0_0_18px_rgba(250,204,21,0.55)] transition hover:scale-105 disabled:cursor-wait"
+						>
+							<img
+								src={getRoadRunnerDiceFaceUrl(config.diceColor, animatedFace)}
+								alt=""
+								aria-hidden="true"
+								class="size-[86%] object-contain select-none {rolling
+									? 'animate-spin'
+									: 'animate-pulse'}"
+								draggable="false"
+							/>
+						</button>
+						<button
+							type="button"
+							data-testid="road-runner.roll-dice"
+							disabled={rolling}
+							onclick={startDiceRoll}
+							class="cursor-pointer rounded-xl border-2 border-stone-950 bg-amber-400 px-[clamp(8px,1.4cqw,18px)] py-[clamp(4px,1.1cqh,10px)] text-[clamp(11px,1.6cqw,22px)] font-black whitespace-nowrap text-stone-950 shadow-[0_3px_0_#0f172a] hover:bg-amber-300 disabled:cursor-wait disabled:opacity-70"
+						>
+							{rolling ? 'Rolling…' : 'Roll Dice!'}
+						</button>
+					</div>
+				{:else if movingPhase}
+					<div
+						class="flex min-w-0 items-center gap-[clamp(6px,0.8cqw,12px)] rounded-2xl border-2 border-amber-400/60 bg-stone-950/92 p-[clamp(5px,0.75cqw,10px)] shadow-2xl backdrop-blur-md"
+					>
+						<img
+							src={getRoadRunnerDiceFaceUrl(config.diceColor, movingPhase.diceRoll)}
+							alt={`Rolled ${movingPhase.diceRoll}`}
+							class="size-[clamp(24px,10cqh,68px)] shrink-0 object-contain drop-shadow select-none"
+							draggable="false"
+						/>
+						<div
+							data-testid="road-runner.move-instruction"
+							class="min-w-0 rounded-xl bg-amber-400/15 px-[clamp(6px,0.85cqw,12px)] py-[clamp(3px,0.7cqh,8px)] text-[clamp(9px,1.25cqw,16px)] leading-tight font-bold break-words text-amber-100"
+						>
+							{movingInstruction}
+						</div>
+					</div>
+				{/if}
+			</div>
 		</div>
 	{/if}
 </div>

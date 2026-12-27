@@ -1,3 +1,4 @@
+import '$src/app.css';
 import { page } from 'vite-plus/test/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
@@ -132,6 +133,7 @@ describe('Road Runner Play stage', () => {
 		await expect.element(tracker).toBeInTheDocument();
 		await expect.element(tracker).toMatchTextContent(/0\/6/);
 		await expect.element(page.getByTestId('road-runner.progress')).toMatchTextContent('Q 1/2');
+		await expect.element(page.getByText('Desert Dash')).not.toBeInTheDocument();
 
 		await page.getByTestId('road-runner.ask-question').click();
 		expect(cb.onAction).toHaveBeenCalledWith({ kind: 'ask_question' });
@@ -513,5 +515,66 @@ describe('Road Runner Play stage', () => {
 		await page.getByTestId('road-runner.finish').click();
 		expect(cb.onOverride).toHaveBeenCalledWith({ kind: 'finish_game' });
 		boardView.unmount();
+	});
+
+	it('anchors the dice and move instruction dock in the bottom-left corner without covering road stops or items', async () => {
+		const defaultViewport = { width: window.innerWidth, height: window.innerHeight };
+		await page.viewport(1280, 720);
+		try {
+			const cb = makeCallbacks();
+			const items: RoadRunnerBoardItem[] = [
+				{ id: 'item-18', nodeId: 18, visual: 'taco', payload: { kind: 'points', points: 3 } },
+				{ id: 'item-25', nodeId: 25, visual: 'crate', payload: { kind: 'points', points: 5 } },
+				{ id: 'item-30', nodeId: 30, visual: 'taco', payload: { kind: 'points', points: 2 } },
+				{ id: 'item-31', nodeId: 31, visual: 'burrito', payload: { kind: 'points', points: 3 } },
+				{ id: 'item-32', nodeId: 32, visual: 'can_beans', payload: { kind: 'points', points: 1 } },
+				{ id: 'item-29', nodeId: 29, visual: 'crate', payload: { kind: 'points', points: 5 } }
+			];
+			const state = makeState({
+				roadRunnerNode: 19,
+				items,
+				phase: {
+					kind: 'moving',
+					diceRoll: 6,
+					reachableNodes: [18, 19, 24, 25, 29, 30, 31, 32],
+					consumedQuestion: true
+				}
+			});
+			const view = renderPlay(state, cb);
+
+			await expect.element(page.getByTestId('road-runner.move-instruction')).toBeInTheDocument();
+			const barRect = page.getByTestId('road-runner.action-bar').element().getBoundingClientRect();
+			const boardRect = page.getByTestId('road-runner.board').element().getBoundingClientRect();
+
+			const overlaps = (a: DOMRect, b: DOMRect) =>
+				a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+			expect(barRect.left).toBeGreaterThanOrEqual(boardRect.left);
+			expect(barRect.bottom).toBeLessThanOrEqual(boardRect.bottom);
+			expect(barRect.right).toBeLessThanOrEqual(boardRect.left + boardRect.width * 0.42);
+
+			for (const testId of [
+				'road-runner.node-18',
+				'road-runner.node-19',
+				'road-runner.node-24',
+				'road-runner.node-25',
+				'road-runner.node-29',
+				'road-runner.node-30',
+				'road-runner.node-31',
+				'road-runner.node-32',
+				'road-runner.item-18',
+				'road-runner.item-25',
+				'road-runner.item-29',
+				'road-runner.item-30',
+				'road-runner.item-31',
+				'road-runner.item-32'
+			]) {
+				const rect = page.getByTestId(testId).element().getBoundingClientRect();
+				expect(overlaps(barRect, rect), `${testId} should not overlap action bar`).toBe(false);
+			}
+			view.unmount();
+		} finally {
+			await page.viewport(defaultViewport.width, defaultViewport.height);
+		}
 	});
 });

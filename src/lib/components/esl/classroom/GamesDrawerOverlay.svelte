@@ -276,6 +276,11 @@
 		}
 	}
 
+	function stripTemplateSuffix(title: string): string {
+		const stripped = title.replace(/\s*\((Brawl Arena|Road Runner)\)\s*$/i, '').trim();
+		return stripped || title;
+	}
+
 	function buildRoadRunnerConfig(teamCount: number): RoadRunnerConfig {
 		return {
 			...DEFAULT_ROAD_RUNNER_CONFIG,
@@ -322,7 +327,7 @@
 				config = brawlConfig;
 			}
 			const sessionId = await client.mutation(api.games.sessions.launchSession, {
-				title: preset.title,
+				title: sameTemplate ? preset.title : stripTemplateSuffix(preset.title),
 				templateId: sameTemplate ? preset.templateId : selectedTemplateId,
 				sourceSetIds: [...preset.setIds],
 				...(sameTemplate ? { presetId: preset._id } : {}),
