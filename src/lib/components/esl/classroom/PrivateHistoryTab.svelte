@@ -98,6 +98,8 @@
 		return [...dates].sort((a, b) => b.localeCompare(a));
 	});
 
+	const studentById = $derived(new Map(filteredStudents.map((student) => [student._id, student])));
+
 	const entryByStudentId = $derived.by(() => {
 		const map = new SvelteMap<Id<'esl_students'>, SessionEntry>();
 		for (const entry of sessionQuery.data?.entries ?? []) {
@@ -586,7 +588,12 @@
 																{isPositive ? '+' : '−'}{ev.points}
 															</span>
 															<span class={['font-medium', reversed && 'line-through']}>
-																{ev.label}
+																{ev.label}{#if row.kind === 'redemption' && row.event.swapWithStudentId}
+																	{@const partner = studentById.get(row.event.swapWithStudentId)}
+																	(with {labelByStudentId.get(row.event.swapWithStudentId) ??
+																		(partner
+																			? studentDisplayName(partner, labelByStudentId)
+																			: (row.event.swapWithSchoolStudentId ?? ''))}){/if}
 															</span>
 															{#if isRedemption}
 																<span

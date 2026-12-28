@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Shield } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import type { Id } from '$convex/_generated/dataModel';
 	import type { ClassroomAttendance } from '$convex/shared/esl_classroom';
@@ -36,6 +37,8 @@
 		selected: ReadonlySet<StudentId>;
 		topPerformerIds: ReadonlySet<string>;
 		absentLastClassIds?: ReadonlySet<StudentId>;
+		protectedStudentIds?: ReadonlySet<StudentId>;
+		seatSwapSourceId?: StudentId | null;
 		seatEffects: ReadonlyMap<StudentId, SeatEffectState>;
 		missCountsByStudent: ReadonlyMap<StudentId, { m: number; w: number }>;
 		groupTeamByStudentId: ReadonlyMap<StudentId, GroupBadgeInfo>;
@@ -78,6 +81,8 @@
 		selected,
 		topPerformerIds,
 		absentLastClassIds = new Set<StudentId>(),
+		protectedStudentIds = new Set<StudentId>(),
+		seatSwapSourceId = null,
 		seatEffects,
 		missCountsByStudent,
 		groupTeamByStudentId,
@@ -322,6 +327,12 @@
 								{@const balance = getSpendableBalance(student._id)}
 								{@const misses = missCountsByStudent.get(student._id)}
 								{@const isSelected = selected.has(student._id)}
+								{@const isProtected =
+									effectiveSeatMode === 'regular' && protectedStudentIds.has(student._id)}
+								{@const isSwapMode = seatSwapSourceId !== null}
+								{@const isSwapSource = seatSwapSourceId === student._id}
+								{@const isSwapLocked = isSwapMode && !isSwapSource && isProtected}
+								{@const isSwapEligible = isSwapMode && !isSwapSource && !isProtected}
 								{@const name = studentDisplayName(student, labelByStudentId)}
 								{@const effect = seatEffects.get(student._id)}
 								{@const groupInfo =
@@ -335,15 +346,22 @@
 									<button
 										type="button"
 										draggable="false"
-										style:border-color={groupInfo && !isSelected && !effect
+										disabled={isSwapSource || isSwapLocked}
+										style:border-color={groupInfo && !isSelected && !effect && !isSwapMode
 											? groupInfo.team.color
 											: undefined}
 										class={[
 											'classroom-seat-btn focus-visible:ring-ring pointer-events-auto relative block size-full touch-manipulation rounded-lg border-2 bg-transparent text-left transition select-none focus:outline-none focus-visible:ring-2',
-											isSelected
-												? 'border-emerald-400 bg-emerald-400/10 ring-1 ring-emerald-400/80'
-												: 'border-transparent hover:border-emerald-400/60 hover:bg-white/5',
-											attState.att === 'absent' && 'opacity-55',
+											isSwapSource
+												? 'border-amber-400 bg-amber-400/20 ring-2 ring-amber-400'
+												: isSwapLocked
+													? 'cursor-not-allowed border-slate-500/50 bg-slate-900/25 opacity-40'
+													: isSwapEligible
+														? 'cursor-pointer border-amber-300/80 bg-amber-400/10 hover:border-amber-300 hover:bg-amber-400/25'
+														: isSelected
+															? 'border-emerald-400 bg-emerald-400/10 ring-1 ring-emerald-400/80'
+															: 'border-transparent hover:border-emerald-400/60 hover:bg-white/5',
+											attState.att === 'absent' && !isSwapEligible && !isSwapLocked && 'opacity-55',
 											effect?.kind === 'positive' &&
 												'animate-seat-positive-hit z-10 border-emerald-500',
 											effect?.kind === 'negative' &&
@@ -351,15 +369,23 @@
 											effect?.kind === 'redeem' && 'animate-seat-reverse-hit z-10 border-amber-500',
 											effect?.kind === 'reverse' && 'animate-seat-reverse-hit border-slate-400'
 										]}
-										aria-pressed={isSelected}
-										aria-label={`${name}${attState.att ? `, ${attState.att === 'excused_late' ? 'excused late' : attState.att}` : ''}${lateTime ? ` at ${lateTime}` : ''}${balance !== 0 ? `, ${balance} points` : ''}`}
+										aria-pressed={isSwapMode ? undefined : isSelected}
+										aria-label={`${name}${attState.att ? `, ${attState.att === 'excused_late' ? 'excused late' : attState.att}` : ''}${lateTime ? ` at ${lateTime}` : ''}${balance !== 0 ? `, ${balance} points` : ''}${isProtected ? ', protected' : ''}`}
 										data-paint-student-id={student._id}
 										data-attendance={attState.att ?? 'unmarked'}
 										data-seat-effect={effect?.kind ?? ''}
+										data-seat-protected={isProtected ? 'true' : 'false'}
+										data-seat-swap-state={isSwapMode
+											? isSwapSource
+												? 'source'
+												: isSwapLocked
+													? 'protected'
+													: 'eligible'
+											: ''}
 										onclick={(event) => onSeatClick(event, student._id)}
 										onpointerdown={(event) => onSeatPointerDown(event, student._id)}
 										oncontextmenu={(event) => {
-											if (canEdit && !rollCallMode && onOpenCharacterPicker) {
+											if (canEdit && !rollCallMode && !isSwapMode && onOpenCharacterPicker) {
 												event.preventDefault();
 												onOpenCharacterPicker(student._id);
 											}
@@ -416,6 +442,31 @@
 													]}
 													aria-hidden="true"
 												></span>
+											{/if}
+
+											{#if isSwapSource}
+												<span
+													class="rounded bg-amber-500 px-1 py-[1px] text-[9px] leading-none font-bold text-white shadow-xs"
+												>
+													Moving
+												</span>
+											{:else if isSwapLocked}
+												<span
+													class="inline-flex items-center gap-0.5 rounded bg-slate-700/90 px-1 py-[1px] text-[9px] leading-none font-bold text-white shadow-xs"
+													title="Protected from seat changes this period"
+													data-testid={`seat-protected.${student._id}`}
+												>
+													<Shield class="size-2.5" aria-hidden="true" />
+													Protected
+												</span>
+											{:else if isProtected}
+												<span
+													class="inline-flex items-center gap-0.5 rounded bg-amber-500/90 px-1 py-[1px] text-[9px] leading-none font-bold text-white shadow-xs"
+													title="Protected from seat changes this period"
+													data-testid={`seat-protected.${student._id}`}
+												>
+													<Shield class="size-2.5" aria-hidden="true" />
+												</span>
 											{/if}
 
 											{#if isReturning}

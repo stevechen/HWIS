@@ -88,6 +88,7 @@ const redemptionEventBackupValidator = v.object({
 	isTemp: v.boolean(),
 	prevCharacterId: v.optional(v.string()),
 	newCharacterId: v.optional(v.string()),
+	swapWithSchoolStudentId: v.optional(v.string()),
 	at: v.number(),
 	reversedAt: v.optional(v.number())
 });
@@ -253,6 +254,7 @@ type ClassroomBackupRecord =
 				isTemp: boolean;
 				prevCharacterId?: string;
 				newCharacterId?: string;
+				swapWithSchoolStudentId?: string;
 				at: number;
 				reversedAt?: number;
 			}[];
@@ -510,19 +512,33 @@ export const exportClassroomPage = query({
 					at: ev.at,
 					...(ev.reversedAt !== undefined ? { reversedAt: ev.reversedAt } : {})
 				}));
-				const redemptionEvents = doc.redemptionEvents?.map((ev) => ({
-					eventId: ev.eventId,
-					opId: ev.opId,
-					schoolStudentId: ev.schoolStudentId,
-					points: ev.points,
-					...(ev.rewardId !== undefined ? { rewardId: ev.rewardId } : {}),
-					label: ev.label,
-					isTemp: ev.isTemp,
-					...(ev.prevCharacterId !== undefined ? { prevCharacterId: ev.prevCharacterId } : {}),
-					...(ev.newCharacterId !== undefined ? { newCharacterId: ev.newCharacterId } : {}),
-					at: ev.at,
-					...(ev.reversedAt !== undefined ? { reversedAt: ev.reversedAt } : {})
-				}));
+				const redemptionEvents = doc.redemptionEvents
+					? await Promise.all(
+							doc.redemptionEvents.map(async (ev) => {
+								let swapWithSchoolStudentId = ev.swapWithSchoolStudentId;
+								if (!swapWithSchoolStudentId && ev.swapWithStudentId) {
+									const partner = await ctx.db.get(ev.swapWithStudentId);
+									swapWithSchoolStudentId = partner?.schoolStudentId;
+								}
+								return {
+									eventId: ev.eventId,
+									opId: ev.opId,
+									schoolStudentId: ev.schoolStudentId,
+									points: ev.points,
+									...(ev.rewardId !== undefined ? { rewardId: ev.rewardId } : {}),
+									label: ev.label,
+									isTemp: ev.isTemp,
+									...(ev.prevCharacterId !== undefined
+										? { prevCharacterId: ev.prevCharacterId }
+										: {}),
+									...(ev.newCharacterId !== undefined ? { newCharacterId: ev.newCharacterId } : {}),
+									...(swapWithSchoolStudentId !== undefined ? { swapWithSchoolStudentId } : {}),
+									at: ev.at,
+									...(ev.reversedAt !== undefined ? { reversedAt: ev.reversedAt } : {})
+								};
+							})
+						)
+					: undefined;
 				records.push({
 					table: 'esl_classroom_sessions',
 					classKey: ck,
@@ -1003,6 +1019,20 @@ export const restoreClassroomBatch = mutation({
 							ev.schoolStudentId
 						);
 						if (!student) continue;
+						let swapWithStudentId: Id<'esl_students'> | undefined;
+						let swapWithSchoolStudentId: string | undefined;
+						if (ev.swapWithSchoolStudentId !== undefined) {
+							const partner = await resolveStudent(
+								ctx,
+								semester.year,
+								klass.cohortId,
+								ev.swapWithSchoolStudentId
+							);
+							if (partner) {
+								swapWithStudentId = partner._id;
+								swapWithSchoolStudentId = ev.swapWithSchoolStudentId;
+							}
+						}
 						redemptionEvents.push({
 							eventId: ev.eventId,
 							opId: ev.opId,
@@ -1014,6 +1044,9 @@ export const restoreClassroomBatch = mutation({
 							isTemp: ev.isTemp,
 							...(ev.prevCharacterId !== undefined ? { prevCharacterId: ev.prevCharacterId } : {}),
 							...(ev.newCharacterId !== undefined ? { newCharacterId: ev.newCharacterId } : {}),
+							...(swapWithStudentId !== undefined
+								? { swapWithStudentId, swapWithSchoolStudentId }
+								: {}),
 							at: ev.at,
 							by: viewer._id,
 							...(ev.reversedAt !== undefined

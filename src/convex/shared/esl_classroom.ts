@@ -1,4 +1,5 @@
 import type { EslClassType } from './esl_cohorts';
+import type { SeatPlacement } from './esl_seating';
 import { ESL_PERIODS } from './esl_timetable';
 import type { ScheduleDayRow } from './esl_schedule_join';
 
@@ -201,9 +202,91 @@ export type ClassroomViewMode = '3d' | 'grid';
 export const DEFAULT_CLASSROOM_VIEW_MODE: ClassroomViewMode = '3d';
 
 export const SYSTEM_CHANGE_CHARACTER_REWARD_ID = 'rew-character';
+export const SYSTEM_CHANGE_SEATS_REWARD_ID = 'rew-seats';
 
 export function isChangeCharacterRewardId(id?: string): boolean {
 	return id === SYSTEM_CHANGE_CHARACTER_REWARD_ID;
+}
+
+export function isChangeSeatsRewardId(id?: string): boolean {
+	return id === SYSTEM_CHANGE_SEATS_REWARD_ID;
+}
+
+export interface SeatSwapRedemptionLike<StudentId extends string = string> {
+	eventId: string;
+	studentId: StudentId;
+	swapWithStudentId?: StudentId;
+	at: number;
+	reversedAt?: number;
+}
+
+export type ChangeSeatsBlockReason = 'select_one' | 'not_seated' | 'absent' | 'no_eligible_targets';
+
+export function computeProtectedSeatStudentIds<StudentId extends string>(
+	redemptionEvents?: readonly SeatSwapRedemptionLike<StudentId>[]
+): Set<StudentId> {
+	const protectedIds = new Set<StudentId>();
+	if (!redemptionEvents) return protectedIds;
+	for (const ev of redemptionEvents) {
+		if (ev.reversedAt !== undefined || !ev.swapWithStudentId) continue;
+		protectedIds.add(ev.studentId);
+	}
+	return protectedIds;
+}
+
+export function applySeatChangeRedemptions<StudentId extends string>(
+	baseSeats: readonly SeatPlacement<StudentId>[],
+	redemptionEvents?: readonly SeatSwapRedemptionLike<StudentId>[]
+): SeatPlacement<StudentId>[] {
+	const nextSeats = baseSeats.map((seat) => ({ ...seat }));
+	if (!redemptionEvents || redemptionEvents.length === 0 || nextSeats.length < 2) {
+		return nextSeats;
+	}
+	const activeSwaps = redemptionEvents
+		.filter(
+			(ev): ev is SeatSwapRedemptionLike<StudentId> & { swapWithStudentId: StudentId } =>
+				ev.reversedAt === undefined && ev.swapWithStudentId !== undefined
+		)
+		.sort((a, b) => a.at - b.at || a.eventId.localeCompare(b.eventId));
+
+	if (activeSwaps.length === 0) return nextSeats;
+
+	const indexByStudentId = new Map<StudentId, number>();
+	nextSeats.forEach((seat, index) => {
+		indexByStudentId.set(seat.studentId, index);
+	});
+
+	for (const ev of activeSwaps) {
+		if (ev.studentId === ev.swapWithStudentId) continue;
+		const idxA = indexByStudentId.get(ev.studentId);
+		const idxB = indexByStudentId.get(ev.swapWithStudentId);
+		if (idxA === undefined || idxB === undefined) continue;
+
+		const seatA = nextSeats[idxA];
+		const seatB = nextSeats[idxB];
+		nextSeats[idxA] = { seatId: seatB.seatId, studentId: seatA.studentId, x: seatB.x, y: seatB.y };
+		nextSeats[idxB] = { seatId: seatA.seatId, studentId: seatB.studentId, x: seatA.x, y: seatA.y };
+	}
+
+	return nextSeats;
+}
+
+export function getChangeSeatsBlockReason<StudentId extends string>(args: {
+	targetIds: readonly StudentId[];
+	seatedStudentIds: ReadonlySet<StudentId>;
+	absentStudentIds: ReadonlySet<StudentId>;
+	protectedStudentIds: ReadonlySet<StudentId>;
+}): ChangeSeatsBlockReason | null {
+	if (args.targetIds.length !== 1) return 'select_one';
+	const redeemerId = args.targetIds[0];
+	if (!args.seatedStudentIds.has(redeemerId)) return 'not_seated';
+	if (args.absentStudentIds.has(redeemerId)) return 'absent';
+	for (const candidateId of args.seatedStudentIds) {
+		if (candidateId !== redeemerId && !args.protectedStudentIds.has(candidateId)) {
+			return null;
+		}
+	}
+	return 'no_eligible_targets';
 }
 
 export const DEFAULT_SHORTCUT_CODES = {
@@ -412,7 +495,7 @@ export const DEFAULT_CLASSROOM_REWARDS: readonly ClassroomRewardPreset[] = [
 		shortcutCode: 'KeyE'
 	},
 	{
-		id: 'rew-seats',
+		id: SYSTEM_CHANGE_SEATS_REWARD_ID,
 		label: 'Change seats',
 		points: 45,
 		shortcutCode: 'KeyC'

@@ -18,6 +18,7 @@ import {
 	formatEslMonthDay,
 	GRADE_COLUMNS_BY_SCHEME,
 	isChangeCharacterRewardId,
+	isChangeSeatsRewardId,
 	isDefaultClassroomEntry,
 	isSystemBehaviorId,
 	normalizeTeacherShortcuts,
@@ -29,10 +30,14 @@ import {
 	schemeForClassType,
 	suggestBehaviorShortcutCode,
 	SYSTEM_CHANGE_CHARACTER_REWARD_ID,
+	SYSTEM_CHANGE_SEATS_REWARD_ID,
 	SYSTEM_NO_BOOK_BEHAVIOR_ID,
 	SYSTEM_NO_HW_BEHAVIOR_ID,
 	validateClassroomBehaviors,
-	validateClassroomRewards
+	validateClassroomRewards,
+	applySeatChangeRedemptions,
+	computeProtectedSeatStudentIds,
+	getChangeSeatsBlockReason
 } from '../../../src/convex/shared/esl_classroom';
 
 function makeDayRow(
@@ -503,5 +508,171 @@ describe('ESL classroom pure helpers', () => {
 		const withoutDefault = defaults.filter((preset) => preset.id !== 'pos-active');
 		expect(resolveDoubleTapBehavior(withoutDefault, 'missing-id')?.id).toBe(withoutDefault[0].id);
 		expect(resolveDoubleTapBehavior([])).toBeNull();
+	});
+
+	it('identifies the built-in Change seats reward ID', () => {
+		expect(SYSTEM_CHANGE_SEATS_REWARD_ID).toBe('rew-seats');
+		expect(isChangeSeatsRewardId(SYSTEM_CHANGE_SEATS_REWARD_ID)).toBe(true);
+		expect(isChangeSeatsRewardId('rew-character')).toBe(false);
+		expect(isChangeSeatsRewardId('rew-song')).toBe(false);
+		expect(isChangeSeatsRewardId(undefined)).toBe(false);
+	});
+
+	it('computes protected seat student IDs strictly from active redeemers', () => {
+		const protectedIds = computeProtectedSeatStudentIds([
+			{
+				eventId: 'e1',
+				studentId: 'stu_a',
+				swapWithStudentId: 'stu_b',
+				at: 100
+			},
+			// Non-seat redemption should not protect
+			{
+				eventId: 'e2',
+				studentId: 'stu_c',
+				at: 110
+			},
+			// Reversed swap should not protect stu_d
+			{
+				eventId: 'e3',
+				studentId: 'stu_d',
+				swapWithStudentId: 'stu_b',
+				at: 120,
+				reversedAt: 130
+			},
+			// stu_a has two swaps, only one reversed -> still protected
+			{
+				eventId: 'e4',
+				studentId: 'stu_a',
+				swapWithStudentId: 'stu_c',
+				at: 140,
+				reversedAt: 150
+			}
+		]);
+		expect([...protectedIds]).toEqual(['stu_a']);
+
+		// Reversing e1 removes protection completely
+		const afterAllReversed = computeProtectedSeatStudentIds([
+			{
+				eventId: 'e1',
+				studentId: 'stu_a',
+				swapWithStudentId: 'stu_b',
+				at: 100,
+				reversedAt: 200
+			}
+		]);
+		expect(afterAllReversed.size).toBe(0);
+	});
+
+	it('replays active seat-change redemptions deterministically without mutating baseSeats', () => {
+		const baseSeats = [
+			{ seatId: 'r0c0', studentId: 'stu_a', x: 0, y: 0 },
+			{ seatId: 'r0c1', studentId: 'stu_b', x: 1, y: 0 },
+			{ seatId: 'r0c2', studentId: 'stu_c', x: 2, y: 0 }
+		];
+		const baseSnapshot = baseSeats.map((s) => ({ ...s }));
+
+		// Single swap A <-> B
+		const afterFirst = applySeatChangeRedemptions(baseSeats, [
+			{ eventId: 'e1', studentId: 'stu_a', swapWithStudentId: 'stu_b', at: 100 }
+		]);
+		expect(baseSeats).toEqual(baseSnapshot);
+		expect(afterFirst).toEqual([
+			{ seatId: 'r0c1', studentId: 'stu_a', x: 1, y: 0 },
+			{ seatId: 'r0c0', studentId: 'stu_b', x: 0, y: 0 },
+			{ seatId: 'r0c2', studentId: 'stu_c', x: 2, y: 0 }
+		]);
+
+		// Chained swaps with tied timestamp (ordered by eventId): e1 A<->B, then e2 C<->B
+		// After e1: A@(1,0), B@(0,0), C@(2,0)
+		// After e2: A@(1,0), B@(2,0), C@(0,0)
+		const afterChain = applySeatChangeRedemptions(baseSeats, [
+			{ eventId: 'e2', studentId: 'stu_c', swapWithStudentId: 'stu_b', at: 100 },
+			{ eventId: 'e1', studentId: 'stu_a', swapWithStudentId: 'stu_b', at: 100 },
+			// Non-seat event ignored
+			{ eventId: 'e3', studentId: 'stu_a', at: 105 },
+			// Missing student on chart ignored
+			{ eventId: 'e4', studentId: 'stu_missing', swapWithStudentId: 'stu_a', at: 110 }
+		]);
+		expect(afterChain).toEqual([
+			{ seatId: 'r0c1', studentId: 'stu_a', x: 1, y: 0 },
+			{ seatId: 'r0c2', studentId: 'stu_b', x: 2, y: 0 },
+			{ seatId: 'r0c0', studentId: 'stu_c', x: 0, y: 0 }
+		]);
+
+		// Out-of-order reversal of e1 leaves only e2 (C<->B): A@(0,0), B@(2,0), C@(1,0)
+		const afterReverseFirst = applySeatChangeRedemptions(baseSeats, [
+			{ eventId: 'e1', studentId: 'stu_a', swapWithStudentId: 'stu_b', at: 100, reversedAt: 200 },
+			{ eventId: 'e2', studentId: 'stu_c', swapWithStudentId: 'stu_b', at: 150 }
+		]);
+		expect(afterReverseFirst).toEqual([
+			{ seatId: 'r0c0', studentId: 'stu_a', x: 0, y: 0 },
+			{ seatId: 'r0c2', studentId: 'stu_b', x: 2, y: 0 },
+			{ seatId: 'r0c1', studentId: 'stu_c', x: 1, y: 0 }
+		]);
+	});
+
+	it('computes Change seats block reasons across selection, seating, absence, and protection', () => {
+		const seated = new Set(['stu_a', 'stu_b', 'stu_c']);
+		const empty = new Set<string>();
+
+		expect(
+			getChangeSeatsBlockReason({
+				targetIds: [],
+				seatedStudentIds: seated,
+				absentStudentIds: empty,
+				protectedStudentIds: empty
+			})
+		).toBe('select_one');
+		expect(
+			getChangeSeatsBlockReason({
+				targetIds: ['stu_a', 'stu_b'],
+				seatedStudentIds: seated,
+				absentStudentIds: empty,
+				protectedStudentIds: empty
+			})
+		).toBe('select_one');
+		expect(
+			getChangeSeatsBlockReason({
+				targetIds: ['stu_unseated'],
+				seatedStudentIds: seated,
+				absentStudentIds: empty,
+				protectedStudentIds: empty
+			})
+		).toBe('not_seated');
+		expect(
+			getChangeSeatsBlockReason({
+				targetIds: ['stu_a'],
+				seatedStudentIds: seated,
+				absentStudentIds: new Set(['stu_a']),
+				protectedStudentIds: empty
+			})
+		).toBe('absent');
+		expect(
+			getChangeSeatsBlockReason({
+				targetIds: ['stu_a'],
+				seatedStudentIds: seated,
+				absentStudentIds: empty,
+				protectedStudentIds: new Set(['stu_b', 'stu_c'])
+			})
+		).toBe('no_eligible_targets');
+		// Absent unprotected partner IS eligible
+		expect(
+			getChangeSeatsBlockReason({
+				targetIds: ['stu_a'],
+				seatedStudentIds: seated,
+				absentStudentIds: new Set(['stu_c']),
+				protectedStudentIds: new Set(['stu_b'])
+			})
+		).toBeNull();
+		// Protected redeemer CAN redeem again if another target is unprotected
+		expect(
+			getChangeSeatsBlockReason({
+				targetIds: ['stu_a'],
+				seatedStudentIds: seated,
+				absentStudentIds: empty,
+				protectedStudentIds: new Set(['stu_a', 'stu_b'])
+			})
+		).toBeNull();
 	});
 });

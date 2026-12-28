@@ -1357,4 +1357,327 @@ describe('esl/classroom Convex functions', () => {
 			rerolled.studentCharacters[studentIds[0]]
 		);
 	});
+
+	it('atomically redeems temporary seat changes, enforces per-period protection, validates constraints, and replays on undo/reverse', async () => {
+		const { t, classId, semesterId, studentIds } = await setup();
+		auth('class-teacher');
+
+		// Seed 3 active seated students (and 1 unseated studentIds[3] if present — ensure we have 4 total)
+		let extraStudentId: Id<'esl_students'> | undefined;
+		if (studentIds.length < 4) {
+			extraStudentId = await t.run(async (ctx) => {
+				const cls = await ctx.db.get(classId);
+				if (!cls) throw new Error('Class not found');
+				return await ctx.db.insert('esl_students', {
+					cohortId: cls.cohortId,
+					englishName: 'Unseated Kid',
+					chineseName: '未排座',
+					schoolStudentId: '10099',
+					chineseClass: '01',
+					status: 'active',
+					enrolledAt: Date.now()
+				});
+			});
+		}
+		const stuA = studentIds[0];
+		const stuB = studentIds[1];
+		const stuC = studentIds[2];
+		const unseated = extraStudentId ?? studentIds[3];
+
+		const chartId = await t.mutation(api.esl.seating.createChart, {
+			classId,
+			name: 'Regular Plan',
+			seats: [
+				{ seatId: 'r0c0', studentId: stuA, x: 0, y: 0 },
+				{ seatId: 'r0c1', studentId: stuB, x: 1, y: 0 },
+				{ seatId: 'r0c2', studentId: stuC, x: 2, y: 0 }
+			]
+		});
+		const chartBefore = await t.run((ctx) => ctx.db.get(chartId));
+
+		// Give stuA 100 pts and stuC 100 pts; stuB has 0 pts
+		for (const [sid, opId] of [
+			[stuA, 'sc-earn-a1'],
+			[stuA, 'sc-earn-a2'],
+			[stuA, 'sc-earn-a3'],
+			[stuA, 'sc-earn-a4'],
+			[stuA, 'sc-earn-a5'],
+			[stuC, 'sc-earn-c1'],
+			[stuC, 'sc-earn-c2'],
+			[stuC, 'sc-earn-c3'],
+			[stuC, 'sc-earn-c4'],
+			[stuC, 'sc-earn-c5']
+		] as const) {
+			await t.mutation(api.esl.classroom.awardBehavior, {
+				classId,
+				semesterId,
+				date: '2025-09-01',
+				opId,
+				studentIds: [sid],
+				polarity: 'positive',
+				points: 20,
+				label: 'Bonus',
+				isTemp: true
+			});
+		}
+
+		// Mark stuB absent on 2025-09-02 (target MAY be absent, redeemer may NOT)
+		await t.mutation(api.esl.classroom.saveRollCall, {
+			classId,
+			semesterId,
+			date: '2025-09-02',
+			opId: 'sc-rc-1',
+			updates: [
+				{ studentId: stuA, att: 'present' },
+				{ studentId: stuB, att: 'absent' },
+				{ studentId: stuC, att: 'present' }
+			]
+		});
+
+		// Plain redeemReward rejects rew-seats so callers must use redeemSeatChange
+		await expect(
+			t.mutation(api.esl.classroom.redeemReward, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'sc-plain-blocked',
+				studentIds: [stuA],
+				points: 45,
+				rewardId: 'rew-seats',
+				label: 'Change seats',
+				isTemp: false
+			})
+		).rejects.toThrow(/seat exchange/i);
+
+		// Reject self-swap
+		await expect(
+			t.mutation(api.esl.classroom.redeemSeatChange, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'sc-self',
+				studentId: stuA,
+				targetStudentId: stuA,
+				points: 45,
+				rewardId: 'rew-seats',
+				label: 'Change seats',
+				isTemp: false
+			})
+		).rejects.toThrow(/different student/i);
+
+		// Reject unseated student
+		await expect(
+			t.mutation(api.esl.classroom.redeemSeatChange, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'sc-unseated',
+				studentId: stuA,
+				targetStudentId: unseated,
+				points: 45,
+				rewardId: 'rew-seats',
+				label: 'Change seats',
+				isTemp: false
+			})
+		).rejects.toThrow(/seated/i);
+
+		// Reject absent redeemer
+		await expect(
+			t.mutation(api.esl.classroom.redeemSeatChange, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'sc-absent-redeemer',
+				studentId: stuB,
+				targetStudentId: stuA,
+				points: 45,
+				rewardId: 'rew-seats',
+				label: 'Change seats',
+				isTemp: false
+			})
+		).rejects.toThrow(/absent/i);
+
+		// Reject insufficient balance (give stuA check with >100)
+		await expect(
+			t.mutation(api.esl.classroom.redeemSeatChange, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'sc-poor',
+				studentId: stuA,
+				targetStudentId: stuB,
+				points: 120,
+				rewardId: 'rew-seats',
+				label: 'Change seats',
+				isTemp: false
+			})
+		).rejects.toThrow(/spendable points/i);
+
+		// Unauthorized user rejected
+		auth('class-other');
+		await expect(
+			t.mutation(api.esl.classroom.redeemSeatChange, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'sc-unauth',
+				studentId: stuA,
+				targetStudentId: stuB,
+				points: 45,
+				rewardId: 'rew-seats',
+				label: 'Change seats',
+				isTemp: false
+			})
+		).rejects.toThrow(/forbidden/i);
+
+		// Valid swap: stuA (present) swaps with stuB (absent target allowed)
+		auth('class-teacher');
+		const swap1 = await t.mutation(api.esl.classroom.redeemSeatChange, {
+			classId,
+			semesterId,
+			date: '2025-09-02',
+			opId: 'sc-swap-1',
+			studentId: stuA,
+			targetStudentId: stuB,
+			points: 45,
+			rewardId: 'rew-seats',
+			label: 'Change seats',
+			isTemp: false
+		});
+		expect(swap1.applied).toBe(true);
+
+		// Idempotent replay with same opId does not double-charge
+		const swap1Dup = await t.mutation(api.esl.classroom.redeemSeatChange, {
+			classId,
+			semesterId,
+			date: '2025-09-02',
+			opId: 'sc-swap-1',
+			studentId: stuA,
+			targetStudentId: stuB,
+			points: 45,
+			rewardId: 'rew-seats',
+			label: 'Change seats',
+			isTemp: false
+		});
+		expect(swap1Dup.applied).toBe(false);
+
+		// Only redeemer paid; permanent seating chart untouched
+		let balances = await t.query(api.esl.classroom.getSemesterBalances, { classId, semesterId });
+		expect(balances[stuA].spendable).toBe(55);
+		expect(balances[stuB]?.spendable ?? 0).toBe(0);
+		const chartAfter = await t.run((ctx) => ctx.db.get(chartId));
+		expect(chartAfter?.seats).toEqual(chartBefore?.seats);
+
+		// Session records swapWithStudentId and swapWithSchoolStudentId
+		const session = await t.query(api.esl.classroom.getSession, { classId, date: '2025-09-02' });
+		const stuBDoc = await t.run((ctx) => ctx.db.get(stuB));
+		expect(session?.redemptionEvents?.[0]).toMatchObject({
+			studentId: stuA,
+			swapWithStudentId: stuB,
+			swapWithSchoolStudentId: stuBDoc?.schoolStudentId,
+			points: 45,
+			rewardId: 'rew-seats'
+		});
+
+		// Protection: stuC trying to displace protected stuA is blocked
+		await expect(
+			t.mutation(api.esl.classroom.redeemSeatChange, {
+				classId,
+				semesterId,
+				date: '2025-09-02',
+				opId: 'sc-blocked',
+				studentId: stuC,
+				targetStudentId: stuA,
+				points: 45,
+				rewardId: 'rew-seats',
+				label: 'Change seats',
+				isTemp: false
+			})
+		).rejects.toThrow(/protected/i);
+
+		// Displaced partner stuB is NOT protected -> stuC can swap with stuB
+		const swap2 = await t.mutation(api.esl.classroom.redeemSeatChange, {
+			classId,
+			semesterId,
+			date: '2025-09-02',
+			opId: 'sc-swap-2',
+			studentId: stuC,
+			targetStudentId: stuB,
+			points: 45,
+			rewardId: 'rew-seats',
+			label: 'Change seats',
+			isTemp: false
+		});
+		expect(swap2.applied).toBe(true);
+
+		// Protected student stuA CAN voluntarily redeem again (swapping with unprotected stuB)
+		const swap3 = await t.mutation(api.esl.classroom.redeemSeatChange, {
+			classId,
+			semesterId,
+			date: '2025-09-02',
+			opId: 'sc-swap-3',
+			studentId: stuA,
+			targetStudentId: stuB,
+			points: 45,
+			rewardId: 'rew-seats',
+			label: 'Change seats',
+			isTemp: false
+		});
+		expect(swap3.applied).toBe(true);
+
+		// Undo swap3 refunds stuA 45 pts, includes both students in studentIds, and stuA stays protected via swap1
+		const undone = await t.mutation(api.esl.classroom.undoLastOp, {
+			classId,
+			date: '2025-09-02'
+		});
+		expect(undone.undone).toBe(true);
+		expect(new Set(undone.studentIds)).toEqual(new Set([stuA, stuB]));
+		balances = await t.query(api.esl.classroom.getSemesterBalances, { classId, semesterId });
+		expect(balances[stuA].spendable).toBe(55);
+
+		// Out-of-order reverse of swap1 refunds stuA 45 pts, returns swapWithStudentId, and unprotects stuA
+		const rev1 = await t.mutation(api.esl.classroom.reverseRedemptionEvent, {
+			classId,
+			date: '2025-09-02',
+			eventId: swap1.eventIds[0]
+		});
+		expect(rev1).toMatchObject({
+			reversed: true,
+			studentId: stuA,
+			swapWithStudentId: stuB,
+			points: 45
+		});
+		balances = await t.query(api.esl.classroom.getSemesterBalances, { classId, semesterId });
+		expect(balances[stuA].spendable).toBe(100);
+
+		// Now stuC can swap with previously-protected stuA
+		const swap4 = await t.mutation(api.esl.classroom.redeemSeatChange, {
+			classId,
+			semesterId,
+			date: '2025-09-02',
+			opId: 'sc-swap-4',
+			studentId: stuC,
+			targetStudentId: stuA,
+			points: 45,
+			rewardId: 'rew-seats',
+			label: 'Change seats',
+			isTemp: false
+		});
+		expect(swap4.applied).toBe(true);
+
+		// Next class date (2025-09-04) starts clean with no protection from 2025-09-02
+		const nextDaySwap = await t.mutation(api.esl.classroom.redeemSeatChange, {
+			classId,
+			semesterId,
+			date: '2025-09-04',
+			opId: 'sc-next-day',
+			studentId: stuA,
+			targetStudentId: stuC,
+			points: 45,
+			rewardId: 'rew-seats',
+			label: 'Change seats',
+			isTemp: false
+		});
+		expect(nextDaySwap.applied).toBe(true);
+	});
 });

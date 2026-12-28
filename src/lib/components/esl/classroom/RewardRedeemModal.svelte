@@ -8,6 +8,8 @@
 		MIN_REWARD_POINTS,
 		defaultCustomRewardLabel,
 		isChangeCharacterRewardId,
+		isChangeSeatsRewardId,
+		type ChangeSeatsBlockReason,
 		type ClassroomRewardPreset
 	} from '$convex/shared/esl_classroom';
 	import { formatShortcutKeycap } from '$lib/esl/classroom-shortcuts';
@@ -24,6 +26,7 @@
 		rewards: readonly ClassroomRewardPreset[];
 		canManage?: boolean;
 		busy?: boolean;
+		changeSeatsBlockReason?: ChangeSeatsBlockReason | null;
 		onSelectReward: (reward: ClassroomRewardPreset) => void | Promise<void>;
 		onSubmitCustom: (points: number, label: string) => void | Promise<void>;
 		onOpenManage?: () => void;
@@ -36,6 +39,7 @@
 		rewards,
 		canManage = false,
 		busy = false,
+		changeSeatsBlockReason = null,
 		onSelectReward,
 		onSubmitCustom,
 		onOpenManage,
@@ -61,6 +65,25 @@
 		}
 		wasOpen = isOpen;
 	});
+
+	const SEAT_BLOCK_LABELS: Readonly<Record<ChangeSeatsBlockReason, string>> = {
+		select_one: 'Select 1 student',
+		not_seated: 'Must be seated',
+		absent: 'Student is absent',
+		no_eligible_targets: 'No eligible seats'
+	};
+
+	function rewardBlockLabel(reward: ClassroomRewardPreset): string | null {
+		if (isChangeCharacterRewardId(reward.id) && targets.length !== 1) {
+			return 'Select 1 student';
+		}
+		if (isChangeSeatsRewardId(reward.id)) {
+			const reason: ChangeSeatsBlockReason | null =
+				targets.length !== 1 ? 'select_one' : changeSeatsBlockReason;
+			return reason ? SEAT_BLOCK_LABELS[reason] : null;
+		}
+		return null;
+	}
 
 	const minBalance = $derived(
 		targets.length > 0 ? Math.min(...targets.map((target) => target.balance)) : 0
@@ -109,8 +132,8 @@
 		}
 
 		const match = rewards.find((reward) => reward.shortcutCode === event.code);
-		const singleStudentOk = !match || !isChangeCharacterRewardId(match.id) || targets.length === 1;
-		if (match && !busy && targets.length > 0 && singleStudentOk && minBalance >= match.points) {
+		const blockLabel = match ? rewardBlockLabel(match) : null;
+		if (match && !busy && targets.length > 0 && blockLabel === null && minBalance >= match.points) {
 			event.preventDefault();
 			event.stopPropagation();
 			void onSelectReward(match);
@@ -210,9 +233,8 @@
 					<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
 						{#each rewards as reward, index (reward.id)}
 							{@const shortage = reward.points - minBalance}
-							{@const needsSingleStudent =
-								isChangeCharacterRewardId(reward.id) && targets.length !== 1}
-							{@const canAfford = targets.length > 0 && !needsSingleStudent && shortage <= 0}
+							{@const blockLabel = rewardBlockLabel(reward)}
+							{@const canAfford = targets.length > 0 && blockLabel === null && shortage <= 0}
 							<button
 								type="button"
 								disabled={busy || !canAfford}
@@ -247,9 +269,9 @@
 								</div>
 								<div class="flex flex-col gap-0.5">
 									<span class="text-foreground text-sm leading-snug font-bold">{reward.label}</span>
-									{#if needsSingleStudent}
+									{#if blockLabel !== null}
 										<span class="text-xs font-medium text-amber-700 dark:text-amber-300">
-											Select 1 student
+											{blockLabel}
 										</span>
 									{:else if !canAfford && targets.length > 0}
 										<span class="text-xs font-medium text-rose-600 dark:text-rose-400">

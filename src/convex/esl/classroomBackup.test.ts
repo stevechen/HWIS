@@ -307,6 +307,27 @@ describe('esl/classroomBackup', () => {
 			label: 'Earn 3',
 			isTemp: true
 		});
+		for (const opId of ['beh-backup-earn-4', 'beh-backup-earn-5', 'beh-backup-earn-6'] as const) {
+			await t.mutation(api.esl.classroom.awardBehavior, {
+				classId,
+				semesterId,
+				date: '2025-09-01',
+				opId,
+				studentIds: [studentIds[0]],
+				polarity: 'positive',
+				points: 20,
+				label: 'Earn extra',
+				isTemp: true
+			});
+		}
+		await t.mutation(api.esl.seating.createChart, {
+			classId,
+			name: 'Regular',
+			seats: [
+				{ seatId: 'r0c0', studentId: studentIds[0], x: 0, y: 0 },
+				{ seatId: 'r0c1', studentId: studentIds[1], x: 1, y: 0 }
+			]
+		});
 		await t.mutation(api.esl.classroom.redeemCharacterChange, {
 			classId,
 			semesterId,
@@ -318,6 +339,18 @@ describe('esl/classroomBackup', () => {
 			label: 'Unlock Mini Knight',
 			isTemp: false,
 			characterId: 'mini_knight'
+		});
+		await t.mutation(api.esl.classroom.redeemSeatChange, {
+			classId,
+			semesterId,
+			date: '2025-09-01',
+			opId: 'red-backup-seat',
+			studentId: studentIds[0],
+			targetStudentId: studentIds[1],
+			points: 45,
+			rewardId: 'rew-seats',
+			label: 'Change seats',
+			isTemp: false
 		});
 
 		// Seed teacher preferences
@@ -421,7 +454,7 @@ describe('esl/classroomBackup', () => {
 		expect(restoredSession?.groups?.kind).toBe('pairs');
 		expect(restoredSession?.groups?.teams[0].studentIds).toEqual(newStudentIds);
 		expect(restoredSession?.entries.find((e) => e.schoolStudentId === '10002')?.plus).toBe(1);
-		expect(restoredSession?.behaviorEvents).toHaveLength(4);
+		expect(restoredSession?.behaviorEvents).toHaveLength(7);
 		expect(restoredSession?.behaviorEvents?.[0]).toMatchObject({
 			eventId: awarded.eventIds[0],
 			studentId: newStudentIds[0],
@@ -434,6 +467,14 @@ describe('esl/classroomBackup', () => {
 			points: 30,
 			prevCharacterId: 'cat',
 			newCharacterId: 'mini_knight'
+		});
+		expect(restoredSession?.redemptionEvents?.[1]).toMatchObject({
+			studentId: newStudentIds[0],
+			swapWithStudentId: newStudentIds[1],
+			swapWithSchoolStudentId: '10002',
+			label: 'Change seats',
+			points: 45,
+			rewardId: 'rew-seats'
 		});
 
 		const restoredDemerits = await t.query(api.esl.classroom.listDemerits, {

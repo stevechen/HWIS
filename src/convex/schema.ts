@@ -1275,6 +1275,8 @@ export default defineSchema({
 					isTemp: v.boolean(),
 					prevCharacterId: v.optional(v.string()),
 					newCharacterId: v.optional(v.string()),
+					swapWithStudentId: v.optional(v.id('esl_students')),
+					swapWithSchoolStudentId: v.optional(v.string()),
 					at: v.number(),
 					by: v.id('users'),
 					reversedAt: v.optional(v.number()),

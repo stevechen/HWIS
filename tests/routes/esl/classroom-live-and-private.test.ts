@@ -2269,4 +2269,268 @@ describe('ESL Classroom Live & Private Workspace', () => {
 		expect(calledMutationNames()).not.toContain('esl/classroom:awardBehavior');
 		view2.unmount();
 	});
+
+	it('gates Change seats reasons, switches from Group to Regular, picks occupied/absent seats, blocks protected seats, and replays swaps in 3D and Grid views', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-09-07T01:15:00Z'));
+
+		const workspaceWithUnseated = {
+			...makeWorkspace(),
+			students: [
+				...STUDENTS.slice(0, 4),
+				{
+					_id: 'stu_5' as Id<'esl_students'>,
+					englishName: 'Eve Lin',
+					chineseName: '林伊芙',
+					schoolStudentId: '100005',
+					chineseClass: '01',
+					status: 'active' as const
+				}
+			]
+		};
+
+		const sessionBase = {
+			_id: 'sess_swap',
+			classId: 'class_g8_clil',
+			semesterId: 'sem_1',
+			date: '2026-09-07',
+			entries: [
+				{ studentId: 'stu_1', schoolStudentId: '100001', att: 'present', plus: 0, minus: 0 },
+				{ studentId: 'stu_2', schoolStudentId: '100002', att: 'absent', plus: 0, minus: 0 },
+				{ studentId: 'stu_3', schoolStudentId: '100003', att: 'present', plus: 0, minus: 0 },
+				{ studentId: 'stu_4', schoolStudentId: '100004', att: 'present', plus: 0, minus: 0 },
+				{ studentId: 'stu_5', schoolStudentId: '100005', att: 'present', plus: 0, minus: 0 }
+			],
+			groups: {
+				kind: 'pairs' as const,
+				teams: [{ id: 't1', name: 'Team 1', color: '#059669', studentIds: ['stu_1', 'stu_3'] }],
+				seats: [
+					{ seatId: 'r0c0', studentId: 'stu_3' as Id<'esl_students'>, x: 0, y: 0 },
+					{ seatId: 'r0c1', studentId: 'stu_1' as Id<'esl_students'>, x: 1, y: 0 }
+				]
+			},
+			updatedAt: 1000,
+			updatedBy: 'user_teacher_1'
+		};
+
+		const richBalances = {
+			stu_1: { earned: 60, redeemed: 0, spendable: 60 },
+			stu_2: { earned: 60, redeemed: 0, spendable: 60 },
+			stu_3: { earned: 60, redeemed: 0, spendable: 60 },
+			stu_4: { earned: 10, redeemed: 0, spendable: 10 },
+			stu_5: { earned: 60, redeemed: 0, spendable: 60 }
+		};
+
+		// 1. Check all block reasons + Group->Regular swap + Cancel/Esc + occupied & absent swaps
+		mockMutation.mockResolvedValue({
+			sessionId: 'sess_swap',
+			applied: true,
+			eventIds: ['ev-swap:r0'],
+			label: 'Change seats'
+		});
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/seating:getWorkspace': queryResult(workspaceWithUnseated),
+					'esl/classroom:getSession': queryResult({
+						...sessionBase,
+						redemptionEvents: [
+							{
+								eventId: 'ev_prot',
+								opId: 'op_prot',
+								studentId: 'stu_4',
+								schoolStudentId: '100004',
+								points: 45,
+								rewardId: 'rew-seats',
+								label: 'Change seats',
+								isTemp: false,
+								swapWithStudentId: 'stu_3',
+								swapWithSchoolStudentId: '100003',
+								at: 500,
+								by: 'user_teacher_1'
+							}
+						]
+					}),
+					'esl/classroom:getSemesterBalances': queryResult(richBalances)
+				})
+			)
+		);
+
+		const view1 = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+
+		// Multi-select -> "Select 1 student"
+		await page.getByTestId('seat-cell.0.0').getByRole('button').click();
+		await page.getByTestId('seat-cell.0.1').getByRole('button').click();
+		await page.getByTestId('classroom.action.redeem').click();
+		await expect.element(page.getByTestId('classroom.reward-option.rew-seats')).toBeDisabled();
+		await expect
+			.poll(() => page.getByTestId('classroom.reward-option.rew-seats').element().textContent ?? '')
+			.toContain('Select 1 student');
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+		await page.getByTestId('classroom.clear-selection').click();
+
+		// Absent student (stu_2 at 0,1) -> "Student is absent"
+		await page.getByTestId('seat-cell.0.1').getByRole('button').click();
+		await page.getByTestId('classroom.action.redeem').click();
+		await expect.element(page.getByTestId('classroom.reward-option.rew-seats')).toBeDisabled();
+		await expect
+			.poll(() => page.getByTestId('classroom.reward-option.rew-seats').element().textContent ?? '')
+			.toContain('Student is absent');
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+		await page.getByTestId('classroom.clear-selection').click();
+
+		// Unseated student (stu_5) -> "Must be seated"
+		await page.getByTestId('classroom-unseated.stu_5').getByRole('button').click();
+		await page.getByTestId('classroom.action.redeem').click();
+		await expect.element(page.getByTestId('classroom.reward-option.rew-seats')).toBeDisabled();
+		await expect
+			.poll(() => page.getByTestId('classroom.reward-option.rew-seats').element().textContent ?? '')
+			.toContain('Must be seated');
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+		await page.getByTestId('classroom.clear-selection').click();
+
+		// Low-balance student (stu_4 at 0,2 after ev_prot, 10 pts) -> "Need 35 more"
+		await page.getByTestId('seat-cell.0.2').getByRole('button').click();
+		await page.getByTestId('classroom.action.redeem').click();
+		await expect.element(page.getByTestId('classroom.reward-option.rew-seats')).toBeDisabled();
+		await expect
+			.poll(() => page.getByTestId('classroom.reward-option.rew-seats').element().textContent ?? '')
+			.toContain('Need 35 more');
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+		await page.getByTestId('classroom.clear-selection').click();
+
+		// Switch to Group mode, select stu_1 (60 pts), click Change seats -> switches back to Regular & opens swap banner
+		await page.getByTestId('classroom.seat-mode.group').click();
+		await expect
+			.element(page.getByTestId('classroom.seat-mode.group'))
+			.toHaveAttribute('aria-pressed', 'true');
+		await page.getByTestId('seat-cell.0.1').getByRole('button').click();
+		await page.getByTestId('classroom.action.redeem').click();
+		await expect.element(page.getByTestId('classroom.reward-option.rew-seats')).toBeEnabled();
+		await page.getByTestId('classroom.reward-option.rew-seats').click();
+
+		await expect.element(page.getByTestId('classroom.seat-swap-banner')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('classroom.seat-mode.regular'))
+			.toHaveAttribute('aria-pressed', 'true');
+		// After ev_prot replayed on base (stu_1@0,0, stu_2@0,1, stu_3@0,2, stu_4@0,3): stu_4 is at 0,2 (protected), stu_3 is at 0,3 (eligible)
+		await expect
+			.element(page.getByTestId('seat-cell.0.0').getByRole('button'))
+			.toHaveAttribute('data-seat-swap-state', 'source');
+		await expect
+			.element(page.getByTestId('seat-cell.0.2').getByRole('button'))
+			.toHaveAttribute('data-seat-swap-state', 'protected');
+		await expect.element(page.getByTestId('seat-cell.0.2').getByRole('button')).toBeDisabled();
+		await expect
+			.element(page.getByTestId('seat-cell.0.1').getByRole('button'))
+			.toHaveAttribute('data-seat-swap-state', 'eligible');
+		await expect
+			.element(page.getByTestId('seat-cell.0.3').getByRole('button'))
+			.toHaveAttribute('data-seat-swap-state', 'eligible');
+		await expect
+			.element(page.getByTestId('classroom-unseated.stu_5').getByRole('button'))
+			.toBeDisabled();
+
+		// Escape cancels without calling mutation
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+		await expect.element(page.getByTestId('classroom.seat-swap-banner')).not.toBeInTheDocument();
+		expect(calledMutationNames()).not.toContain('esl/classroom:redeemSeatChange');
+
+		// Re-enter swap mode and click absent target (stu_2 at 0,1)
+		await page.getByTestId('seat-cell.0.0').getByRole('button').click();
+		await page.getByTestId('classroom.action.redeem').click();
+		await page.getByTestId('classroom.reward-option.rew-seats').click();
+		await page.getByTestId('seat-cell.0.1').getByRole('button').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:redeemSeatChange')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:redeemSeatChange')?.[1]).toMatchObject({
+			studentId: 'stu_1',
+			targetStudentId: 'stu_2',
+			points: 45,
+			rewardId: 'rew-seats',
+			label: 'Change seats',
+			isTemp: false
+		});
+
+		// Replayed position & shield badge visible in 3D view + RecentActivityModal shows partner & reverses
+		await expect.element(page.getByTestId('seat-protected.stu_4')).toBeInTheDocument();
+		await expect.element(page.getByTestId('seat-protected.stu_3')).not.toBeInTheDocument();
+		await page.getByTestId('classroom.activity-toggle').click();
+		await expect
+			.poll(() => page.getByTestId('classroom.activity-dialog').element().textContent ?? '')
+			.toContain('(with Alice)');
+		await page.getByTestId('classroom.activity.reverse.ev_prot').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:reverseRedemptionEvent')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:reverseRedemptionEvent')?.[1]).toMatchObject({
+			eventId: 'ev_prot'
+		});
+		window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+
+		// Switch to Grid view -> swapped positions & shield badge still rendered, and eligible occupied swap works
+		await page.getByTestId('classroom.view-mode.grid').click();
+		await expect
+			.element(page.getByTestId('seat-cell.0.2'))
+			.toHaveAttribute('data-student-id', 'stu_4');
+		await expect
+			.element(page.getByTestId('seat-cell.0.3'))
+			.toHaveAttribute('data-student-id', 'stu_3');
+		await expect.element(page.getByTestId('seat-protected.stu_4')).toBeInTheDocument();
+		mockMutation.mockClear();
+		await page.getByTestId('seat-cell.0.0').getByRole('button').click();
+		await page.getByTestId('classroom.action.redeem').click();
+		await page.getByTestId('classroom.reward-option.rew-seats').click();
+		await page.getByTestId('seat-cell.0.3').getByRole('button').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/classroom:redeemSeatChange')).toBeDefined();
+		});
+		expect(findMutationCall('esl/classroom:redeemSeatChange')?.[1]).toMatchObject({
+			studentId: 'stu_1',
+			targetStudentId: 'stu_3'
+		});
+		view1.unmount();
+
+		// 2. When every other seated student is protected -> "No eligible seats"
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/classroom:getSession': queryResult({
+						...sessionBase,
+						entries: sessionBase.entries.slice(0, 4),
+						redemptionEvents: ['stu_2', 'stu_3', 'stu_4'].map((sid, idx) => ({
+							eventId: `ev_all_${idx}`,
+							opId: `op_all_${idx}`,
+							studentId: sid,
+							schoolStudentId: `10000${idx + 2}`,
+							points: 45,
+							rewardId: 'rew-seats',
+							label: 'Change seats',
+							isTemp: false,
+							swapWithStudentId: 'stu_1',
+							swapWithSchoolStudentId: '100001',
+							at: 100 + idx,
+							by: 'user_teacher_1'
+						}))
+					}),
+					'esl/classroom:getSemesterBalances': queryResult(richBalances)
+				})
+			)
+		);
+		const view2 = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+		// After the 3 chained swaps with stu_1, present stu_1 now sits at 0,3 while absent stu_2 sits at 0,0.
+		await expect
+			.element(page.getByTestId('seat-cell.0.3'))
+			.toHaveAttribute('data-student-id', 'stu_1');
+		await page.getByTestId('seat-cell.0.3').getByRole('button').click();
+		await page.getByTestId('classroom.action.redeem').click();
+		await expect.element(page.getByTestId('classroom.reward-option.rew-seats')).toBeDisabled();
+		await expect
+			.poll(() => page.getByTestId('classroom.reward-option.rew-seats').element().textContent ?? '')
+			.toContain('No eligible seats');
+		view2.unmount();
+	});
 });

@@ -162,7 +162,13 @@
 									<span class="font-semibold">
 										{studentName(ev.studentId, ev.schoolStudentId)}
 									</span>
-									<span class="text-muted-foreground"> · {ev.label}</span>
+									<span class="text-muted-foreground">
+										· {ev.label}{#if row.kind === 'redemption' && row.event.swapWithStudentId}
+											(with {studentName(
+												row.event.swapWithStudentId,
+												row.event.swapWithSchoolStudentId ?? ''
+											)}){/if}</span
+									>
 								</div>
 								{#if isRedemption}
 									<span

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		ArrowLeftRight,
 		Box,
 		CalendarDays,
 		Check,
@@ -18,6 +19,7 @@
 		PanelRightOpen,
 		Plus,
 		Settings,
+		Shield,
 		Shuffle,
 		Sparkles,
 		Timer,
@@ -41,10 +43,14 @@
 		DEFAULT_CLASSROOM_SETTINGS,
 		DEFAULT_CLASSROOM_VIEW_MODE,
 		DEFAULT_SHORTCUT_CODES,
+		applySeatChangeRedemptions,
+		computeProtectedSeatStudentIds,
 		computeRankings,
 		computeUnconsumedMissDates,
 		formatEslMonthDay,
+		getChangeSeatsBlockReason,
 		isChangeCharacterRewardId,
+		isChangeSeatsRewardId,
 		normalizeTeacherShortcuts,
 		resolveDoubleTapBehavior,
 		type ClassroomAttendance,
@@ -239,6 +245,10 @@
 		studentId: StudentId;
 		reward: ClassroomRewardPreset;
 	} | null>(null);
+	let pendingSeatSwap = $state<{
+		studentId: StudentId;
+		reward: ClassroomRewardPreset;
+	} | null>(null);
 	let lastAutoSeedKey = $state<string | null>(null);
 	let sceneEffectSignal = $state<{
 		studentIds: readonly StudentId[];
@@ -255,6 +265,7 @@
 			lastBoardClassId = classId;
 			viewingDateOverride = null;
 			seatMode = 'regular';
+			pendingSeatSwap = null;
 			exitRollCallLocal();
 		}
 	});
@@ -278,6 +289,7 @@
 			if (external === viewingDate) return;
 			viewingDateOverride = external;
 			selected.clear();
+			pendingSeatSwap = null;
 			exitRollCallLocal();
 		});
 	});
@@ -286,6 +298,7 @@
 		if (date === viewingDate) return;
 		viewingDateOverride = date;
 		selected.clear();
+		pendingSeatSwap = null;
 		exitRollCallLocal();
 		errorMessage = null;
 		onViewingDateChange?.(date);
@@ -533,6 +546,10 @@
 
 	const sessionBehaviorEvents = $derived(sessionQuery.data?.behaviorEvents ?? []);
 	const sessionRedemptionEvents = $derived(sessionQuery.data?.redemptionEvents ?? []);
+	const protectedSeatStudentIds = $derived(computeProtectedSeatStudentIds(sessionRedemptionEvents));
+	const effectiveRegularSeats = $derived(
+		applySeatChangeRedemptions(seats, sessionRedemptionEvents)
+	);
 	const activeActivityCount = $derived(
 		sessionBehaviorEvents.filter((ev) => ev.reversedAt === undefined).length +
 			sessionRedemptionEvents.filter((ev) => ev.reversedAt === undefined).length
@@ -585,17 +602,46 @@
 		return map;
 	});
 
-	const displayedSeats = $derived(effectiveSeatMode === 'group' ? activeGroupSeats : seats);
+	const displayedSeats = $derived(
+		effectiveSeatMode === 'group' ? activeGroupSeats : effectiveRegularSeats
+	);
 	const regularVisibleSeats = $derived(
 		seats.filter(
 			(seat) =>
-				activeStudentById.has(seat.studentId) && seat.x < cols && seat.y < rows && seat.x >= 0
+				activeStudentById.has(seat.studentId) &&
+				seat.x >= 0 &&
+				seat.y >= 0 &&
+				seat.x < cols &&
+				seat.y < rows
 		)
+	);
+	const regularSeatedStudentIds = $derived(new Set(regularVisibleSeats.map((s) => s.studentId)));
+	const absentStudentIds = $derived(
+		new Set(
+			activeStudents
+				.filter((student) => entryByStudent.get(student._id)?.att === 'absent')
+				.map((student) => student._id)
+		)
+	);
+	const changeSeatsBlockReason = $derived(
+		getChangeSeatsBlockReason({
+			targetIds: [...selected],
+			seatedStudentIds: regularSeatedStudentIds,
+			absentStudentIds,
+			protectedStudentIds: protectedSeatStudentIds
+		})
+	);
+	const pendingSeatSwapStudent = $derived(
+		pendingSeatSwap ? (activeStudentById.get(pendingSeatSwap.studentId) ?? null) : null
 	);
 	const visibleSeats = $derived(
 		displayedSeats.filter(
 			(seat) =>
-				activeStudentById.has(seat.studentId) && seat.x < cols && seat.y < rows && seat.x >= 0
+				activeStudentById.has(seat.studentId) &&
+				seat.x >= 0 &&
+				seat.y >= 0 &&
+				seat.x < cols &&
+				seat.y < rows
 		)
 	);
 	const seatByCoord = $derived(
@@ -628,6 +674,51 @@
 		};
 	});
 
+	function setSeatEffectBadge(args: {
+		studentId: StudentId;
+		kind: SeatEffect['kind'];
+		text: string;
+		sparkle: boolean;
+	}) {
+		const prevTimer = effectTimers.get(args.studentId);
+		if (prevTimer !== undefined) clearTimeout(prevTimer);
+		effectSeq += 1;
+		seatEffects.set(args.studentId, {
+			id: effectSeq,
+			kind: args.kind,
+			text: args.text,
+			sparkle: args.sparkle
+		});
+		const timer = setTimeout(() => {
+			seatEffects.delete(args.studentId);
+			effectTimers.delete(args.studentId);
+		}, 900);
+		effectTimers.set(args.studentId, timer);
+	}
+
+	function triggerBatchSeatEffects(args: {
+		signalKind: SeatEffect['kind'];
+		bigEffect?: boolean;
+		items: readonly {
+			studentId: StudentId;
+			kind: SeatEffect['kind'];
+			text: string;
+			sparkle: boolean;
+		}[];
+	}) {
+		if (args.items.length === 0) return;
+		effectSeq += 1;
+		sceneEffectSignal = {
+			studentIds: args.items.map((item) => item.studentId),
+			kind: args.signalKind,
+			big: Boolean(args.bigEffect),
+			seq: effectSeq
+		};
+		for (const item of args.items) {
+			setSeatEffectBadge(item);
+		}
+	}
+
 	function triggerSeatEffects(
 		studentIds: readonly StudentId[],
 		kind: SeatEffect['kind'],
@@ -635,19 +726,11 @@
 		sparkle: boolean,
 		bigEffect = sparkle
 	) {
-		effectSeq += 1;
-		sceneEffectSignal = { studentIds: [...studentIds], kind, big: bigEffect, seq: effectSeq };
-		for (const studentId of studentIds) {
-			const prevTimer = effectTimers.get(studentId);
-			if (prevTimer !== undefined) clearTimeout(prevTimer);
-			effectSeq += 1;
-			seatEffects.set(studentId, { id: effectSeq, kind, text, sparkle });
-			const timer = setTimeout(() => {
-				seatEffects.delete(studentId);
-				effectTimers.delete(studentId);
-			}, 900);
-			effectTimers.set(studentId, timer);
-		}
+		triggerBatchSeatEffects({
+			signalKind: kind,
+			bigEffect,
+			items: studentIds.map((studentId) => ({ studentId, kind, text, sparkle }))
+		});
 	}
 
 	function showToast(text: string, polarity: AwardToast['polarity'], canUndo: boolean) {
@@ -750,6 +833,10 @@
 
 	function handleSeatClick(event: MouseEvent, studentId: StudentId) {
 		if (event.detail !== 0) return;
+		if (pendingSeatSwap !== null) {
+			void executeSeatSwap(studentId);
+			return;
+		}
 		toggleSelected(studentId);
 	}
 
@@ -759,6 +846,10 @@
 		const target = event.currentTarget;
 		if (target instanceof Element && target.hasPointerCapture(event.pointerId)) {
 			target.releasePointerCapture(event.pointerId);
+		}
+		if (pendingSeatSwap !== null) {
+			void executeSeatSwap(studentId);
+			return;
 		}
 		const now = performance.now();
 		if (
@@ -829,6 +920,7 @@
 	// ── In-place Roll Call mode ────────────────────────────────────────────────
 	function enterRollCall() {
 		if (!canAct || rollCallMode) return;
+		pendingSeatSwap = null;
 		lastTap = null;
 		const nextDraft: Record<string, RollCallDraftEntry> = {};
 		for (const student of activeStudents) {
@@ -1159,6 +1251,61 @@
 		}
 	}
 
+	async function executeSeatSwap(targetStudentId: StudentId) {
+		const swap = pendingSeatSwap;
+		if (!canAct || !semesterId || !swap || inFlight > 0) return;
+		if (
+			targetStudentId === swap.studentId ||
+			!regularSeatedStudentIds.has(targetStudentId) ||
+			protectedSeatStudentIds.has(targetStudentId)
+		) {
+			return;
+		}
+		const redeemer = activeStudentById.get(swap.studentId);
+		const targetStudent = activeStudentById.get(targetStudentId);
+		if (!redeemer || !targetStudent) return;
+		const redeemerName = studentDisplayName(redeemer, labelByStudentId);
+		const targetName = studentDisplayName(targetStudent, labelByStudentId);
+		errorMessage = null;
+		inFlight++;
+		try {
+			await client.mutation(api.esl.classroom.redeemSeatChange, {
+				classId,
+				semesterId,
+				date: viewingDate,
+				opId: newOpId(),
+				studentId: swap.studentId,
+				targetStudentId,
+				points: swap.reward.points,
+				rewardId: swap.reward.id,
+				label: swap.reward.label,
+				isTemp: false
+			});
+			const summary = `${redeemerName} swapped seats with ${targetName} (−${swap.reward.points} pts)`;
+			pendingSeatSwap = null;
+			selected.clear();
+			statusMessage = summary;
+			showToast(summary, 'redeem', true);
+			triggerBatchSeatEffects({
+				signalKind: 'redeem',
+				items: [
+					{
+						studentId: swap.studentId,
+						kind: 'redeem',
+						text: `−${swap.reward.points}`,
+						sparkle: false
+					},
+					{ studentId: targetStudentId, kind: 'reverse', text: '⇄', sparkle: false }
+				]
+			});
+			playClassroomSfx('swap');
+		} catch (error) {
+			errorMessage = error instanceof Error ? error.message : 'Could not swap seats.';
+		} finally {
+			inFlight--;
+		}
+	}
+
 	async function handleReverseRedemption(eventId: string) {
 		if (!canAct) return;
 		errorMessage = null;
@@ -1173,7 +1320,22 @@
 				const summary = `Refunded ${result.points} · ${result.label}`;
 				statusMessage = summary;
 				showToast(summary, 'reverse', false);
-				triggerSeatEffects([result.studentId], 'reverse', `+${result.points}`, false);
+				if (result.swapWithStudentId) {
+					triggerBatchSeatEffects({
+						signalKind: 'reverse',
+						items: [
+							{
+								studentId: result.studentId,
+								kind: 'reverse',
+								text: `+${result.points}`,
+								sparkle: false
+							},
+							{ studentId: result.swapWithStudentId, kind: 'reverse', text: '↩', sparkle: false }
+						]
+					});
+				} else {
+					triggerSeatEffects([result.studentId], 'reverse', `+${result.points}`, false);
+				}
 			}
 		} catch (error) {
 			errorMessage = error instanceof Error ? error.message : 'Could not refund redemption.';
@@ -1183,6 +1345,7 @@
 	}
 
 	function openTool(tool: ClassroomTool) {
+		pendingSeatSwap = null;
 		activeTool = activeTool === tool ? null : tool;
 		if (tool !== 'games') pendingGameGroups = null;
 		onOpenTool?.(tool);
@@ -1212,6 +1375,14 @@
 			return;
 		}
 		lastTap = null;
+
+		if (pendingSeatSwap !== null) {
+			if (event.code === 'Escape') {
+				pendingSeatSwap = null;
+				event.preventDefault();
+			}
+			return;
+		}
 
 		// Scoped Roll Call shortcuts: A Absent, L Late, E Excused Late, P Present, Z Undo, Esc Cancel.
 		if (rollCallMode) {
@@ -1331,6 +1502,13 @@
 	{@const balance = spendablePoints(student._id)}
 	{@const misses = missCountsByStudent.get(student._id)}
 	{@const isSelected = selected.has(student._id)}
+	{@const isProtected =
+		effectiveSeatMode === 'regular' && !compact && protectedSeatStudentIds.has(student._id)}
+	{@const isSwapMode = pendingSeatSwap !== null}
+	{@const isSwapSource = pendingSeatSwap?.studentId === student._id}
+	{@const isSwapUnseated = isSwapMode && compact}
+	{@const isSwapLocked = isSwapMode && !compact && !isSwapSource && isProtected}
+	{@const isSwapEligible = isSwapMode && !compact && !isSwapSource && !isProtected}
 	{@const name = studentDisplayName(student, labelByStudentId)}
 	{@const effect = seatEffects.get(student._id)}
 	{@const groupInfo =
@@ -1342,28 +1520,49 @@
 		<button
 			type="button"
 			draggable="false"
-			style:border-color={groupInfo && !isSelected && !effect ? groupInfo.team.color : undefined}
+			disabled={isSwapSource || isSwapLocked || isSwapUnseated}
+			style:border-color={groupInfo && !isSelected && !effect && !isSwapMode
+				? groupInfo.team.color
+				: undefined}
 			class={[
 				'bg-card focus-visible:ring-ring relative flex size-full touch-manipulation flex-col justify-between gap-1 rounded-lg border text-left transition select-none focus:outline-none focus-visible:ring-2',
 				compact ? 'min-h-14 min-w-28 px-2 py-1.5' : 'min-h-16 p-2',
-				isSelected
-					? 'border-primary bg-primary/10 ring-primary ring-2'
-					: 'border-border hover:border-primary/50',
-				attState.att === 'absent' && 'opacity-45',
+				isSwapSource
+					? 'border-amber-500 bg-amber-500/15 ring-2 ring-amber-500'
+					: isSwapLocked || isSwapUnseated
+						? 'border-border cursor-not-allowed opacity-40'
+						: isSwapEligible
+							? 'cursor-pointer border-amber-400 bg-amber-50/70 hover:border-amber-500 hover:bg-amber-100/80 dark:bg-amber-950/35 dark:hover:bg-amber-950/65'
+							: isSelected
+								? 'border-primary bg-primary/10 ring-primary ring-2'
+								: 'border-border hover:border-primary/50',
+				attState.att === 'absent' &&
+					!isSwapEligible &&
+					!isSwapLocked &&
+					!isSwapUnseated &&
+					'opacity-45',
 				effect?.kind === 'positive' && 'animate-seat-positive-hit z-10 border-emerald-500',
 				effect?.kind === 'negative' && 'animate-seat-negative-hit z-10 border-rose-500',
 				effect?.kind === 'redeem' && 'animate-seat-reverse-hit z-10 border-amber-500',
 				effect?.kind === 'reverse' && 'animate-seat-reverse-hit border-slate-400'
 			]}
-			aria-pressed={isSelected}
-			aria-label={`${name}${attState.att ? `, ${attState.att === 'excused_late' ? 'excused late' : attState.att}` : ''}${lateTime ? ` at ${lateTime}` : ''}${balance !== 0 ? `, ${balance} points` : ''}`}
+			aria-pressed={isSwapMode ? undefined : isSelected}
+			aria-label={`${name}${attState.att ? `, ${attState.att === 'excused_late' ? 'excused late' : attState.att}` : ''}${lateTime ? ` at ${lateTime}` : ''}${balance !== 0 ? `, ${balance} points` : ''}${isProtected ? ', protected' : ''}`}
 			data-paint-student-id={student._id}
 			data-attendance={attState.att ?? 'unmarked'}
 			data-seat-effect={effect?.kind ?? ''}
+			data-seat-protected={isProtected ? 'true' : 'false'}
+			data-seat-swap-state={isSwapMode && !compact
+				? isSwapSource
+					? 'source'
+					: isSwapLocked
+						? 'protected'
+						: 'eligible'
+				: ''}
 			onclick={(event) => handleSeatClick(event, student._id)}
 			onpointerdown={(event) => handleSeatPointerDown(event, student._id)}
 			oncontextmenu={(event) => {
-				if (canEdit && !rollCallMode) {
+				if (canEdit && !rollCallMode && !isSwapMode) {
 					event.preventDefault();
 					openTeacherCharacterPicker(student._id);
 				}
@@ -1407,6 +1606,28 @@
 							]}
 							aria-hidden="true"
 						></span>
+					{/if}
+					{#if isSwapSource}
+						<span class="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">
+							Moving
+						</span>
+					{:else if isSwapLocked}
+						<span
+							class="inline-flex items-center gap-0.5 rounded-full bg-slate-700 px-1.5 text-[10px] font-bold text-white"
+							title="Protected from seat changes this period"
+							data-testid={`seat-protected.${student._id}`}
+						>
+							<Shield class="size-2.5" aria-hidden="true" />
+							Protected
+						</span>
+					{:else if isProtected}
+						<span
+							class="inline-flex items-center gap-0.5 rounded-full bg-amber-500 px-1 py-0.5 text-[10px] font-bold text-white"
+							title="Protected from seat changes this period"
+							data-testid={`seat-protected.${student._id}`}
+						>
+							<Shield class="size-2.5" aria-hidden="true" />
+						</span>
 					{/if}
 					{#if isReturning}
 						<span
@@ -1588,7 +1809,10 @@
 							? 'bg-background text-foreground shadow-xs'
 							: 'text-muted-foreground hover:text-foreground'
 					]}
-					onclick={() => (seatMode = 'group')}
+					onclick={() => {
+						pendingSeatSwap = null;
+						seatMode = 'group';
+					}}
 				>
 					Group
 				</button>
@@ -1680,7 +1904,38 @@
 	</div>
 
 	<!-- Banners -->
-	{#if rollCallMode}
+	{#if pendingSeatSwap && pendingSeatSwapStudent}
+		<div
+			class="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:border-amber-600 dark:bg-amber-950/70 dark:text-amber-100"
+			role="status"
+			data-testid="classroom.seat-swap-banner"
+		>
+			<span class="flex items-center gap-2 font-medium">
+				<ArrowLeftRight class="size-4 shrink-0" aria-hidden="true" />
+				<span>
+					Swap seats — Choose who <strong
+						>{studentDisplayName(pendingSeatSwapStudent, labelByStudentId)}</strong
+					>
+					swaps seats with (−{pendingSeatSwap.reward.points} pts)
+				</span>
+			</span>
+			<span class="flex items-center gap-2 text-xs opacity-85">
+				<span>
+					Click any occupied or absent seat · Protected seats are locked · <kbd class="font-mono"
+						>Esc</kbd
+					> cancel
+				</span>
+				<button
+					type="button"
+					onclick={() => (pendingSeatSwap = null)}
+					data-testid="classroom.seat-swap.banner-cancel"
+					class="bg-background/80 hover:bg-background rounded-md border border-amber-500/60 px-2 py-0.5 text-xs font-semibold text-amber-950 transition-colors dark:text-amber-100"
+				>
+					Cancel
+				</button>
+			</span>
+		</div>
+	{:else if rollCallMode}
 		<div
 			class="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400 bg-emerald-50 px-4 py-2 text-sm text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-100"
 			role="status"
@@ -1828,6 +2083,8 @@
 					{selected}
 					{topPerformerIds}
 					{absentLastClassIds}
+					protectedStudentIds={protectedSeatStudentIds}
+					seatSwapSourceId={pendingSeatSwap?.studentId ?? null}
 					{seatEffects}
 					{missCountsByStudent}
 					{groupTeamByStudentId}
@@ -2055,7 +2312,27 @@
 		class="border-border bg-background/95 sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center gap-2 rounded-xl border p-2 shadow-lg backdrop-blur"
 		data-testid="classroom.dock"
 	>
-		{#if rollCallMode}
+		{#if pendingSeatSwap && pendingSeatSwapStudent}
+			<div
+				class="flex flex-wrap items-center gap-2 text-sm font-medium text-amber-900 dark:text-amber-100"
+			>
+				<ArrowLeftRight class="size-4 shrink-0" aria-hidden="true" />
+				<span>
+					Swapping <strong>{studentDisplayName(pendingSeatSwapStudent, labelByStudentId)}</strong> ·
+					−{pendingSeatSwap.reward.points} pts
+				</span>
+			</div>
+			<div class="ml-auto flex items-center gap-2">
+				<button
+					type="button"
+					onclick={() => (pendingSeatSwap = null)}
+					data-testid="classroom.seat-swap.cancel"
+					class="border-border hover:bg-muted inline-flex h-10 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium"
+				>
+					Cancel {@render kbd('Esc')}
+				</button>
+			</div>
+		{:else if rollCallMode}
 			<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Roll call actions">
 				<span
 					class={[
@@ -2406,6 +2683,7 @@
 	open={redeemModalOpen}
 	targets={redeemTargets}
 	rewards={classRewards}
+	{changeSeatsBlockReason}
 	canManage={canEdit}
 	busy={inFlight > 0}
 	onSelectReward={(reward) => {
@@ -2417,6 +2695,18 @@
 				characterPickerTargetId = only;
 				return;
 			}
+		}
+		if (isChangeSeatsRewardId(reward.id)) {
+			if (selected.size === 1 && changeSeatsBlockReason === null) {
+				const only = [...selected][0];
+				if (only) {
+					redeemModalOpen = false;
+					seatMode = 'regular';
+					selected.clear();
+					pendingSeatSwap = { studentId: only, reward };
+				}
+			}
+			return;
 		}
 		void handleRedeemReward([...selected], {
 			points: reward.points,

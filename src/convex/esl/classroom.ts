@@ -20,9 +20,11 @@ import {
 	classWindowForPeriod,
 	cloneDefaultClassroomBehaviors,
 	cloneDefaultClassroomRewards,
+	computeProtectedSeatStudentIds,
 	defaultCustomBehaviorLabel,
 	defaultCustomRewardLabel,
 	ensureSystemBehaviors,
+	isChangeSeatsRewardId,
 	isDefaultClassroomEntry,
 	normalizeTeacherShortcuts,
 	offenseForBehaviorId,
@@ -1587,6 +1589,9 @@ export const redeemReward = mutation({
 	handler: async (ctx, args) => {
 		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
 		if (!isValidEslDate(args.date)) throw new Error('Date must be YYYY-MM-DD.');
+		if (isChangeSeatsRewardId(args.rewardId)) {
+			throw new Error('Use seat exchange to redeem Change seats.');
+		}
 		const targets = [...new Set(args.studentIds)];
 		if (targets.length === 0) throw new Error('Select at least one student.');
 		if (
@@ -1949,6 +1954,219 @@ export const redeemCharacterChange = mutation({
 	}
 });
 
+export const redeemSeatChange = mutation({
+	args: {
+		classId: v.id('esl_classes'),
+		semesterId: v.id('esl_semesters'),
+		date: v.string(),
+		opId: v.string(),
+		studentId: v.id('esl_students'),
+		targetStudentId: v.id('esl_students'),
+		points: v.number(),
+		rewardId: v.optional(v.string()),
+		label: v.optional(v.string()),
+		isTemp: v.boolean(),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		if (!isValidEslDate(args.date)) throw new Error('Date must be YYYY-MM-DD.');
+		if (args.studentId === args.targetStudentId) {
+			throw new Error('Choose a different student to swap seats with.');
+		}
+		if (
+			!Number.isInteger(args.points) ||
+			args.points < MIN_REWARD_POINTS ||
+			args.points > MAX_REWARD_POINTS
+		) {
+			throw new Error(
+				`Points must be an integer from ${MIN_REWARD_POINTS} to ${MAX_REWARD_POINTS}.`
+			);
+		}
+		const trimmedLabel = (args.label ?? '').trim();
+		if (!trimmedLabel && !args.isTemp) {
+			throw new Error('Reward label cannot be empty.');
+		}
+		const resolvedLabel = trimmedLabel || defaultCustomRewardLabel();
+		if (resolvedLabel.length > MAX_REWARD_LABEL_LENGTH) {
+			throw new Error(`Reward label must be at most ${MAX_REWARD_LABEL_LENGTH} characters.`);
+		}
+
+		const existing = await ctx.db
+			.query('esl_classroom_sessions')
+			.withIndex('by_class_date', (q) => q.eq('classId', args.classId).eq('date', args.date))
+			.first();
+		if (
+			existing?.recentOps?.some((o) => o.opId === args.opId) ||
+			existing?.redemptionEvents?.some((ev) => ev.opId === args.opId)
+		) {
+			return { sessionId: existing._id, applied: false, eventIds: [], label: resolvedLabel };
+		}
+
+		const students = await ctx.db
+			.query('esl_students')
+			.withIndex('by_cohortId', (q) => q.eq('cohortId', classRecord.cohortId))
+			.take(500);
+		const studentById = new Map(students.map((s) => [s._id, s]));
+		const redeemer = studentById.get(args.studentId);
+		const targetStudent = studentById.get(args.targetStudentId);
+		if (!redeemer || !targetStudent) {
+			throw new Error('Students do not belong to this cohort.');
+		}
+		if (redeemer.status !== 'active' || targetStudent.status !== 'active') {
+			throw new Error('Both students must be active in this class.');
+		}
+
+		let activeChart = await ctx.db
+			.query('esl_seating_charts')
+			.withIndex('by_classId_isActive', (q) => q.eq('classId', args.classId).eq('isActive', true))
+			.first();
+		if (!activeChart) {
+			const fallbackCharts = await ctx.db
+				.query('esl_seating_charts')
+				.withIndex('by_classId', (q) => q.eq('classId', args.classId))
+				.take(200);
+			fallbackCharts.sort((a, b) => b.updatedAt - a.updatedAt);
+			activeChart = fallbackCharts[0] ?? null;
+		}
+		if (!activeChart) {
+			throw new Error('No active seating chart found for this class.');
+		}
+
+		const isSeatInBounds = (seat: { x: number; y: number }) => {
+			if (activeChart.layout.kind !== 'grid') return true;
+			return (
+				seat.x >= 0 &&
+				seat.x < activeChart.layout.cols &&
+				seat.y >= 0 &&
+				seat.y < activeChart.layout.rows
+			);
+		};
+		const redeemerSeated = activeChart.seats.some(
+			(seat) => seat.studentId === args.studentId && isSeatInBounds(seat)
+		);
+		const targetSeated = activeChart.seats.some(
+			(seat) => seat.studentId === args.targetStudentId && isSeatInBounds(seat)
+		);
+		if (!redeemerSeated || !targetSeated) {
+			throw new Error('Both students must be seated on the active seating chart.');
+		}
+
+		const entries = existing?.entries ?? [];
+		const redeemerEntry = entries.find((e) => e.studentId === args.studentId);
+		if (redeemerEntry?.att === 'absent') {
+			throw new Error('Absent students cannot redeem a seat change.');
+		}
+
+		const protectedIds = computeProtectedSeatStudentIds(existing?.redemptionEvents);
+		if (protectedIds.has(args.targetStudentId)) {
+			const targetName =
+				targetStudent.englishName?.trim() || targetStudent.chineseName || 'Student';
+			throw new Error(`${targetName} is protected from seat changes for this period.`);
+		}
+
+		// Compute true semester spendable balance server-side before allowing redemption.
+		const semesterSessions = await ctx.db
+			.query('esl_classroom_sessions')
+			.withIndex('by_class_semester_date', (q) =>
+				q.eq('classId', args.classId).eq('semesterId', args.semesterId)
+			)
+			.take(500);
+		let spendable = 0;
+		for (const session of semesterSessions) {
+			for (const entry of session.entries) {
+				if (entry.studentId !== args.studentId) continue;
+				spendable +=
+					(entry.plus ?? 0) + (entry.game ?? 0) - (entry.minus ?? 0) - (entry.redeemed ?? 0);
+			}
+		}
+		if (spendable < args.points) {
+			const name = redeemer.englishName?.trim() || redeemer.chineseName || 'Student';
+			throw new Error(
+				`${name} only has ${spendable} spendable points (needs ${args.points} for "${resolvedLabel}").`
+			);
+		}
+
+		const now = Date.now();
+		const byStudent = new Map(entries.map((e) => [e.studentId, { ...e }]));
+		const existingEntry = byStudent.get(args.studentId);
+		const prevEntries = [
+			existingEntry ?? {
+				studentId: args.studentId,
+				schoolStudentId: redeemer.schoolStudentId
+			}
+		];
+		const entry = existingEntry
+			? { ...existingEntry }
+			: { studentId: args.studentId, schoolStudentId: redeemer.schoolStudentId };
+		adjustStudentRedeemed(entry, args.points);
+		byStudent.set(args.studentId, entry);
+
+		const eventId = `${args.opId}:r0`;
+		const newEvent: NonNullable<Doc<'esl_classroom_sessions'>['redemptionEvents']>[number] = {
+			eventId,
+			opId: args.opId,
+			studentId: args.studentId,
+			schoolStudentId: redeemer.schoolStudentId,
+			points: args.points,
+			...(args.rewardId ? { rewardId: args.rewardId } : {}),
+			label: resolvedLabel,
+			isTemp: args.isTemp,
+			swapWithStudentId: args.targetStudentId,
+			swapWithSchoolStudentId: targetStudent.schoolStudentId,
+			at: now,
+			by: viewer._id
+		};
+
+		const recentOps = [
+			...(existing?.recentOps ?? []),
+			{
+				opId: args.opId,
+				description: `Redeemed ${args.points} ${resolvedLabel}`,
+				at: now,
+				by: viewer._id,
+				prevAttendanceTakenAt: existing?.attendanceTakenAt ?? null,
+				prevEntries
+			}
+		].slice(-20);
+		const nextEntries = [...byStudent.values()].filter((e) => !isDefaultClassroomEntry(e));
+		const nextRedemptionEvents = [...(existing?.redemptionEvents ?? []), newEvent];
+
+		let sessionId: Id<'esl_classroom_sessions'>;
+		if (existing) {
+			await ctx.db.patch(existing._id, {
+				semesterId: args.semesterId,
+				entries: nextEntries,
+				redemptionEvents: nextRedemptionEvents,
+				recentOps,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+			sessionId = existing._id;
+		} else {
+			sessionId = await ctx.db.insert('esl_classroom_sessions', {
+				classId: args.classId,
+				semesterId: args.semesterId,
+				date: args.date,
+				entries: nextEntries,
+				redemptionEvents: nextRedemptionEvents,
+				recentOps,
+				updatedAt: now,
+				updatedBy: viewer._id,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		}
+
+		return {
+			sessionId,
+			applied: true,
+			eventIds: [eventId],
+			label: resolvedLabel
+		};
+	}
+});
+
 export const reverseRedemptionEvent = mutation({
 	args: {
 		classId: v.id('esl_classes'),
@@ -2007,7 +2225,8 @@ export const reverseRedemptionEvent = mutation({
 			reversed: true,
 			studentId: target.studentId,
 			label: target.label,
-			points: target.points
+			points: target.points,
+			...(target.swapWithStudentId ? { swapWithStudentId: target.swapWithStudentId } : {})
 		};
 	}
 });
@@ -2160,6 +2379,9 @@ export const undoLastOp = mutation({
 						reversedBy: viewer._id
 					};
 					affectedIds.add(ev.studentId);
+					if (ev.swapWithStudentId) {
+						affectedIds.add(ev.swapWithStudentId);
+					}
 					const entry = byStudent.get(ev.studentId);
 					if (entry) {
 						adjustStudentRedeemed(entry, -ev.points);
