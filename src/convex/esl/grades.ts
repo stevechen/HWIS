@@ -3,7 +3,12 @@ import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
 import { requireEslStaff } from '../auth';
 import { isEslAdmin } from '../shared/authorization';
-import { GRADE_COLUMNS_BY_SCHEME, schemeForClassType } from '../shared/esl_classroom';
+import {
+	formatAllowedValuesError,
+	getGradeColumn,
+	isAllowedScoreForColumn,
+	schemeForClassType
+} from '../shared/esl_classroom';
 import { isValidEslDate } from '../shared/esl_dates';
 
 type Ctx = QueryCtx | MutationCtx;
@@ -246,7 +251,6 @@ export const patchGradeCells = mutation({
 		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
 		const examAnchor = normalizeExamAnchor(args.examAnchor);
 		const scheme = schemeForClassType(classRecord.type);
-		const allowedCols = new Set<string>(GRADE_COLUMNS_BY_SCHEME[scheme].map((c) => c.key));
 
 		const existing = await ctx.db
 			.query('esl_grades')
@@ -263,11 +267,15 @@ export const patchGradeCells = mutation({
 		const rowMap = cloneRowsToMap(existing?.rows ?? []);
 
 		for (const patch of args.patches) {
-			if (!allowedCols.has(patch.colKey)) {
+			const col = getGradeColumn(scheme, patch.colKey);
+			if (!col) {
 				throw new Error(`Invalid grade column "${patch.colKey}" for ${scheme} class.`);
 			}
 			if (patch.value !== null) {
 				assertValidScore(patch.value);
+				if (col.discreteOptions && !isAllowedScoreForColumn(col, patch.value)) {
+					throw new Error(formatAllowedValuesError(col));
+				}
 			}
 			if (!cohortStudentMap.has(patch.studentId) && !rowMap.has(patch.studentId)) {
 				throw new Error('Student does not belong to this cohort.');
@@ -432,6 +440,110 @@ export const bulkSetAttitude = mutation({
 			updatedCount,
 			skippedCount,
 			previousAttitude
+		};
+	}
+});
+
+/**
+ * Atomically fill only blank cells for active cohort students in a column that
+ * opts into bulk fill (currently Passport), returning `previousValues` for undo.
+ */
+export const bulkFillGradeColumn = mutation({
+	args: {
+		classId: v.id('esl_classes'),
+		semesterId: v.id('esl_semesters'),
+		examAnchor: v.string(),
+		colKey: v.string(),
+		value: v.number(),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		const examAnchor = normalizeExamAnchor(args.examAnchor);
+		const scheme = schemeForClassType(classRecord.type);
+		const col = getGradeColumn(scheme, args.colKey);
+		if (!col) {
+			throw new Error(`Invalid grade column "${args.colKey}" for ${scheme} class.`);
+		}
+		if (col.bulkFillBlankValue === undefined) {
+			throw new Error(`Column "${col.label}" does not support bulk fill.`);
+		}
+		assertValidScore(args.value);
+		if (col.discreteOptions && !isAllowedScoreForColumn(col, args.value)) {
+			throw new Error(formatAllowedValuesError(col));
+		}
+		if (args.value !== col.bulkFillBlankValue) {
+			throw new Error(`Bulk fill for "${col.label}" only supports ${col.bulkFillBlankValue}.`);
+		}
+
+		const existing = await ctx.db
+			.query('esl_grades')
+			.withIndex('by_class_semester_anchor', (q) =>
+				q.eq('classId', args.classId).eq('semesterId', args.semesterId).eq('examAnchor', examAnchor)
+			)
+			.first();
+
+		const cohortStudents = await ctx.db
+			.query('esl_students')
+			.withIndex('by_cohortId', (q) => q.eq('cohortId', classRecord.cohortId))
+			.take(MAX_COHORT_STUDENTS);
+		const activeStudents = cohortStudents.filter((student) => student.status === 'active');
+		const rowMap = cloneRowsToMap(existing?.rows ?? []);
+
+		const previousValues: Record<string, null> = {};
+		let updatedCount = 0;
+		let skippedCount = 0;
+		const roundedValue = roundScore(args.value);
+
+		for (const student of activeStudents) {
+			const existingScore = rowMap.get(student._id)?.scores[args.colKey];
+			if (existingScore !== undefined) {
+				skippedCount += 1;
+				continue;
+			}
+			previousValues[student._id] = null;
+			let row = rowMap.get(student._id);
+			if (!row) {
+				row = {
+					studentId: student._id,
+					schoolStudentId: student.schoolStudentId,
+					scores: {}
+				};
+				rowMap.set(student._id, row);
+			}
+			row.scores[args.colKey] = roundedValue;
+			updatedCount += 1;
+		}
+
+		if (updatedCount > 0) {
+			const now = Date.now();
+			const nextRows = [...rowMap.values()].filter((row) => Object.keys(row.scores).length > 0);
+			if (existing) {
+				await ctx.db.patch(existing._id, {
+					scheme,
+					rows: nextRows,
+					updatedAt: now,
+					updatedBy: viewer._id,
+					...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
+				});
+			} else {
+				await ctx.db.insert('esl_grades', {
+					classId: args.classId,
+					semesterId: args.semesterId,
+					examAnchor,
+					scheme,
+					rows: nextRows,
+					updatedAt: now,
+					updatedBy: viewer._id,
+					...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
+				});
+			}
+		}
+
+		return {
+			updatedCount,
+			skippedCount,
+			previousValues
 		};
 	}
 });

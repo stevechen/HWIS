@@ -16,13 +16,18 @@ import {
 	ensureSystemBehaviors,
 	evaluateClassTimeStatus,
 	formatEslMonthDay,
+	formatAllowedValuesError,
+	getGradeColumn,
 	GRADE_COLUMNS_BY_SCHEME,
+	type GradeColumnDefinition,
+	isAllowedScoreForColumn,
 	isChangeCharacterRewardId,
 	isChangeSeatsRewardId,
 	isDefaultClassroomEntry,
 	isSystemBehaviorId,
 	normalizeTeacherShortcuts,
 	offenseForBehaviorId,
+	PASSPORT_DISCRETE_OPTIONS,
 	resolveDoubleTapBehavior,
 	resolveLastClassDate,
 	resolveNextClassDate,
@@ -166,6 +171,60 @@ describe('ESL classroom pure helpers', () => {
 		expect(GRADE_COLUMNS_BY_SCHEME.clil).toHaveLength(7);
 		expect(GRADE_COLUMNS_BY_SCHEME.comm).toHaveLength(4);
 		expect(GRADE_COLUMNS_BY_SCHEME.g10).toHaveLength(2);
+	});
+	it('exposes discrete options and helpers only on the passport column', () => {
+		expect(PASSPORT_DISCRETE_OPTIONS).toEqual([
+			{
+				value: 100,
+				label: '100',
+				description: 'On time, complete',
+				shortcutKey: '1',
+				tone: 'complete'
+			},
+			{
+				value: 50,
+				label: '50',
+				description: 'Partially done by deadline',
+				shortcutKey: '5',
+				tone: 'partial'
+			},
+			{
+				value: 0,
+				label: '0',
+				description: "Didn't do any by deadline",
+				shortcutKey: '0',
+				tone: 'missing'
+			}
+		]);
+
+		const passport = getGradeColumn('comm', 'passport');
+		expect(passport).toBeDefined();
+		expect(passport?.discreteOptions).toEqual(PASSPORT_DISCRETE_OPTIONS);
+		expect(passport?.bulkFillBlankValue).toBe(100);
+
+		for (const scheme of ['clil', 'comm', 'g10'] as const) {
+			const cols: readonly GradeColumnDefinition[] = GRADE_COLUMNS_BY_SCHEME[scheme];
+			for (const col of cols) {
+				if (scheme === 'comm' && col.key === 'passport') continue;
+				expect(col.discreteOptions).toBeUndefined();
+				expect(col.bulkFillBlankValue).toBeUndefined();
+			}
+		}
+
+		expect(getGradeColumn('comm', 'missing')).toBeUndefined();
+		expect(getGradeColumn('clil', 'passport')).toBeUndefined();
+
+		expect(isAllowedScoreForColumn(passport!, 100)).toBe(true);
+		expect(isAllowedScoreForColumn(passport!, 50)).toBe(true);
+		expect(isAllowedScoreForColumn(passport!, 0)).toBe(true);
+		expect(isAllowedScoreForColumn(passport!, 80)).toBe(false);
+		expect(isAllowedScoreForColumn(passport!, 50.5)).toBe(false);
+		expect(formatAllowedValuesError(passport!)).toBe('Passport score must be one of 100, 50, 0.');
+
+		const recording = getGradeColumn('comm', 'recording')!;
+		expect(isAllowedScoreForColumn(recording, 83.5)).toBe(true);
+		expect(isAllowedScoreForColumn(recording, -1)).toBe(false);
+		expect(isAllowedScoreForColumn(recording, 101)).toBe(false);
 	});
 	it('deduplicates and removes consumed miss dates', () => {
 		expect(

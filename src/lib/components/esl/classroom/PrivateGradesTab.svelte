@@ -33,7 +33,10 @@
 		compareStudentIdNumeric,
 		computeBellCurveSuggestions,
 		formatEslMonthDay,
-		schemeForClassType
+		schemeForClassType,
+		type DiscreteScoreOption,
+		type DiscreteScoreTone,
+		type GradeColumnDefinition
 	} from '$convex/shared/esl_classroom';
 	import type { EslClassType } from '$convex/shared/esl_cohorts';
 	import type { ScheduleEventInput } from '$convex/shared/esl_schedule_join';
@@ -49,10 +52,12 @@
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import {
 		computeColumnStats,
+		computeDiscreteCounts,
 		parsePastedScoreColumn,
 		parseScoreInput,
 		resolveBlockExamAnchor
 	} from '$lib/esl/gradebook-paste';
+	import DiscreteScoreCell from './DiscreteScoreCell.svelte';
 
 	interface ResolvedBlock extends ClassBlockSchedule {
 		examAnchor: string;
@@ -84,6 +89,12 @@
 		clil: 'CLIL · 7 cols',
 		comm: 'Comm · 4 cols',
 		g10: 'G10 · 2 cols'
+	};
+
+	const DISCRETE_COUNT_TEXT_CLASSES: Readonly<Record<DiscreteScoreTone, string>> = {
+		complete: 'text-emerald-700 dark:text-emerald-400',
+		partial: 'font-semibold text-amber-700 dark:text-amber-400',
+		missing: 'font-semibold text-rose-700 dark:text-rose-400'
 	};
 
 	interface Props {
@@ -131,10 +142,15 @@
 	const selectedBlockKeyBySemester = new SvelteMap<string, string>();
 	const draftInputs = new SvelteMap<string, string>();
 	const invalidCells = new SvelteMap<string, string>();
-	const optimisticScores = new SvelteMap<
-		string,
-		{ value: number | null; baseUpdatedAt: number | null }
-	>();
+	interface OptimisticScoreEntry {
+		value: number | null;
+		baseUpdatedAt: number | null;
+		pending: boolean;
+		seq: number;
+	}
+
+	const optimisticScores = new SvelteMap<string, OptimisticScoreEntry>();
+	let optimisticSeq = 0;
 
 	let bellCurveOpen = $state(false);
 	let busy = $state(false);
@@ -149,6 +165,13 @@
 		semesterId: Id<'esl_semesters'>;
 		examAnchor: string;
 		previousAttitude: Record<string, number | null>;
+	} | null>(null);
+	let lastBulkFillUndo = $state<{
+		semesterId: Id<'esl_semesters'>;
+		examAnchor: string;
+		colKey: string;
+		colLabel: string;
+		previousValues: Record<string, null>;
 	} | null>(null);
 
 	let draftMean = $state<number | null>(null);
@@ -228,6 +251,7 @@
 			pasteBlockedMessage = null;
 			copyToast = null;
 			activeCell = null;
+			lastBulkFillUndo = null;
 		}
 	});
 
@@ -254,7 +278,7 @@
 	const weightLate = $derived(draftWeightLate ?? settings.bellCurveWeightLate);
 
 	const scheme = $derived(gradesQuery.data?.scheme ?? schemeForClassType(classType));
-	const columns = $derived(GRADE_COLUMNS_BY_SCHEME[scheme]);
+	const columns: readonly GradeColumnDefinition[] = $derived(GRADE_COLUMNS_BY_SCHEME[scheme]);
 	const currentUpdatedAt = $derived(gradesQuery.data?.updatedAt ?? null);
 
 	const persistedScoresByStudent = $derived.by(() => {
@@ -302,7 +326,7 @@
 	function getEffectiveScore(studentId: string, colKey: string): number | undefined {
 		const key = makeCellKey(studentId, colKey);
 		const optimistic = optimisticScores.get(key);
-		if (optimistic && optimistic.baseUpdatedAt === currentUpdatedAt) {
+		if (optimistic && (optimistic.pending || optimistic.baseUpdatedAt === currentUpdatedAt)) {
 			return optimistic.value === null ? undefined : optimistic.value;
 		}
 		return persistedScoresByStudent.get(studentId)?.[colKey];
@@ -360,6 +384,23 @@
 		return map;
 	});
 
+	const discreteCountsByKey = $derived.by(() => {
+		const map = new SvelteMap<string, ReturnType<typeof computeDiscreteCounts>>();
+		for (const col of columns) {
+			if (!col.discreteOptions) continue;
+			const allowed = col.discreteOptions.map((option) => option.value);
+			const values = orderedStudents.map((student) => getEffectiveScore(student._id, col.key));
+			map.set(col.key, computeDiscreteCounts(values, allowed));
+		}
+		return map;
+	});
+
+	function getBlankCount(colKey: string): number {
+		const stats = columnStatsByKey.get(colKey);
+		if (!stats) return 0;
+		return Math.max(0, stats.total - stats.filled);
+	}
+
 	const canUndoAttitude = $derived(
 		lastAttitudeUndo !== null &&
 			selectedSemester !== null &&
@@ -367,6 +408,15 @@
 			lastAttitudeUndo.semesterId === selectedSemester._id &&
 			lastAttitudeUndo.examAnchor === selectedBlock.examAnchor &&
 			Object.keys(lastAttitudeUndo.previousAttitude).length > 0
+	);
+
+	const canUndoBulkFill = $derived(
+		lastBulkFillUndo !== null &&
+			selectedSemester !== null &&
+			selectedBlock !== null &&
+			lastBulkFillUndo.semesterId === selectedSemester._id &&
+			lastBulkFillUndo.examAnchor === selectedBlock.examAnchor &&
+			Object.keys(lastBulkFillUndo.previousValues).length > 0
 	);
 
 	function toErrorMessage(error: unknown): string {
@@ -442,7 +492,12 @@
 
 		const baseUpdatedAt = currentUpdatedAt;
 		draftInputs.delete(cellKey);
-		optimisticScores.set(cellKey, { value: parsed.value, baseUpdatedAt });
+		optimisticScores.set(cellKey, {
+			value: parsed.value,
+			baseUpdatedAt,
+			pending: false,
+			seq: ++optimisticSeq
+		});
 		errorMessage = null;
 		pasteBlockedMessage = null;
 
@@ -460,17 +515,79 @@
 		}
 	}
 
+	async function setDiscreteScore(
+		studentId: Id<'esl_students'>,
+		colKey: string,
+		nextValue: number | null
+	) {
+		if (!canEdit || !selectedSemester || !selectedBlock) return;
+		const cellKey = makeCellKey(studentId, colKey);
+		const currentVal = getEffectiveScore(studentId, colKey) ?? null;
+		if (nextValue === currentVal) return;
+
+		const seq = ++optimisticSeq;
+		const prevOptimistic = optimisticScores.get(cellKey);
+		optimisticScores.set(cellKey, {
+			value: nextValue,
+			baseUpdatedAt: currentUpdatedAt,
+			pending: true,
+			seq
+		});
+		errorMessage = null;
+		pasteBlockedMessage = null;
+
+		try {
+			await client.mutation(api.esl.grades.patchGradeCells, {
+				classId,
+				semesterId: selectedSemester._id,
+				examAnchor: selectedBlock.examAnchor,
+				patches: [{ studentId, colKey, value: nextValue }]
+			});
+			const current = optimisticScores.get(cellKey);
+			if (current?.seq === seq) {
+				const persistedVal = persistedScoresByStudent.get(studentId)?.[colKey] ?? null;
+				if (persistedVal === nextValue) {
+					optimisticScores.delete(cellKey);
+				} else {
+					optimisticScores.set(cellKey, {
+						value: nextValue,
+						baseUpdatedAt: currentUpdatedAt,
+						pending: false,
+						seq
+					});
+				}
+			}
+		} catch (error) {
+			const current = optimisticScores.get(cellKey);
+			if (current?.seq === seq) {
+				if (prevOptimistic === undefined) {
+					optimisticScores.delete(cellKey);
+				} else {
+					optimisticScores.set(cellKey, prevOptimistic);
+				}
+			}
+			errorMessage = toErrorMessage(error);
+		}
+	}
+
 	function focusGridCell(rowIndex: number, colIndex: number): boolean {
 		if (!mainTableEl) return false;
-		const target = mainTableEl.querySelector<HTMLInputElement>(
+		const target = mainTableEl.querySelector<HTMLElement>(
 			`[data-grade-row="${rowIndex}"][data-grade-col="${colIndex}"]`
 		);
-		if (target && !target.disabled) {
-			target.focus();
-			target.select();
-			return true;
+		if (!target) return false;
+		if (
+			((target instanceof HTMLInputElement || target instanceof HTMLButtonElement) &&
+				target.disabled) ||
+			target.getAttribute('aria-disabled') === 'true'
+		) {
+			return false;
 		}
-		return false;
+		target.focus();
+		if (target instanceof HTMLInputElement) {
+			target.select();
+		}
+		return true;
 	}
 
 	function focusFirstFilteredCell(): boolean {
@@ -525,33 +642,75 @@
 		}
 	}
 
-	async function handleCellPaste(
-		event: ClipboardEvent & { currentTarget: HTMLInputElement },
-		rowIndex: number,
-		colKey: string,
-		colLabel: string
+	function handleDiscreteCellKeydown(
+		event: KeyboardEvent & { currentTarget: HTMLDivElement },
+		studentId: Id<'esl_students'>,
+		col: GradeColumnDefinition,
+		options: readonly DiscreteScoreOption[],
+		rowIndex?: number,
+		colIndex?: number
 	) {
-		const text = event.clipboardData?.getData('text/plain') ?? '';
-		if (!text.includes('\n') && !text.includes('\r')) return;
+		if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
 
-		event.preventDefault();
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			if (document.activeElement instanceof HTMLElement) {
+				document.activeElement.blur();
+			}
+			return;
+		}
+		if (rowIndex !== undefined && colIndex !== undefined) {
+			if (event.key === 'ArrowDown' || event.key === 'Enter') {
+				event.preventDefault();
+				if (rowIndex + 1 < filteredStudents.length) {
+					focusGridCell(rowIndex + 1, colIndex);
+				}
+				return;
+			}
+			if (event.key === 'ArrowUp') {
+				event.preventDefault();
+				if (rowIndex - 1 >= 0) {
+					focusGridCell(rowIndex - 1, colIndex);
+				}
+				return;
+			}
+		}
+		if (!canEdit) return;
+		if (event.key === 'Backspace' || event.key === 'Delete') {
+			event.preventDefault();
+			void setDiscreteScore(studentId, col.key, null);
+			return;
+		}
+		const matched = options.find((option) => option.shortcutKey === event.key);
+		if (matched) {
+			event.preventDefault();
+			void setDiscreteScore(studentId, col.key, matched.value);
+		}
+	}
+
+	async function applyColumnPaste(text: string, rowIndex: number, col: GradeColumnDefinition) {
 		if (!canEdit || !selectedSemester || !selectedBlock) return;
 
 		errorMessage = null;
 		statusMessage = null;
+		lastBulkFillUndo = null;
 		pasteBlockedMessage = null;
 
-		if (searchActive) {
+		if ((text.includes('\n') || text.includes('\r')) && searchActive) {
 			pasteBlockedMessage = 'Clear the search filter before pasting a column of scores.';
 			return;
 		}
 
-		const parsed = parsePastedScoreColumn(text);
+		const allowedValues = col.discreteOptions?.map((option) => option.value);
+		const parsed = parsePastedScoreColumn(text, allowedValues);
 		if (parsed.invalidLines.length > 0) {
 			const detail = parsed.invalidLines
 				.map((line) => `line ${line.lineIndex + 1} ("${line.raw}")`)
 				.join(', ');
-			errorMessage = `Paste aborted. Invalid score(s) on ${detail}. All scores must be between 0 and 100.`;
+			const ruleText = allowedValues
+				? `${col.label} scores must be one of ${allowedValues.join(', ')}.`
+				: 'All scores must be between 0 and 100.';
+			errorMessage = `Paste aborted. Invalid score(s) on ${detail}. ${ruleText}`;
 			return;
 		}
 
@@ -560,19 +719,20 @@
 
 		const patches: { studentId: Id<'esl_students'>; colKey: string; value: number | null }[] = [];
 		const baseUpdatedAt = currentUpdatedAt;
-		const previousOptimistic: Array<
-			[string, { value: number | null; baseUpdatedAt: number | null } | undefined]
-		> = [];
+		const previousOptimistic: Array<[string, OptimisticScoreEntry | undefined]> = [];
+		const seqs: Array<[string, number]> = [];
 
 		for (let offset = 0; offset < targetCount; offset++) {
 			const student = filteredStudents[rowIndex + offset];
 			const value = parsed.values[offset] ?? null;
-			const cellKey = makeCellKey(student._id, colKey);
-			patches.push({ studentId: student._id, colKey, value });
+			const cellKey = makeCellKey(student._id, col.key);
+			const seq = ++optimisticSeq;
+			patches.push({ studentId: student._id, colKey: col.key, value });
 			previousOptimistic.push([cellKey, optimisticScores.get(cellKey)]);
+			seqs.push([cellKey, seq]);
 			draftInputs.delete(cellKey);
 			invalidCells.delete(cellKey);
-			optimisticScores.set(cellKey, { value, baseUpdatedAt });
+			optimisticScores.set(cellKey, { value, baseUpdatedAt, pending: true, seq });
 		}
 
 		busy = true;
@@ -583,15 +743,159 @@
 				examAnchor: selectedBlock.examAnchor,
 				patches
 			});
-			statusMessage = `Pasted ${patches.length} score${patches.length === 1 ? '' : 's'} into ${colLabel}.`;
+			for (const [cellKey, seq] of seqs) {
+				const current = optimisticScores.get(cellKey);
+				if (current?.seq === seq) {
+					optimisticScores.set(cellKey, {
+						value: current.value,
+						baseUpdatedAt: currentUpdatedAt,
+						pending: false,
+						seq
+					});
+				}
+			}
+			statusMessage = `Pasted ${patches.length} score${patches.length === 1 ? '' : 's'} into ${col.label}.`;
 		} catch (error) {
-			for (const [cellKey, prev] of previousOptimistic) {
+			for (let i = 0; i < previousOptimistic.length; i++) {
+				const [cellKey, prev] = previousOptimistic[i];
+				const [, seq] = seqs[i];
+				if (optimisticScores.get(cellKey)?.seq !== seq) continue;
 				if (prev === undefined) {
 					optimisticScores.delete(cellKey);
 				} else {
 					optimisticScores.set(cellKey, prev);
 				}
 			}
+			errorMessage = toErrorMessage(error);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleCellPaste(
+		event: ClipboardEvent & { currentTarget: HTMLInputElement },
+		rowIndex: number,
+		col: GradeColumnDefinition
+	) {
+		const text = event.clipboardData?.getData('text/plain') ?? '';
+		if (!text.includes('\n') && !text.includes('\r')) return;
+
+		event.preventDefault();
+		await applyColumnPaste(text, rowIndex, col);
+	}
+
+	async function handleDiscreteCellPaste(
+		event: ClipboardEvent & { currentTarget: HTMLDivElement },
+		rowIndex: number,
+		col: GradeColumnDefinition
+	) {
+		const text = event.clipboardData?.getData('text/plain') ?? '';
+		if (text.length === 0) return;
+
+		event.preventDefault();
+		await applyColumnPaste(text, rowIndex, col);
+	}
+
+	async function handleBulkFillColumn(col: GradeColumnDefinition) {
+		const fillValue = col.bulkFillBlankValue;
+		if (
+			!canEdit ||
+			!selectedSemester ||
+			!selectedBlock ||
+			busy ||
+			searchActive ||
+			fillValue === undefined
+		) {
+			return;
+		}
+		const semesterId = selectedSemester._id;
+		const examAnchor = selectedBlock.examAnchor;
+		const baseUpdatedAt = currentUpdatedAt;
+
+		busy = true;
+		errorMessage = null;
+		statusMessage = null;
+		lastBulkFillUndo = null;
+		pasteBlockedMessage = null;
+
+		try {
+			const result = await client.mutation(api.esl.grades.bulkFillGradeColumn, {
+				classId,
+				semesterId,
+				examAnchor,
+				colKey: col.key,
+				value: fillValue
+			});
+			for (const studentId of Object.keys(result.previousValues)) {
+				const cellKey = makeCellKey(studentId, col.key);
+				draftInputs.delete(cellKey);
+				invalidCells.delete(cellKey);
+				optimisticScores.set(cellKey, {
+					value: fillValue,
+					baseUpdatedAt,
+					pending: false,
+					seq: ++optimisticSeq
+				});
+			}
+			lastBulkFillUndo =
+				result.updatedCount > 0
+					? {
+							semesterId,
+							examAnchor,
+							colKey: col.key,
+							colLabel: col.label,
+							previousValues: result.previousValues
+						}
+					: null;
+			statusMessage = `Filled ${result.updatedCount} blank ${col.label} score${result.updatedCount === 1 ? '' : 's'} with ${fillValue} (${result.skippedCount} kept).`;
+		} catch (error) {
+			errorMessage = toErrorMessage(error);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleUndoBulkFill() {
+		if (!canEdit || !selectedSemester || !selectedBlock || !lastBulkFillUndo || busy) return;
+		const snapshot = lastBulkFillUndo;
+		const patches: { studentId: Id<'esl_students'>; colKey: string; value: number | null }[] = [];
+		for (const [rawId, prevValue] of Object.entries(snapshot.previousValues)) {
+			const studentId = studentIdByKey.get(rawId);
+			if (studentId) {
+				patches.push({ studentId, colKey: snapshot.colKey, value: prevValue });
+			}
+		}
+		if (patches.length === 0) {
+			lastBulkFillUndo = null;
+			return;
+		}
+
+		busy = true;
+		errorMessage = null;
+		statusMessage = null;
+		const baseUpdatedAt = currentUpdatedAt;
+
+		try {
+			await client.mutation(api.esl.grades.patchGradeCells, {
+				classId,
+				semesterId: selectedSemester._id,
+				examAnchor: selectedBlock.examAnchor,
+				patches
+			});
+			for (const patch of patches) {
+				const cellKey = makeCellKey(patch.studentId, snapshot.colKey);
+				draftInputs.delete(cellKey);
+				invalidCells.delete(cellKey);
+				optimisticScores.set(cellKey, {
+					value: patch.value,
+					baseUpdatedAt,
+					pending: false,
+					seq: ++optimisticSeq
+				});
+			}
+			lastBulkFillUndo = null;
+			statusMessage = `Restored ${patches.length} ${snapshot.colLabel} score${patches.length === 1 ? '' : 's'}.`;
+		} catch (error) {
 			errorMessage = toErrorMessage(error);
 		} finally {
 			busy = false;
@@ -625,6 +929,7 @@
 		busy = true;
 		errorMessage = null;
 		statusMessage = null;
+		lastBulkFillUndo = null;
 		pasteBlockedMessage = null;
 		const baseUpdatedAt = currentUpdatedAt;
 
@@ -641,7 +946,12 @@
 					const cellKey = makeCellKey(item.studentId, 'attitude');
 					draftInputs.delete(cellKey);
 					invalidCells.delete(cellKey);
-					optimisticScores.set(cellKey, { value: item.score, baseUpdatedAt });
+					optimisticScores.set(cellKey, {
+						value: item.score,
+						baseUpdatedAt,
+						pending: false,
+						seq: ++optimisticSeq
+					});
 				}
 			}
 			lastAttitudeUndo = {
@@ -678,6 +988,7 @@
 		busy = true;
 		errorMessage = null;
 		statusMessage = null;
+		lastBulkFillUndo = null;
 		const baseUpdatedAt = currentUpdatedAt;
 
 		try {
@@ -691,7 +1002,12 @@
 				const cellKey = makeCellKey(patch.studentId, 'attitude');
 				draftInputs.delete(cellKey);
 				invalidCells.delete(cellKey);
-				optimisticScores.set(cellKey, { value: patch.value, baseUpdatedAt });
+				optimisticScores.set(cellKey, {
+					value: patch.value,
+					baseUpdatedAt,
+					pending: false,
+					seq: ++optimisticSeq
+				});
 			}
 			lastAttitudeUndo = null;
 			statusMessage = `Restored ${patches.length} attitude score${patches.length === 1 ? '' : 's'}.`;
@@ -713,6 +1029,7 @@
 		busy = true;
 		errorMessage = null;
 		statusMessage = null;
+		lastBulkFillUndo = null;
 
 		try {
 			await client.mutation(api.esl.classroom.saveSettings, {
@@ -902,15 +1219,32 @@
 					<Check class="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
 					<span>{statusMessage}</span>
 				</div>
-				<button
-					type="button"
-					class="text-xs font-medium underline underline-offset-2"
-					onclick={() => {
-						statusMessage = null;
-					}}
-				>
-					Dismiss
-				</button>
+				<div class="flex items-center gap-3">
+					{#if canUndoBulkFill}
+						<Button
+							size="sm"
+							variant="secondary"
+							data-testid="grades.bulk-fill.undo"
+							disabled={!canEdit || busy}
+							onclick={() => {
+								void handleUndoBulkFill();
+							}}
+						>
+							<Undo2 class="size-3.5" />
+							Undo
+						</Button>
+					{/if}
+					<button
+						type="button"
+						class="text-xs font-medium underline underline-offset-2"
+						onclick={() => {
+							statusMessage = null;
+							lastBulkFillUndo = null;
+						}}
+					>
+						Dismiss
+					</button>
+				</div>
 			</div>
 		{/if}
 
@@ -1089,8 +1423,13 @@
 							<th class="min-w-32 px-3 py-2.5 font-medium">Block Behavior</th>
 							{#each columns as col (col.key)}
 								{@const isActiveCol = activeCell?.colKey === col.key}
+								{@const blankCount = getBlankCount(col.key)}
 								<th
-									class={`min-w-28 px-2 py-2 text-center font-medium transition-colors ${
+									class={`${
+										col.bulkFillBlankValue !== undefined || col.discreteOptions
+											? 'min-w-36'
+											: 'min-w-28'
+									} px-2 py-2 text-center font-medium transition-colors ${
 										isActiveCol
 											? 'bg-sky-100/80 text-sky-950 dark:bg-sky-950/60 dark:text-sky-100'
 											: ''
@@ -1110,6 +1449,28 @@
 											<Copy class="size-2.5" />
 											Copy (ID↑)
 										</button>
+										{#if col.bulkFillBlankValue !== undefined}
+											<button
+												type="button"
+												data-testid={`grades.fill-blanks.${col.key}`}
+												disabled={!canEdit || busy || searchActive || blankCount === 0}
+												title={!canEdit
+													? 'Read-only class — scores cannot be edited'
+													: busy
+														? 'Saving changes…'
+														: searchActive
+															? 'Clear the search filter before filling blanks'
+															: blankCount === 0
+																? 'All active students already have a score'
+																: `Fill all blank active students with ${col.bulkFillBlankValue}`}
+												class="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-emerald-900 transition-colors hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200 dark:hover:bg-emerald-900/60"
+												onclick={() => {
+													void handleBulkFillColumn(col);
+												}}
+											>
+												Fill {col.bulkFillBlankValue} ({blankCount})
+											</button>
+										{/if}
 									</div>
 								</th>
 							{/each}
@@ -1170,49 +1531,91 @@
 													: ''
 										}`}
 									>
-										<div class="flex items-center justify-center gap-1">
-											<input
-												type="text"
-												inputmode="decimal"
-												data-testid={`grades.cell.${student._id}.${col.key}`}
-												data-grade-row={rowIndex}
-												data-grade-col={colIndex}
-												aria-label={`${displayName} ${col.label}`}
-												aria-invalid={cellError !== undefined}
-												title={cellError}
-												value={getCellInputValue(student._id, col.key)}
-												disabled={!canEdit}
-												class={`h-8 w-16 rounded-md border px-2 text-center font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60 ${
-													cellError
-														? 'border-destructive bg-destructive/10 text-destructive focus-visible:ring-destructive'
-														: 'border-input bg-background focus-visible:ring-sky-500'
-												}`}
-												onfocus={() => {
+										{#if col.discreteOptions}
+											{@const discreteOptions = col.discreteOptions}
+											<DiscreteScoreCell
+												studentId={student._id}
+												studentDisplayName={displayName}
+												colKey={col.key}
+												colLabel={col.label}
+												options={discreteOptions}
+												value={getEffectiveScore(student._id, col.key)}
+												{canEdit}
+												{rowIndex}
+												{colIndex}
+												onSelect={(nextValue) => {
+													void setDiscreteScore(student._id, col.key, nextValue);
+												}}
+												onFocusCell={() => {
 													activeCell = { studentId: student._id, colKey: col.key };
 													lastFocusedColKey = col.key;
 												}}
-												oninput={(event) => {
-													draftInputs.set(cellKey, event.currentTarget.value);
-													invalidCells.delete(cellKey);
+												onKeydown={(event) => {
+													handleDiscreteCellKeydown(
+														event,
+														student._id,
+														col,
+														discreteOptions,
+														rowIndex,
+														colIndex
+													);
 												}}
-												onblur={() => {
-													void commitCell(student._id, displayName, col.key, col.label);
-												}}
-												onkeydown={(event) => {
-													handleCellKeydown(event, student, col.key, col.label, rowIndex, colIndex);
-												}}
-												onpaste={(event) => {
-													void handleCellPaste(event, rowIndex, col.key, col.label);
+												onPaste={(event) => {
+													void handleDiscreteCellPaste(event, rowIndex, col);
 												}}
 											/>
-											{#if bellCurveOpen && col.key === 'attitude' && suggested !== undefined}
-												<span
-													class="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-900 tabular-nums dark:bg-emerald-950/80 dark:text-emerald-200"
-												>
-													→ {suggested}
-												</span>
-											{/if}
-										</div>
+										{:else}
+											<div class="flex items-center justify-center gap-1">
+												<input
+													type="text"
+													inputmode="decimal"
+													data-testid={`grades.cell.${student._id}.${col.key}`}
+													data-grade-row={rowIndex}
+													data-grade-col={colIndex}
+													aria-label={`${displayName} ${col.label}`}
+													aria-invalid={cellError !== undefined}
+													title={cellError}
+													value={getCellInputValue(student._id, col.key)}
+													disabled={!canEdit}
+													class={`h-8 w-16 rounded-md border px-2 text-center font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60 ${
+														cellError
+															? 'border-destructive bg-destructive/10 text-destructive focus-visible:ring-destructive'
+															: 'border-input bg-background focus-visible:ring-sky-500'
+													}`}
+													onfocus={() => {
+														activeCell = { studentId: student._id, colKey: col.key };
+														lastFocusedColKey = col.key;
+													}}
+													oninput={(event) => {
+														draftInputs.set(cellKey, event.currentTarget.value);
+														invalidCells.delete(cellKey);
+													}}
+													onblur={() => {
+														void commitCell(student._id, displayName, col.key, col.label);
+													}}
+													onkeydown={(event) => {
+														handleCellKeydown(
+															event,
+															student,
+															col.key,
+															col.label,
+															rowIndex,
+															colIndex
+														);
+													}}
+													onpaste={(event) => {
+														void handleCellPaste(event, rowIndex, col);
+													}}
+												/>
+												{#if bellCurveOpen && col.key === 'attitude' && suggested !== undefined}
+													<span
+														class="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-900 tabular-nums dark:bg-emerald-950/80 dark:text-emerald-200"
+													>
+														→ {suggested}
+													</span>
+												{/if}
+											</div>
+										{/if}
 									</td>
 								{/each}
 							</tr>
@@ -1228,6 +1631,29 @@
 								{@const stats = columnStatsByKey.get(col.key)}
 								<td class="px-2 py-2 text-center font-mono text-[11px] tabular-nums">
 									<div>{stats ? `${stats.filled}/${stats.total}` : '0/0'}</div>
+									{#if col.discreteOptions}
+										{@const counts = discreteCountsByKey.get(col.key)}
+										{@const tooltipText = col.discreteOptions
+											.map((opt) => `${opt.label}: ${counts?.counts[opt.value] ?? 0}`)
+											.concat(
+												counts && counts.otherCount > 0 ? [`Other: ${counts.otherCount}`] : []
+											)
+											.join(' · ')}
+										<div
+											data-testid={`grades.footer-breakdown.${col.key}`}
+											title={tooltipText}
+											class="flex items-center justify-center gap-1"
+										>
+											{#each col.discreteOptions as opt, idx (opt.value)}
+												{#if idx > 0}
+													<span class="opacity-50">·</span>
+												{/if}
+												<span class={DISCRETE_COUNT_TEXT_CLASSES[opt.tone]}>
+													{counts?.counts[opt.value] ?? 0}
+												</span>
+											{/each}
+										</div>
+									{/if}
 									<div class="opacity-80">
 										Avg {stats?.average !== null && stats?.average !== undefined
 											? stats.average
@@ -1306,39 +1732,58 @@
 										{@const cellKey = makeCellKey(student._id, col.key)}
 										{@const cellError = invalidCells.get(cellKey)}
 										<td class="px-2 py-1.5 text-center">
-											<input
-												type="text"
-												inputmode="decimal"
-												data-testid={`grades.cell.${student._id}.${col.key}`}
-												aria-label={`${displayName} ${col.label}`}
-												aria-invalid={cellError !== undefined}
-												title={cellError}
-												value={getCellInputValue(student._id, col.key)}
-												disabled={!canEdit}
-												class={`h-8 w-16 rounded-md border px-2 text-center font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60 ${
-													cellError
-														? 'border-destructive bg-destructive/10 text-destructive focus-visible:ring-destructive'
-														: 'border-input bg-background focus-visible:ring-sky-500'
-												}`}
-												oninput={(event) => {
-													draftInputs.set(cellKey, event.currentTarget.value);
-													invalidCells.delete(cellKey);
-												}}
-												onblur={() => {
-													void commitCell(student._id, displayName, col.key, col.label);
-												}}
-												onkeydown={(event) => {
-													if (event.key === 'Escape') {
-														event.preventDefault();
-														draftInputs.delete(cellKey);
+											{#if col.discreteOptions}
+												{@const discreteOptions = col.discreteOptions}
+												<DiscreteScoreCell
+													studentId={student._id}
+													studentDisplayName={displayName}
+													colKey={col.key}
+													colLabel={col.label}
+													options={discreteOptions}
+													value={getEffectiveScore(student._id, col.key)}
+													{canEdit}
+													onSelect={(nextValue) => {
+														void setDiscreteScore(student._id, col.key, nextValue);
+													}}
+													onKeydown={(event) => {
+														handleDiscreteCellKeydown(event, student._id, col, discreteOptions);
+													}}
+												/>
+											{:else}
+												<input
+													type="text"
+													inputmode="decimal"
+													data-testid={`grades.cell.${student._id}.${col.key}`}
+													aria-label={`${displayName} ${col.label}`}
+													aria-invalid={cellError !== undefined}
+													title={cellError}
+													value={getCellInputValue(student._id, col.key)}
+													disabled={!canEdit}
+													class={`h-8 w-16 rounded-md border px-2 text-center font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60 ${
+														cellError
+															? 'border-destructive bg-destructive/10 text-destructive focus-visible:ring-destructive'
+															: 'border-input bg-background focus-visible:ring-sky-500'
+													}`}
+													oninput={(event) => {
+														draftInputs.set(cellKey, event.currentTarget.value);
 														invalidCells.delete(cellKey);
-														event.currentTarget.blur();
-													} else if (event.key === 'Enter') {
-														event.preventDefault();
+													}}
+													onblur={() => {
 														void commitCell(student._id, displayName, col.key, col.label);
-													}
-												}}
-											/>
+													}}
+													onkeydown={(event) => {
+														if (event.key === 'Escape') {
+															event.preventDefault();
+															draftInputs.delete(cellKey);
+															invalidCells.delete(cellKey);
+															event.currentTarget.blur();
+														} else if (event.key === 'Enter') {
+															event.preventDefault();
+															void commitCell(student._id, displayName, col.key, col.label);
+														}
+													}}
+												/>
+											{/if}
 										</td>
 									{/each}
 								</tr>

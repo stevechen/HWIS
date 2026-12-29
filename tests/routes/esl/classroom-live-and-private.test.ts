@@ -456,6 +456,13 @@ describe('ESL Classroom Live & Private Workspace', () => {
 			if (name === 'esl/classroom:saveDoubleTapBehavior') {
 				return null;
 			}
+			if (name === 'esl/grades:bulkFillGradeColumn') {
+				return {
+					updatedCount: 2,
+					skippedCount: 2,
+					previousValues: { stu_2: null, stu_4: null }
+				};
+			}
 			return {
 				undone: true,
 				description: 'noBook',
@@ -1044,6 +1051,366 @@ describe('ESL Classroom Live & Private Workspace', () => {
 		await expect.element(page.getByTestId('grades.copy-col.attitude')).toBeInTheDocument();
 		await expect.element(page.getByTestId('grades.copy-col.oral_exam')).toBeInTheDocument();
 		await expect.element(page.getByTestId('grades.copy-col.passport')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.fill-blanks.passport')).not.toBeInTheDocument();
+	});
+
+	it('renders Passport as 100/50/0 toggles with legacy badge, transferred rows, Fill 100 + Undo, and footer breakdown', async () => {
+		const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: writeTextSpy },
+			configurable: true
+		});
+
+		const commGrades = {
+			gradeDocId: 'grade_comm',
+			scheme: 'comm' as const,
+			examAnchor: 'Exam 1',
+			rows: [
+				{ studentId: 'stu_1', schoolStudentId: '100001', scores: { passport: 100 } },
+				{ studentId: 'stu_3', schoolStudentId: '100003', scores: { passport: 50 } },
+				{ studentId: 'stu_hist', schoolStudentId: '100090', scores: { passport: 80 } }
+			],
+			blockBehaviorByStudent: {},
+			historicalStudents: [
+				{
+					_id: 'stu_hist' as Id<'esl_students'>,
+					schoolStudentId: '100090',
+					englishName: 'Hannah Old',
+					chineseName: '黃舊生',
+					status: 'disabled' as const,
+					transferredOut: true as const
+				}
+			],
+			updatedAt: 1000
+		};
+
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers(
+					{
+						'esl/grades:getBlockGrades': queryResult(commGrades)
+					},
+					'Comm'
+				)
+			)
+		);
+
+		const baseProps = {
+			classId: 'class_g8_comm' as Id<'esl_classes'>,
+			classType: 'Comm' as const,
+			cohortGrade: 8,
+			todayDate: '2026-09-07',
+			semesters: [
+				{
+					_id: 'sem_1' as Id<'esl_semesters'>,
+					year: '2026-2027',
+					term: 'S1' as const,
+					startDate: '2026-09-01'
+				}
+			],
+			selectedSemester: {
+				_id: 'sem_1' as Id<'esl_semesters'>,
+				year: '2026-2027',
+				term: 'S1' as const,
+				startDate: '2026-09-01',
+				derivedEnd: '2026-12-30'
+			},
+			semesterEvents: [],
+			meetings: [],
+			onSelectSemester: vi.fn(),
+			sortMode: 'name' as const,
+			searchQuery: '',
+			searchActive: false,
+			orderedStudents: STUDENTS.slice(0, 4),
+			filteredStudents: STUDENTS.slice(0, 4),
+			labelByStudentId: LABEL_MAP,
+			canEdit: true
+		};
+
+		const view = render(PrivateGradesTab, { props: baseProps });
+
+		// Passport cells render toggle buttons (no text input) in active and transferred tables
+		const activeCell = page.getByTestId('grades.cell.stu_1.passport').element();
+		expect(activeCell.querySelector('input')).toBeNull();
+		await expect.element(page.getByTestId('grades.cell.stu_1.passport.100')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.cell.stu_1.passport.50')).toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.cell.stu_1.passport.0')).toBeInTheDocument();
+		expect(
+			page.getByTestId('grades.cell.stu_1.passport.100').element().getAttribute('aria-pressed')
+		).toBe('true');
+
+		// Transferred/former student row also uses segmented toggle and surfaces legacy 80 badge
+		const histCell = page.getByTestId('grades.cell.stu_hist.passport').element();
+		expect(histCell.querySelector('input')).toBeNull();
+		await expect.element(page.getByTestId('grades.cell.stu_hist.passport.legacy')).toBeVisible();
+		expect(
+			page.getByTestId('grades.cell.stu_hist.passport.legacy').element().textContent
+		).toContain('80');
+
+		// Footer shows 100 / 50 / 0 breakdown counts
+		const breakdown = page.getByTestId('grades.footer-breakdown.passport').element();
+		expect(breakdown.textContent?.replace(/\s+/g, '')).toBe('1·1·0');
+
+		// Copy (ID↑) exports 100 / blank / 50 / blank sorted by ID (100001..100004)
+		await page.getByTestId('grades.copy-col.passport').click();
+		await vi.waitFor(() => {
+			expect(writeTextSpy).toHaveBeenCalledWith('100\n\n50\n');
+		});
+
+		// Clicking already-selected 100 clears to null; clicking 50 sets 50 immediately
+		await page.getByTestId('grades.cell.stu_1.passport.100').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/grades:patchGradeCells')?.[1]).toMatchObject({
+				patches: [{ studentId: 'stu_1', colKey: 'passport', value: null }]
+			});
+		});
+
+		await page.getByTestId('grades.cell.stu_2.passport.50').click();
+		await vi.waitFor(() => {
+			const calls = mockMutation.mock.calls.filter(
+				([ref]) =>
+					getFunctionName(ref as FunctionReference<'mutation'>) === 'esl/grades:patchGradeCells'
+			);
+			expect(calls.at(-1)?.[1]).toMatchObject({
+				patches: [{ studentId: 'stu_2', colKey: 'passport', value: 50 }]
+			});
+		});
+
+		// Fill 100 button shows blank count (stu_1 cleared, stu_4 blank -> 2) and triggers bulkFillGradeColumn + Undo
+		const fillBtn = page.getByTestId('grades.fill-blanks.passport');
+		await expect.element(fillBtn).toHaveTextContent('Fill 100 (2)');
+		await page.getByTestId('grades.fill-blanks.passport').click();
+		await vi.waitFor(() => {
+			expect(findMutationCall('esl/grades:bulkFillGradeColumn')?.[1]).toMatchObject({
+				colKey: 'passport',
+				value: 100
+			});
+		});
+		await expect.element(page.getByTestId('grades.bulk-fill.undo')).toBeInTheDocument();
+
+		// Performing another action (e.g. paste) clears stale bulk-fill Undo from the status banner
+		const stu1Passport = page.getByTestId('grades.cell.stu_1.passport').element() as HTMLElement;
+		const singleDt = new DataTransfer();
+		singleDt.setData('text/plain', '100');
+		stu1Passport.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: singleDt, bubbles: true, cancelable: true })
+		);
+		await expect.element(page.getByTestId('grades.bulk-fill.undo')).not.toBeInTheDocument();
+
+		// Re-open a blank cell, fill again, and verify Undo restores cleanly
+		await page.getByTestId('grades.cell.stu_4.passport.100').click();
+		await expect
+			.element(page.getByTestId('grades.fill-blanks.passport'))
+			.toHaveTextContent('Fill 100 (1)');
+		await page.getByTestId('grades.fill-blanks.passport').click();
+		await expect.element(page.getByTestId('grades.bulk-fill.undo')).toBeInTheDocument();
+		await page.getByTestId('grades.bulk-fill.undo').click();
+		await vi.waitFor(() => {
+			const calls = mockMutation.mock.calls.filter(
+				([ref]) =>
+					getFunctionName(ref as FunctionReference<'mutation'>) === 'esl/grades:patchGradeCells'
+			);
+			expect(calls.at(-1)?.[1]).toMatchObject({
+				patches: [
+					{ studentId: 'stu_2', colKey: 'passport', value: null },
+					{ studentId: 'stu_4', colKey: 'passport', value: null }
+				]
+			});
+		});
+
+		// Clearing legacy 80 score via its clear button sends value: null
+		await page.getByRole('button', { name: 'Clear legacy Passport score 80 for Hannah' }).click();
+		await vi.waitFor(() => {
+			const calls = mockMutation.mock.calls.filter(
+				([ref]) =>
+					getFunctionName(ref as FunctionReference<'mutation'>) === 'esl/grades:patchGradeCells'
+			);
+			expect(calls.at(-1)?.[1]).toMatchObject({
+				patches: [{ studentId: 'stu_hist', colKey: 'passport', value: null }]
+			});
+		});
+		view.unmount();
+
+		// Disabled when searchActive is true
+		const filteredView = render(PrivateGradesTab, {
+			props: { ...baseProps, searchActive: true, searchQuery: 'alice' }
+		});
+		await expect.element(page.getByTestId('grades.fill-blanks.passport')).toBeDisabled();
+		filteredView.unmount();
+
+		// Disabled when canEdit is false (with tooltip explaining why)
+		const readOnlyView = render(PrivateGradesTab, {
+			props: { ...baseProps, canEdit: false }
+		});
+		await expect.element(page.getByTestId('grades.fill-blanks.passport')).toBeDisabled();
+		expect(page.getByTestId('grades.fill-blanks.passport').element().getAttribute('title')).toBe(
+			'Read-only class — scores cannot be edited'
+		);
+		await expect.element(page.getByTestId('grades.cell.stu_1.passport.100')).toBeDisabled();
+		readOnlyView.unmount();
+
+		// Disabled when 0 blanks remain
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers(
+					{
+						'esl/grades:getBlockGrades': queryResult({
+							...commGrades,
+							rows: STUDENTS.slice(0, 4).map((s) => ({
+								studentId: s._id,
+								schoolStudentId: s.schoolStudentId,
+								scores: { passport: 100 }
+							}))
+						})
+					},
+					'Comm'
+				)
+			)
+		);
+		const fullView = render(PrivateGradesTab, { props: baseProps });
+		await expect
+			.element(page.getByTestId('grades.fill-blanks.passport'))
+			.toHaveTextContent('Fill 100 (0)');
+		await expect.element(page.getByTestId('grades.fill-blanks.passport')).toBeDisabled();
+		fullView.unmount();
+
+		// CLIL gradebook has no Fill 100 button and keeps <input> cells
+		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers({}, 'CLIL')));
+		render(PrivateGradesTab, {
+			props: { ...baseProps, classId: 'class_g8_clil' as Id<'esl_classes'>, classType: 'CLIL' }
+		});
+		await expect.element(page.getByTestId('grades.fill-blanks.wb1')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('grades.fill-blanks.passport')).not.toBeInTheDocument();
+		expect(page.getByTestId('grades.cell.stu_1.wb1').element().tagName).toBe('INPUT');
+	});
+
+	it('supports Passport keyboard fast-path, type-to-filter jump, and strict clipboard column paste', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-09-08T04:30:00Z'));
+
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers(
+					{
+						'esl/grades:getBlockGrades': queryResult({
+							gradeDocId: 'grade_comm',
+							scheme: 'comm',
+							examAnchor: 'Exam 1',
+							rows: [],
+							blockBehaviorByStudent: {},
+							historicalStudents: [],
+							updatedAt: 1000
+						})
+					},
+					'Comm'
+				)
+			)
+		);
+
+		render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('grades.table')).toBeInTheDocument();
+
+		const searchInput = page.getByTestId('private-workspace.search').element() as HTMLInputElement;
+
+		// Search "alice" -> Enter focuses Alice's Passport cell
+		await page.getByTestId('private-workspace.search').fill('alice');
+		searchInput.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		const alicePassport = page.getByTestId('grades.cell.stu_3.passport').element() as HTMLElement;
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(alicePassport);
+		});
+
+		// 5 -> 50, 0 -> 0, 1 -> 100, Backspace -> null
+		for (const [key, expected] of [
+			['5', 50],
+			['0', 0],
+			['1', 100],
+			['Backspace', null]
+		] as const) {
+			alicePassport.dispatchEvent(
+				new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+			);
+			await vi.waitFor(() => {
+				const calls = mockMutation.mock.calls.filter(
+					([ref]) =>
+						getFunctionName(ref as FunctionReference<'mutation'>) === 'esl/grades:patchGradeCells'
+				);
+				expect(calls.at(-1)?.[1]).toMatchObject({
+					patches: [{ studentId: 'stu_3', colKey: 'passport', value: expected }]
+				});
+			});
+		}
+
+		// Typing letter "b" jumps back to search while focused on Passport cell
+		alicePassport.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.value).toBe('b');
+		});
+
+		// Multi-line paste while search is active is blocked
+		const bobPassport = page.getByTestId('grades.cell.stu_4.passport').element() as HTMLElement;
+		const blockedDt = new DataTransfer();
+		blockedDt.setData('text/plain', '100\n50');
+		const beforeBlockedCount = mockMutation.mock.calls.length;
+		bobPassport.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: blockedDt, bubbles: true, cancelable: true })
+		);
+		await expect.element(page.getByTestId('grades.paste-blocked')).toBeInTheDocument();
+		expect(mockMutation.mock.calls.length).toBe(beforeBlockedCount);
+
+		// Clear search -> ArrowDown moves to Bob, ArrowUp moves back to Alice
+		await page.getByTestId('private-workspace.search').fill('');
+		const aliceCell = page.getByTestId('grades.cell.stu_3.passport').element() as HTMLElement;
+		const bobCell = page.getByTestId('grades.cell.stu_4.passport').element() as HTMLElement;
+		aliceCell.focus();
+		aliceCell.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(bobCell);
+		});
+		bobCell.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(aliceCell);
+		});
+
+		// Invalid paste "100\n80" aborts with error and zero mutation
+		const invalidDt = new DataTransfer();
+		invalidDt.setData('text/plain', '100\n80');
+		const beforeInvalidCount = mockMutation.mock.calls.length;
+		aliceCell.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: invalidDt, bubbles: true, cancelable: true })
+		);
+		await expect.element(page.getByTestId('grades.error')).toBeInTheDocument();
+		expect(page.getByTestId('grades.error').element().textContent).toContain('100, 50, 0');
+		expect(mockMutation.mock.calls.length).toBe(beforeInvalidCount);
+
+		// Valid paste "100\n50\n0" patches 3 rows atomically (name order: Alice, Bob, Jason L.)
+		const validDt = new DataTransfer();
+		validDt.setData('text/plain', '100\n50\n0');
+		aliceCell.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: validDt, bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			const calls = mockMutation.mock.calls.filter(
+				([ref]) =>
+					getFunctionName(ref as FunctionReference<'mutation'>) === 'esl/grades:patchGradeCells'
+			);
+			expect(calls.at(-1)?.[1]).toMatchObject({
+				patches: [
+					{ studentId: 'stu_3', colKey: 'passport', value: 100 },
+					{ studentId: 'stu_4', colKey: 'passport', value: 50 },
+					{ studentId: 'stu_1', colKey: 'passport', value: 0 }
+				]
+			});
+		});
 	});
 
 	it('handles Private Demerits issue/revoke and History View Class Board callback', async () => {

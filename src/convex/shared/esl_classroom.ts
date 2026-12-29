@@ -108,7 +108,52 @@ export function evaluateClassTimeStatus(args: {
 		nextDate: laterToday ? args.todayDate : (futureRow?.date ?? null)
 	};
 }
-export function schemeForClassType(type: EslClassType): 'clil' | 'comm' | 'g10' {
+export type GradeScheme = 'clil' | 'comm' | 'g10';
+
+export type DiscreteScoreTone = 'complete' | 'partial' | 'missing';
+
+export interface DiscreteScoreOption {
+	readonly value: number;
+	readonly label: string;
+	readonly description: string;
+	readonly shortcutKey: string;
+	readonly tone: DiscreteScoreTone;
+}
+
+export interface GradeColumnDefinition {
+	readonly key: string;
+	readonly label: string;
+	readonly shortLabel: string;
+	readonly isAttitude?: true;
+	readonly discreteOptions?: readonly DiscreteScoreOption[];
+	readonly bulkFillBlankValue?: number;
+}
+
+export const PASSPORT_DISCRETE_OPTIONS = [
+	{
+		value: 100,
+		label: '100',
+		description: 'On time, complete',
+		shortcutKey: '1',
+		tone: 'complete'
+	},
+	{
+		value: 50,
+		label: '50',
+		description: 'Partially done by deadline',
+		shortcutKey: '5',
+		tone: 'partial'
+	},
+	{
+		value: 0,
+		label: '0',
+		description: "Didn't do any by deadline",
+		shortcutKey: '0',
+		tone: 'missing'
+	}
+] as const satisfies readonly DiscreteScoreOption[];
+
+export function schemeForClassType(type: EslClassType): GradeScheme {
 	return type === 'CLIL' ? 'clil' : type === 'H10A' || type === 'H10B' ? 'g10' : 'comm';
 }
 export const GRADE_COLUMNS_BY_SCHEME = {
@@ -122,7 +167,13 @@ export const GRADE_COLUMNS_BY_SCHEME = {
 		{ key: 'exam', label: 'Exam', shortLabel: 'Exam' }
 	],
 	comm: [
-		{ key: 'passport', label: 'Passport', shortLabel: 'Pass' },
+		{
+			key: 'passport',
+			label: 'Passport',
+			shortLabel: 'Pass',
+			discreteOptions: PASSPORT_DISCRETE_OPTIONS,
+			bulkFillBlankValue: 100
+		},
 		{ key: 'recording', label: 'Recording', shortLabel: 'Rec.' },
 		{ key: 'attitude', label: 'Attitude', shortLabel: 'Att.', isAttitude: true },
 		{ key: 'oral_exam', label: 'Oral Exam', shortLabel: 'Oral' }
@@ -131,7 +182,32 @@ export const GRADE_COLUMNS_BY_SCHEME = {
 		{ key: 'attitude', label: 'Attitude', shortLabel: 'Att.', isAttitude: true },
 		{ key: 'oral_exam', label: 'Oral Exam', shortLabel: 'Oral' }
 	]
-} as const;
+} as const satisfies Record<GradeScheme, readonly GradeColumnDefinition[]>;
+
+export function getGradeColumn(
+	scheme: GradeScheme,
+	colKey: string
+): GradeColumnDefinition | undefined {
+	return GRADE_COLUMNS_BY_SCHEME[scheme].find((col) => col.key === colKey);
+}
+
+export function isAllowedScoreForColumn(col: GradeColumnDefinition, value: number): boolean {
+	if (!Number.isFinite(value) || value < 0 || value > 100) {
+		return false;
+	}
+	if (col.discreteOptions) {
+		return col.discreteOptions.some((option) => option.value === value);
+	}
+	return true;
+}
+
+export function formatAllowedValuesError(col: GradeColumnDefinition): string {
+	if (col.discreteOptions) {
+		const values = col.discreteOptions.map((option) => option.value).join(', ');
+		return `${col.label} score must be one of ${values}.`;
+	}
+	return 'Grade score must be between 0 and 100.';
+}
 export function computeUnconsumedMissDates(
 	missDates: readonly string[],
 	consumedDates: ReadonlySet<string>

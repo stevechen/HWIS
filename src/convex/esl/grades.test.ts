@@ -270,7 +270,7 @@ describe('esl/grades Convex functions', () => {
 				patches: (['passport', 'recording', 'attitude', 'oral_exam'] as const).map((colKey, i) => ({
 					studentId,
 					colKey,
-					value: 80 + i
+					value: colKey === 'passport' ? 100 : 80 + i
 				}))
 			});
 			for (const badCol of ['wb1', 'quiz1']) {
@@ -807,5 +807,311 @@ describe('esl/grades Convex functions', () => {
 				blockEndDate: BLOCK_END
 			})
 		).rejects.toThrow(/blockStartDate/i);
+	});
+
+	it('strictly enforces 100, 50, 0, or null on passport for Comm and G9 with atomic rollback and legacy cleanup', async () => {
+		const { t, semesterId, commClassId, g9ClassId, g7Students, g9Student } = await setup();
+
+		for (const [authId, classId, studentId] of [
+			['grades-comm-teacher', commClassId, g7Students[0]],
+			['grades-teacher', g9ClassId, g9Student]
+		] as const) {
+			auth(authId);
+
+			for (const allowed of [100, 50, 0, null] as const) {
+				await t.mutation(api.esl.grades.patchGradeCells, {
+					classId,
+					semesterId,
+					examAnchor: ANCHOR,
+					patches: [{ studentId, colKey: 'passport', value: allowed }]
+				});
+				const view = await t.query(api.esl.grades.getBlockGrades, {
+					classId,
+					semesterId,
+					examAnchor: ANCHOR,
+					blockStartDate: BLOCK_START,
+					blockEndDate: BLOCK_END
+				});
+				expect(view.rows.find((r) => r.studentId === studentId)?.scores.passport).toBe(
+					allowed === null ? undefined : allowed
+				);
+			}
+
+			// Disallowed values reject atomically without committing sibling valid patches
+			await t.mutation(api.esl.grades.patchGradeCells, {
+				classId,
+				semesterId,
+				examAnchor: ANCHOR,
+				patches: [{ studentId, colKey: 'passport', value: 50 }]
+			});
+			for (const bad of [80, 75, 50.5]) {
+				await expect(
+					t.mutation(api.esl.grades.patchGradeCells, {
+						classId,
+						semesterId,
+						examAnchor: ANCHOR,
+						patches: [
+							{ studentId, colKey: 'recording', value: 92 },
+							{ studentId, colKey: 'passport', value: bad }
+						]
+					})
+				).rejects.toThrow(/Passport score must be one of 100, 50, 0/i);
+			}
+			for (const outOfRange of [-1, 101]) {
+				await expect(
+					t.mutation(api.esl.grades.patchGradeCells, {
+						classId,
+						semesterId,
+						examAnchor: ANCHOR,
+						patches: [
+							{ studentId, colKey: 'recording', value: 92 },
+							{ studentId, colKey: 'passport', value: outOfRange }
+						]
+					})
+				).rejects.toThrow(/between 0 and 100/i);
+			}
+			const afterInvalid = await t.query(api.esl.grades.getBlockGrades, {
+				classId,
+				semesterId,
+				examAnchor: ANCHOR,
+				blockStartDate: BLOCK_START,
+				blockEndDate: BLOCK_END
+			});
+			expect(afterInvalid.rows.find((r) => r.studentId === studentId)?.scores).toEqual({
+				passport: 50
+			});
+		}
+
+		// Legacy non-discrete value seeded in DB can be replaced or cleared
+		auth('grades-comm-teacher');
+		const legacyStudent = g7Students[1];
+		await t.run(async (ctx) => {
+			const existing = await ctx.db
+				.query('esl_grades')
+				.withIndex('by_class_semester_anchor', (q) =>
+					q.eq('classId', commClassId).eq('semesterId', semesterId).eq('examAnchor', ANCHOR)
+				)
+				.first();
+			await ctx.db.patch(existing!._id, {
+				rows: [
+					...(existing?.rows ?? []),
+					{ studentId: legacyStudent, schoolStudentId: '10002', scores: { passport: 80 } }
+				]
+			});
+		});
+
+		await t.mutation(api.esl.grades.patchGradeCells, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			patches: [{ studentId: legacyStudent, colKey: 'passport', value: 100 }]
+		});
+		let view = await t.query(api.esl.grades.getBlockGrades, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			blockStartDate: BLOCK_START,
+			blockEndDate: BLOCK_END
+		});
+		expect(view.rows.find((r) => r.studentId === legacyStudent)?.scores.passport).toBe(100);
+
+		await t.mutation(api.esl.grades.patchGradeCells, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			patches: [{ studentId: legacyStudent, colKey: 'passport', value: null }]
+		});
+		view = await t.query(api.esl.grades.getBlockGrades, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			blockStartDate: BLOCK_START,
+			blockEndDate: BLOCK_END
+		});
+		expect(view.rows.find((r) => r.studentId === legacyStudent)).toBeUndefined();
+	});
+
+	it('bulkFillGradeColumn fills only blank active students, enforces auth/archived/column rules, skips disabled and historical rows, and supports undo', async () => {
+		const { t, semesterId, g7CohortId, g9CohortId, clilClassId, commClassId, g7Students } =
+			await setup();
+		const [studentA, studentB, studentC] = g7Students;
+		const studentD = await insertStudent(t, g7CohortId, '10004', 'Dora');
+		const studentDisabled = await insertStudent(t, g7CohortId, '10005', 'Evan');
+		const studentTransferred = await insertStudent(t, g7CohortId, '10006', 'Fay');
+
+		await t.run(async (ctx) => {
+			await ctx.db.patch(studentDisabled, { status: 'disabled' });
+			// Seed existing scores including 0, 50, legacy 80, and a transferred-out student row
+			const admin = await ctx.db
+				.query('users')
+				.withIndex('by_authId', (q) => q.eq('authId', 'grades-admin'))
+				.first();
+			await ctx.db.insert('esl_grades', {
+				classId: commClassId,
+				semesterId,
+				examAnchor: ANCHOR,
+				scheme: 'comm',
+				rows: [
+					{ studentId: studentA, schoolStudentId: '10001', scores: { passport: 0 } },
+					{ studentId: studentB, schoolStudentId: '10002', scores: { passport: 50 } },
+					{ studentId: studentC, schoolStudentId: '10003', scores: { passport: 80 } },
+					{ studentId: studentTransferred, schoolStudentId: '10006', scores: { recording: 88 } }
+				],
+				updatedAt: 1000,
+				updatedBy: admin!._id
+			});
+			await ctx.db.patch(studentTransferred, { cohortId: g9CohortId });
+		});
+
+		// Unauthorized teacher rejected
+		auth('class-other');
+		await expect(
+			t.mutation(api.esl.grades.bulkFillGradeColumn, {
+				classId: commClassId,
+				semesterId,
+				examAnchor: ANCHOR,
+				colKey: 'passport',
+				value: 100
+			})
+		).rejects.toThrow(/Forbidden/i);
+
+		auth('grades-comm-teacher');
+		// Invalid / non-bulk-fillable columns and disallowed values rejected
+		await expect(
+			t.mutation(api.esl.grades.bulkFillGradeColumn, {
+				classId: commClassId,
+				semesterId,
+				examAnchor: ANCHOR,
+				colKey: 'wb1',
+				value: 100
+			})
+		).rejects.toThrow(/Invalid grade column|bulk fill/i);
+		await expect(
+			t.mutation(api.esl.grades.bulkFillGradeColumn, {
+				classId: commClassId,
+				semesterId,
+				examAnchor: ANCHOR,
+				colKey: 'recording',
+				value: 100
+			})
+		).rejects.toThrow(/bulk fill/i);
+		await expect(
+			t.mutation(api.esl.grades.bulkFillGradeColumn, {
+				classId: commClassId,
+				semesterId,
+				examAnchor: ANCHOR,
+				colKey: 'passport',
+				value: 80
+			})
+		).rejects.toThrow(/Passport score must be one of 100, 50, 0/i);
+		await expect(
+			t.mutation(api.esl.grades.bulkFillGradeColumn, {
+				classId: commClassId,
+				semesterId,
+				examAnchor: ANCHOR,
+				colKey: 'passport',
+				value: 50
+			})
+		).rejects.toThrow(/only supports 100/i);
+
+		auth('grades-teacher');
+		await expect(
+			t.mutation(api.esl.grades.bulkFillGradeColumn, {
+				classId: clilClassId,
+				semesterId,
+				examAnchor: ANCHOR,
+				colKey: 'wb1',
+				value: 100
+			})
+		).rejects.toThrow(/bulk fill/i);
+
+		// Assigned comm teacher fills only blank active studentD
+		auth('grades-comm-teacher');
+		const fillResult = await t.mutation(api.esl.grades.bulkFillGradeColumn, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			colKey: 'passport',
+			value: 100
+		});
+		expect(fillResult).toEqual({
+			updatedCount: 1,
+			skippedCount: 3,
+			previousValues: { [studentD]: null }
+		});
+
+		let view = await t.query(api.esl.grades.getBlockGrades, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			blockStartDate: BLOCK_START,
+			blockEndDate: BLOCK_END
+		});
+		expect(view.rows.find((r) => r.studentId === studentA)?.scores.passport).toBe(0);
+		expect(view.rows.find((r) => r.studentId === studentB)?.scores.passport).toBe(50);
+		expect(view.rows.find((r) => r.studentId === studentC)?.scores.passport).toBe(80);
+		expect(view.rows.find((r) => r.studentId === studentD)?.scores.passport).toBe(100);
+		expect(view.rows.find((r) => r.studentId === studentDisabled)).toBeUndefined();
+		expect(
+			view.rows.find((r) => r.studentId === studentTransferred)?.scores.passport
+		).toBeUndefined();
+
+		const updatedAtAfterFill = view.updatedAt;
+
+		// Calling again with no blanks left returns updatedCount: 0 without touching updatedAt
+		auth('grades-admin');
+		const noopResult = await t.mutation(api.esl.grades.bulkFillGradeColumn, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			colKey: 'passport',
+			value: 100
+		});
+		expect(noopResult).toEqual({
+			updatedCount: 0,
+			skippedCount: 4,
+			previousValues: {}
+		});
+		view = await t.query(api.esl.grades.getBlockGrades, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			blockStartDate: BLOCK_START,
+			blockEndDate: BLOCK_END
+		});
+		expect(view.updatedAt).toBe(updatedAtAfterFill);
+
+		// Undo restores cleanly and drops newly created sparse row for studentD
+		await t.mutation(api.esl.grades.patchGradeCells, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			patches: Object.entries(fillResult.previousValues).map(([studentId, value]) => ({
+				studentId: studentId as Id<'esl_students'>,
+				colKey: 'passport',
+				value
+			}))
+		});
+		view = await t.query(api.esl.grades.getBlockGrades, {
+			classId: commClassId,
+			semesterId,
+			examAnchor: ANCHOR,
+			blockStartDate: BLOCK_START,
+			blockEndDate: BLOCK_END
+		});
+		expect(view.rows.find((r) => r.studentId === studentD)).toBeUndefined();
+
+		// Archived class rejects bulkFillGradeColumn
+		await t.run((ctx) => ctx.db.patch(commClassId, { status: 'archived' }));
+		auth('grades-comm-teacher');
+		await expect(
+			t.mutation(api.esl.grades.bulkFillGradeColumn, {
+				classId: commClassId,
+				semesterId,
+				examAnchor: ANCHOR,
+				colKey: 'passport',
+				value: 100
+			})
+		).rejects.toThrow(/Archived classes are read-only/i);
 	});
 });

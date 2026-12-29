@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
 	computeColumnStats,
+	computeDiscreteCounts,
 	parsePastedScoreColumn,
 	parseScoreInput,
 	resolveBlockExamAnchor
@@ -37,6 +38,22 @@ describe('parseScoreInput', () => {
 			ok: false,
 			error: 'Score must be between 0 and 100.'
 		});
+	});
+
+	it('enforces allowedValues when provided', () => {
+		const allowed = [100, 50, 0];
+		expect(parseScoreInput('100', allowed)).toEqual({ ok: true, value: 100 });
+		expect(parseScoreInput('50', allowed)).toEqual({ ok: true, value: 50 });
+		expect(parseScoreInput('0', allowed)).toEqual({ ok: true, value: 0 });
+		expect(parseScoreInput('', allowed)).toEqual({ ok: true, value: null });
+		expect(parseScoreInput('-', allowed)).toEqual({ ok: true, value: null });
+
+		for (const bad of ['80', '50.5', '50.001', '75', '-1', '101', 'abc']) {
+			expect(parseScoreInput(bad, allowed)).toEqual({
+				ok: false,
+				error: 'Score must be one of 100, 50, 0.'
+			});
+		}
 	});
 });
 
@@ -89,6 +106,43 @@ describe('parsePastedScoreColumn', () => {
 			{ lineIndex: 3, raw: '101' },
 			{ lineIndex: 5, raw: '-1' }
 		]);
+	});
+
+	it('validates pasted columns against allowedValues when provided', () => {
+		const allowed = [100, 50, 0];
+		expect(parsePastedScoreColumn('100\n50\n\n0\n-\n', allowed)).toEqual({
+			values: [100, 50, null, 0, null],
+			invalidLines: []
+		});
+		expect(parsePastedScoreColumn('100\n80\n50.5\n75\n-1\n101\nabc\n0', allowed)).toEqual({
+			values: [100, null, null, null, null, null, null, 0],
+			invalidLines: [
+				{ lineIndex: 1, raw: '80' },
+				{ lineIndex: 2, raw: '50.5' },
+				{ lineIndex: 3, raw: '75' },
+				{ lineIndex: 4, raw: '-1' },
+				{ lineIndex: 5, raw: '101' },
+				{ lineIndex: 6, raw: 'abc' }
+			]
+		});
+	});
+});
+
+describe('computeDiscreteCounts', () => {
+	it('counts allowed values, ignores blanks and non-finite values, and tracks legacy scores in otherCount', () => {
+		expect(
+			computeDiscreteCounts(
+				[100, 100, 50, 0, null, undefined, Number.NaN, Number.POSITIVE_INFINITY, 80, 75.5],
+				[100, 50, 0]
+			)
+		).toEqual({
+			counts: { 100: 2, 50: 1, 0: 1 },
+			otherCount: 2
+		});
+		expect(computeDiscreteCounts([], [100, 50, 0])).toEqual({
+			counts: { 100: 0, 50: 0, 0: 0 },
+			otherCount: 0
+		});
 	});
 });
 
