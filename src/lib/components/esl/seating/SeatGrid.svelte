@@ -183,26 +183,30 @@
 	>
 		{#each axes.rowIndices as y (y)}
 			{#each axes.colIndices as x (`${x},${y}`)}
-				{@const seat = seatByCoord.get(coordKey(x, y)) ?? null}
-				{@const student = seat ? (studentsById.get(seat.studentId) ?? null) : null}
-				{@const label = student ? studentDisplayName(student, labelByStudentId) : ''}
-				{@const isConflicted =
-					mode === 'teacher' && student !== null && conflictedStudentIds.has(student._id)}
-				{@const isNoisy =
+				{const seat = $derived(seatByCoord.get(coordKey(x, y)) ?? null)}
+				{const student = $derived(seat ? (studentsById.get(seat.studentId) ?? null) : null)}
+				{const label = $derived(student ? studentDisplayName(student, labelByStudentId) : '')}
+				{const isConflicted = $derived(
+					mode === 'teacher' && student !== null && conflictedStudentIds.has(student._id)
+				)}
+				{const isNoisy = $derived(
 					mode === 'teacher' &&
-					student !== null &&
-					student.status !== 'disabled' &&
-					noisyStudentIds.has(student._id)}
-				{@const isDisabled = student?.status === 'disabled'}
-				{@const isSelected =
-					mode === 'teacher' && student !== null && selectedStudentId === student._id}
-				{@const isDropHover = mode === 'teacher' && dropHoverKey === coordKey(x, y)}
-				{@const photoUrl =
+						student !== null &&
+						student.status !== 'disabled' &&
+						noisyStudentIds.has(student._id)
+				)}
+				{const isDisabled = $derived(student?.status === 'disabled')}
+				{const isSelected = $derived(
+					mode === 'teacher' && student !== null && selectedStudentId === student._id
+				)}
+				{const isDropHover = $derived(mode === 'teacher' && dropHoverKey === coordKey(x, y))}
+				{const photoUrl = $derived(
 					mode === 'teacher' &&
-					student?.photoDriveFileId &&
-					!failedPhotoIds.has(student.photoDriveFileId)
+						student?.photoDriveFileId &&
+						!failedPhotoIds.has(student.photoDriveFileId)
 						? studentPhotoUrl(student.photoDriveFileId)
-						: null}
+						: null
+				)}
 
 				{#if mode === 'student'}
 					<div

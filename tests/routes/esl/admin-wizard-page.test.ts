@@ -85,6 +85,15 @@ describe('ESL semester wizard route', () => {
 
 		const saveButton = page.getByTestId('wizard.semester-dates-save');
 		await expect.element(saveButton).toBeDisabled();
+		await expect.element(page.getByTestId('wizard.room-limit-hint')).toBeInTheDocument();
+		await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+
+		await chooseRoomLimit();
+		await expect.element(saveButton).toBeEnabled();
+
+		await page.getByTestId('wizard.step-1-room-limit').selectOptions('');
+		await expect.element(saveButton).toBeDisabled();
+		await expect.element(page.getByRole('alert')).toBeInTheDocument();
 
 		await chooseRoomLimit();
 		await expect.element(saveButton).toBeEnabled();

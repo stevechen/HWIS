@@ -25,7 +25,7 @@
 	} from '$convex/shared/esl_events';
 	import { weekdayOfDate } from '$convex/shared/esl_dates';
 	import { ESL_PERIOD_NUMBERS } from '$convex/shared/esl_timetable';
-	import type { ReconcileSummary } from '$convex/esl/wizards';
+	import type { ReconcileSummary } from '$convex/shared/esl_wizard_types';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { Button } from '$lib/components/ui/button';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
@@ -1692,8 +1692,12 @@
 					</span>
 
 					{#each displayedPlaceholders as item (item.key)}
-						{@const evenQuizKey = EVEN_QUIZ_KEYS.find((key) => item.key === `step4:ranges:${key}`)}
-						{@const evenQuizState = evenQuizKey ? evenQuizPlaceholderState(evenQuizKey) : null}
+						{const evenQuizKey = $derived(
+							EVEN_QUIZ_KEYS.find((key) => item.key === `step4:ranges:${key}`)
+						)}
+						{const evenQuizState = $derived(
+							evenQuizKey ? evenQuizPlaceholderState(evenQuizKey) : null
+						)}
 						<div
 							class="inline-flex items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-xs transition-all {armedEventKey ===
 							item.key
@@ -1729,8 +1733,8 @@
 					{/each}
 
 					{#each unconfiguredSchoolEvents as optionalEvent (optionalEvent.key)}
-						{@const dates = optionalSchoolEventDates(optionalEvent)}
-						{@const isOn = isOptionalSchoolEventOn(optionalEvent)}
+						{const dates = $derived(optionalSchoolEventDates(optionalEvent))}
+						{const isOn = $derived(isOptionalSchoolEventOn(optionalEvent))}
 						<div
 							role="group"
 							aria-label={optionalEvent.label}
@@ -1817,8 +1821,8 @@
 				All
 			</button>
 			{#each STEP5_TOGGLEABLE_LAYERS as cat (cat.id)}
-				{@const selected = selectedLayer === cat.id}
-				{@const dimmed = selectedLayer !== null && !selected}
+				{const selected = $derived(selectedLayer === cat.id)}
+				{const dimmed = $derived(selectedLayer !== null && !selected)}
 				<button
 					type="button"
 					onclick={() => toggleLayer(cat.id)}
@@ -1882,17 +1886,18 @@
 
 				<!-- Week Rows -->
 				{#each weeks as week, rowIdx (week.monday)}
-					{@const weekdays = week.days.filter((d) => !d.isWeekend)}
-					{@const weekLayout = layoutWeekBars(week, multiDayEvents)}
-					{@const weekBlockSegments = blockSegmentsForWeek(week, blockBands)}
-					{@const weekMonthSegments = monthSegmentsForWeek(week)}
-					{@const nextWeekFirstMonth =
+					{const weekdays = $derived(week.days.filter((d) => !d.isWeekend))}
+					{const weekLayout = $derived(layoutWeekBars(week, multiDayEvents))}
+					{const weekBlockSegments = $derived(blockSegmentsForWeek(week, blockBands))}
+					{const weekMonthSegments = $derived(monthSegmentsForWeek(week))}
+					{const nextWeekFirstMonth = $derived(
 						rowIdx < weeks.length - 1
 							? (monthSegmentsForWeek(weeks[rowIdx + 1]!)[0]?.monthKey ?? null)
-							: null}
-					{@const boundary = isCleanWeekBoundary(rowIdx)}
-					{@const isSplitWeek = weekBlockSegments.length > 1}
-					{@const isLastWeek = rowIdx === weeks.length - 1}
+							: null
+					)}
+					{const boundary = $derived(isCleanWeekBoundary(rowIdx))}
+					{const isSplitWeek = $derived(weekBlockSegments.length > 1)}
+					{const isLastWeek = $derived(rowIdx === weeks.length - 1)}
 
 					<!-- Month Gutter Cell with Proportional Divider on Straddle Weeks -->
 					<div
@@ -1901,9 +1906,12 @@
 						class="flex flex-col border-r"
 					>
 						{#each weekMonthSegments as seg, segIdx (seg.monthKey)}
-							{@const hasDarkBottom =
+							{const hasDarkBottom = $derived(
 								segIdx < weekMonthSegments.length - 1 ||
-								(!isLastWeek && nextWeekFirstMonth !== null && nextWeekFirstMonth !== seg.monthKey)}
+									(!isLastWeek &&
+										nextWeekFirstMonth !== null &&
+										nextWeekFirstMonth !== seg.monthKey)
+							)}
 							<div
 								data-month-segment={seg.label}
 								data-month-days={seg.days}
@@ -1961,17 +1969,19 @@
 						<!-- Layer 1: Day Cell Backdrops & Single-day Event Chips -->
 						<div class="grid grid-cols-5">
 							{#each weekdays as day, colIdx (day.date)}
-								{@const isHighlighted = highlightedDates.has(day.date)}
-								{@const isOldHighlighted = oldHighlightedDates.has(day.date)}
-								{@const dayEvents = singleDayEventsByDate.get(day.date) ?? []}
-								{@const isOffDay = day.offName !== null || noSchoolDates.has(day.date)}
-								{@const prevDay = colIdx > 0 ? weekdays[colIdx - 1] : null}
-								{@const dayBand = day.inRange ? blockForDate(day.date, blockBands) : null}
-								{@const prevDayBand =
-									prevDay && prevDay.inRange ? blockForDate(prevDay.date, blockBands) : null}
-								{@const isMidWeekBlockSplit =
-									dayBand !== null && prevDayBand !== null && dayBand.key !== prevDayBand.key}
-								{@const monthEdge = dayMonthBoundary(weeks, rowIdx, colIdx)}
+								{const isHighlighted = $derived(highlightedDates.has(day.date))}
+								{const isOldHighlighted = $derived(oldHighlightedDates.has(day.date))}
+								{const dayEvents = $derived(singleDayEventsByDate.get(day.date) ?? [])}
+								{const isOffDay = $derived(day.offName !== null || noSchoolDates.has(day.date))}
+								{const prevDay = $derived(colIdx > 0 ? weekdays[colIdx - 1] : null)}
+								{const dayBand = $derived(day.inRange ? blockForDate(day.date, blockBands) : null)}
+								{const prevDayBand = $derived(
+									prevDay && prevDay.inRange ? blockForDate(prevDay.date, blockBands) : null
+								)}
+								{const isMidWeekBlockSplit = $derived(
+									dayBand !== null && prevDayBand !== null && dayBand.key !== prevDayBand.key
+								)}
+								{const monthEdge = $derived(dayMonthBoundary(weeks, rowIdx, colIdx))}
 								<div
 									role="button"
 									tabindex={day.inRange ? 0 : -1}
@@ -2000,7 +2010,7 @@
 										? 'border-b-0'
 										: monthEdge.bottom
 											? 'border-b border-b-slate-600 dark:border-b-slate-300'
-											: 'border-b'} {isMidWeekBlockSplit
+											: 'border-b'} {isMidWeekBlockSplit && dayBand
 										? `border-l-2 ${dayBand.borderLeftClass}`
 										: ''} {day.inRange
 										? isHighlighted
@@ -2051,8 +2061,10 @@
 												: ''} {armedEventKey ? 'pointer-events-none' : ''}"
 										>
 											{#each dayEvents as ev (ev.key)}
-												{@const vis = eventVisual(ev)}
-												{@const readOnly = ev.source === 'step2' || ev.key === 'step1:startDate'}
+												{const vis = $derived(eventVisual(ev))}
+												{const readOnly = $derived(
+													ev.source === 'step2' || ev.key === 'step1:startDate'
+												)}
 												<button
 													type="button"
 													data-event-key={ev.key}
@@ -2090,9 +2102,10 @@
 								class="pointer-events-none absolute inset-x-0 top-[19px] grid grid-cols-5 gap-y-0.5"
 							>
 								{#each weekLayout.bars as bar (`${bar.event.key}-${bar.lane}`)}
-									{@const vis = eventVisual(bar.event)}
-									{@const isHighlighted =
-										editingEvent?.key === bar.event.key || hoveredEventKey === bar.event.key}
+									{const vis = $derived(eventVisual(bar.event))}
+									{const isHighlighted = $derived(
+										editingEvent?.key === bar.event.key || hoveredEventKey === bar.event.key
+									)}
 									<button
 										type="button"
 										data-event-key={bar.event.key}
@@ -2220,8 +2233,8 @@
 							>
 								<span class="font-medium">Already on {formatShortDate(customDate)}:</span>
 								{#each existingPartialsOnCustomDate as existing, i (existing.key)}
-									{@const off = formatPeriodRanges(
-										offPeriodsFromClassPeriods(existing.classPeriods ?? [])
+									{const off = $derived(
+										formatPeriodRanges(offPeriodsFromClassPeriods(existing.classPeriods ?? []))
 									)}
 									{#if i > 0},
 									{/if}
@@ -2470,7 +2483,7 @@
 
 	<!-- Event Edit Dialog -->
 	{#if editingEvent}
-		{@const vis = eventVisual(editingEvent)}
+		{const vis = $derived(eventVisual(editingEvent))}
 		<div
 			class="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
 			role="dialog"

@@ -30,6 +30,13 @@ import {
 	type EslEventType,
 	type EslReminderKind
 } from '../shared/esl_events';
+import type {
+	ReconcileSummary,
+	WizardSaveCustom,
+	WizardSavePayload
+} from '../shared/esl_wizard_types';
+
+export type { ReconcileSummary, WizardSaveCustom, WizardSavePayload };
 
 /**
  * One-transaction semester save for the setup wizard (ticket #223, spec
@@ -72,19 +79,6 @@ const customValidator = v.object({
 	classPeriods: v.optional(v.array(v.number())),
 	bannerText: v.optional(v.string())
 });
-
-export type WizardSaveCustom = {
-	id: string;
-	type: 'meeting' | 'banner';
-	date?: string;
-	target?: EslEventTarget;
-	subType?: 'partial' | 'no_class' | 'task';
-	note?: string;
-	startDate?: string;
-	endDate?: string;
-	classPeriods?: number[];
-	bannerText?: string;
-};
 
 /** The payload fields `buildSavePayload` produces, shared by both saves. */
 const semesterPayloadArgs = {
@@ -145,55 +139,6 @@ const semesterPayloadArgs = {
 		wcheck: nullableDates
 	}),
 	customs: v.array(customValidator)
-};
-
-/** The TypeScript shape of {@link semesterPayloadArgs}, for the shared builders. */
-export type WizardSavePayload = {
-	year: string;
-	term: 'S1' | 'S2';
-	startDate: string;
-	eslRoomLimit?: 'D' | 'E' | 'F' | 'G';
-	eslCustomRooms?: string[];
-	offDays: { date: string; name: string }[];
-	exams: { label: 'Exam 1' | 'Exam 2' | 'Final'; dates: string[] }[];
-	singles: {
-		anniv: string | null;
-		makeup: string | null;
-		sports: string | null;
-		grad: string | null;
-		bbq: string | null;
-	};
-	sportsOn: boolean;
-	extras: { name: string; startDate: string; endDate?: string }[];
-	pairs: {
-		mock1: string[] | null;
-		mock2: string[] | null;
-		mock3: string[] | null;
-		g8FieldTrip?: string[] | null;
-	};
-	mockPeriods?: {
-		mock1?: number[][];
-		mock2?: number[][];
-		mock3?: number[][];
-	};
-	ranges: Record<
-		| 'q1'
-		| 'q2'
-		| 'q3'
-		| 'q4'
-		| 'q5'
-		| 'q6'
-		| 'pd1'
-		| 'pd2'
-		| 'pd3'
-		| 'rd1'
-		| 'rd2'
-		| 'rd3'
-		| 'pcheck'
-		| 'wcheck',
-		string[] | null
-	>;
-	customs: WizardSaveCustom[];
 };
 
 type EventWrite = {
@@ -661,18 +606,6 @@ type ReconcilePlan = {
 	inserts: NewEventRow[];
 	patches: { id: Id<'esl_events'>; fields: EventPatchFields; title: string; date: string }[];
 	deletes: { id: Id<'esl_events'>; title: string; date: string }[];
-};
-
-/** The change summary the edit wizard shows before confirming a save. */
-export type ReconcileSummary = {
-	added: number;
-	changed: number;
-	removed: number;
-	startDateChanged: boolean;
-	dryRun: boolean;
-	addedEvents: { type: string; title: string; date: string }[];
-	changedEvents: { eventId: Id<'esl_events'>; title: string; date: string }[];
-	removedEvents: { eventId: Id<'esl_events'>; title: string; date: string }[];
 };
 
 /** The note a row carries once the hidden-note rule (#211, #216) is applied. */

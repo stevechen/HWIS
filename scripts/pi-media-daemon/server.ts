@@ -74,6 +74,7 @@ export type MediaDaemonHandle = {
 	port: number;
 	baseUrl: string;
 	syncOnce: () => Promise<SyncStats>;
+	hasPendingSync: () => boolean;
 	reconcilePowerOnBoot: () => Promise<BootReconcileResult>;
 	tickPowerSchedule: () => Promise<ScheduleTickResult>;
 	pollPowerStatus: (options?: { forceReport?: boolean }) => Promise<CecPollResult>;
@@ -773,6 +774,7 @@ export async function createMediaDaemon(options: MediaDaemonOptions): Promise<Me
 		port: boundPort,
 		baseUrl: `http://127.0.0.1:${boundPort}`,
 		syncOnce,
+		hasPendingSync: () => pendingSyncRequested,
 		reconcilePowerOnBoot: () => powerManager.reconcileOnBoot(),
 		tickPowerSchedule: () => powerManager.tickSchedule(),
 		pollPowerStatus: (pollOptions) => powerManager.pollCecStatus(pollOptions),

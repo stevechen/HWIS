@@ -1087,8 +1087,8 @@
 
 							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 								{#each filteredLeaderboards as board (board.kind)}
-									{@const key = slideUniqueKey({ kind: board.kind })}
-									{@const included = isLeaderboardIncluded(board)}
+									{const key = $derived(slideUniqueKey({ kind: board.kind }))}
+									{const included = $derived(isLeaderboardIncluded(board))}
 									<label
 										class="flex cursor-pointer flex-col gap-2.5 rounded-lg border p-3 transition {included
 											? 'border-primary/60 bg-primary/5 ring-primary/20 ring-1'
@@ -1182,8 +1182,10 @@
 							{:else}
 								<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 									{#each filteredUrls as item (item._id)}
-										{@const thumbKey = `${slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url })}:${item.thumbnailUrl ?? ''}`}
-										{@const included = isUrlIncluded(item)}
+										{const thumbKey = $derived(
+											`${slideUniqueKey({ kind: 'url', urlId: item._id, url: item.url })}:${item.thumbnailUrl ?? ''}`
+										)}
+										{const included = $derived(isUrlIncluded(item))}
 										<div
 											class="flex flex-col justify-between gap-2.5 rounded-lg border p-3 transition {included
 												? 'border-primary/60 bg-primary/5 ring-primary/20 ring-1'
@@ -1350,11 +1352,13 @@
 							{:else}
 								<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 									{#each filteredMedia as item (item.driveFileId)}
-										{@const thumbKey = slideUniqueKey({
-											kind: item.mediaKind,
-											driveFileId: item.driveFileId
-										})}
-										{@const included = isMediaIncluded(item)}
+										{const thumbKey = $derived(
+											slideUniqueKey({
+												kind: item.mediaKind,
+												driveFileId: item.driveFileId
+											})
+										)}
+										{const included = $derived(isMediaIncluded(item))}
 										<label
 											class="flex cursor-pointer flex-col gap-2.5 rounded-lg border p-3 transition {included
 												? 'border-primary/60 bg-primary/5 ring-primary/20 ring-1'
@@ -1483,14 +1487,15 @@
 				{:else}
 					<div class="space-y-2" role="list">
 						{#each draftSlides as slide, index (slide.id)}
-							{@const thumbUrl = resolveSlideThumbnail(slide)}
-							{@const boardDisabled = isBoardDisabledForSlide(slide)}
-							{@const thumbKey = `${slideUniqueKey(slide)}:${thumbUrl ?? ''}`}
-							{@const libraryUrlItem =
+							{const thumbUrl = $derived(resolveSlideThumbnail(slide))}
+							{const boardDisabled = $derived(isBoardDisabledForSlide(slide))}
+							{const thumbKey = $derived(`${slideUniqueKey(slide)}:${thumbUrl ?? ''}`)}
+							{const libraryUrlItem = $derived(
 								slide.kind === 'url'
 									? ((slide.urlId ? urlById.get(slide.urlId) : undefined) ??
-										(slide.url ? urlByUrl.get(slide.url) : undefined))
-									: undefined}
+											(slide.url ? urlByUrl.get(slide.url) : undefined))
+									: undefined
+							)}
 							<div
 								role="listitem"
 								draggable="true"
@@ -1745,11 +1750,13 @@
 					{/if}
 				</div>
 				{#if urlPreviewValidation.validUrl}
-					{@const showPiSnapshot = Boolean(
-						editingUrlItem &&
-						editingUrlItem.thumbnailUrl &&
-						editingUrlItem.thumbnailSource === 'pi_snapshot' &&
-						editingUrlItem.url === urlPreviewValidation.validUrl
+					{const showPiSnapshot = $derived(
+						Boolean(
+							editingUrlItem &&
+							editingUrlItem.thumbnailUrl &&
+							editingUrlItem.thumbnailSource === 'pi_snapshot' &&
+							editingUrlItem.url === urlPreviewValidation.validUrl
+						)
 					)}
 					<div class="space-y-1.5">
 						<div class="flex flex-wrap items-center justify-between gap-2">

@@ -78,7 +78,7 @@
 		class="relative z-10 mx-auto grid min-h-0 w-full max-w-none flex-1 grid-cols-1 content-stretch items-stretch gap-[clamp(1rem,3.5vw,3.5rem)] sm:grid-cols-2 xl:grid-cols-4"
 	>
 		{#each sorted as h (h.house)}
-			{@const Crest = houseLogos[h.house as House]}
+			{const Crest = $derived(houseLogos[h.house as House])}
 			<article
 				class="flex flex-1 flex-col overflow-hidden rounded-2xl border border-red-200/25 bg-white/6 shadow-[0_20px_60px_-20px_rgba(248,113,113,0.4)] {h.rank ===
 				1
@@ -124,7 +124,7 @@
 						aria-label="{h.house} points by category"
 					>
 						{#each categories as cat (cat)}
-							{@const val = h.pointsByCategory?.[cat] ?? 0}
+							{const val = $derived(h.pointsByCategory?.[cat] ?? 0)}
 							<li>
 								<div class="flex justify-between leading-tight">
 									<span class="truncate text-red-100/70">{cat}</span>

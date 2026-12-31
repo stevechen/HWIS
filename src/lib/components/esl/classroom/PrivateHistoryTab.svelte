@@ -399,14 +399,14 @@
 						</thead>
 						<tbody class="divide-border divide-y">
 							{#each filteredStudents as student (student._id)}
-								{@const entry = entryByStudentId.get(student._id)}
-								{@const att = entry?.att ?? ''}
-								{@const plus = entry?.plus ?? 0}
-								{@const minus = entry?.minus ?? 0}
-								{@const noBook = entry?.noBook ?? false}
-								{@const noHw = entry?.noHw ?? false}
-								{@const studentEvents = eventsByStudentId.get(student._id) ?? []}
-								{@const expanded = expandedStudents.has(student._id)}
+								{const entry = $derived(entryByStudentId.get(student._id))}
+								{const att = $derived(entry?.att ?? '')}
+								{const plus = $derived(entry?.plus ?? 0)}
+								{const minus = $derived(entry?.minus ?? 0)}
+								{const noBook = $derived(entry?.noBook ?? false)}
+								{const noHw = $derived(entry?.noHw ?? false)}
+								{const studentEvents = $derived(eventsByStudentId.get(student._id) ?? [])}
+								{const expanded = $derived(expandedStudents.has(student._id))}
 								<tr
 									data-testid={`private-history.row.${student._id}`}
 									class="hover:bg-muted/30 transition-colors"
@@ -555,11 +555,12 @@
 												data-testid={`private-history.events.${student._id}`}
 											>
 												{#each studentEvents as row (`${row.kind}:${row.event.eventId}`)}
-													{@const ev = row.event}
-													{@const reversed = ev.reversedAt !== undefined}
-													{@const isRedemption = row.kind === 'redemption'}
-													{@const isPositive =
-														row.kind === 'behavior' && row.event.polarity === 'positive'}
+													{const ev = $derived(row.event)}
+													{const reversed = $derived(ev.reversedAt !== undefined)}
+													{const isRedemption = $derived(row.kind === 'redemption')}
+													{const isPositive = $derived(
+														row.kind === 'behavior' && row.event.polarity === 'positive'
+													)}
 													<li
 														data-testid={`private-history.event.${ev.eventId}`}
 														class={[
@@ -589,7 +590,9 @@
 															</span>
 															<span class={['font-medium', reversed && 'line-through']}>
 																{ev.label}{#if row.kind === 'redemption' && row.event.swapWithStudentId}
-																	{@const partner = studentById.get(row.event.swapWithStudentId)}
+																	{const partner = $derived(
+																		studentById.get(row.event.swapWithStudentId)
+																	)}
 																	(with {labelByStudentId.get(row.event.swapWithStudentId) ??
 																		(partner
 																			? studentDisplayName(partner, labelByStudentId)

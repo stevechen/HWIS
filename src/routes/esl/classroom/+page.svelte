@@ -6,6 +6,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
+	import { formatReadableMeetingsSummary } from '$lib/esl/format-meetings';
 	import { taipeiDate, taipeiNow, toMinutes } from '$lib/esl/time';
 
 	let scope = $state<'mine' | 'all'>('mine');
@@ -48,10 +49,11 @@
 				data-testid="esl-classroom.title"
 				class="text-2xl font-bold text-emerald-900 dark:text-emerald-100"
 			>
-				Classroom
+				Classes
 			</h1>
 			<p class="text-muted-foreground mt-1 text-sm">
-				Open a class to arrange seats, project Student View, or print an A4 block sheet.
+				Choose a class to run live attendance and points, check private grades, or edit seating
+				plans.
 			</p>
 		</div>
 
@@ -250,7 +252,8 @@
 								{/if}
 								<span class="inline-flex items-center gap-1">
 									<Users class="size-3" />
-									SS:{cls.activeStudentCount}
+									{cls.activeStudentCount}
+									{cls.activeStudentCount === 1 ? 'student' : 'students'}
 								</span>
 							</Card.Description>
 						</Card.Header>
@@ -258,7 +261,7 @@
 							{#if cls.meetingsSummary}
 								<div class="text-muted-foreground flex items-center gap-1.5">
 									<CalendarClock class="size-3.5 shrink-0" />
-									<span>{cls.meetingsSummary}</span>
+									<span>{formatReadableMeetingsSummary(cls.meetingsSummary)}</span>
 								</div>
 							{/if}
 							{#if scope === 'all' && cls.teacherName}
@@ -274,7 +277,9 @@
 										{cls.chartCount === 1 ? 'plan' : 'plans'}
 									</span>
 								{:else}
-									<span class="text-muted-foreground italic">No seating plan yet</span>
+									<span class="text-muted-foreground italic"
+										>No seating plan yet · Open to set up</span
+									>
 								{/if}
 							</div>
 						</Card.Content>

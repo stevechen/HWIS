@@ -88,7 +88,7 @@
 					<p class="text-muted-foreground p-2 text-xs">Loading recent actions...</p>
 				{:else if actionable.length > 0}
 					{#each actionable as batch (batch.batchId)}
-						{@const display = batchValueDisplay(batch)}
+						{const display = $derived(batchValueDisplay(batch))}
 						<div
 							class="hover:bg-accent group flex cursor-pointer items-start gap-2 rounded-md px-2 py-2"
 						>

@@ -1,22 +1,26 @@
 <script lang="ts">
 	import { api } from '$convex/_generated/api';
-	import { useViewer } from '$lib/viewer.svelte';
-	import { useEslQuery } from '$lib/esl/auth.svelte';
-	import { taipeiDate } from '$lib/esl/time';
+	import ScheduleViewToggle from '$lib/components/esl/ScheduleViewToggle.svelte';
 	import TeacherScheduleTable from '$lib/components/esl/TeacherScheduleTable.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { buildEventNoteMap } from '$lib/esl-schedule-list';
 	import { pickDefaultSemester } from '$lib/esl-semesters';
+	import { taipeiDate } from '$lib/esl/time';
+	import { useViewer } from '$lib/viewer.svelte';
 
 	const session = useViewer();
-
 	const teacherId = $derived(session.viewer?._id);
+
+	const initialParams =
+		typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
 
 	const semestersQuery = useEslQuery(api.esl.semesters.list, () => ({}));
 	const semesters = $derived(semestersQuery.data ?? []);
 
 	const today = taipeiDate(new Date());
 
-	let pickedSemesterId = $state<string | null>(null);
+	let pickedSemesterId = $state<string | null>(initialParams?.get('semesterId') ?? null);
 	const selected = $derived(
 		semesters.find((semester) => semester._id === pickedSemesterId) ??
 			pickDefaultSemester(semesters, today) ??
@@ -24,7 +28,7 @@
 			null
 	);
 
-	let pickedClassId = $state<string | null>(null);
+	let pickedClassId = $state<string | null>(initialParams?.get('classId') ?? null);
 
 	const daysQuery = useEslQuery(api.esl.schedule.teacherDays, () =>
 		teacherId !== undefined && selected !== null
@@ -69,30 +73,49 @@
 	const loading = $derived(semestersQuery.isLoading || daysQuery.isLoading);
 </script>
 
-<div class="mx-auto w-full max-w-6xl p-8">
-	<h1
-		data-testid="esl-schedule.title"
-		class="text-2xl font-bold text-emerald-900 dark:text-emerald-100"
-	>
-		My Semester Schedule
-	</h1>
-	<p class="text-muted-foreground mt-2">
-		Your semester as a chronological table — countdown, date, description, and note.
-		<a
-			href="/esl/schedule/calendar"
-			class="font-medium text-emerald-800 hover:underline dark:text-emerald-200"
-		>
-			Open the calendar view
-		</a>
-		.
-	</p>
+<div class="mx-auto w-full max-w-6xl p-6 sm:p-8">
+	<header class="flex flex-wrap items-start justify-between gap-4">
+		<div>
+			<h1
+				data-testid="esl-schedule.title"
+				class="text-2xl font-bold text-emerald-900 dark:text-emerald-100"
+			>
+				My Semester Schedule
+			</h1>
+			<p class="text-muted-foreground mt-1 text-sm">
+				Chronological table of class meetings, exam countdowns, and notes.
+			</p>
+		</div>
+		<ScheduleViewToggle
+			active="list"
+			semesterId={selected?._id ?? null}
+			classId={selectedClassId}
+		/>
+	</header>
 
 	{#if semestersQuery.isLoading}
-		<p data-testid="esl-schedule.loading" class="mt-6">Loading semesters…</p>
-	{:else if selected === null}
-		<p data-testid="esl-schedule.empty" class="mt-6">
-			No semester is set up yet. Your schedule appears here once an admin creates one.
+		<p data-testid="esl-schedule.loading" class="text-muted-foreground mt-6 text-sm">
+			Loading semesters…
 		</p>
+	{:else if selected === null}
+		<div
+			data-testid="esl-schedule.empty"
+			class="border-border bg-card mt-6 rounded-xl border border-dashed p-8 text-center"
+		>
+			<p class="text-sm font-medium">No semester is set up yet.</p>
+			<p class="text-muted-foreground mt-1 text-sm">
+				{#if session.isEslAdmin}
+					Create the current semester in Admin to generate class schedules.
+				{:else}
+					Your schedule will appear here once an ESL admin sets up the semester.
+				{/if}
+			</p>
+			{#if session.isEslAdmin}
+				<div class="mt-4">
+					<Button href="/esl/admin/semesters" size="sm">Set up a semester</Button>
+				</div>
+			{/if}
+		</div>
 	{:else}
 		<div class="mt-6 flex flex-wrap items-end gap-4">
 			<label class="flex flex-col gap-1 text-sm font-medium">
@@ -100,7 +123,7 @@
 				<select
 					data-testid="esl-schedule.semester"
 					aria-label="Semester"
-					class="rounded border px-2 py-1"
+					class="border-input bg-background rounded border px-2 py-1"
 					value={selected._id}
 					onchange={(event) => {
 						pickedSemesterId = event.currentTarget.value;
@@ -111,22 +134,33 @@
 					{/each}
 				</select>
 			</label>
-			<label class="flex flex-col gap-1 text-sm font-medium">
-				Class
-				<select
-					data-testid="esl-schedule.class"
-					aria-label="Select class"
-					class="rounded border px-2 py-1"
-					value={selectedClassId ?? ''}
-					onchange={(event) => {
-						pickedClassId = event.currentTarget.value;
-					}}
+			{#if teacherClasses.length > 0}
+				<label class="flex flex-col gap-1 text-sm font-medium">
+					Class
+					<select
+						data-testid="esl-schedule.class"
+						aria-label="Select class"
+						class="border-input bg-background rounded border px-2 py-1"
+						value={selectedClassId ?? ''}
+						onchange={(event) => {
+							pickedClassId = event.currentTarget.value;
+						}}
+					>
+						{#each teacherClasses as cls (cls._id)}
+							<option value={cls._id}>{cls.name}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+			{#if selectedClass !== null}
+				<a
+					href={`/esl/classroom/${selectedClass._id}`}
+					data-testid="esl-schedule.open-classroom"
+					class="inline-flex h-8 items-center rounded-md border border-emerald-700 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 dark:bg-emerald-950/30 dark:text-emerald-100 dark:hover:bg-emerald-900/40"
 				>
-					{#each teacherClasses as cls (cls._id)}
-						<option value={cls._id}>{cls.name}</option>
-					{/each}
-				</select>
-			</label>
+					Open Classroom
+				</a>
+			{/if}
 		</div>
 
 		{#if finalsTbd}
@@ -139,11 +173,45 @@
 		{/if}
 
 		{#if loading}
-			<p data-testid="esl-schedule.loading-rows" class="mt-6">Loading schedule…</p>
+			<p data-testid="esl-schedule.loading-rows" class="text-muted-foreground mt-6 text-sm">
+				Loading schedule…
+			</p>
 		{:else if selectedClass === null}
-			<p data-testid="esl-schedule.no-class" class="mt-6">No class assigned yet.</p>
+			<div
+				data-testid="esl-schedule.no-class"
+				class="border-border bg-card mt-6 rounded-xl border border-dashed p-8 text-center"
+			>
+				<p class="text-sm font-medium">No classes are assigned to your account yet.</p>
+				<p class="text-muted-foreground mt-1 text-sm">
+					{#if session.isEslAdmin}
+						Assign yourself or another teacher in Admin → Classes to see meetings here.
+					{:else}
+						Once an ESL admin assigns your classes, your semester schedule will appear here.
+					{/if}
+				</p>
+				<div class="mt-4 flex flex-wrap justify-center gap-2">
+					<Button variant="outline" size="sm" href="/esl/classroom">Browse all classes</Button>
+					{#if session.isEslAdmin}
+						<Button size="sm" href="/esl/admin/classes">Assign classes in Admin</Button>
+					{/if}
+				</div>
+			</div>
 		{:else if visibleRows.length === 0}
-			<p data-testid="esl-schedule.no-rows" class="mt-6">No meetings in this range yet.</p>
+			<div
+				data-testid="esl-schedule.no-rows"
+				class="border-border bg-card mt-6 rounded-xl border border-dashed p-8 text-center"
+			>
+				<p class="text-sm font-medium">
+					No meetings are scheduled for this class in the selected semester.
+				</p>
+				{#if session.isEslAdmin}
+					<div class="mt-4">
+						<Button variant="outline" size="sm" href="/esl/admin/classes">
+							Open Admin → Classes
+						</Button>
+					</div>
+				{/if}
+			</div>
 		{:else}
 			<div class="mt-4">
 				<TeacherScheduleTable

@@ -59,7 +59,9 @@
 		{/each}
 	</div>
 	{#each mondays as monday, row (monday)}
-		{@const rowSelected = snapToMonday && !!selectedDate && mondayOfWeek(selectedDate) === monday}
+		{const rowSelected = $derived(
+			snapToMonday && !!selectedDate && mondayOfWeek(selectedDate) === monday
+		)}
 		<div
 			data-testid={`${testId}.row-${row + 1}`}
 			class="flex flex-nowrap items-center gap-1 rounded-lg border p-2 {rowSelected
@@ -77,9 +79,9 @@
 				</span>
 			{/if}
 			{#each Array.from({ length: 5 }, (_, i) => addDays(monday, i)) as date (date)}
-				{@const cellSelected = snapToMonday
-					? rowSelected && date === monday
-					: selectedDate === date}
+				{const cellSelected = $derived(
+					snapToMonday ? rowSelected && date === monday : selectedDate === date
+				)}
 				<button
 					type="button"
 					data-testid={`${testId}.date-${date}`}

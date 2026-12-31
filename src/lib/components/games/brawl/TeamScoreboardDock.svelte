@@ -54,9 +54,11 @@
 		style={`grid-template-columns: repeat(${gridCols}, minmax(0, 1fr));`}
 	>
 		{#each teams as team, idx (team.id)}
-			{@const isActive = idx === activeTeamIndex}
-			{@const members = resolveRosterMembers(rosterByTeamId.get(team.id), studentCharacters)}
-			{@const currentSpeakerIdx = speakerIndexForTeam(team, members.length)}
+			{const isActive = $derived(idx === activeTeamIndex)}
+			{const members = $derived(
+				resolveRosterMembers(rosterByTeamId.get(team.id), studentCharacters)
+			)}
+			{const currentSpeakerIdx = $derived(speakerIndexForTeam(team, members.length))}
 			<div
 				class="relative flex min-w-0 flex-col rounded-2xl border-2 transition-all {twoRows
 					? 'gap-[clamp(2px,0.3dvh,4px)] px-[clamp(6px,0.6vw,10px)] py-[clamp(4px,0.5dvh,7px)]'
@@ -99,8 +101,8 @@
 						aria-label={`${team.name} members`}
 					>
 						{#each members as member (`${member.index}:${member.studentId || member.name}`)}
-							{@const isSpeaker = member.index === currentSpeakerIdx}
-							{@const chipClass = [
+							{const isSpeaker = $derived(member.index === currentSpeakerIdx)}
+							{const chipClass = $derived([
 								'inline-flex items-center gap-1 rounded-md border leading-tight transition-colors',
 								twoRows
 									? 'px-1.5 py-0.5 text-[clamp(10px,1.1dvh,12px)]'
@@ -110,7 +112,7 @@
 									: isSpeaker
 										? 'border-amber-400/50 bg-amber-400/15 font-bold text-amber-200'
 										: 'border-slate-600/70 bg-slate-900/75 font-medium text-slate-200'
-							]}
+							])}
 							{#if onSelectMember}
 								<button
 									type="button"

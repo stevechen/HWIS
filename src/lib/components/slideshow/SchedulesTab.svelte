@@ -320,9 +320,10 @@
 			{:else}
 				<div class="divide-y">
 					{#each liveAndUpcomingSchedules as schedule (schedule._id)}
-						{@const status = classifyScheduleStatus(schedule, nowMs)}
-						{@const playlistName =
-							playlistById.get(schedule.playlistId)?.name ?? 'Unknown Playlist'}
+						{const status = $derived(classifyScheduleStatus(schedule, nowMs))}
+						{const playlistName = $derived(
+							playlistById.get(schedule.playlistId)?.name ?? 'Unknown Playlist'
+						)}
 						<div
 							class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
 							data-testid="admin-slideshow.schedule-row"
@@ -396,8 +397,9 @@
 				<Card.Content class="pt-0">
 					<div class="divide-y">
 						{#each pastSchedules as schedule (schedule._id)}
-							{@const playlistName =
-								playlistById.get(schedule.playlistId)?.name ?? 'Unknown Playlist'}
+							{const playlistName = $derived(
+								playlistById.get(schedule.playlistId)?.name ?? 'Unknown Playlist'
+							)}
 							<div class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
 								<div class="space-y-1">
 									<div class="flex flex-wrap items-center gap-2">

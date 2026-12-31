@@ -1,5 +1,6 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { flushSync, tick } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { getFunctionName, type FunctionReference } from 'convex/server';
 import { SvelteMap } from 'svelte/reactivity';
@@ -26,6 +27,12 @@ type MockDisplayPlaylist = {
 type MockSession = { valid: boolean; displayId?: string; name?: string };
 
 type FetchRecord = { url: string; init?: RequestInit };
+
+async function flushReactiveWork(): Promise<void> {
+	flushSync();
+	await tick();
+	await Promise.resolve();
+}
 
 const mockUseQuery = vi.fn();
 const mockMutation = vi.fn();
@@ -198,7 +205,7 @@ describe('/display/slideshow live power forwarding and blanking (#320)', () => {
 			const current = powerState.get('data');
 			if (!current) throw new Error('missing power state');
 			powerState.set('data', { ...current, scheduleUpdatedAt: current.scheduleUpdatedAt + 1 });
-			await new Promise((resolve) => setTimeout(resolve, 50));
+			await flushReactiveWork();
 			expect(commandCalls()).toHaveLength(1);
 
 			// A genuinely new command is forwarded once.
@@ -272,7 +279,7 @@ describe('/display/slideshow live power forwarding and blanking (#320)', () => {
 			await vi.waitFor(() =>
 				expect(fetchCalls.some((call) => call.url.endsWith('/token'))).toBe(true)
 			);
-			await new Promise((resolve) => setTimeout(resolve, 50));
+			await flushReactiveWork();
 			expect(fetchCalls.some((call) => call.url.endsWith('/power/command'))).toBe(false);
 		} finally {
 			fetchSpy.mockRestore();
@@ -652,7 +659,7 @@ describe('/display/slideshow live power forwarding and blanking (#320)', () => {
 				...makeScheduledOffPayload(Date.now()),
 				scheduleUpdatedAt: Date.now()
 			});
-			await new Promise((resolve) => setTimeout(resolve, 50));
+			await flushReactiveWork();
 			await expect.element(page.getByTestId('slideshow.player')).toBeInTheDocument();
 			await expect.element(page.getByTestId('slideshow.powered-off')).not.toBeInTheDocument();
 		} finally {
@@ -719,7 +726,7 @@ describe('/display/slideshow live power forwarding and blanking (#320)', () => {
 				}
 			});
 			await vi.waitFor(() => expect(commandCalls()).toHaveLength(1));
-			await new Promise((resolve) => setTimeout(resolve, 50));
+			await flushReactiveWork();
 			expect(syncCalls()).toHaveLength(1);
 
 			// Enabling the global schedule triggers an immediate /sync.

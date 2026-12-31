@@ -461,12 +461,12 @@
 		/>
 	{:else}
 		{#key `${currentSlide.id}:${currentSlide.url ?? ''}:${replayNonce}`}
-			{@const slideId = currentSlide.id}
-			{@const slideKind = currentSlide.kind}
-			{@const slideTitle = currentSlide.title}
-			{@const slideDriveFileId = currentSlide.driveFileId}
-			{@const slideUrl = currentSlide.url}
-			{@const mountNonce = replayNonce}
+			{const slideId = $derived(currentSlide.id)}
+			{const slideKind = $derived(currentSlide.kind)}
+			{const slideTitle = $derived(currentSlide.title)}
+			{const slideDriveFileId = $derived(currentSlide.driveFileId)}
+			{const slideUrl = $derived(currentSlide.url)}
+			{const mountNonce = $derived(replayNonce)}
 			<div
 				class="absolute inset-0 size-full"
 				in:fade={{ duration: 500 }}
@@ -480,9 +480,8 @@
 				{:else if slideKind === 'leaderboard_classes'}
 					<ClassLeaderboardBoard {displayToken} embedded={true} />
 				{:else if slideKind === 'image'}
-					{@const mediaUrl = getMediaUrl(
-						slideDriveFileId,
-						mediaVersions[slideId] ?? baselineMediaVersion
+					{const mediaUrl = $derived(
+						getMediaUrl(slideDriveFileId, mediaVersions[slideId] ?? baselineMediaVersion)
 					)}
 					{@render cachedMediaSlide(
 						mediaUrl,
@@ -492,9 +491,8 @@
 						'slideshow.image-slide'
 					)}
 				{:else if slideKind === 'video'}
-					{@const mediaUrl = getMediaUrl(
-						slideDriveFileId,
-						mediaVersions[slideId] ?? baselineMediaVersion
+					{const mediaUrl = $derived(
+						getMediaUrl(slideDriveFileId, mediaVersions[slideId] ?? baselineMediaVersion)
 					)}
 					<div class="relative flex size-full items-center justify-center overflow-hidden bg-black">
 						<div
@@ -527,9 +525,11 @@
 						{/if}
 					</div>
 				{:else if slideKind === 'url' && slideUrl}
-					{@const mediaUrl = getMediaUrl(
-						urlSlideCacheKey({ urlId: currentSlide.urlId, url: slideUrl }),
-						mediaVersions[slideId] ?? baselineMediaVersion
+					{const mediaUrl = $derived(
+						getMediaUrl(
+							urlSlideCacheKey({ urlId: currentSlide.urlId, url: slideUrl }),
+							mediaVersions[slideId] ?? baselineMediaVersion
+						)
 					)}
 					{@render cachedMediaSlide(
 						mediaUrl,

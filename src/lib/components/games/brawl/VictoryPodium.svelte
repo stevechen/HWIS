@@ -76,7 +76,7 @@
 
 <div
 	data-testid={testId}
-	class="flex h-full min-h-0 w-full flex-col items-center justify-between gap-[clamp(10px,1.8dvh,24px)] px-[clamp(16px,2.6vw,48px)] py-[clamp(12px,2dvh,28px)] text-center"
+	class="flex size-full min-h-0 flex-col items-center justify-between gap-[clamp(10px,1.8dvh,24px)] px-[clamp(16px,2.6vw,48px)] py-[clamp(12px,2dvh,28px)] text-center"
 >
 	<div class="flex shrink-0 flex-col items-center gap-[clamp(4px,0.8dvh,10px)]">
 		<div class="flex items-center gap-[clamp(12px,1.8vw,28px)]">
@@ -109,7 +109,9 @@
 
 	<div class="grid min-h-0 w-full flex-1 grid-cols-3 gap-[clamp(14px,2vw,36px)]">
 		{#each topThree as entry (entry.team.id)}
-			{@const members = resolveRosterMembers(rosterByTeamId.get(entry.team.id), studentCharacters)}
+			{const members = $derived(
+				resolveRosterMembers(rosterByTeamId.get(entry.team.id), studentCharacters)
+			)}
 			<div
 				class="flex h-full min-h-0 flex-col items-center justify-center gap-[clamp(8px,1.6dvh,22px)] overflow-hidden rounded-3xl border-4 p-[clamp(14px,2.4vmin,36px)] shadow-xl backdrop-blur-md {RANK_STYLE[
 					entry.rank
@@ -151,7 +153,7 @@
 						{entry.team.name}
 					</div>
 					{#if members.length > 0}
-						{@const largeRoster = members.length >= 5}
+						{const largeRoster = $derived(members.length >= 5)}
 						<div
 							data-testid={`brawl.podium-roster-${entry.team.id}`}
 							class="flex max-h-[14dvh] max-w-full flex-wrap items-center justify-center gap-1.5 overflow-y-auto px-1"
@@ -194,11 +196,10 @@
 						: 'grid-cols-2 gap-3 sm:grid-cols-3'}"
 		>
 			{#each others as entry (entry.team.id)}
-				{@const members = resolveRosterMembers(
-					rosterByTeamId.get(entry.team.id),
-					studentCharacters
+				{const members = $derived(
+					resolveRosterMembers(rosterByTeamId.get(entry.team.id), studentCharacters)
 				)}
-				{@const compactOther = others.length >= 5}
+				{const compactOther = $derived(others.length >= 5)}
 				<div
 					class="flex min-w-0 items-center justify-between gap-2 rounded-2xl border-2 border-slate-700 bg-slate-900/90 text-white shadow backdrop-blur-sm {compactOther
 						? 'px-3 py-1.5 text-[clamp(14px,1.9dvh,20px)]'

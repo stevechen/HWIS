@@ -92,7 +92,7 @@
 			</p>
 			<div class="mt-2 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
 				{#each activeStudents as student (student._id)}
-					{@const active = pickedIds.includes(student._id)}
+					{const active = $derived(pickedIds.includes(student._id))}
 					<button
 						type="button"
 						data-testid={`seating.rule-pick.${student._id}`}

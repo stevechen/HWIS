@@ -393,3 +393,31 @@ dialog::backdrop {
 		}
 	}
 }
+
+/* Safari / WebKit dev-mode Tailwind print fallbacks and inspector hiding */
+@media print {
+	.print\:hidden {
+		display: none !important;
+	}
+	.print\:block {
+		display: block !important;
+	}
+	.print\:m-0 {
+		margin: 0 !important;
+	}
+	.print\:p-0 {
+		padding: 0 !important;
+	}
+	.print\:max-w-none {
+		max-width: none !important;
+	}
+	.print\:overflow-visible {
+		overflow: visible !important;
+	}
+	.print\:min-h-0 {
+		min-height: 0 !important;
+	}
+	svelte-inspector-host {
+		display: none !important;
+	}
+}

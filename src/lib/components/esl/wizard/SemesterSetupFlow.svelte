@@ -18,6 +18,7 @@
 	} = $props();
 
 	let emptyHolidayRefreshDone = $state(false);
+	let roomLimitInteracted = $state(false);
 	const dateDialogOpen = $derived(!(wizardState.setupDatesConfirmed ?? false));
 	const term = $derived(wizardState.step1.term);
 	const startDate = $derived(wizardState.step1.startDate);
@@ -55,12 +56,45 @@
 		});
 	}
 
+	const activePhase = $derived(
+		!wizardState.setupDatesConfirmed ? 1 : !holidayImportDone ? 2 : !examsReady ? 3 : 4
+	);
+
+	const phases = [
+		{ num: 1, label: 'Term & dates' },
+		{ num: 2, label: 'Holidays' },
+		{ num: 3, label: 'Exams' },
+		{ num: 4, label: 'Schedule & save' }
+	] as const;
+
 	function keepDateDialogOpen(open: boolean) {
 		if (!open && !wizardState.setupDatesConfirmed) return;
 	}
 </script>
 
 <div data-testid="wizard.semester-setup-flow" class="space-y-6">
+	<ol
+		data-testid="wizard.flow-steps"
+		aria-label="Setup phases"
+		class="flex flex-wrap items-center gap-2 text-xs"
+	>
+		{#each phases as phase (phase.num)}
+			{const isCurrent = $derived(activePhase === phase.num)}
+			{const isDone = $derived(activePhase > phase.num)}
+			<li
+				aria-current={isCurrent ? 'step' : undefined}
+				class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium {isCurrent
+					? 'border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100'
+					: isDone
+						? 'border-emerald-300 text-emerald-700 dark:border-emerald-800 dark:text-emerald-300'
+						: 'border-border text-muted-foreground'}"
+			>
+				<span class="font-bold">{phase.num}.</span>
+				<span>{phase.label}</span>
+			</li>
+		{/each}
+	</ol>
+
 	<Dialog.Root open={dateDialogOpen} onOpenChange={keepDateDialogOpen}>
 		<Dialog.Content
 			class="max-h-[90vh] max-w-5xl overflow-y-auto"
@@ -74,13 +108,26 @@
 				</Dialog.Description>
 			</Dialog.Header>
 
-			<SemesterDates state={wizardState} {update} {today} />
+			<SemesterDates
+				state={wizardState}
+				{update}
+				{today}
+				onRoomLimitChange={() => {
+					roomLimitInteracted = true;
+				}}
+			/>
 
 			<Dialog.Footer>
 				{#if term === 'S1' && wizardState.step1.eslRoomLimit === null}
-					<p class="text-destructive mr-auto text-sm" role="alert">
-						Choose the highest ESL room letter before continuing.
-					</p>
+					{#if roomLimitInteracted}
+						<p class="text-destructive mr-auto text-sm" role="alert">
+							Choose the highest ESL room letter before continuing.
+						</p>
+					{:else}
+						<p class="text-muted-foreground mr-auto text-sm" data-testid="wizard.room-limit-hint">
+							Select the highest ESL room letter above (A–D/E/F/G) to continue.
+						</p>
+					{/if}
 				{/if}
 				<Button
 					onclick={saveDateRange}

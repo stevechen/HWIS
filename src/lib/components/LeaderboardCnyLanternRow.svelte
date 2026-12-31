@@ -75,8 +75,8 @@
 			class="relative flex h-full items-stretch justify-center gap-[clamp(1.5rem,2.5vw,5rem)] pt-[3vh]"
 		>
 			{#each sorted as h, i (h.house)}
-				{@const Crest = houseLogos[h.house as House]}
-				{@const glow = glowFor(h.totalPoints)}
+				{const Crest = $derived(houseLogos[h.house as House])}
+				{const glow = $derived(glowFor(h.totalPoints))}
 				<div
 					class="flex w-[clamp(12rem,24vw,38rem)] flex-1 flex-col items-center"
 					style="padding-top:calc({i} * 3vh); padding-bottom:calc({sorted.length - 1 - i} * 3vh)"
@@ -148,16 +148,16 @@
 			aria-hidden="true"
 		>
 			<!-- 福 · 祿 · 壽 — calligraphy outlines, no Chinese font needed on capture -->
-			<div class="flex h-8 w-8 items-center justify-center rounded-md border border-current">
+			<div class="flex size-8 items-center justify-center rounded-md border border-current">
 				<CnyGlyph glyph={cnyGlyphs.fu} class="size-6" />
 			</div>
 			<div
-				class="flex h-8 w-8 items-center justify-center rounded-md border border-current opacity-85"
+				class="flex size-8 items-center justify-center rounded-md border border-current opacity-85"
 			>
 				<CnyGlyph glyph={cnyGlyphs.lu} class="size-6" />
 			</div>
 			<div
-				class="flex h-8 w-8 items-center justify-center rounded-md border border-current opacity-70"
+				class="flex size-8 items-center justify-center rounded-md border border-current opacity-70"
 			>
 				<CnyGlyph glyph={cnyGlyphs.shou} class="size-6" />
 			</div>

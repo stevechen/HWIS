@@ -19,6 +19,7 @@
 		ChevronDown,
 		ChevronUp,
 		Copy,
+		FileText,
 		Save,
 		SlidersHorizontal,
 		Undo2
@@ -38,7 +39,7 @@
 		type DiscreteScoreTone,
 		type GradeColumnDefinition
 	} from '$convex/shared/esl_classroom';
-	import type { EslClassType } from '$convex/shared/esl_cohorts';
+	import { deriveHomeroom, type EslClassType } from '$convex/shared/esl_cohorts';
 	import type { ScheduleEventInput } from '$convex/shared/esl_schedule_join';
 	import {
 		buildClassBlockSchedules,
@@ -46,6 +47,10 @@
 		type ClassBlockSchedule
 	} from '$convex/shared/esl_seating';
 	import type { EslDay } from '$convex/shared/esl_timetable';
+	import type { ScheduledClassSlot } from '$convex/shared/esl_violations';
+	import { extractWhiteSlipReminderOptions } from '$convex/shared/esl_white_slips';
+	import CreateWhiteSlipsDialog from '$lib/components/esl/slips/CreateWhiteSlipsDialog.svelte';
+	import type { WhiteSlipClassOption, WhiteSlipGradeBlock } from '$lib/components/esl/slips/types';
 	import { studentDisplayName, type SeatingStudent } from '$lib/components/esl/seating/types';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -53,9 +58,12 @@
 	import {
 		computeColumnStats,
 		computeDiscreteCounts,
+		evaluateScorePreview,
+		hasMathSyntax,
 		parsePastedScoreColumn,
 		parseScoreInput,
-		resolveBlockExamAnchor
+		resolveBlockExamAnchor,
+		type MathPreviewResult
 	} from '$lib/esl/gradebook-paste';
 	import DiscreteScoreCell from './DiscreteScoreCell.svelte';
 
@@ -99,6 +107,7 @@
 
 	interface Props {
 		classId: Id<'esl_classes'>;
+		className?: string;
 		classType: EslClassType;
 		cohortGrade: number;
 		todayDate: string;
@@ -106,6 +115,7 @@
 		selectedSemester: GradebookSemesterOption | null;
 		semesterEvents: readonly ScheduleEventInput[];
 		meetings: readonly { day: EslDay; period: number }[];
+		scheduledSlots?: readonly ScheduledClassSlot[];
 		onSelectSemester: (semesterId: Id<'esl_semesters'>) => void;
 		sortMode: 'name' | 'id';
 		searchQuery: string;
@@ -119,6 +129,7 @@
 
 	let {
 		classId,
+		className = 'Class',
 		classType,
 		cohortGrade,
 		todayDate,
@@ -126,6 +137,7 @@
 		selectedSemester,
 		semesterEvents,
 		meetings,
+		scheduledSlots = [],
 		onSelectSemester,
 		sortMode: _sortMode,
 		searchQuery: _searchQuery,
@@ -153,12 +165,15 @@
 	let optimisticSeq = 0;
 
 	let bellCurveOpen = $state(false);
+	let showWhiteSlipsDialog = $state(false);
+	let whiteSlipsCreatedCount = $state<number | null>(null);
 	let busy = $state(false);
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
 	let pasteBlockedMessage = $state<string | null>(null);
 	let copyToast = $state<string | null>(null);
 	let activeCell = $state<{ studentId: string; colKey: string } | null>(null);
+	let focusedCellKey = $state<string | null>(null);
 	let lastFocusedColKey = $state<string | null>(null);
 	let mainTableEl = $state<HTMLTableElement | null>(null);
 	let lastAttitudeUndo = $state<{
@@ -251,7 +266,9 @@
 			pasteBlockedMessage = null;
 			copyToast = null;
 			activeCell = null;
+			focusedCellKey = null;
 			lastBulkFillUndo = null;
+			whiteSlipsCreatedCount = null;
 		}
 	});
 
@@ -354,6 +371,45 @@
 			record[student._id] = rowScores;
 		}
 		return record;
+	});
+
+	const liveWhiteSlipGradeBlocks = $derived.by((): WhiteSlipGradeBlock[] => {
+		if (!selectedBlock) return [];
+		const scoresByStudent: Record<string, Record<string, number>> = {};
+		for (const [studentId, rowScores] of Object.entries(effectiveScoresRecord)) {
+			const clean: Record<string, number> = {};
+			for (const [colKey, val] of Object.entries(rowScores)) {
+				if (val !== undefined) clean[colKey] = val;
+			}
+			scoresByStudent[studentId] = clean;
+		}
+		return [
+			{
+				examAnchor: selectedBlock.examAnchor,
+				scheme,
+				scoresByStudent
+			}
+		];
+	});
+
+	const whiteSlipClassOption = $derived<WhiteSlipClassOption>({
+		_id: classId,
+		name: className,
+		type: classType,
+		grade: cohortGrade,
+		semesterId: selectedSemester?._id ?? null,
+		teacherName: '',
+		meetings,
+		scheduledSlots,
+		reminderOptions: extractWhiteSlipReminderOptions(semesterEvents, classType, cohortGrade),
+		gradeBlocks: liveWhiteSlipGradeBlocks,
+		students: orderedStudents.map((student) => ({
+			_id: student._id,
+			chineseName: student.chineseName,
+			...(student.englishName ? { englishName: student.englishName } : {}),
+			schoolStudentId: student.schoolStudentId,
+			homeroom: student.chineseClass ? deriveHomeroom(cohortGrade, student.chineseClass) : null
+		}))
 	});
 
 	const bellCurveSuggestions = $derived.by(() => {
@@ -465,29 +521,50 @@
 		return null;
 	}
 
-	async function commitCell(
+	function getMathInputClass(
+		isMathExpanded: boolean,
+		colIndex: number,
+		colCount: number,
+		hasError: boolean
+	): string {
+		const edgeAlign =
+			colIndex === 0
+				? 'left-0'
+				: colIndex === colCount - 1
+					? 'right-0'
+					: 'left-1/2 -translate-x-1/2';
+		const layout = isMathExpanded
+			? `absolute top-0 z-20 h-8 w-36 px-2.5 shadow-md ${edgeAlign}`
+			: 'h-8 w-16 px-2';
+		const state = hasError
+			? 'border-destructive bg-destructive/10 text-destructive focus-visible:ring-destructive'
+			: 'border-input bg-background focus-visible:ring-sky-500';
+		return `rounded-md border text-center font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60 ${layout} ${state}`;
+	}
+
+	function commitCell(
 		studentId: Id<'esl_students'>,
 		studentLabel: string,
 		colKey: string,
 		colLabel: string
-	) {
-		if (!canEdit || !selectedSemester || !selectedBlock) return;
+	): boolean {
+		if (!canEdit || !selectedSemester || !selectedBlock) return true;
 		const cellKey = makeCellKey(studentId, colKey);
-		if (!draftInputs.has(cellKey)) return;
+		if (!draftInputs.has(cellKey)) return true;
 
 		const raw = draftInputs.get(cellKey) ?? '';
 		const parsed = parseScoreInput(raw);
 		if (!parsed.ok) {
 			invalidCells.set(cellKey, parsed.error);
 			errorMessage = `${studentLabel} · ${colLabel}: ${parsed.error}`;
-			return;
+			return false;
 		}
 
 		invalidCells.delete(cellKey);
 		const currentVal = getEffectiveScore(studentId, colKey) ?? null;
 		if (parsed.value === currentVal) {
 			draftInputs.delete(cellKey);
-			return;
+			return true;
 		}
 
 		const baseUpdatedAt = currentUpdatedAt;
@@ -501,18 +578,19 @@
 		errorMessage = null;
 		pasteBlockedMessage = null;
 
-		try {
-			await client.mutation(api.esl.grades.patchGradeCells, {
+		void client
+			.mutation(api.esl.grades.patchGradeCells, {
 				classId,
 				semesterId: selectedSemester._id,
 				examAnchor: selectedBlock.examAnchor,
 				patches: [{ studentId, colKey, value: parsed.value }]
+			})
+			.catch((error: unknown) => {
+				optimisticScores.delete(cellKey);
+				draftInputs.set(cellKey, raw);
+				errorMessage = toErrorMessage(error);
 			});
-		} catch (error) {
-			optimisticScores.delete(cellKey);
-			draftInputs.set(cellKey, raw);
-			errorMessage = toErrorMessage(error);
-		}
+		return true;
 	}
 
 	async function setDiscreteScore(
@@ -620,14 +698,31 @@
 		const cellKey = makeCellKey(student._id, colKey);
 		if (event.key === 'Escape') {
 			event.preventDefault();
+			const wasInvalid = invalidCells.has(cellKey);
 			draftInputs.delete(cellKey);
 			invalidCells.delete(cellKey);
+			if (wasInvalid) {
+				errorMessage = null;
+			}
 			event.currentTarget.blur();
 			return;
 		}
-		if (event.key === 'Enter' || event.key === 'ArrowDown') {
+		if (event.key === 'Enter') {
 			event.preventDefault();
-			void commitCell(student._id, studentDisplayName(student, labelByStudentId), colKey, colLabel);
+			const committed = commitCell(
+				student._id,
+				studentDisplayName(student, labelByStudentId),
+				colKey,
+				colLabel
+			);
+			if (committed && rowIndex + 1 < filteredStudents.length) {
+				focusGridCell(rowIndex + 1, colIndex);
+			}
+			return;
+		}
+		if (event.key === 'ArrowDown') {
+			event.preventDefault();
+			commitCell(student._id, studentDisplayName(student, labelByStudentId), colKey, colLabel);
 			if (rowIndex + 1 < filteredStudents.length) {
 				focusGridCell(rowIndex + 1, colIndex);
 			}
@@ -635,7 +730,7 @@
 		}
 		if (event.key === 'ArrowUp') {
 			event.preventDefault();
-			void commitCell(student._id, studentDisplayName(student, labelByStudentId), colKey, colLabel);
+			commitCell(student._id, studentDisplayName(student, labelByStudentId), colKey, colLabel);
 			if (rowIndex - 1 >= 0) {
 				focusGridCell(rowIndex - 1, colIndex);
 			}
@@ -709,7 +804,7 @@
 				.join(', ');
 			const ruleText = allowedValues
 				? `${col.label} scores must be one of ${allowedValues.join(', ')}.`
-				: 'All scores must be between 0 and 100.';
+				: 'All scores must be valid numbers or math expressions between 0 and 100.';
 			errorMessage = `Paste aborted. Invalid score(s) on ${detail}. ${ruleText}`;
 			return;
 		}
@@ -816,6 +911,7 @@
 		errorMessage = null;
 		statusMessage = null;
 		lastBulkFillUndo = null;
+		whiteSlipsCreatedCount = null;
 		pasteBlockedMessage = null;
 
 		try {
@@ -873,6 +969,7 @@
 		busy = true;
 		errorMessage = null;
 		statusMessage = null;
+		whiteSlipsCreatedCount = null;
 		const baseUpdatedAt = currentUpdatedAt;
 
 		try {
@@ -930,6 +1027,7 @@
 		errorMessage = null;
 		statusMessage = null;
 		lastBulkFillUndo = null;
+		whiteSlipsCreatedCount = null;
 		pasteBlockedMessage = null;
 		const baseUpdatedAt = currentUpdatedAt;
 
@@ -989,6 +1087,7 @@
 		errorMessage = null;
 		statusMessage = null;
 		lastBulkFillUndo = null;
+		whiteSlipsCreatedCount = null;
 		const baseUpdatedAt = currentUpdatedAt;
 
 		try {
@@ -1030,6 +1129,7 @@
 		errorMessage = null;
 		statusMessage = null;
 		lastBulkFillUndo = null;
+		whiteSlipsCreatedCount = null;
 
 		try {
 			await client.mutation(api.esl.classroom.saveSettings, {
@@ -1060,6 +1160,26 @@
 		}
 	}
 </script>
+
+{#snippet mathPreviewPill(preview: NonNullable<MathPreviewResult>)}
+	<span
+		data-testid="grades.math-preview"
+		aria-live="polite"
+		class={`grade-math-preview pointer-events-none rounded-md px-2 py-0.5 font-mono text-xs font-semibold whitespace-nowrap tabular-nums [box-shadow:0_4px_12px_#0000001f] ${
+			preview.kind === 'valid'
+				? 'bg-popover text-popover-foreground [border:1px_solid_var(--border)]'
+				: 'bg-rose-50 text-rose-700 [border:1px_solid_#fda4af] dark:bg-rose-950 dark:text-rose-200 dark:[border:1px_solid_#9f1239]'
+		}`}
+	>
+		{#if preview.kind === 'valid'}
+			= {preview.value}
+		{:else if preview.kind === 'out_of_range'}
+			= {preview.value} · 0–100
+		{:else}
+			Can't ÷ 0
+		{/if}
+	</span>
+{/snippet}
 
 <div class="flex flex-col gap-4" data-testid="grades.root">
 	{#if !selectedSemester}
@@ -1092,7 +1212,7 @@
 					class="bg-muted inline-flex flex-wrap items-center gap-1 rounded-lg p-1"
 				>
 					{#each blocks as block (block.key)}
-						{@const isSelected = selectedBlock?.key === block.key}
+						{const isSelected = $derived(selectedBlock?.key === block.key)}
 						<button
 							type="button"
 							role="tab"
@@ -1122,6 +1242,20 @@
 				<Badge variant="secondary" data-testid="grades.scheme-badge">
 					{SCHEME_BADGE_LABELS[scheme]}
 				</Badge>
+
+				{#if canEdit && selectedSemester && selectedBlock}
+					<Button
+						variant="outline"
+						size="sm"
+						data-testid="grades.white-slips-btn"
+						onclick={() => {
+							showWhiteSlipsDialog = true;
+						}}
+					>
+						<FileText class="size-3.5" />
+						White Slips
+					</Button>
+				{/if}
 
 				<Button
 					variant={bellCurveOpen ? 'default' : 'outline'}
@@ -1220,6 +1354,15 @@
 					<span>{statusMessage}</span>
 				</div>
 				<div class="flex items-center gap-3">
+					{#if whiteSlipsCreatedCount !== null}
+						<a
+							href="/esl/slips?tab=white"
+							data-testid="grades.white-slips-link"
+							class="text-xs font-semibold text-emerald-800 underline underline-offset-2 dark:text-emerald-200"
+						>
+							Open Print Slips
+						</a>
+					{/if}
 					{#if canUndoBulkFill}
 						<Button
 							size="sm"
@@ -1240,6 +1383,7 @@
 						onclick={() => {
 							statusMessage = null;
 							lastBulkFillUndo = null;
+							whiteSlipsCreatedCount = null;
 						}}
 					>
 						Dismiss
@@ -1402,6 +1546,20 @@
 			</section>
 		{/if}
 
+		<div
+			data-testid="grades.legend"
+			class="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs"
+		>
+			<span>
+				Behavior codes: <strong>M</strong> = No book · <strong>W</strong> = No homework ·
+				<strong>L</strong> = Late · <strong>G</strong> = Game bonus
+			</span>
+			<span>
+				Copy (ID↑) exports all active students sorted ascending by Student ID for school gradebook
+				paste.
+			</span>
+		</div>
+
 		<div class="border-border bg-card overflow-x-auto rounded-lg border">
 			{#if gradesQuery.isLoading && !gradesQuery.data}
 				<p class="text-muted-foreground p-6 text-sm">Loading gradebook…</p>
@@ -1422,8 +1580,8 @@
 							</th>
 							<th class="min-w-32 px-3 py-2.5 font-medium">Block Behavior</th>
 							{#each columns as col (col.key)}
-								{@const isActiveCol = activeCell?.colKey === col.key}
-								{@const blankCount = getBlankCount(col.key)}
+								{const isActiveCol = $derived(activeCell?.colKey === col.key)}
+								{const blankCount = $derived(getBlankCount(col.key))}
 								<th
 									class={`${
 										col.bulkFillBlankValue !== undefined || col.discreteOptions
@@ -1441,7 +1599,8 @@
 											type="button"
 											data-testid={`grades.copy-col.${col.key}`}
 											aria-label={`Copy ${col.label} sorted by ID`}
-											class="border-border bg-background text-foreground hover:bg-muted inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap transition-colors"
+											title={`Copy ${col.label} for all active students sorted ascending by Student ID`}
+											class="text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap transition-colors"
 											onclick={() => {
 												void handleCopyColumn(col.key, col.label);
 											}}
@@ -1478,9 +1637,9 @@
 					</thead>
 					<tbody class="divide-border divide-y">
 						{#each filteredStudents as student, rowIndex (student._id)}
-							{@const b = getBehavior(student._id)}
-							{@const isActiveRow = activeCell?.studentId === student._id}
-							{@const displayName = studentDisplayName(student, labelByStudentId)}
+							{const b = $derived(getBehavior(student._id))}
+							{const isActiveRow = $derived(activeCell?.studentId === student._id)}
+							{const displayName = $derived(studentDisplayName(student, labelByStudentId))}
 							<tr
 								class={`transition-colors ${
 									isActiveRow ? 'bg-sky-50/70 dark:bg-sky-950/30' : 'hover:bg-muted/30'
@@ -1504,24 +1663,36 @@
 								</td>
 								<td class="text-muted-foreground px-3 py-2 font-mono text-[11px] tabular-nums">
 									<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-										<span class="text-emerald-700 dark:text-emerald-400">+{b.plus}</span>
+										<span
+											class="text-emerald-700 dark:text-emerald-400"
+											title="Positive points in this block">+{b.plus}</span
+										>
 										<span>/</span>
-										<span class="text-rose-700 dark:text-rose-400">−{b.minus}</span>
+										<span
+											class="text-rose-700 dark:text-rose-400"
+											title="Negative points in this block">−{b.minus}</span
+										>
 										{#if b.game > 0}
-											<span class="text-sky-700 dark:text-sky-400">G+{b.game}</span>
+											<span
+												class="text-sky-700 dark:text-sky-400"
+												title="Game bonus points in this block">G+{b.game}</span
+											>
 										{/if}
 									</div>
 									<div class="opacity-80">
-										M{b.noBookCount} W{b.noHwCount} L{b.lateCount}
+										<span title="No book">M{b.noBookCount}</span>
+										<span title="No homework">W{b.noHwCount}</span>
+										<span title="Late">L{b.lateCount}</span>
 									</div>
 								</td>
 								{#each columns as col, colIndex (col.key)}
-									{@const cellKey = makeCellKey(student._id, col.key)}
-									{@const isActiveCell = isActiveRow && activeCell?.colKey === col.key}
-									{@const isActiveCol = activeCell?.colKey === col.key}
-									{@const cellError = invalidCells.get(cellKey)}
-									{@const suggested =
-										col.key === 'attitude' ? bellCurveSuggestions[student._id] : undefined}
+									{const cellKey = $derived(makeCellKey(student._id, col.key))}
+									{const isActiveCell = $derived(isActiveRow && activeCell?.colKey === col.key)}
+									{const isActiveCol = $derived(activeCell?.colKey === col.key)}
+									{const cellError = $derived(invalidCells.get(cellKey))}
+									{const suggested = $derived(
+										col.key === 'attitude' ? bellCurveSuggestions[student._id] : undefined
+									)}
 									<td
 										class={`px-2 py-1.5 transition-colors ${
 											isActiveCell
@@ -1532,7 +1703,7 @@
 										}`}
 									>
 										{#if col.discreteOptions}
-											{@const discreteOptions = col.discreteOptions}
+											{const discreteOptions = $derived(col.discreteOptions)}
 											<DiscreteScoreCell
 												studentId={student._id}
 												studentDisplayName={displayName}
@@ -1565,48 +1736,67 @@
 												}}
 											/>
 										{:else}
+											{const cellValue = $derived(getCellInputValue(student._id, col.key))}
+											{const isMathExpanded = $derived(
+												focusedCellKey === cellKey && hasMathSyntax(cellValue)
+											)}
+											{const mathPreview = $derived(
+												isMathExpanded ? evaluateScorePreview(cellValue) : null
+											)}
 											<div class="flex items-center justify-center gap-1">
-												<input
-													type="text"
-													inputmode="decimal"
-													data-testid={`grades.cell.${student._id}.${col.key}`}
-													data-grade-row={rowIndex}
-													data-grade-col={colIndex}
-													aria-label={`${displayName} ${col.label}`}
-													aria-invalid={cellError !== undefined}
-													title={cellError}
-													value={getCellInputValue(student._id, col.key)}
-													disabled={!canEdit}
-													class={`h-8 w-16 rounded-md border px-2 text-center font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60 ${
-														cellError
-															? 'border-destructive bg-destructive/10 text-destructive focus-visible:ring-destructive'
-															: 'border-input bg-background focus-visible:ring-sky-500'
-													}`}
-													onfocus={() => {
-														activeCell = { studentId: student._id, colKey: col.key };
-														lastFocusedColKey = col.key;
-													}}
-													oninput={(event) => {
-														draftInputs.set(cellKey, event.currentTarget.value);
-														invalidCells.delete(cellKey);
-													}}
-													onblur={() => {
-														void commitCell(student._id, displayName, col.key, col.label);
-													}}
-													onkeydown={(event) => {
-														handleCellKeydown(
-															event,
-															student,
-															col.key,
-															col.label,
-															rowIndex,
-															colIndex
-														);
-													}}
-													onpaste={(event) => {
-														void handleCellPaste(event, rowIndex, col);
-													}}
-												/>
+												<div class="relative h-8 w-16 shrink-0">
+													<input
+														type="text"
+														inputmode="text"
+														data-grade-math-input="true"
+														data-testid={`grades.cell.${student._id}.${col.key}`}
+														data-grade-row={rowIndex}
+														data-grade-col={colIndex}
+														aria-label={`${displayName} ${col.label}`}
+														aria-invalid={cellError !== undefined}
+														title={cellError}
+														value={cellValue}
+														disabled={!canEdit}
+														style={isMathExpanded
+															? 'anchor-name: --esl-grade-math-active;'
+															: undefined}
+														class={getMathInputClass(
+															isMathExpanded,
+															colIndex,
+															columns.length,
+															cellError !== undefined
+														)}
+														onfocus={() => {
+															activeCell = { studentId: student._id, colKey: col.key };
+															lastFocusedColKey = col.key;
+															focusedCellKey = cellKey;
+														}}
+														oninput={(event) => {
+															draftInputs.set(cellKey, event.currentTarget.value);
+															invalidCells.delete(cellKey);
+														}}
+														onblur={() => {
+															if (focusedCellKey === cellKey) focusedCellKey = null;
+															commitCell(student._id, displayName, col.key, col.label);
+														}}
+														onkeydown={(event) => {
+															handleCellKeydown(
+																event,
+																student,
+																col.key,
+																col.label,
+																rowIndex,
+																colIndex
+															);
+														}}
+														onpaste={(event) => {
+															void handleCellPaste(event, rowIndex, col);
+														}}
+													/>
+													{#if mathPreview !== null}
+														{@render mathPreviewPill(mathPreview)}
+													{/if}
+												</div>
 												{#if bellCurveOpen && col.key === 'attitude' && suggested !== undefined}
 													<span
 														class="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-900 tabular-nums dark:bg-emerald-950/80 dark:text-emerald-200"
@@ -1628,17 +1818,19 @@
 							</td>
 							<td class="px-3 py-2 tabular-nums">{orderedStudents.length} active</td>
 							{#each columns as col (col.key)}
-								{@const stats = columnStatsByKey.get(col.key)}
+								{const stats = $derived(columnStatsByKey.get(col.key))}
 								<td class="px-2 py-2 text-center font-mono text-[11px] tabular-nums">
 									<div>{stats ? `${stats.filled}/${stats.total}` : '0/0'}</div>
 									{#if col.discreteOptions}
-										{@const counts = discreteCountsByKey.get(col.key)}
-										{@const tooltipText = col.discreteOptions
-											.map((opt) => `${opt.label}: ${counts?.counts[opt.value] ?? 0}`)
-											.concat(
-												counts && counts.otherCount > 0 ? [`Other: ${counts.otherCount}`] : []
-											)
-											.join(' · ')}
+										{const counts = $derived(discreteCountsByKey.get(col.key))}
+										{const tooltipText = $derived(
+											col.discreteOptions
+												.map((opt) => `${opt.label}: ${counts?.counts[opt.value] ?? 0}`)
+												.concat(
+													counts && counts.otherCount > 0 ? [`Other: ${counts.otherCount}`] : []
+												)
+												.join(' · ')
+										)}
 										<div
 											data-testid={`grades.footer-breakdown.${col.key}`}
 											title={tooltipText}
@@ -1700,8 +1892,8 @@
 						</thead>
 						<tbody class="divide-border divide-y">
 							{#each historicalStudentsSorted as student (student._id)}
-								{@const b = getBehavior(student._id)}
-								{@const displayName = studentDisplayName(student, labelByStudentId)}
+								{const b = $derived(getBehavior(student._id))}
+								{const displayName = $derived(studentDisplayName(student, labelByStudentId))}
 								<tr class="bg-muted/15 hover:bg-muted/30 transition-colors">
 									<td class="px-3 py-2">
 										<div class="flex items-baseline gap-2">
@@ -1717,23 +1909,34 @@
 									</td>
 									<td class="text-muted-foreground px-3 py-2 font-mono text-[11px] tabular-nums">
 										<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-											<span class="text-emerald-700 dark:text-emerald-400">+{b.plus}</span>
+											<span
+												class="text-emerald-700 dark:text-emerald-400"
+												title="Positive points in this block">+{b.plus}</span
+											>
 											<span>/</span>
-											<span class="text-rose-700 dark:text-rose-400">−{b.minus}</span>
+											<span
+												class="text-rose-700 dark:text-rose-400"
+												title="Negative points in this block">−{b.minus}</span
+											>
 											{#if b.game > 0}
-												<span class="text-sky-700 dark:text-sky-400">G+{b.game}</span>
+												<span
+													class="text-sky-700 dark:text-sky-400"
+													title="Game bonus points in this block">G+{b.game}</span
+												>
 											{/if}
 										</div>
 										<div class="opacity-80">
-											M{b.noBookCount} W{b.noHwCount} L{b.lateCount}
+											<span title="No book">M{b.noBookCount}</span>
+											<span title="No homework">W{b.noHwCount}</span>
+											<span title="Late">L{b.lateCount}</span>
 										</div>
 									</td>
-									{#each columns as col (col.key)}
-										{@const cellKey = makeCellKey(student._id, col.key)}
-										{@const cellError = invalidCells.get(cellKey)}
+									{#each columns as col, colIndex (col.key)}
+										{const cellKey = $derived(makeCellKey(student._id, col.key))}
+										{const cellError = $derived(invalidCells.get(cellKey))}
 										<td class="px-2 py-1.5 text-center">
 											{#if col.discreteOptions}
-												{@const discreteOptions = col.discreteOptions}
+												{const discreteOptions = $derived(col.discreteOptions)}
 												<DiscreteScoreCell
 													studentId={student._id}
 													studentDisplayName={displayName}
@@ -1750,39 +1953,66 @@
 													}}
 												/>
 											{:else}
-												<input
-													type="text"
-													inputmode="decimal"
-													data-testid={`grades.cell.${student._id}.${col.key}`}
-													aria-label={`${displayName} ${col.label}`}
-													aria-invalid={cellError !== undefined}
-													title={cellError}
-													value={getCellInputValue(student._id, col.key)}
-													disabled={!canEdit}
-													class={`h-8 w-16 rounded-md border px-2 text-center font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60 ${
-														cellError
-															? 'border-destructive bg-destructive/10 text-destructive focus-visible:ring-destructive'
-															: 'border-input bg-background focus-visible:ring-sky-500'
-													}`}
-													oninput={(event) => {
-														draftInputs.set(cellKey, event.currentTarget.value);
-														invalidCells.delete(cellKey);
-													}}
-													onblur={() => {
-														void commitCell(student._id, displayName, col.key, col.label);
-													}}
-													onkeydown={(event) => {
-														if (event.key === 'Escape') {
-															event.preventDefault();
-															draftInputs.delete(cellKey);
-															invalidCells.delete(cellKey);
-															event.currentTarget.blur();
-														} else if (event.key === 'Enter') {
-															event.preventDefault();
-															void commitCell(student._id, displayName, col.key, col.label);
-														}
-													}}
-												/>
+												{const cellValue = $derived(getCellInputValue(student._id, col.key))}
+												{const isMathExpanded = $derived(
+													focusedCellKey === cellKey && hasMathSyntax(cellValue)
+												)}
+												{const mathPreview = $derived(
+													isMathExpanded ? evaluateScorePreview(cellValue) : null
+												)}
+												<div class="inline-flex items-center justify-center">
+													<div class="relative h-8 w-16 shrink-0">
+														<input
+															type="text"
+															inputmode="text"
+															data-grade-math-input="true"
+															data-testid={`grades.cell.${student._id}.${col.key}`}
+															aria-label={`${displayName} ${col.label}`}
+															aria-invalid={cellError !== undefined}
+															title={cellError}
+															value={cellValue}
+															disabled={!canEdit}
+															style={isMathExpanded
+																? 'anchor-name: --esl-grade-math-active;'
+																: undefined}
+															class={getMathInputClass(
+																isMathExpanded,
+																colIndex,
+																columns.length,
+																cellError !== undefined
+															)}
+															onfocus={() => {
+																focusedCellKey = cellKey;
+															}}
+															oninput={(event) => {
+																draftInputs.set(cellKey, event.currentTarget.value);
+																invalidCells.delete(cellKey);
+															}}
+															onblur={() => {
+																if (focusedCellKey === cellKey) focusedCellKey = null;
+																commitCell(student._id, displayName, col.key, col.label);
+															}}
+															onkeydown={(event) => {
+																if (event.key === 'Escape') {
+																	event.preventDefault();
+																	const wasInvalid = invalidCells.has(cellKey);
+																	draftInputs.delete(cellKey);
+																	invalidCells.delete(cellKey);
+																	if (wasInvalid) {
+																		errorMessage = null;
+																	}
+																	event.currentTarget.blur();
+																} else if (event.key === 'Enter') {
+																	event.preventDefault();
+																	commitCell(student._id, displayName, col.key, col.label);
+																}
+															}}
+														/>
+														{#if mathPreview !== null}
+															{@render mathPreviewPill(mathPreview)}
+														{/if}
+													</div>
+												</div>
 											{/if}
 										</td>
 									{/each}
@@ -1795,3 +2025,48 @@
 		{/if}
 	{/if}
 </div>
+
+{#if showWhiteSlipsDialog && selectedSemester && selectedBlock}
+	<CreateWhiteSlipsDialog
+		classes={[whiteSlipClassOption]}
+		initialClassId={classId}
+		lockClass={true}
+		{todayDate}
+		initialGradeBlockAnchor={selectedBlock.examAnchor}
+		liveGradeBlocks={liveWhiteSlipGradeBlocks}
+		onClose={() => {
+			showWhiteSlipsDialog = false;
+		}}
+		onCreated={({ createdCount }) => {
+			whiteSlipsCreatedCount = createdCount;
+			statusMessage = `Queued ${createdCount} white ${createdCount === 1 ? 'slip' : 'slips'} for printing.`;
+		}}
+	/>
+{/if}
+
+<style>
+	.grade-math-preview {
+		position: absolute;
+		top: calc(100% + 0.25rem);
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: 1100;
+	}
+	@supports (anchor-name: --a) {
+		.grade-math-preview {
+			position: fixed;
+			position-anchor: --esl-grade-math-active;
+			top: anchor(bottom);
+			left: anchor(center);
+			transform: translateX(-50%);
+			margin-top: 0.25rem;
+			position-try-fallbacks: --esl-grade-preview-above;
+		}
+	}
+	@position-try --esl-grade-preview-above {
+		top: auto;
+		bottom: anchor(top);
+		margin-top: 0;
+		margin-bottom: 0.25rem;
+	}
+</style>

@@ -882,7 +882,7 @@
 				</div>
 				<div class="flex flex-col gap-2">
 					{#each visibleBehaviors as row, idx (row.id)}
-						{@const isSystem = isSystemBehaviorId(row.id)}
+						{const isSystem = $derived(isSystemBehaviorId(row.id))}
 						<div
 							class="border-border bg-card flex flex-wrap items-center gap-2 rounded-xl border p-2.5"
 							data-testid={`classroom.behavior-manager.row.${row.id}`}
@@ -1277,7 +1277,7 @@
 							<div class="flex flex-col gap-2">
 								<div class="flex flex-wrap gap-2">
 									{#each otherEditableClasses as target (target.classId)}
-										{@const checked = copyTargetIds.has(target.classId)}
+										{const checked = $derived(copyTargetIds.has(target.classId))}
 										<button
 											type="button"
 											role="checkbox"

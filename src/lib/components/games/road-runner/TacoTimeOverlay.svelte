@@ -14,7 +14,7 @@
 	const optionIndices = $derived(options.map((_, index) => index));
 
 	$effect(() => {
-		playRoadRunnerSfx('mexicanBgm');
+		playRoadRunnerSfx('mexicanBgm', { loop: true });
 		return () => {
 			stopRoadRunnerSfx('mexicanBgm');
 		};

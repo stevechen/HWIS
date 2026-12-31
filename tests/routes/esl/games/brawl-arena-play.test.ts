@@ -983,4 +983,73 @@ describe('Brawl Arena Play stage', () => {
 		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
 		await expect.element(page.getByTestId('brawl.image-lightbox')).not.toBeInTheDocument();
 	});
+
+	it('shows inline Undo during pendingWrongChoice when undoStack is non-empty and emits undo override', async () => {
+		const cb = makeCallbacks();
+		const questionPhase = {
+			kind: 'question' as const,
+			tileIndex: 0,
+			eliminatedOptionIndices: [],
+			answerRevealed: false,
+			pendingWrongChoice: false,
+			attemptingTeamIndex: 0,
+			isStealAttempt: false
+		};
+
+		const noUndoView = render(BrawlArenaPlay, {
+			props: {
+				title: 'No Undo',
+				config: CONFIG,
+				state: {
+					teams: BASE_TEAMS,
+					activeTeamIndex: 0,
+					phase: {
+						...questionPhase,
+						eliminatedOptionIndices: [1],
+						pendingWrongChoice: true,
+						wrongFeedback: 'Wrong!'
+					},
+					tiles: TILES,
+					undoStack: []
+				},
+				imageUrls: {},
+				...cb
+			}
+		});
+		await expect.element(page.getByTestId('brawl.undo-choice')).not.toBeInTheDocument();
+		noUndoView.unmount();
+
+		const withUndoView = render(BrawlArenaPlay, {
+			props: {
+				title: 'With Undo',
+				config: CONFIG,
+				state: {
+					teams: BASE_TEAMS,
+					activeTeamIndex: 0,
+					phase: {
+						...questionPhase,
+						eliminatedOptionIndices: [1],
+						pendingWrongChoice: true,
+						wrongFeedback: 'Wrong!'
+					},
+					tiles: TILES,
+					undoStack: [
+						{
+							teams: BASE_TEAMS,
+							activeTeamIndex: 0,
+							usedTileIndices: [],
+							phase: questionPhase,
+							description: 'Wrong choice'
+						}
+					]
+				},
+				imageUrls: {},
+				...cb
+			}
+		});
+		await expect.element(page.getByTestId('brawl.undo-choice')).toBeInTheDocument();
+		await page.getByTestId('brawl.undo-choice').click();
+		expect(cb.onOverride).toHaveBeenCalledWith({ kind: 'undo' });
+		withUndoView.unmount();
+	});
 });

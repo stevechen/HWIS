@@ -5,6 +5,7 @@
 	import {
 		AlertTriangle,
 		ArrowLeft,
+		CalendarDays,
 		Check,
 		ChevronDown,
 		Copy,
@@ -31,9 +32,11 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
+	import { formatReadableMeetingsSummary } from '$lib/esl/format-meetings';
 	import { taipeiDate, taipeiNow } from '$lib/esl/time';
 	import { evaluateClassTimeStatus, resolveLastClassDate } from '$convex/shared/esl_classroom';
 	import { buildTeacherDayRows } from '$convex/shared/esl_schedule_join';
+	import { extractScheduledClassSlots } from '$convex/shared/esl_violations';
 	import {
 		DEFAULT_GRID_LAYOUT,
 		buildPaperStudentNames,
@@ -78,9 +81,11 @@
 
 	let pickedSemesterId = $state<Id<'esl_semesters'> | undefined>(undefined);
 	let lastClassId = $state<string | null>(null);
+	let autoModeHintDismissed = $state(false);
 	$effect(() => {
 		if (lastClassId !== null && lastClassId !== classId) {
 			pickedSemesterId = undefined;
+			autoModeHintDismissed = false;
 		}
 		lastClassId = classId;
 	});
@@ -106,6 +111,18 @@
 
 	const workspace = $derived(workspaceQuery.data ?? null);
 	const loading = $derived(workspaceQuery.isLoading);
+
+	const calendarHref = $derived.by(() => {
+		const params = new URLSearchParams();
+		if (workspace?.selectedSemester?._id) {
+			params.set('semesterId', workspace.selectedSemester._id);
+		}
+		if (workspace?.class._id) {
+			params.set('classId', workspace.class._id);
+		}
+		const qs = params.toString();
+		return qs ? `/esl/schedule/calendar?${qs}` : '/esl/schedule/calendar';
+	});
 
 	let classSwitcherOpen = $state(false);
 	let presenterMode = $state(false);
@@ -220,19 +237,10 @@
 
 	const semesterRowsToToday = $derived(fullSemesterRows.filter((row) => row.date <= todayDate));
 
+	const scheduledClassSlots = $derived(extractScheduledClassSlots(fullSemesterRows));
+
 	const scheduledClassDates = $derived(
-		[
-			...new Set(
-				fullSemesterRows
-					.filter(
-						(row) =>
-							row.status === 'teaching' ||
-							row.status === 'oral_exam' ||
-							(row.status === 'partial' && !row.outOfWindow)
-					)
-					.map((row) => row.date)
-			)
-		].sort()
+		[...new Set(scheduledClassSlots.map((slot) => slot.date))].sort()
 	);
 
 	const classTimeStatus = $derived.by(() => {
@@ -879,7 +887,7 @@
 		role="tablist"
 		aria-label="Classroom view mode"
 		data-testid="seating.mode-switcher"
-		class="bg-muted inline-flex rounded-lg p-1"
+		class="bg-muted inline-flex flex-wrap items-center gap-0.5 rounded-lg p-1"
 	>
 		{#if charts.length > 0 || !canEdit}
 			<button
@@ -887,6 +895,7 @@
 				role="tab"
 				aria-selected={viewMode === 'classroom'}
 				data-testid="seating.mode-classroom"
+				title="Live teaching board: attendance, points, and class tools"
 				class={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${
 					viewMode === 'classroom'
 						? 'bg-background text-foreground shadow-xs'
@@ -894,8 +903,8 @@
 				}`}
 				onclick={() => handleSwitchMode('classroom')}
 			>
-				<LayoutGrid class="size-3.5" />
-				Classroom
+				<LayoutGrid class="size-3.5" aria-hidden="true" />
+				<span>Classroom</span>
 			</button>
 		{/if}
 		{#if canEdit}
@@ -904,6 +913,7 @@
 				role="tab"
 				aria-selected={viewMode === 'private'}
 				data-testid="seating.mode-private"
+				title="Teacher-only grades, session history, violations, and White Slips"
 				class={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${
 					viewMode === 'private'
 						? 'bg-background text-foreground shadow-xs'
@@ -911,46 +921,18 @@
 				}`}
 				onclick={() => handleSwitchMode('private')}
 			>
-				<Lock class="size-3.5" />
-				Private
+				<Lock class="size-3.5" aria-hidden="true" />
+				<span>Private<span class="hidden md:inline">&nbsp;Records</span></span>
 			</button>
 		{/if}
-		<button
-			type="button"
-			role="tab"
-			aria-selected={viewMode === 'student'}
-			data-testid="seating.mode-student"
-			class={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${
-				viewMode === 'student'
-					? 'bg-background text-foreground shadow-xs'
-					: 'text-muted-foreground hover:text-foreground'
-			}`}
-			onclick={() => handleSwitchMode('student')}
-		>
-			<Monitor class="size-3.5" />
-			Student
-		</button>
-		<button
-			type="button"
-			role="tab"
-			aria-selected={viewMode === 'paper'}
-			data-testid="seating.mode-paper"
-			class={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${
-				viewMode === 'paper'
-					? 'bg-background text-foreground shadow-xs'
-					: 'text-muted-foreground hover:text-foreground'
-			}`}
-			onclick={() => handleSwitchMode('paper')}
-		>
-			<FileText class="size-3.5" />
-			Paper
-		</button>
+		<span class="bg-border mx-0.5 my-1 w-px self-stretch" aria-hidden="true"></span>
 		{#if canEdit}
 			<button
 				type="button"
 				role="tab"
 				aria-selected={viewMode === 'edit'}
 				data-testid="seating.mode-edit"
+				title="Arrange seats, separation rules, and saved plans"
 				class={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${
 					viewMode === 'edit'
 						? 'bg-background text-foreground shadow-xs'
@@ -958,10 +940,42 @@
 				}`}
 				onclick={() => handleSwitchMode('edit')}
 			>
-				<Pencil class="size-3.5" />
-				Edit
+				<Pencil class="size-3.5" aria-hidden="true" />
+				<span>Edit<span class="hidden md:inline">&nbsp;Seats</span></span>
 			</button>
 		{/if}
+		<button
+			type="button"
+			role="tab"
+			aria-selected={viewMode === 'student'}
+			data-testid="seating.mode-student"
+			title="180° rotated seating chart for classroom projector"
+			class={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${
+				viewMode === 'student'
+					? 'bg-background text-foreground shadow-xs'
+					: 'text-muted-foreground hover:text-foreground'
+			}`}
+			onclick={() => handleSwitchMode('student')}
+		>
+			<Monitor class="size-3.5" aria-hidden="true" />
+			<span>Student<span class="hidden md:inline">&nbsp;View</span></span>
+		</button>
+		<button
+			type="button"
+			role="tab"
+			aria-selected={viewMode === 'paper'}
+			data-testid="seating.mode-paper"
+			title="Printable A4 seating chart and attendance block sheet"
+			class={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${
+				viewMode === 'paper'
+					? 'bg-background text-foreground shadow-xs'
+					: 'text-muted-foreground hover:text-foreground'
+			}`}
+			onclick={() => handleSwitchMode('paper')}
+		>
+			<FileText class="size-3.5" aria-hidden="true" />
+			<span>Print<span class="hidden md:inline">&nbsp;Seating</span></span>
+		</button>
 	</div>
 {/snippet}
 
@@ -1015,17 +1029,19 @@
 				? 'bg-background fixed inset-0 z-2000 flex h-dvh w-full flex-col gap-2 overflow-hidden px-3 py-2 sm:px-4 sm:py-3 print:static print:inset-auto print:z-auto print:m-0 print:block print:h-auto print:min-h-0 print:max-w-none print:space-y-0 print:overflow-visible print:p-0'
 				: 'flex h-[calc(100dvh-6.75rem)] min-h-[540px] w-full flex-col gap-2.5 overflow-hidden px-3 py-2 sm:px-4 sm:py-3 print:m-0 print:block print:h-auto print:min-h-0 print:max-w-none print:space-y-0 print:overflow-visible print:p-0'
 			: `mx-auto w-full space-y-4 p-6 sm:p-8 print:m-0 print:max-w-none print:space-y-0 print:p-0 ${
-					viewMode === 'private' ? 'max-w-[1440px]' : 'max-w-6xl'
+					viewMode === 'private' ? 'max-w-[1440px]' : 'max-w-7xl'
 				}`}
 	>
 		<header class="flex shrink-0 flex-wrap items-center justify-between gap-3 print:hidden">
 			<div class="flex min-w-0 items-center gap-2.5">
 				<a
 					href="/esl/classroom"
-					aria-label="All classrooms"
-					class="text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors"
+					aria-label="All classes"
+					title="Back to all classes"
+					class="text-muted-foreground hover:text-foreground hover:bg-muted inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-sm transition-colors"
 				>
 					<ArrowLeft class="size-4" />
+					<span class="hidden sm:inline">Classes</span>
 				</a>
 				<div class="min-w-0">
 					<div class="flex flex-wrap items-center gap-2">
@@ -1106,9 +1122,10 @@
 					</div>
 					{#if viewMode === 'edit'}
 						<p class="text-muted-foreground text-xs">
-							{workspace.cohort.year} · SS:{activeStudents.length}
+							{workspace.cohort.year} · {activeStudents.length}
+							{activeStudents.length === 1 ? 'student' : 'students'}
 							{#if meetingsSummary}
-								· {meetingsSummary}
+								· {formatReadableMeetingsSummary(meetingsSummary)}
 							{/if}
 							{#if workspace.class.teacherName}
 								· {workspace.class.teacherName}
@@ -1118,7 +1135,20 @@
 				</div>
 			</div>
 
-			{@render modeSwitcher()}
+			<div class="flex flex-wrap items-center gap-2">
+				{#if !presenterMode}
+					<a
+						href={calendarHref}
+						data-testid="seating.open-calendar"
+						title="Open this class in Schedule Calendar"
+						class="border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors sm:text-sm"
+					>
+						<CalendarDays class="size-3.5" aria-hidden="true" />
+						<span>Calendar</span>
+					</a>
+				{/if}
+				{@render modeSwitcher()}
+			</div>
 		</header>
 
 		{#if viewMode === 'classroom'}
@@ -1157,8 +1187,42 @@
 				}}
 			/>
 		{:else if viewMode === 'private'}
+			{#if manualMode === null && !autoModeHintDismissed && classTimeStatus.status !== 'in_class'}
+				<div
+					data-testid="seating.auto-mode-hint"
+					class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs text-sky-950 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-100"
+				>
+					<span>Outside class time — opened Private Records by default.</span>
+					<div class="flex items-center gap-2">
+						{#if charts.length > 0}
+							<button
+								type="button"
+								class="font-semibold underline underline-offset-2"
+								onclick={() => handleSwitchMode('classroom')}
+							>
+								Switch to Classroom
+							</button>
+						{/if}
+						<button
+							type="button"
+							class="opacity-75 hover:opacity-100"
+							onclick={() => (autoModeHintDismissed = true)}
+						>
+							Dismiss
+						</button>
+					</div>
+				</div>
+			{/if}
 			<PrivateWorkspaceShell
 				classId={workspace.class._id}
+				className={workspace.class.name}
+				classType={workspace.class.type}
+				cohortGrade={workspace.cohort.grade}
+				meetings={workspace.meetings}
+				scheduledSlots={scheduledClassSlots}
+				semesterEvents={workspace.semesterEvents}
+				teacherName={workspace.class.teacherName ?? ''}
+				viewerId={myClassesQuery.data?.viewerId ?? ''}
 				semesterId={workspace.selectedSemester?._id ?? null}
 				{todayDate}
 				{students}
@@ -1182,6 +1246,7 @@
 				})}
 					<PrivateGradesTab
 						classId={workspace.class._id}
+						className={workspace.class.name}
 						classType={workspace.class.type}
 						cohortGrade={workspace.cohort.grade}
 						{todayDate}
@@ -1189,6 +1254,7 @@
 						selectedSemester={workspace.selectedSemester}
 						semesterEvents={workspace.semesterEvents}
 						meetings={workspace.meetings}
+						scheduledSlots={scheduledClassSlots}
 						onSelectSemester={(id) => {
 							pickedSemesterId = id;
 						}}
@@ -1234,6 +1300,24 @@
 				onSaveSuffixes={handleSaveNameSuffixes}
 			/>
 		{:else}
+			{#if manualMode === null && !autoModeHintDismissed && charts.length === 0 && canEdit}
+				<div
+					data-testid="seating.auto-mode-hint"
+					class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100"
+				>
+					<span>
+						No seating plan yet — arrange seats and save to unlock the live Classroom board and
+						Student View.
+					</span>
+					<button
+						type="button"
+						class="shrink-0 opacity-75 hover:opacity-100"
+						onclick={() => (autoModeHintDismissed = true)}
+					>
+						Dismiss
+					</button>
+				</div>
+			{/if}
 			<!-- Plan Selector & Editing Toolbar -->
 			<div
 				class="bg-card border-border flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 shadow-xs"
@@ -1385,7 +1469,7 @@
 										</p>
 										<div class="max-h-48 space-y-1 overflow-y-auto pt-1">
 											{#each charts as chart (chart._id)}
-												{@const checked = avoidOverlapPlanIds.includes(chart._id)}
+												{const checked = $derived(avoidOverlapPlanIds.includes(chart._id))}
 												<button
 													type="button"
 													role="checkbox"
@@ -1664,8 +1748,8 @@
 							</p>
 							<div class="mt-2.5 flex max-h-60 flex-wrap gap-1.5 overflow-y-auto">
 								{#each unseatedActiveStudents as student (student._id)}
-									{@const isPicked = selectedStudentId === student._id}
-									{@const isNoisy = noisyStudentIdSet.has(student._id)}
+									{const isPicked = $derived(selectedStudentId === student._id)}
+									{const isNoisy = $derived(noisyStudentIdSet.has(student._id))}
 									<button
 										type="button"
 										draggable={canEdit}
@@ -1744,7 +1828,7 @@
 				</div>
 				<p class="text-muted-foreground mt-2 text-sm">
 					Class is currently in session. Pause or blank your projector before opening private
-					grades, history, or demerits.
+					grades, history, or violations.
 				</p>
 				<div class="mt-5 flex justify-end gap-2">
 					<Button

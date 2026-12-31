@@ -121,7 +121,7 @@ function renderCalendar(overrides: Record<string, unknown> = {}) {
 	});
 	const onSelectClass = vi.fn();
 	const onSaveNote = vi.fn();
-	render(TeacherCalendar, {
+	const { unmount } = render(TeacherCalendar, {
 		props: {
 			classes: CLASSES,
 			selectedClassId: 'class_clil',
@@ -134,7 +134,7 @@ function renderCalendar(overrides: Record<string, unknown> = {}) {
 			...overrides
 		}
 	});
-	return { onSelectClass, onSaveNote };
+	return { onSelectClass, onSaveNote, unmount };
 }
 
 describe('teacher calendar', () => {
@@ -436,5 +436,24 @@ describe('teacher calendar', () => {
 		await expect
 			.element(page.getByRole('button', { name: 'Edit note for 2025-09-01' }))
 			.not.toBeInTheDocument();
+	});
+
+	it('links to the selected class Classroom view and skips auto-jump when deep-linked', async () => {
+		const view1 = renderCalendar({ selectedClassId: 'class_clil', skipInitialAutoJump: true });
+		await expect
+			.element(page.getByTestId('teacher-calendar.open-classroom'))
+			.toHaveAttribute('href', '/esl/classroom/class_clil');
+		await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+		view1.unmount();
+
+		renderCalendar({
+			selectedClassId: 'class_comm',
+			allRows: ROWS,
+			skipInitialAutoJump: true
+		});
+		await expect
+			.element(page.getByTestId('teacher-calendar.open-classroom'))
+			.toHaveAttribute('href', '/esl/classroom/class_comm');
+		await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
 	});
 });

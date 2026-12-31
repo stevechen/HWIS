@@ -382,7 +382,9 @@
 			<span class="text-foreground text-sm font-medium">Setting:</span>
 			<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Exam slot">
 				{#each EXAM_SLOT_ORDER as slot (slot)}
-					{@const done = exams.some((exam) => exam.label === slot && exam.dates.length > 0)}
+					{const done = $derived(
+						exams.some((exam) => exam.label === slot && exam.dates.length > 0)
+					)}
 					<Button
 						size="sm"
 						variant={activeExam === slot ? 'default' : 'outline'}
@@ -452,8 +454,8 @@
 			<h2 class="text-foreground text-sm font-semibold">Exam dates</h2>
 			<ul data-testid="wizard.step-3-exam-list" class="space-y-2">
 				{#each EXAM_SLOT_ORDER as slot (slot)}
-					{@const confirmed = exams.find((exam) => exam.label === slot)}
-					{@const isActive = activeExam === slot}
+					{const confirmed = $derived(exams.find((exam) => exam.label === slot))}
+					{const isActive = $derived(activeExam === slot)}
 					<li>
 						{#if confirmed !== undefined}
 							<div

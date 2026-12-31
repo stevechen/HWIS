@@ -197,7 +197,7 @@
 							aria-label="Close"
 							data-testid="weekly-reports.dialog.close-x"
 						>
-							<X class="h-5 w-5" />
+							<X class="size-5" />
 						</button>
 					</header>
 
@@ -298,7 +298,7 @@
 													class="bg-muted/50 sticky top-0 z-10 hidden w-20 font-semibold 2xl:table-cell"
 												>
 													<button
-														class="flex h-full w-full items-center gap-1"
+														class="flex size-full items-center gap-1"
 														onclick={() => toggleSort('id')}
 														data-testid="weekly-reports.dialog.sort-id"
 													>
@@ -316,7 +316,7 @@
 													class="bg-muted/50 sticky top-0 z-10 w-10 text-center font-semibold"
 												>
 													<button
-														class="flex h-full w-full items-center justify-center gap-1"
+														class="flex size-full items-center justify-center gap-1"
 														onclick={() => toggleSort('grade')}
 														data-testid="weekly-reports.dialog.sort-grade"
 													>
@@ -334,7 +334,7 @@
 													class="bg-muted/50 sticky top-0 z-10 w-24 font-semibold sm:w-32"
 												>
 													<button
-														class="flex h-full w-full min-w-0 items-center gap-1"
+														class="flex size-full min-w-0 items-center gap-1"
 														onclick={() => toggleSort('name')}
 														data-testid="weekly-reports.dialog.sort-name"
 													>
@@ -369,7 +369,7 @@
 														{student.englishName}</Table.Cell
 													>
 													{#each categoryColumns as cat (cat)}
-														{@const points = student.pointsByCategory[cat] || 0}
+														{const points = $derived(student.pointsByCategory[cat] || 0)}
 														<Table.Cell class="w-16 text-center sm:w-4 md:w-24">
 															<span
 																class={[

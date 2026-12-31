@@ -530,7 +530,7 @@
 						{:else}
 							<div class="space-y-2">
 								{#each listBackups as backup (backup._id)}
-									{@const data = backup.data}
+									{const data = $derived(backup.data)}
 									<div
 										class="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
 									>
@@ -641,13 +641,14 @@
 								class="mx-auto w-fit"
 							>
 								{#snippet day({ day: date, outsideMonth })}
-									{@const key = `${date.year}-${date.month - 1}-${date.day}`}
-									{@const hasBackup = backupDaysByDate().has(key)}
-									{@const dateToday = today(getLocalTimeZone())}
-									{@const isToday =
+									{const key = $derived(`${date.year}-${date.month - 1}-${date.day}`)}
+									{const hasBackup = $derived(backupDaysByDate().has(key))}
+									{const dateToday = $derived(today(getLocalTimeZone()))}
+									{const isToday = $derived(
 										date.year === dateToday.year &&
-										date.month === dateToday.month &&
-										date.day === dateToday.day}
+											date.month === dateToday.month &&
+											date.day === dateToday.day
+									)}
 									{#if outsideMonth}
 										<Calendar.Day class="pointer-events-none opacity-30">
 											{date.day}

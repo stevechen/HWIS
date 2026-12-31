@@ -222,9 +222,9 @@
 
 			<!-- Draw data points -->
 			{#each features as feature, fIdx (feature)}
-				{@const angle = Math.PI / 2 - (2 * Math.PI * fIdx) / features.length}
-				{@const value = Number(d[feature]) || 0}
-				{@const coord = angleToCoordinate(angle, value, radialScale)}
+				{const angle = $derived(Math.PI / 2 - (2 * Math.PI * fIdx) / features.length)}
+				{const value = $derived(Number(d[feature]) || 0)}
+				{const coord = $derived(angleToCoordinate(angle, value, radialScale))}
 				<circle
 					cx={coord.x}
 					cy={coord.y}
@@ -237,14 +237,18 @@
 
 		<!-- Draw feature labels: house-colored, brightest near-white, min still visible -->
 		{#each featureData as feature (feature.name)}
-			{@const x = center + featureLabelRadius * Math.cos(feature.angle)}
-			{@const y = center - featureLabelRadius * Math.sin(feature.angle)}
-			{@const raw = Number(chartData[0]?.[feature.name] ?? minValue)}
-			{@const norm = maxValue === minValue ? 0.5 : (raw - minValue) / (maxValue - minValue)}
-			{@const t = Math.max(0, Math.min(1, norm))}
-			{@const baseColor = colors[0] ?? '#94a3b8'}
-			{@const fill = d3.interpolateRgb(baseColor, '#f8fafc')(0.32 + 0.63 * Math.pow(t, 0.85))}
-			{@const opacity = 0.55 + 0.45 * t}
+			{const x = $derived(center + featureLabelRadius * Math.cos(feature.angle))}
+			{const y = $derived(center - featureLabelRadius * Math.sin(feature.angle))}
+			{const raw = $derived(Number(chartData[0]?.[feature.name] ?? minValue))}
+			{const norm = $derived(
+				maxValue === minValue ? 0.5 : (raw - minValue) / (maxValue - minValue)
+			)}
+			{const t = $derived(Math.max(0, Math.min(1, norm)))}
+			{const baseColor = $derived(colors[0] ?? '#94a3b8')}
+			{const fill = $derived(
+				d3.interpolateRgb(baseColor, '#f8fafc')(0.32 + 0.63 * Math.pow(t, 0.85))
+			)}
+			{const opacity = $derived(0.55 + 0.45 * t)}
 			<text
 				{x}
 				{y}

@@ -535,17 +535,17 @@
 			{:else}
 				<div class="divide-y">
 					{#each displays as display (display._id)}
-						{@const health = powerHealthFor(display)}
-						{@const effective = effectivePowerFor(display)}
-						{@const powerStateRow = powerStateByDisplayId.get(display._id)}
-						{@const powerConfig = powerConfigByDisplayId.get(display._id)}
+						{const health = $derived(powerHealthFor(display))}
+						{const effective = $derived(effectivePowerFor(display))}
+						{const powerStateRow = $derived(powerStateByDisplayId.get(display._id))}
+						{const powerConfig = $derived(powerConfigByDisplayId.get(display._id))}
 						<div class="flex flex-col gap-3 py-4" data-testid="admin-slideshow.display-row">
 							<div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
 								<div class="space-y-1.5">
 									<div class="flex flex-wrap items-center gap-2">
 										<span class="font-medium">{display.name}</span>
 										{#if display.status === 'active'}
-											{@const playing = describeCurrentlyPlaying(display)}
+											{const playing = $derived(describeCurrentlyPlaying(display))}
 											<Badge class="border-transparent bg-emerald-600 text-white">Active</Badge>
 											{#if playing.variant === 'schedule'}
 												<Badge class="border-transparent bg-indigo-600 text-white">

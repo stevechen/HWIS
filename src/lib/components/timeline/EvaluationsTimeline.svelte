@@ -235,7 +235,7 @@
 		></div>
 		<div class="relative flex min-h-25 flex-col gap-6 py-4">
 			{#each filteredEvaluations as entry, idx (entry._id)}
-				{@const isOdd = idx % 2 === 0}
+				{const isOdd = $derived(idx % 2 === 0)}
 				<div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
 					<div
 						class={[
@@ -281,7 +281,7 @@
 {/if}
 
 {#snippet card(entry: EvaluationEntry, idx: number)}
-	{@const isPlus = entry.value > 0}
+	{const isPlus = $derived(entry.value > 0)}
 	<div
 		class={[
 			(isPlus && 'border-emerald-200 dark:border-emerald-800') ||

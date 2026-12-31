@@ -137,26 +137,28 @@
 					<div class="grid grid-cols-[1.25rem_repeat(5,minmax(0,1fr))]">
 						<span class="text-muted-foreground flex items-center text-xs">P{slot.period}</span>
 						{#each ESL_DAYS as day (day)}
-							{@const block = blockFor(day, slot.period)}
-							{@const blocked = block !== undefined}
-							{@const taught = taughtBy(day, slot.period)}
-							{@const marked = blocked || taught !== null}
-							{@const label = eslMeetingLabel({ day, period: slot.period })}
-							{@const tag = taught === null ? '' : eslClassShortLabel(taught)}
+							{const block = $derived(blockFor(day, slot.period))}
+							{const blocked = $derived(block !== undefined)}
+							{const taught = $derived(taughtBy(day, slot.period))}
+							{const marked = $derived(blocked || taught !== null)}
+							{const label = $derived(eslMeetingLabel({ day, period: slot.period }))}
+							{const tag = $derived(taught === null ? '' : eslClassShortLabel(taught))}
 							<!-- Taught wins over NA on overlap (story 25): the class tag reads and NA hides, keeping the two busy reasons distinct. -->
-							{@const showNa = blocked && taught === null}
-							{@const unavailableLabel =
+							{const showNa = $derived(blocked && taught === null)}
+							{const unavailableLabel = $derived(
 								taught !== null
 									? `${label} teaches ${taught}`
 									: block?.note
 										? `${label} unavailable: ${block.note}`
-										: `${label} unavailable`}
-							{@const unavailableTitle =
+										: `${label} unavailable`
+							)}
+							{const unavailableTitle = $derived(
 								taught !== null
 									? `${label} teaches ${taught}.`
 									: block?.note
 										? `${label} unavailable. ${block.note}`
-										: `${label} unavailable.`}
+										: `${label} unavailable.`
+							)}
 							<!--
 								Marked cells announce themselves; free cells stay
 								decorative, so a screen reader meets the blocks rather

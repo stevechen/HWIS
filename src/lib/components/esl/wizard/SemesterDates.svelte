@@ -22,11 +22,13 @@
 	let {
 		state: wizardState,
 		update,
-		today = new Date().toISOString().slice(0, 10)
+		today = new Date().toISOString().slice(0, 10),
+		onRoomLimitChange
 	}: {
 		state: WizardState;
 		update: (mutate: (draft: WizardState) => void) => void;
 		today?: string;
+		onRoomLimitChange?: () => void;
 	} = $props();
 
 	const TERMS: readonly Term[] = ['S1', 'S2'];
@@ -128,7 +130,7 @@
 
 <div class="space-y-4">
 	<section class="rounded-md border p-3" aria-label="Semester selection">
-		<h2 class="text-foreground mb-2 text-sm font-semibold">S1 / S2 decision</h2>
+		<h2 class="text-foreground mb-2 text-sm font-semibold">Term &amp; school year</h2>
 		<div class="flex flex-wrap items-center gap-2">
 			<span class="text-foreground text-sm font-medium">Term:</span>
 			{#each TERMS as option (option)}
@@ -220,6 +222,7 @@
 								draft.step1.eslRoomLimit = value === '' ? null : value;
 							});
 							roomError = '';
+							onRoomLimitChange?.();
 						}}
 						data-testid="wizard.step-1-room-limit"
 					>
@@ -231,6 +234,10 @@
 						{/each}
 					</select>
 				</div>
+				<p class="text-muted-foreground text-xs">
+					Choose the highest lettered ESL room used this school year so schedule pickers show the
+					right rooms.
+				</p>
 
 				<div class="flex flex-wrap items-end gap-2">
 					<div class="min-w-56 flex-1 space-y-1">

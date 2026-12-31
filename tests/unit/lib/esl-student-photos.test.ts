@@ -243,4 +243,23 @@ describe('drive-student-photo server helper', () => {
 		expect(await isCachedActiveEslStaff('jwt-token-abc', verify, 70_000)).toBe(true);
 		expect(verify).toHaveBeenCalledTimes(2);
 	});
+
+	it('coalesces concurrent ESL staff auth checks for the same token', async () => {
+		let resolveVerify: ((value: boolean) => void) | undefined;
+		const verify = vi.fn(
+			() =>
+				new Promise<boolean>((resolve) => {
+					resolveVerify = resolve;
+				})
+		);
+
+		const p1 = isCachedActiveEslStaff('jwt-token-concurrent', verify, 1000);
+		const p2 = isCachedActiveEslStaff('jwt-token-concurrent', verify, 1005);
+		const p3 = isCachedActiveEslStaff('jwt-token-concurrent', verify, 1010);
+
+		expect(verify).toHaveBeenCalledTimes(1);
+		resolveVerify?.(true);
+
+		expect(await Promise.all([p1, p2, p3])).toEqual([true, true, true]);
+	});
 });

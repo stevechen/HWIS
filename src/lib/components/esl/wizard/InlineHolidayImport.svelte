@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
-	import type { GovPreviewResult, GovPreviewDay } from '$convex/esl/holidays';
+	import type { GovPreviewResult, GovPreviewDay } from '$convex/shared/esl_holidays';
 	import { Button } from '$lib/components/ui/button';
 	import { humanConvexErrorMessage } from '$lib/convex-error';
 	import { semesterUploadYears } from '$lib/esl-semesters';

@@ -2,12 +2,14 @@
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
-	import { useViewer } from '$lib/viewer.svelte';
-	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { shiftEslDate } from '$convex/shared/esl_dates';
 	import { eslClassShortLabel } from '$convex/shared/esl_cohorts';
-	import { taipeiDate } from '$lib/esl/time';
+	import ScheduleViewToggle from '$lib/components/esl/ScheduleViewToggle.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { pickDefaultSemester } from '$lib/esl-semesters';
+	import { taipeiDate } from '$lib/esl/time';
+	import { useViewer } from '$lib/viewer.svelte';
 	import TeacherCalendar from './TeacherCalendar.svelte';
 	import { buildCalendarFragments } from './calendar-weeks';
 
@@ -22,6 +24,11 @@
 	const session = useViewer();
 	const client = useConvexClient();
 	const teacherId = $derived(session.viewer?._id ?? null);
+
+	const initialParams =
+		typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+	const paramSemesterId = initialParams?.get('semesterId') ?? '';
+	const paramClassId = initialParams?.get('classId') ?? '';
 
 	// Wall-clock today, reticked every minute so Today/Next markers and past
 	// hatching roll over without a reload (never sent to queries as a range
@@ -40,7 +47,11 @@
 	let selectedSemesterId = $state<Id<'esl_semesters'> | ''>('');
 	$effect(() => {
 		if (selectedSemesterId === '' && semesters.length > 0) {
-			selectedSemesterId = pickDefaultSemester(semesters, today)?._id ?? semesters[0]._id;
+			const matched = paramSemesterId
+				? semesters.find((entry) => entry._id === paramSemesterId)
+				: undefined;
+			selectedSemesterId =
+				matched?._id ?? pickDefaultSemester(semesters, today)?._id ?? semesters[0]._id;
 		}
 	});
 	const semester = $derived(semesters.find((entry) => entry._id === selectedSemesterId) ?? null);
@@ -94,7 +105,10 @@
 	let selectedClassId = $state('');
 	$effect(() => {
 		if (selectedClassId === '' && options.length > 0) {
-			selectedClassId = options[0].id;
+			const matched = paramClassId
+				? options.find((option) => option.id === paramClassId)
+				: undefined;
+			selectedClassId = matched?.id ?? options[0].id;
 		}
 	});
 	const selectedOption = $derived(options.find((option) => option.id === selectedClassId) ?? null);
@@ -155,27 +169,97 @@
 	<title>ESL class calendar</title>
 </svelte:head>
 
-<div class="mx-auto min-h-screen w-full max-w-6xl p-4 pb-32 sm:p-8">
+<div class="mx-auto min-h-screen w-full max-w-6xl space-y-6 p-6 pb-32 sm:p-8">
+	<header class="flex flex-wrap items-start justify-between gap-4">
+		<div>
+			<h1 class="text-2xl font-bold text-emerald-900 dark:text-emerald-100">
+				My Semester Schedule
+			</h1>
+			<p class="text-muted-foreground mt-1 text-sm">
+				Week-by-week calendar with holidays, exams, and per-class notes.
+			</p>
+		</div>
+		<ScheduleViewToggle
+			active="calendar"
+			semesterId={semester?._id ?? null}
+			classId={selectedClassId || null}
+		/>
+	</header>
+
 	{#if session.status === 'loading'}
-		<p role="status" aria-label="Loading">Loading…</p>
+		<p role="status" aria-label="Loading" class="text-muted-foreground text-sm">Loading…</p>
 	{:else if !teacherId || !session.isEslStaff}
-		<p data-testid="teacher-calendar.denied">This calendar is for ESL teachers.</p>
+		<p data-testid="teacher-calendar.denied" class="text-sm">This calendar is for ESL teachers.</p>
 	{:else if loading}
-		<p role="status" aria-label="Loading">Loading…</p>
+		<p role="status" aria-label="Loading" class="text-muted-foreground text-sm">Loading…</p>
 	{:else if loadError}
-		<p data-testid="teacher-calendar.error">Could not load the calendar.</p>
+		<p data-testid="teacher-calendar.error" class="text-destructive text-sm">
+			Could not load the calendar.
+		</p>
 	{:else if !semester}
-		<p data-testid="teacher-calendar.no-semester">No semester set up yet.</p>
+		<div
+			data-testid="teacher-calendar.no-semester"
+			class="border-border bg-card rounded-xl border border-dashed p-8 text-center"
+		>
+			<p class="text-sm font-medium">No semester set up yet.</p>
+			<p class="text-muted-foreground mt-1 text-sm">
+				{#if session.isEslAdmin}
+					Create the current semester in Admin to populate the teaching calendar.
+				{:else}
+					Your calendar will appear here once an ESL admin creates a semester.
+				{/if}
+			</p>
+			{#if session.isEslAdmin}
+				<div class="mt-4">
+					<Button href="/esl/admin/semesters" size="sm">Set up a semester</Button>
+				</div>
+			{/if}
+		</div>
 	{:else if options.length === 0 || !selectedOption}
-		<p data-testid="teacher-calendar.empty">No meetings scheduled this semester.</p>
+		<div
+			data-testid="teacher-calendar.empty"
+			class="border-border bg-card space-y-3 rounded-xl border border-dashed p-8 text-center"
+		>
+			{#if semesters.length > 1}
+				<div class="flex items-center justify-center gap-2">
+					<label for="semester-picker" class="text-sm font-medium">Semester</label>
+					<select
+						id="semester-picker"
+						data-testid="teacher-calendar.semester-picker"
+						class="border-input bg-background rounded border px-2 py-1 text-sm"
+						value={selectedSemesterId}
+						onchange={(e) =>
+							(selectedSemesterId = (e.currentTarget as HTMLSelectElement)
+								.value as Id<'esl_semesters'>)}
+					>
+						{#each semesters as s (s._id)}
+							<option value={s._id}>{s.year} {s.term}</option>
+						{/each}
+					</select>
+				</div>
+			{/if}
+			<p class="text-sm font-medium">No meetings scheduled this semester.</p>
+			<p class="text-muted-foreground text-sm">
+				{#if session.isEslAdmin}
+					Assign classes and meeting periods in Admin → Classes to populate this calendar.
+				{:else}
+					Once an ESL admin assigns your classes and schedule, your calendar will appear here.
+				{/if}
+			</p>
+			<div class="flex flex-wrap justify-center gap-2 pt-1">
+				<Button variant="outline" size="sm" href="/esl/classroom">Browse all classes</Button>
+				{#if session.isEslAdmin}
+					<Button size="sm" href="/esl/admin/classes">Assign classes in Admin</Button>
+				{/if}
+			</div>
+		</div>
 	{:else}
-		<!-- Temp control: force S1 vs S2 -->
-		<div class="mb-2 flex items-center gap-2">
-			<label for="semester-picker" class="text-sm font-medium">Semester (temp):</label>
+		<div class="flex items-center gap-2">
+			<label for="semester-picker" class="text-sm font-medium">Semester</label>
 			<select
 				id="semester-picker"
 				data-testid="teacher-calendar.semester-picker"
-				class="border-border rounded border px-2 py-1 text-sm"
+				class="border-input bg-background rounded border px-2 py-1 text-sm"
 				value={selectedSemesterId}
 				onchange={(e) =>
 					(selectedSemesterId = (e.currentTarget as HTMLSelectElement)
@@ -194,6 +278,7 @@
 			fragments={calendar.fragments}
 			nextDate={calendar.nextDate}
 			{notes}
+			skipInitialAutoJump={Boolean(paramClassId)}
 			onSelectClass={(classId) => {
 				selectedClassId = classId;
 			}}

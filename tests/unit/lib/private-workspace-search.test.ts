@@ -77,6 +77,14 @@ describe('isFreeTextTarget & isEditableTargetForEscape', () => {
 		expect(isFreeTextTarget({ tagName: 'INPUT', type: 'checkbox' })).toBe(false);
 		expect(isFreeTextTarget({ tagName: 'INPUT', type: 'text', inputMode: 'decimal' })).toBe(false);
 		expect(isFreeTextTarget({ tagName: 'INPUT', type: 'text', inputMode: 'numeric' })).toBe(false);
+		expect(
+			isFreeTextTarget({
+				tagName: 'INPUT',
+				type: 'text',
+				inputMode: 'text',
+				isGradeMathInput: true
+			})
+		).toBe(false);
 	});
 
 	it('protects editable and numeric inputs from Escape clearing the filter', () => {
@@ -146,6 +154,36 @@ describe('resolvePrivateWindowKeyAction', () => {
 				false
 			)
 		).toEqual({ kind: 'focus-search' });
+		expect(
+			resolvePrivateWindowKeyAction(
+				{
+					...base,
+					key: '/',
+					target: { tagName: 'INPUT', type: 'text', inputMode: 'text', isGradeMathInput: true }
+				},
+				false
+			)
+		).toBeNull();
+		expect(
+			resolvePrivateWindowKeyAction(
+				{
+					...base,
+					key: 'b',
+					target: { tagName: 'INPUT', type: 'text', inputMode: 'text', isGradeMathInput: true }
+				},
+				true
+			)
+		).toEqual({ kind: 'replace-filter', char: 'b' });
+		expect(
+			resolvePrivateWindowKeyAction(
+				{
+					...base,
+					key: 'Escape',
+					target: { tagName: 'INPUT', type: 'text', inputMode: 'text', isGradeMathInput: true }
+				},
+				true
+			)
+		).toBeNull();
 	});
 
 	it('skips free-text inputs, search box, contenteditable, and modal dialogs', () => {

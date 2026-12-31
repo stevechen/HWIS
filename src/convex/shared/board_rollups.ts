@@ -18,7 +18,7 @@
 import type { GenericDatabaseReader, GenericDatabaseWriter } from 'convex/server';
 import type { DataModel, Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
-import { HOUSES, type House } from '$lib/constants/houses';
+import { HOUSES, type House } from './houses';
 import { classSortPriority, countClassesByGrade, getDisplayName } from './class_roster';
 
 export { HOUSES };

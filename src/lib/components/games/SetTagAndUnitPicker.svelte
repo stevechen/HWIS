@@ -81,8 +81,8 @@
 					</p>
 					<div class="flex flex-wrap gap-1.5">
 						{#each group.books as book (book)}
-							{@const key = book.toLowerCase()}
-							{@const selected = tags.includes(key)}
+							{const key = $derived(book.toLowerCase())}
+							{const selected = $derived(tags.includes(key))}
 							<button
 								type="button"
 								aria-pressed={selected}
@@ -106,8 +106,8 @@
 		<span class="text-sm font-medium">Topic Tags (optional)</span>
 		<div class="flex flex-wrap gap-1.5">
 			{#each PRESET_TOPIC_LABELS as label (label)}
-				{@const key = label.toLowerCase()}
-				{@const selected = tags.includes(key)}
+				{const key = $derived(label.toLowerCase())}
+				{const selected = $derived(tags.includes(key))}
 				<button
 					type="button"
 					aria-pressed={selected}
@@ -139,7 +139,7 @@
 		</div>
 		<div class="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
 			{#each CURRICULUM_UNITS as unit (unit)}
-				{@const checked = units.includes(unit)}
+				{const checked = $derived(units.includes(unit))}
 				<label
 					class="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors {checked
 						? 'border-emerald-600 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'

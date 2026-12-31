@@ -119,17 +119,58 @@ const groupPresetBackupRecordValidator = v.object({
 	seats: v.optional(v.array(groupSeatBackupValidator))
 });
 
+const violationReasonBackupValidator = v.object({
+	code: v.optional(v.string()),
+	en: v.string(),
+	zh: v.optional(v.string())
+});
+
+const customViolationReasonBackupValidator = v.object({
+	id: v.string(),
+	en: v.string(),
+	zh: v.optional(v.string())
+});
+
 const demeritBackupRecordValidator = v.object({
 	table: v.literal('esl_demerits'),
 	classKey: classNaturalKeyValidator,
 	schoolStudentId: v.string(),
-	trigger: v.union(v.literal('noBook'), v.literal('noHw')),
+	trigger: v.union(v.literal('noBook'), v.literal('noHw'), v.literal('manual')),
 	kind: v.union(v.literal('point'), v.literal('official')),
 	consumedDates: v.array(v.string()),
+	reasons: v.optional(v.array(violationReasonBackupValidator)),
+	incidentDate: v.optional(v.string()),
+	period: v.optional(v.number()),
 	note: v.optional(v.string()),
+	printStatus: v.optional(v.union(v.literal('queued'), v.literal('printed'))),
+	printedAt: v.optional(v.number()),
 	issuedAt: v.number(),
 	revokedAt: v.optional(v.number()),
 	revokeReason: v.optional(v.string())
+});
+
+const whiteSlipBackupRecordValidator = v.object({
+	table: v.literal('esl_communication_slips'),
+	classKey: classNaturalKeyValidator,
+	schoolStudentId: v.string(),
+	assignmentCode: v.union(
+		v.literal('recording'),
+		v.literal('passport'),
+		v.literal('workbook'),
+		v.literal('exam'),
+		v.literal('speech'),
+		v.literal('worksheet'),
+		v.literal('custom')
+	),
+	assignmentEn: v.string(),
+	assignmentZh: v.string(),
+	statusCode: v.union(v.literal('0'), v.literal('1')),
+	assignedDate: v.string(),
+	dueDate: v.string(),
+	lateDate: v.string(),
+	printStatus: v.union(v.literal('queued'), v.literal('printed')),
+	printedAt: v.optional(v.number()),
+	createdAt: v.number()
 });
 
 const gradeBackupRecordValidator = v.object({
@@ -170,13 +211,15 @@ const teacherPrefsBackupRecordValidator = v.object({
 	table: v.literal('esl_teacher_preferences'),
 	userAuthId: v.optional(v.string()),
 	shortcuts: v.record(v.string(), v.string()),
-	classroomViewMode: v.optional(v.union(v.literal('3d'), v.literal('grid')))
+	classroomViewMode: v.optional(v.union(v.literal('3d'), v.literal('grid'))),
+	customViolationReasons: v.optional(v.array(customViolationReasonBackupValidator))
 });
 
 const classroomBackupRecordValidator = v.union(
 	sessionBackupRecordValidator,
 	groupPresetBackupRecordValidator,
 	demeritBackupRecordValidator,
+	whiteSlipBackupRecordValidator,
 	gradeBackupRecordValidator,
 	settingsBackupRecordValidator,
 	teacherPrefsBackupRecordValidator
@@ -186,6 +229,7 @@ const classroomBackupTableValidator = v.union(
 	v.literal('esl_classroom_sessions'),
 	v.literal('esl_group_presets'),
 	v.literal('esl_demerits'),
+	v.literal('esl_communication_slips'),
 	v.literal('esl_grades'),
 	v.literal('esl_classroom_settings'),
 	v.literal('esl_teacher_preferences')
@@ -281,13 +325,40 @@ type ClassroomBackupRecord =
 			table: 'esl_demerits';
 			classKey: ClassNaturalKey;
 			schoolStudentId: string;
-			trigger: 'noBook' | 'noHw';
+			trigger: 'noBook' | 'noHw' | 'manual';
 			kind: 'point' | 'official';
 			consumedDates: string[];
+			reasons?: { code?: string; en: string; zh?: string }[];
+			incidentDate?: string;
+			period?: number;
 			note?: string;
+			printStatus?: 'queued' | 'printed';
+			printedAt?: number;
 			issuedAt: number;
 			revokedAt?: number;
 			revokeReason?: string;
+	  }
+	| {
+			table: 'esl_communication_slips';
+			classKey: ClassNaturalKey;
+			schoolStudentId: string;
+			assignmentCode:
+				| 'recording'
+				| 'passport'
+				| 'workbook'
+				| 'exam'
+				| 'speech'
+				| 'worksheet'
+				| 'custom';
+			assignmentEn: string;
+			assignmentZh: string;
+			statusCode: '0' | '1';
+			assignedDate: string;
+			dueDate: string;
+			lateDate: string;
+			printStatus: 'queued' | 'printed';
+			printedAt?: number;
+			createdAt: number;
 	  }
 	| {
 			table: 'esl_grades';
@@ -332,6 +403,7 @@ type ClassroomBackupRecord =
 			userAuthId?: string;
 			shortcuts: Record<string, string>;
 			classroomViewMode?: '3d' | 'grid';
+			customViolationReasons?: { id: string; en: string; zh?: string }[];
 	  };
 
 async function buildClassKey(
@@ -616,10 +688,44 @@ export const exportClassroomPage = query({
 					trigger: doc.trigger,
 					kind: doc.kind,
 					consumedDates: [...doc.consumedDates],
+					...(doc.reasons !== undefined
+						? { reasons: doc.reasons.map((reason) => ({ ...reason })) }
+						: {}),
+					...(doc.incidentDate !== undefined ? { incidentDate: doc.incidentDate } : {}),
+					...(doc.period !== undefined ? { period: doc.period } : {}),
 					...(doc.note !== undefined ? { note: doc.note } : {}),
+					...(doc.printStatus !== undefined ? { printStatus: doc.printStatus } : {}),
+					...(doc.printedAt !== undefined ? { printedAt: doc.printedAt } : {}),
 					issuedAt: doc.issuedAt,
 					...(doc.revokedAt !== undefined ? { revokedAt: doc.revokedAt } : {}),
 					...(doc.revokeReason !== undefined ? { revokeReason: doc.revokeReason } : {})
+				});
+			}
+		} else if (args.table === 'esl_communication_slips') {
+			const page = await ctx.db
+				.query('esl_communication_slips')
+				.withIndex('by_semester', (q) => q.eq('semesterId', args.semesterId))
+				.paginate({ cursor, numItems });
+			continueCursor = page.continueCursor;
+			isDone = page.isDone;
+
+			for (const doc of page.page) {
+				const ck = await buildClassKey(ctx, doc.classId);
+				if (!ck) continue;
+				records.push({
+					table: 'esl_communication_slips',
+					classKey: ck,
+					schoolStudentId: doc.schoolStudentId,
+					assignmentCode: doc.assignmentCode,
+					assignmentEn: doc.assignmentEn,
+					assignmentZh: doc.assignmentZh,
+					statusCode: doc.statusCode,
+					assignedDate: doc.assignedDate,
+					dueDate: doc.dueDate,
+					lateDate: doc.lateDate,
+					printStatus: doc.printStatus,
+					...(doc.printedAt !== undefined ? { printedAt: doc.printedAt } : {}),
+					createdAt: doc.createdAt
 				});
 			}
 		} else if (args.table === 'esl_grades') {
@@ -704,6 +810,13 @@ export const exportClassroomPage = query({
 					shortcuts: { ...doc.shortcuts },
 					...(doc.classroomViewMode !== undefined
 						? { classroomViewMode: doc.classroomViewMode }
+						: {}),
+					...(doc.customViolationReasons !== undefined
+						? {
+								customViolationReasons: doc.customViolationReasons.map((preset) => ({
+									...preset
+								}))
+							}
 						: {})
 				});
 			}
@@ -764,6 +877,13 @@ export const restoreClassroomBatch = mutation({
 						...(rec.classroomViewMode !== undefined
 							? { classroomViewMode: rec.classroomViewMode }
 							: {}),
+						...(rec.customViolationReasons !== undefined
+							? {
+									customViolationReasons: rec.customViolationReasons.map((preset) => ({
+										...preset
+									}))
+								}
+							: {}),
 						updatedAt: now,
 						...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
 					});
@@ -774,6 +894,13 @@ export const restoreClassroomBatch = mutation({
 						shortcuts: { ...rec.shortcuts },
 						...(rec.classroomViewMode !== undefined
 							? { classroomViewMode: rec.classroomViewMode }
+							: {}),
+						...(rec.customViolationReasons !== undefined
+							? {
+									customViolationReasons: rec.customViolationReasons.map((preset) => ({
+										...preset
+									}))
+								}
 							: {}),
 						updatedAt: now,
 						...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
@@ -1115,7 +1242,20 @@ export const restoreClassroomBatch = mutation({
 				);
 				if (existing) {
 					await ctx.db.patch(existing._id, {
+						...(rec.reasons !== undefined
+							? { reasons: rec.reasons.map((reason) => ({ ...reason })) }
+							: { reasons: undefined }),
+						...(rec.incidentDate !== undefined
+							? { incidentDate: rec.incidentDate }
+							: { incidentDate: undefined }),
+						...(rec.period !== undefined ? { period: rec.period } : { period: undefined }),
 						...(rec.note !== undefined ? { note: rec.note } : { note: undefined }),
+						...(rec.printStatus !== undefined
+							? { printStatus: rec.printStatus }
+							: { printStatus: undefined }),
+						...(rec.printedAt !== undefined
+							? { printedAt: rec.printedAt }
+							: { printedAt: undefined }),
 						...(rec.revokedAt !== undefined
 							? { revokedAt: rec.revokedAt, revokedBy: viewer._id }
 							: { revokedAt: undefined, revokedBy: undefined }),
@@ -1135,11 +1275,85 @@ export const restoreClassroomBatch = mutation({
 						consumedDates: [...rec.consumedDates],
 						issuedAt: rec.issuedAt,
 						issuedBy: viewer._id,
+						...(rec.reasons !== undefined
+							? { reasons: rec.reasons.map((reason) => ({ ...reason })) }
+							: {}),
+						...(rec.incidentDate !== undefined ? { incidentDate: rec.incidentDate } : {}),
+						...(rec.period !== undefined ? { period: rec.period } : {}),
 						...(rec.note !== undefined ? { note: rec.note } : {}),
+						...(rec.printStatus !== undefined ? { printStatus: rec.printStatus } : {}),
+						...(rec.printedAt !== undefined ? { printedAt: rec.printedAt } : {}),
 						...(rec.revokedAt !== undefined
 							? { revokedAt: rec.revokedAt, revokedBy: viewer._id }
 							: {}),
 						...(rec.revokeReason !== undefined ? { revokeReason: rec.revokeReason } : {}),
+						...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
+					});
+					restoredCount += 1;
+				}
+				continue;
+			}
+
+			if (rec.table === 'esl_communication_slips') {
+				const student = await resolveStudent(
+					ctx,
+					semester.year,
+					klass.cohortId,
+					rec.schoolStudentId
+				);
+				if (!student) {
+					skip(`White slip student not found (${rec.schoolStudentId}).`);
+					continue;
+				}
+				const existingRows = await ctx.db
+					.query('esl_communication_slips')
+					.withIndex('by_class_semester_student', (q) =>
+						q
+							.eq('classId', klass._id)
+							.eq('semesterId', args.semesterId)
+							.eq('studentId', student._id)
+					)
+					.take(500);
+				const existing = existingRows.find(
+					(s) =>
+						s.createdAt === rec.createdAt &&
+						s.assignmentCode === rec.assignmentCode &&
+						s.dueDate === rec.dueDate
+				);
+				if (existing) {
+					await ctx.db.patch(existing._id, {
+						assignmentEn: rec.assignmentEn,
+						assignmentZh: rec.assignmentZh,
+						statusCode: rec.statusCode,
+						assignedDate: rec.assignedDate,
+						lateDate: rec.lateDate,
+						printStatus: rec.printStatus,
+						...(rec.printedAt !== undefined
+							? { printedAt: rec.printedAt }
+							: { printedAt: undefined }),
+						updatedAt: now,
+						updatedBy: viewer._id
+					});
+					updatedCount += 1;
+				} else {
+					await ctx.db.insert('esl_communication_slips', {
+						classId: klass._id,
+						semesterId: args.semesterId,
+						studentId: student._id,
+						schoolStudentId: rec.schoolStudentId,
+						assignmentCode: rec.assignmentCode,
+						assignmentEn: rec.assignmentEn,
+						assignmentZh: rec.assignmentZh,
+						statusCode: rec.statusCode,
+						assignedDate: rec.assignedDate,
+						dueDate: rec.dueDate,
+						lateDate: rec.lateDate,
+						printStatus: rec.printStatus,
+						...(rec.printedAt !== undefined ? { printedAt: rec.printedAt } : {}),
+						createdAt: rec.createdAt,
+						createdBy: viewer._id,
+						updatedAt: now,
+						updatedBy: viewer._id,
 						...(args.e2eTag !== undefined ? { e2eTag: args.e2eTag } : {})
 					});
 					restoredCount += 1;

@@ -5,7 +5,7 @@ import type {
 	WizardStep4State
 } from './wizard-state';
 import { collectClassDays, EXAM_SLOT_CLASS_DAYS } from './wizard-dates';
-import type { WizardSavePayload } from '$convex/esl/wizards';
+import type { WizardSavePayload } from '$convex/shared/esl_wizard_types';
 import { shiftEslDate } from '$convex/shared/esl_dates';
 import {
 	ESL_LOCKED_NOTES,

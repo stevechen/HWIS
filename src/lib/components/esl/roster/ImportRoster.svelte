@@ -564,7 +564,7 @@
 					</Table.Header>
 					<Table.Body>
 						{#each IMPORT_GRADES as row (row)}
-							{@const entry = entryOf(row)}
+							{const entry = $derived(entryOf(row))}
 							<Table.Row data-testid="esl-import.status.g{row}">
 								<Table.Cell class="font-medium">G{row}</Table.Cell>
 								<Table.Cell>
@@ -631,7 +631,7 @@
 			</section>
 
 			{#each stagedGrades as stagedGrade (stagedGrade)}
-				{@const entry = entryOf(stagedGrade)}
+				{const entry = $derived(entryOf(stagedGrade))}
 				{#if entry?.status === 'staged'}
 					<StagedGradeCard year={year.trim()} draft={entry.draft} {onApplied} />
 				{/if}

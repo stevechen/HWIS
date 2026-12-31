@@ -320,9 +320,9 @@
 					<rect x="180" y="415" width="40" height="45" fill="#241309" />
 				</svg>
 				{#each houses as h, i (h.house)}
-					{@const Crest = houseLogos[h.house as House]}
-					{@const spot = ORNAMENT_SPOTS[i] ?? { left: 50, top: 80 }}
-					{@const a = ACCENT[h.house as House]}
+					{const Crest = $derived(houseLogos[h.house as House])}
+					{const spot = $derived(ORNAMENT_SPOTS[i] ?? { left: 50, top: 80 })}
+					{const a = $derived(ACCENT[h.house as House])}
 					<div
 						class="absolute flex w-[clamp(7rem,14vw,10rem)] -translate-x-1/2 flex-col items-center"
 						style="left:{spot.left}%; top:{spot.top}%"
@@ -373,8 +373,8 @@
 					Garland race — points by house
 				</h2>
 				{#each houses as h (h.house)}
-					{@const pct = Math.round((h.totalPoints / maxPoints) * 100)}
-					{@const a = ACCENT[h.house as House]}
+					{const pct = $derived(Math.round((h.totalPoints / maxPoints) * 100))}
+					{const a = $derived(ACCENT[h.house as House])}
 					<div class="flex items-center gap-3">
 						<span class="w-24 shrink-0 text-right text-sm text-emerald-100/80">{h.house}</span>
 						<div class="h-3.5 flex-1 overflow-hidden rounded-full bg-white/10">
@@ -415,8 +415,8 @@
 				class="z-10 mx-auto mt-6 grid w-full max-w-384 flex-1 grid-cols-1 content-start gap-[clamp(1rem,2vw,1.75rem)] sm:grid-cols-2 xl:grid-cols-4"
 			>
 				{#each houses as h (h.house)}
-					{@const Crest = houseLogos[h.house as House]}
-					{@const a = ACCENT[h.house as House]}
+					{const Crest = $derived(houseLogos[h.house as House])}
+					{const a = $derived(ACCENT[h.house as House])}
 					<article
 						class="overflow-hidden rounded-2xl border border-red-200/25 bg-white/6 shadow-[0_20px_60px_-20px_rgba(248,113,113,0.4)] {h.rank ===
 						1
@@ -457,9 +457,11 @@
 							aria-label="{h.house} points by category"
 						>
 							{#each CATEGORIES as cat (cat)}
-								{@const val = h.pointsByCategory?.[cat] ?? 0}
-								{@const pct = Math.round(
-									(val / Math.max(...houses.map((x) => x.pointsByCategory?.[cat] ?? 0), 1)) * 100
+								{const val = $derived(h.pointsByCategory?.[cat] ?? 0)}
+								{const pct = $derived(
+									Math.round(
+										(val / Math.max(...houses.map((x) => x.pointsByCategory?.[cat] ?? 0), 1)) * 100
+									)
 								)}
 								<li>
 									<div class="flex justify-between">
@@ -519,8 +521,8 @@
 					class="relative flex h-full items-start justify-center gap-[clamp(1rem,4vw,4rem)] pt-6"
 				>
 					{#each houses as h, i (h.house)}
-						{@const Crest = houseLogos[h.house as House]}
-						{@const glow = 0.35 + 0.65 * (h.totalPoints / maxPoints)}
+						{const Crest = $derived(houseLogos[h.house as House])}
+						{const glow = $derived(0.35 + 0.65 * (h.totalPoints / maxPoints))}
 						<div
 							class="flex w-[clamp(8rem,18vw,12rem)] flex-col items-center"
 							style="padding-top:{i * 3.5}rem"
@@ -653,9 +655,9 @@
 						aria-hidden="true"
 					></div>
 					{#each houses as h, i (h.house)}
-						{@const Crest = houseLogos[h.house as House]}
-						{@const a = ACCENT[h.house as House]}
-						{@const seal = ['一', '二', '三', '四'][i] ?? '?'}
+						{const Crest = $derived(houseLogos[h.house as House])}
+						{const a = $derived(ACCENT[h.house as House])}
+						{const seal = $derived(['一', '二', '三', '四'][i] ?? '?')}
 						<div
 							class="flex items-center gap-[clamp(0.75rem,2vw,1.5rem)] border-b border-[#7f1d1d]/15 py-[clamp(0.75rem,1.5vw,1.25rem)] last:border-b-0"
 						>
@@ -858,8 +860,8 @@
 				class="relative z-10 mt-4 grid w-full flex-1 grid-cols-1 items-stretch gap-[clamp(1rem,2.5vw,2.5rem)] sm:grid-cols-2 xl:grid-cols-4"
 			>
 				{#each houses as h (h.house)}
-					{@const Crest = houseLogos[h.house as House]}
-					{@const a = ACCENT[h.house as House]}
+					{const Crest = $derived(houseLogos[h.house as House])}
+					{const a = $derived(ACCENT[h.house as House])}
 					<article
 						class="relative flex flex-1 flex-col overflow-hidden rounded-2xl {theme.card} {h.rank ===
 						1
@@ -947,7 +949,7 @@
 							<!-- Axis legend: full names, like the default theme -->
 							<g font-size="8" font-weight="600" fill="#c7d2fe" fill-opacity="0.75">
 								{#each CATEGORIES as cat, ci (cat)}
-									{@const la = webPoint(100, 100, webAngle(ci, CATEGORIES.length), 72)}
+									{const la = $derived(webPoint(100, 100, webAngle(ci, CATEGORIES.length), 72))}
 									<text x={la.x} y={la.y} text-anchor="middle" dominant-baseline="middle">
 										{cat}
 									</text>
@@ -965,7 +967,7 @@
 							{/each}
 							{#each WEB_RINGS as t, ri (t)}
 								{#each CATEGORIES.keys() as ci (ci)}
-									{@const seg = webRingSegment(100, 100, 62, t, ci, h.rank + ri * 0.7)}
+									{const seg = $derived(webRingSegment(100, 100, 62, t, ci, h.rank + ri * 0.7))}
 									<path
 										d={seg.d}
 										fill="none"
@@ -1034,8 +1036,8 @@
 				class="relative z-10 mt-[7vh] grid w-full flex-1 grid-cols-2 content-stretch items-stretch gap-[clamp(1rem,2.5vw,2.25rem)] px-[3vw] pb-[6vh] xl:grid-cols-4"
 			>
 				{#each houses as h, i (h.house)}
-					{@const Crest = houseLogos[h.house as House]}
-					{@const a = ACCENT[h.house as House]}
+					{const Crest = $derived(houseLogos[h.house as House])}
+					{const a = $derived(ACCENT[h.house as House])}
 					<article
 						class="tomb stone relative flex h-full flex-col items-center border-2 border-[#6b6557]/60 px-[clamp(0.75rem,1.5vw,1.5rem)] pt-[clamp(1.5rem,2.5vh,2.5rem)] pb-[clamp(0.75rem,1.5vh,1.5rem)] text-center shadow-[0_18px_50px_rgba(0,0,0,0.55)]"
 						style="border-radius:{TOMB_RADII[i % 4]}; transform: rotate({TOMB_TILT[i % 4]}deg)"
@@ -1071,7 +1073,7 @@
 						>
 							<p class="font-caveat text-[1.1rem] leading-none text-[#6b6557]">by subject</p>
 							{#each CATEGORIES as cat (cat)}
-								{@const val = h.pointsByCategory?.[cat] ?? 0}
+								{const val = $derived(h.pointsByCategory?.[cat] ?? 0)}
 								<div>
 									<div class="font-caveat flex justify-between text-[1rem] leading-tight">
 										<span class="text-[#3d3a30]/80">{cat}</span>

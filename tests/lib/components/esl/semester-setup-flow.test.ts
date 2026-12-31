@@ -94,7 +94,7 @@ describe('semester setup flow', () => {
 
 		const dialog = page.getByTestId('wizard.semester-dates-dialog');
 		await expect
-			.element(dialog.getByRole('heading', { name: 'S1 / S2 decision' }))
+			.element(dialog.getByRole('heading', { name: 'Term & school year' }))
 			.toBeInTheDocument();
 		await expect.element(dialog.getByTestId('wizard.step-1-term-S1')).toBeInTheDocument();
 		await expect.element(dialog.getByTestId('wizard.step-1-picker')).toBeInTheDocument();

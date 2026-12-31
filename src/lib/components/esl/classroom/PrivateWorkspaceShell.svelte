@@ -3,6 +3,10 @@
 	import { ArrowDownAZ, Eye, EyeOff, Hash, Search, X } from '@lucide/svelte';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { compareStudentIdNumeric } from '$convex/shared/esl_classroom';
+	import type { EslClassType } from '$convex/shared/esl_cohorts';
+	import type { ScheduleEventInput } from '$convex/shared/esl_schedule_join';
+	import type { EslDay } from '$convex/shared/esl_timetable';
+	import type { ScheduledClassSlot } from '$convex/shared/esl_violations';
 	import { studentDisplayName, type SeatingStudent } from '$lib/components/esl/seating/types';
 	import {
 		hasActiveStudentFilter,
@@ -12,12 +16,21 @@
 	} from '$lib/esl/private-workspace-search';
 	import PrivateDemeritsTab from './PrivateDemeritsTab.svelte';
 	import PrivateHistoryTab from './PrivateHistoryTab.svelte';
+	import PrivateWhiteSlipsTab from './PrivateWhiteSlipsTab.svelte';
 
-	type WorkspaceTab = 'grades' | 'history' | 'demerits';
+	type WorkspaceTab = 'grades' | 'history' | 'demerits' | 'white_slips';
 	type SortMode = 'name' | 'id';
 
 	interface Props {
 		classId: Id<'esl_classes'>;
+		className?: string;
+		classType?: EslClassType;
+		cohortGrade?: number;
+		meetings?: readonly { day: EslDay; period: number }[];
+		scheduledSlots?: readonly ScheduledClassSlot[];
+		semesterEvents?: readonly ScheduleEventInput[];
+		teacherName?: string;
+		viewerId?: string;
 		semesterId: Id<'esl_semesters'> | null;
 		todayDate: string;
 		students: readonly SeatingStudent[];
@@ -43,6 +56,14 @@
 
 	let {
 		classId,
+		className = 'Class',
+		classType = 'Comm',
+		cohortGrade = 7,
+		meetings = [],
+		scheduledSlots = [],
+		semesterEvents = [],
+		teacherName = '',
+		viewerId = '',
 		semesterId,
 		todayDate,
 		students,
@@ -118,7 +139,8 @@
 			inputMode: input?.inputMode || target.getAttribute('inputmode') || undefined,
 			isContentEditable: target.isContentEditable,
 			isSearchInput: target === searchInputEl,
-			inModalDialog: modalOpen || target.closest('[role="dialog"][aria-modal="true"]') !== null
+			inModalDialog: modalOpen || target.closest('[role="dialog"][aria-modal="true"]') !== null,
+			isGradeMathInput: target.dataset.gradeMathInput === 'true'
 		};
 	}
 
@@ -186,13 +208,17 @@
 	const tabs: ReadonlyArray<{ id: WorkspaceTab; label: string }> = [
 		{ id: 'grades', label: 'Grades' },
 		{ id: 'history', label: 'History' },
-		{ id: 'demerits', label: 'Demerits' }
+		{ id: 'demerits', label: 'Violations' },
+		{ id: 'white_slips', label: 'White Slips' }
 	];
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="flex flex-col gap-4" data-testid="private-workspace.root">
+	<p class="text-muted-foreground text-xs" data-testid="private-workspace.descriptor">
+		Teacher-only records for {className} — grades, daily history, violations, and White Slips.
+	</p>
 	{#if isDuringClass}
 		<div
 			data-testid="private-workspace.privacy-banner"
@@ -372,9 +398,32 @@
 				{searchActive}
 				{onVisitDate}
 			/>
-		{:else}
+		{:else if activeTab === 'demerits'}
 			<PrivateDemeritsTab
 				{classId}
+				{className}
+				{cohortGrade}
+				{meetings}
+				{scheduledSlots}
+				{teacherName}
+				{viewerId}
+				{semesterId}
+				{todayDate}
+				{orderedStudents}
+				{searchQuery}
+				{labelByStudentId}
+				{canEdit}
+			/>
+		{:else}
+			<PrivateWhiteSlipsTab
+				{classId}
+				{className}
+				{classType}
+				{cohortGrade}
+				{meetings}
+				{scheduledSlots}
+				{semesterEvents}
+				{teacherName}
 				{semesterId}
 				{todayDate}
 				{orderedStudents}

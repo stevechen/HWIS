@@ -141,6 +141,7 @@
 	const backLabel = $derived.by(() => {
 		const path = $page.url.pathname;
 		if (path === '/login') return '';
+		if (path === '/esl' || path.startsWith('/esl/')) return '';
 		if (path === '/admin/categories') return 'Back to Admin';
 		if (path === '/admin/users') return 'Back to Admin';
 		if (path === '/admin/students') return 'Back to Admin';
@@ -183,9 +184,19 @@
 		if (path === '/evaluations') return 'My Evaluations';
 		if (path === '/evaluations/new') return 'New Evaluation';
 		if (path.startsWith('/evaluations/student')) return 'My Evaluation';
+		if (path === '/esl') return 'ESL Department';
+		if (path === '/esl/classroom' || path.startsWith('/esl/classroom/')) return 'ESL Classes';
+		if (path === '/esl/schedule' || path.startsWith('/esl/schedule/')) return 'ESL Schedule';
+		if (path === '/esl/slips') return 'ESL Slips';
 		if (path === '/esl/games') return 'ESL Review Games';
 		if (path.startsWith('/esl/games/sets/')) return 'Question Set Editor';
 		if (path === '/esl/games/launch') return 'Launch Review Game';
+		if (path === '/esl/admin') return 'ESL Admin';
+		if (path.startsWith('/esl/admin/semesters')) return 'ESL Semesters';
+		if (path.startsWith('/esl/admin/classes')) return 'ESL Classes Admin';
+		if (path.startsWith('/esl/admin/students')) return 'ESL Students Admin';
+		if (path.startsWith('/esl/admin/users')) return 'ESL Staff Admin';
+		if (path.startsWith('/esl/admin/backup')) return 'ESL Backup';
 		return 'HWIS';
 	});
 
@@ -225,7 +236,7 @@
 			src={logo}
 			alt=""
 			aria-hidden="true"
-			class="h-auto max-h-[70vh] w-auto max-w-[70vw] opacity-3"
+			class="size-auto max-h-[70vh] max-w-[70vw] opacity-3"
 			loading="eager"
 			decoding="async"
 		/>
@@ -246,9 +257,9 @@
 			</div>
 		{/if}
 		{#if $page.url.pathname !== '/login' && $page.url.pathname !== '/privacy' && $page.url.pathname !== '/terms' && !shouldShowModal && !isDisplayPage && !isFullscreenGamePage}
-			{@const houseColor = $headerHouseBadge
-				? houseColors[$headerHouseBadge.house]?.text || ''
-				: ''}
+			{const houseColor = $derived(
+				$headerHouseBadge ? houseColors[$headerHouseBadge.house]?.text || '' : ''
+			)}
 			<div
 				class="sticky top-0 z-1000 print:hidden {$headerHouseBadge
 					? houseColor
@@ -272,7 +283,7 @@
 							data-testid="layout.header-title"
 						>
 							{#if $headerHouseBadge}
-								{@const LogoComponent = $headerHouseBadge.logo}
+								{const LogoComponent = $derived($headerHouseBadge.logo)}
 								<div
 									class="size-12 {$headerHouseBadge
 										? houseColors[$headerHouseBadge.house]?.text || ''

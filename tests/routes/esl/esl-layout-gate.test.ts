@@ -103,10 +103,39 @@ describe('esl layout auth gate', () => {
 
 		renderEslLayout();
 
+		await expect.element(page.getByTestId('esl.nav.home')).toBeInTheDocument();
+		await expect.element(page.getByTestId('esl.nav.classroom')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl.nav.schedule')).toBeInTheDocument();
-		await expect.element(page.getByTestId('esl.nav.calendar')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('esl.nav.schedule'))
+			.toHaveAttribute('href', '/esl/schedule/calendar');
+		await expect.element(page.getByTestId('esl.nav.calendar')).not.toBeInTheDocument();
 		await expect.element(page.getByTestId('esl.nav.games')).toBeInTheDocument();
 		await expect.element(page.getByTestId('esl.nav.admin')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('esl.nav.home')).toHaveAttribute('aria-current', 'page');
+	});
+
+	it('marks Schedule active on nested calendar and list routes', async () => {
+		const { useViewer } = await import('$lib/viewer.svelte');
+		vi.mocked(useViewer).mockReturnValue(
+			viewerFor({ role: 'teacher', status: 'active', departmentRoles: { esl: 'teacher' } })
+		);
+		mockPageState.url = new URL('http://localhost/esl/schedule/calendar');
+
+		const view1 = renderEslLayout();
+
+		await expect
+			.element(page.getByTestId('esl.nav.schedule'))
+			.toHaveAttribute('aria-current', 'page');
+		await expect.element(page.getByTestId('esl.nav.home')).not.toHaveAttribute('aria-current');
+		view1.unmount();
+
+		mockPageState.url = new URL('http://localhost/esl/schedule');
+		renderEslLayout();
+
+		await expect
+			.element(page.getByTestId('esl.nav.schedule'))
+			.toHaveAttribute('aria-current', 'page');
 	});
 
 	it('hides the ESL navigation bar during fullscreen game play', async () => {

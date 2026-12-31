@@ -298,14 +298,14 @@
 	{:else if isBoardDisabled}
 		<LeaderboardDisabled boardLabel="Class Leaderboard" theme={boardThemeId} />
 	{:else if classesQuery.data}
-		<div class="relative z-10 flex h-full min-h-0 w-full max-w-full min-w-0 flex-col">
+		<div class="relative z-10 flex size-full min-h-0 max-w-full min-w-0 flex-col">
 			<div class="relative z-10 grid min-h-0 min-w-0 flex-1 grid-cols-7 grid-rows-2 gap-2 sm:gap-3">
 				{#each classes as entry, idx (entry.classId)}
-					{@const rank = entry.rank}
-					{@const isTop3 = rank >= 1 && rank <= 3}
-					{@const isFirst = rank === 1}
-					{@const color = palette[idx % palette.length]}
-					{@const filterClass = `filter-c${(idx % 4) + 1}`}
+					{const rank = $derived(entry.rank)}
+					{const isTop3 = $derived(rank >= 1 && rank <= 3)}
+					{const isFirst = $derived(rank === 1)}
+					{const color = $derived(palette[idx % palette.length])}
+					{const filterClass = $derived(`filter-c${(idx % 4) + 1}`)}
 					<article
 						class="relative z-10 flex min-h-0 max-w-full min-w-0 flex-col overflow-hidden border {filterClass} {isFirst
 							? 'organic-border border-amber-400/35 bg-amber-500/10 shadow-[0_0_28px_rgba(251,191,36,0.35),0_12px_32px_rgba(251,191,36,0.18)] backdrop-blur-2xl'

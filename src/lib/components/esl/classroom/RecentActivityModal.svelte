@@ -129,10 +129,12 @@
 			{:else}
 				<ul class="flex flex-col gap-2">
 					{#each sortedEvents as row (`${row.kind}:${row.event.eventId}`)}
-						{@const ev = row.event}
-						{@const reversed = ev.reversedAt !== undefined}
-						{@const isRedemption = row.kind === 'redemption'}
-						{@const isPositive = row.kind === 'behavior' && row.event.polarity === 'positive'}
+						{const ev = $derived(row.event)}
+						{const reversed = $derived(ev.reversedAt !== undefined)}
+						{const isRedemption = $derived(row.kind === 'redemption')}
+						{const isPositive = $derived(
+							row.kind === 'behavior' && row.event.polarity === 'positive'
+						)}
 						<li
 							data-testid={`classroom.activity.row.${ev.eventId}`}
 							class={[

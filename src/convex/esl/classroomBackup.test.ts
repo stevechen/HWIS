@@ -58,12 +58,13 @@ async function seedWorld() {
 describe('esl/classroomBackup', () => {
 	afterEach(() => vi.restoreAllMocks());
 
-	it('keeps all 6 classroom tables outside ESL_SNAPSHOT_TABLES', () => {
+	it('keeps all 7 classroom tables outside ESL_SNAPSHOT_TABLES', () => {
 		const snapshotTables: readonly string[] = ESL_SNAPSHOT_TABLES;
 		for (const table of [
 			'esl_classroom_sessions',
 			'esl_group_presets',
 			'esl_demerits',
+			'esl_communication_slips',
 			'esl_grades',
 			'esl_classroom_settings',
 			'esl_teacher_preferences'
@@ -361,13 +362,35 @@ describe('esl/classroomBackup', () => {
 		await t.mutation(api.esl.classroom.saveClassroomViewMode, {
 			classroomViewMode: 'grid'
 		});
+		await t.mutation(api.esl.classroom.saveCustomViolationReasons, {
+			customViolationReasons: [{ id: 'cv-1', en: 'Using phone', zh: '上課滑手機' }]
+		});
+		await t.mutation(api.esl.classroom.issueManualViolations, {
+			classId,
+			semesterId,
+			studentIds: [studentIds[1]],
+			reasons: [{ en: 'Absentminded', zh: '上課不專心' }],
+			incidentDate: '2025-09-02',
+			period: 5,
+			note: 'Manual slip'
+		});
+		await t.mutation(api.esl.whiteSlips.createWhiteSlips, {
+			classId,
+			semesterId,
+			assignmentCode: 'recording',
+			assignedDate: '9/1',
+			dueDate: '9/8',
+			lateDate: '9/15',
+			entries: [{ studentId: studentIds[0], statusCode: '0' }]
+		});
 		mockAuthUser({ authId: 'backup-admin' });
 
-		// Export all 6 tables
+		// Export all 7 tables
 		const tables = [
 			'esl_classroom_sessions',
 			'esl_group_presets',
 			'esl_demerits',
+			'esl_communication_slips',
 			'esl_grades',
 			'esl_classroom_settings',
 			'esl_teacher_preferences'
@@ -380,7 +403,7 @@ describe('esl/classroomBackup', () => {
 			});
 			exported.push(...page.records);
 		}
-		expect(exported).toHaveLength(7); // 1 session, 1 group preset, 2 demerits, 1 grade doc, 1 settings, 1 prefs
+		expect(exported).toHaveLength(9); // 1 session, 1 group preset, 3 demerits, 1 white slip, 1 grade doc, 1 settings, 1 prefs
 
 		// Delete World A completely and recreate fresh entities with brand-new Convex _ids
 		await t.run(async (ctx) => {
@@ -440,7 +463,7 @@ describe('esl/classroomBackup', () => {
 			records: exported
 		});
 		expect(restore1).toEqual({
-			restoredCount: 7,
+			restoredCount: 9,
 			updatedCount: 0,
 			skippedCount: 0,
 			skippedReasons: []
@@ -481,9 +504,36 @@ describe('esl/classroomBackup', () => {
 			classId: newClassId,
 			semesterId: newSemesterId
 		});
-		expect(restoredDemerits).toHaveLength(2);
+		expect(restoredDemerits).toHaveLength(3);
 		expect(restoredDemerits.some((d) => d.revokeReason === 'Found book' && d.revokedAt)).toBe(true);
 		expect(restoredDemerits.some((d) => d.note === 'Active demerit' && !d.revokedAt)).toBe(true);
+		expect(
+			restoredDemerits.some(
+				(d) =>
+					d.trigger === 'manual' &&
+					d.incidentDate === '2025-09-02' &&
+					d.period === 5 &&
+					d.printStatus === 'queued' &&
+					d.reasons?.[0]?.en === 'Absentminded' &&
+					d.reasons?.[0]?.zh === '上課不專心'
+			)
+		).toBe(true);
+
+		const restoredWhiteSlips = await t.query(api.esl.whiteSlips.listClassWhiteSlips, {
+			classId: newClassId,
+			semesterId: newSemesterId
+		});
+		expect(restoredWhiteSlips.slips).toHaveLength(1);
+		expect(restoredWhiteSlips.slips[0]).toMatchObject({
+			schoolStudentId: '10001',
+			assignmentCode: 'recording',
+			assignmentEn: 'Recording',
+			statusCode: '0',
+			assignedDate: '9/1',
+			dueDate: '9/8',
+			lateDate: '9/15',
+			printStatus: 'queued'
+		});
 
 		const restoredGrades = await t.query(api.esl.grades.getBlockGrades, {
 			classId: newClassId,
@@ -529,6 +579,9 @@ describe('esl/classroomBackup', () => {
 		const restoredPrefs = await t.query(api.esl.classroom.getTeacherPreferences, {});
 		expect(restoredPrefs.shortcuts.plus).toBe('KeyJ');
 		expect(restoredPrefs.classroomViewMode).toBe('grid');
+		expect(restoredPrefs.customViolationReasons).toEqual([
+			{ id: 'cv-1', en: 'Using phone', zh: '上課滑手機' }
+		]);
 
 		// Re-run restore -> idempotent
 		mockAuthUser({ authId: 'backup-admin' });
@@ -538,16 +591,22 @@ describe('esl/classroomBackup', () => {
 		});
 		expect(restore2).toEqual({
 			restoredCount: 0,
-			updatedCount: 7,
+			updatedCount: 9,
 			skippedCount: 0,
 			skippedReasons: []
 		});
+		expect(
+			await t.query(api.esl.whiteSlips.listClassWhiteSlips, {
+				classId: newClassId,
+				semesterId: newSemesterId
+			})
+		).toMatchObject({ slips: [expect.objectContaining({ schoolStudentId: '10001' })] });
 		expect(
 			await t.query(api.esl.classroom.listDemerits, {
 				classId: newClassId,
 				semesterId: newSemesterId
 			})
-		).toHaveLength(2);
+		).toHaveLength(3);
 	});
 
 	it('skips unresolvable natural keys gracefully while restoring valid records', async () => {

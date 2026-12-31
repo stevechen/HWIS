@@ -16,7 +16,7 @@
 
 <div
 	data-testid="minigame.soccer-shot"
-	class="flex h-full min-h-0 w-full flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
+	class="flex size-full min-h-0 flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
 >
 	<div class="shrink-0">
 		<h2
@@ -39,14 +39,14 @@
 		class="grid min-h-0 w-full flex-1 grid-cols-3 gap-[clamp(14px,2vw,36px)] rounded-3xl border-4 border-white/85 bg-emerald-950/65 p-[clamp(14px,2vw,32px)] shadow-2xl backdrop-blur-xs"
 	>
 		{#each DIRECTIONS as label, idx (label)}
-			{@const isChosen = miniGame.chosenIndex === idx}
-			{@const isKeeper = revealed && miniGame.goalieDive === idx}
+			{const isChosen = $derived(miniGame.chosenIndex === idx)}
+			{const isKeeper = $derived(revealed && miniGame.goalieDive === idx)}
 			<button
 				type="button"
 				disabled={revealed}
 				data-testid={`soccer-dir-${idx}`}
 				onclick={() => onKick(idx)}
-				class="flex h-full min-h-0 w-full min-w-0 flex-col items-center justify-center gap-[clamp(10px,1.8dvh,24px)] overflow-hidden rounded-2xl border-4 border-slate-950 p-[clamp(14px,2vmin,28px)] font-black transition-all {revealed
+				class="flex size-full min-h-0 min-w-0 flex-col items-center justify-center gap-[clamp(10px,1.8dvh,24px)] overflow-hidden rounded-2xl border-4 border-slate-950 p-[clamp(14px,2vmin,28px)] font-black transition-all {revealed
 					? isChosen
 						? miniGame.scored
 							? 'bg-lime-400/95 text-slate-950 shadow-xl ring-4 ring-lime-200'

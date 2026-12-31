@@ -14,6 +14,7 @@
 	import * as Table from '$lib/components/ui/table';
 	import { Badge } from '$lib/components/ui/badge';
 	import { ArrowRight, Check, MoreHorizontal, UserPlus, UserRoundX } from '@lucide/svelte';
+	import EslAdminPageHeader from '$lib/components/esl/EslAdminPageHeader.svelte';
 	import ImportRoster from '$lib/components/esl/roster/ImportRoster.svelte';
 	import EnrollStudentDialog from './EnrollStudentDialog.svelte';
 	import MoveStudentDialog, { type PendingStudentMove } from './MoveStudentDialog.svelte';
@@ -206,31 +207,25 @@
 </script>
 
 <main class="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-8">
-	<header class="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
-		<div>
-			<p
-				class="text-xs font-semibold tracking-[0.16em] text-emerald-800 uppercase dark:text-emerald-200"
-			>
-				ESL · Administration
-			</p>
-			<h1 class="mt-2 text-3xl font-semibold tracking-tight">Students</h1>
-			<p class="text-muted-foreground mt-1 text-sm">
-				Enroll students, record transfers, and manage ESL class placement.
-			</p>
-		</div>
-		<div class="space-y-1">
-			<Label for="esl-students-year">School year</Label>
-			<NativeSelect.Root
-				id="esl-students-year"
-				value={selectedYear}
-				onchange={(event) => changeYear(event.currentTarget.value)}
-				data-testid="esl-admin-students.year"
-			>
-				{#each years as year (year)}<NativeSelect.Option value={year}>{year}</NativeSelect.Option
-					>{/each}
-			</NativeSelect.Root>
-		</div>
-	</header>
+	<EslAdminPageHeader
+		title="Students"
+		description="Enroll students, record transfers, and manage ESL class placement."
+	>
+		{#snippet actions()}
+			<div class="space-y-1">
+				<Label for="esl-students-year">School year</Label>
+				<NativeSelect.Root
+					id="esl-students-year"
+					value={selectedYear}
+					onchange={(event) => changeYear(event.currentTarget.value)}
+					data-testid="esl-admin-students.year"
+				>
+					{#each years as year (year)}<NativeSelect.Option value={year}>{year}</NativeSelect.Option
+						>{/each}
+				</NativeSelect.Root>
+			</div>
+		{/snippet}
+	</EslAdminPageHeader>
 
 	<section aria-label="Student actions" class="space-y-3">
 		<div class="flex flex-wrap items-center gap-2">

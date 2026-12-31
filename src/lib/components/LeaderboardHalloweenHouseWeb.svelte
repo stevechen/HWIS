@@ -250,8 +250,8 @@
 		class="relative z-10 mt-[1.5vh] grid min-h-0 w-full flex-1 grid-cols-1 items-stretch gap-[clamp(1rem,2.5vw,2.5rem)] sm:grid-cols-2 xl:grid-cols-4"
 	>
 		{#each sorted as h, i (h.house)}
-			{@const Crest = houseLogos[h.house as House]}
-			{@const a = ACCENT[h.house as House]}
+			{const Crest = $derived(houseLogos[h.house as House])}
+			{const a = $derived(ACCENT[h.house as House])}
 			<article
 				bind:this={cardEls[i]}
 				aria-label="{h.house}, rank {h.rank}, {toDisplayPoints(h.totalPoints)} points"
@@ -310,7 +310,7 @@
 					<!-- Axis legend: full names, like the default theme -->
 					<g font-size="8" font-weight="600" fill="#c7d2fe" fill-opacity="0.75">
 						{#each chartCats as cat, ci (cat)}
-							{@const la = webPoint(100, 100, webAngle(ci, chartCats.length), 72)}
+							{const la = $derived(webPoint(100, 100, webAngle(ci, chartCats.length), 72))}
 							<text x={la.x} y={la.y} text-anchor="middle" dominant-baseline="middle">
 								{cat}
 							</text>
@@ -333,7 +333,7 @@
 					{/each}
 					{#each WEB_RINGS as t, ri (t)}
 						{#each chartCats.keys() as ci (ci)}
-							{@const seg = webRingSegment(100, 100, 62, t, ci, h.rank + ri * 0.7)}
+							{const seg = $derived(webRingSegment(100, 100, 62, t, ci, h.rank + ri * 0.7))}
 							<path
 								d={seg.d}
 								fill="none"

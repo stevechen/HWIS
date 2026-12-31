@@ -232,9 +232,11 @@
 				{:else}
 					<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
 						{#each rewards as reward, index (reward.id)}
-							{@const shortage = reward.points - minBalance}
-							{@const blockLabel = rewardBlockLabel(reward)}
-							{@const canAfford = targets.length > 0 && blockLabel === null && shortage <= 0}
+							{const shortage = $derived(reward.points - minBalance)}
+							{const blockLabel = $derived(rewardBlockLabel(reward))}
+							{const canAfford = $derived(
+								targets.length > 0 && blockLabel === null && shortage <= 0
+							)}
 							<button
 								type="button"
 								disabled={busy || !canAfford}

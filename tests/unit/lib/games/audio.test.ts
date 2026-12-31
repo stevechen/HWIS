@@ -276,8 +276,296 @@ describe('Brawl Arena MP3 audio player', () => {
 		const uniqueCount = new Set(Object.values(ROAD_RUNNER_ASSETS.sfx)).size;
 		expect(uniqueCount).toBe(27);
 		preloadRoadRunnerSfx();
-		expect(MockAudio.instances.length - before).toBe(uniqueCount);
+		expect(MockAudio.instances.length - before).toBe(uniqueCount - 1);
+		expect(
+			MockAudio.instances.slice(before).some((a) => a.src === ROAD_RUNNER_ASSETS.sfx.roadRunnerBgm)
+		).toBe(false);
 		preloadRoadRunnerSfx();
-		expect(MockAudio.instances.length - before).toBe(uniqueCount);
+		expect(MockAudio.instances.length - before).toBe(uniqueCount - 1);
+	});
+
+	it('reuses idle preloaded HTMLAudioElements and creates extra elements for polyphony', async () => {
+		const { BRAWL_ASSETS } = await import('$lib/games/brawl-assets');
+		const { playSfx, preloadSfx } = await import('$lib/games/audio');
+
+		preloadSfx();
+		const preloadCount = MockAudio.instances.length;
+		const goalUrl = BRAWL_ASSETS.sfx.goal;
+		const preloadedGoal = MockAudio.instances.find((a) => a.src === goalUrl);
+		expect(preloadedGoal).toBeDefined();
+
+		// First play reuses the idle preloaded element
+		playSfx('goal');
+		expect(MockAudio.instances).toHaveLength(preloadCount);
+		expect(preloadedGoal?.play).toHaveBeenCalledTimes(1);
+
+		// Concurrent second play creates a new element for polyphony
+		playSfx('goal');
+		expect(MockAudio.instances).toHaveLength(preloadCount + 1);
+		const overlapGoal = MockAudio.instances[preloadCount];
+		expect(overlapGoal.src).toBe(goalUrl);
+		expect(overlapGoal.play).toHaveBeenCalledTimes(1);
+
+		// Once the preloaded element finishes, it becomes reusable again
+		preloadedGoal?.emit('ended');
+		playSfx('goal');
+		expect(MockAudio.instances).toHaveLength(preloadCount + 1);
+		expect(preloadedGoal?.play).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('Web Audio API SFX engine', () => {
+	class MockGainNode {
+		gain = { value: 1 };
+		connect = vi.fn();
+		disconnect = vi.fn();
+	}
+
+	class MockBufferSource {
+		buffer: unknown = null;
+		loop = false;
+		onended: (() => void) | null = null;
+		connect = vi.fn();
+		disconnect = vi.fn();
+		start = vi.fn();
+		stop = vi.fn(() => {
+			this.onended?.();
+		});
+	}
+
+	class MockAudioContext {
+		static instances: MockAudioContext[] = [];
+		state: 'running' | 'suspended' = 'running';
+		destination = {};
+		sources: MockBufferSource[] = [];
+		gains: MockGainNode[] = [];
+		resume = vi.fn(() => {
+			this.state = 'running';
+			return Promise.resolve();
+		});
+		decodeAudioData = vi.fn((buf: ArrayBuffer) => Promise.resolve({ byteLength: buf.byteLength }));
+		createBufferSource = vi.fn(() => {
+			const src = new MockBufferSource();
+			this.sources.push(src);
+			return src;
+		});
+		createGain = vi.fn(() => {
+			const gain = new MockGainNode();
+			this.gains.push(gain);
+			return gain;
+		});
+
+		constructor() {
+			MockAudioContext.instances.push(this);
+		}
+	}
+
+	const storageMap = new Map<string, string>();
+	const mockLocalStorage = {
+		getItem: vi.fn((key: string) => storageMap.get(key) ?? null),
+		setItem: vi.fn((key: string, value: string) => {
+			storageMap.set(key, value);
+		}),
+		removeItem: vi.fn((key: string) => {
+			storageMap.delete(key);
+		}),
+		clear: vi.fn(() => {
+			storageMap.clear();
+		})
+	};
+
+	const flushMicrotasks = async (turns = 40) => {
+		for (let i = 0; i < turns; i += 1) {
+			await Promise.resolve();
+		}
+	};
+
+	beforeEach(() => {
+		vi.resetModules();
+		MockAudio.instances = [];
+		MockAudioContext.instances = [];
+		storageMap.clear();
+		vi.clearAllMocks();
+		vi.stubGlobal('Audio', MockAudio);
+		vi.stubGlobal('AudioContext', MockAudioContext);
+		vi.stubGlobal('localStorage', mockLocalStorage);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it('preloads with max concurrency 4, deduplicates URLs, and skips Road Runner BGM', async () => {
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const resolvers: Array<() => void> = [];
+		const fetchedUrls: string[] = [];
+
+		const mockFetch = vi.fn((url: string) => {
+			fetchedUrls.push(url);
+			inFlight += 1;
+			maxInFlight = Math.max(maxInFlight, inFlight);
+			return new Promise<Response>((resolve) => {
+				resolvers.push(() => {
+					inFlight -= 1;
+					resolve(new Response(new ArrayBuffer(8), { status: 200 }));
+				});
+			});
+		});
+		vi.stubGlobal('fetch', mockFetch);
+
+		const { ROAD_RUNNER_ASSETS } = await import('$lib/games/road-runner-assets');
+		const { preloadAudioUrls, preloadRoadRunnerSfx } = await import('$lib/games/audio');
+
+		preloadRoadRunnerSfx();
+		preloadRoadRunnerSfx();
+		preloadAudioUrls([ROAD_RUNNER_ASSETS.sfx.dice]);
+
+		expect(inFlight).toBe(4);
+		expect(maxInFlight).toBe(4);
+
+		while (resolvers.length > 0) {
+			resolvers.shift()?.();
+			await flushMicrotasks();
+		}
+
+		expect(maxInFlight).toBe(4);
+		expect(fetchedUrls).toHaveLength(26);
+		expect(fetchedUrls).not.toContain(ROAD_RUNNER_ASSETS.sfx.roadRunnerBgm);
+		expect(new Set(fetchedUrls).size).toBe(26);
+	});
+
+	it('plays buffered SFX synchronously when AudioContext is running and updates live gain', async () => {
+		const mockFetch = vi.fn(() =>
+			Promise.resolve(new Response(new ArrayBuffer(8), { status: 200 }))
+		);
+		vi.stubGlobal('fetch', mockFetch);
+
+		const { playSfx, preloadSfx, saveAudioSettings, stopSfx } = await import('$lib/games/audio');
+
+		saveAudioSettings({ muted: false, volume: 0.8 });
+		preloadSfx();
+		await flushMicrotasks();
+
+		const ctx = MockAudioContext.instances[0];
+		const beforeSources = ctx.sources.length;
+		playSfx('goal');
+		// Started synchronously without awaiting microtasks
+		expect(ctx.sources.length).toBe(beforeSources + 1);
+		expect(ctx.sources[beforeSources].start).toHaveBeenCalledWith(0);
+		expect(ctx.gains[beforeSources].gain.value).toBeCloseTo(0.8, 5);
+
+		saveAudioSettings({ muted: false, volume: 0.25 });
+		expect(ctx.gains[beforeSources].gain.value).toBeCloseTo(0.25, 5);
+
+		stopSfx('goal');
+		expect(ctx.sources[beforeSources].stop).toHaveBeenCalledTimes(1);
+	});
+
+	it('calls ctx.resume() synchronously inside playSfx when AudioContext is suspended', async () => {
+		let resolveFetch: ((res: Response) => void) | undefined;
+		const mockFetch = vi.fn(
+			() =>
+				new Promise<Response>((resolve) => {
+					resolveFetch = resolve;
+				})
+		);
+		vi.stubGlobal('fetch', mockFetch);
+
+		const { playSfx } = await import('$lib/games/audio');
+
+		// Instantiate and force suspended state before play
+		const origCtor = MockAudioContext;
+		class SuspendedAudioContext extends origCtor {
+			constructor() {
+				super();
+				this.state = 'suspended';
+			}
+		}
+		vi.stubGlobal('AudioContext', SuspendedAudioContext);
+
+		playSfx('goal');
+		const ctx = MockAudioContext.instances[0];
+		// Must be called synchronously before fetch resolves!
+		expect(ctx.resume).toHaveBeenCalledTimes(1);
+
+		resolveFetch?.(new Response(new ArrayBuffer(8), { status: 200 }));
+		await flushMicrotasks();
+		expect(ctx.sources).toHaveLength(1);
+		expect(ctx.sources[0].start).toHaveBeenCalledWith(0);
+	});
+
+	it('cancels in-flight loads when muted/stopped and skips stale one-shot SFX', async () => {
+		vi.useFakeTimers();
+		let resolveCancelled: ((res: Response) => void) | undefined;
+		let resolveStale: ((res: Response) => void) | undefined;
+		let callCount = 0;
+		const mockFetch = vi.fn(() => {
+			callCount += 1;
+			return new Promise<Response>((resolve) => {
+				if (callCount === 1) resolveCancelled = resolve;
+				else resolveStale = resolve;
+			});
+		});
+		vi.stubGlobal('fetch', mockFetch);
+
+		const { playAudioClip, saveAudioSettings, stopAudioClip } = await import('$lib/games/audio');
+
+		// Cancel in-flight clip via stopAudioClip
+		playAudioClip('cancel-me', '/cancel.mp3');
+		stopAudioClip('cancel-me');
+		resolveCancelled?.(new Response(new ArrayBuffer(8), { status: 200 }));
+		await flushMicrotasks();
+		expect(MockAudioContext.instances[0].sources).toHaveLength(0);
+
+		// Cancel in-flight clip via mute
+		playAudioClip('stale-me', '/stale.mp3');
+		saveAudioSettings({ muted: true, volume: 0.7 });
+		saveAudioSettings({ muted: false, volume: 0.7 });
+		resolveStale?.(new Response(new ArrayBuffer(8), { status: 200 }));
+		await flushMicrotasks();
+		expect(MockAudioContext.instances[0].sources).toHaveLength(0);
+
+		// Stale one-shot (> 1500ms) is skipped
+		let resolveDelayed: ((res: Response) => void) | undefined;
+		mockFetch.mockImplementationOnce(
+			() =>
+				new Promise<Response>((resolve) => {
+					resolveDelayed = resolve;
+				})
+		);
+		playAudioClip('delayed', '/delayed.mp3');
+		vi.advanceTimersByTime(1600);
+		resolveDelayed?.(new Response(new ArrayBuffer(8), { status: 200 }));
+		await flushMicrotasks();
+		expect(MockAudioContext.instances[0].sources).toHaveLength(0);
+		expect(MockAudio.instances).toHaveLength(0);
+	});
+
+	it('falls back to HTMLAudioElement when decodeAudioData fails', async () => {
+		const mockFetch = vi.fn(() =>
+			Promise.resolve(new Response(new ArrayBuffer(8), { status: 200 }))
+		);
+		vi.stubGlobal('fetch', mockFetch);
+
+		class FailingDecodeAudioContext extends MockAudioContext {
+			override decodeAudioData = vi.fn(() => Promise.reject(new Error('decode failed')));
+		}
+		vi.stubGlobal('AudioContext', FailingDecodeAudioContext);
+
+		const { playAudioClip } = await import('$lib/games/audio');
+		playAudioClip('bad', '/bad.mp3');
+		await flushMicrotasks();
+
+		expect(MockAudioContext.instances[0].sources).toHaveLength(0);
+		expect(MockAudio.instances).toHaveLength(1);
+		expect(MockAudio.instances[0].src).toBe('/bad.mp3');
+		expect(MockAudio.instances[0].play).toHaveBeenCalledTimes(1);
+
+		// Subsequent calls bypass failed Web Audio decode and go straight to HTMLAudioElement
+		playAudioClip('bad', '/bad.mp3');
+		expect(mockFetch).toHaveBeenCalledTimes(1);
+		expect(MockAudio.instances).toHaveLength(2);
 	});
 });

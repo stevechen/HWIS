@@ -434,7 +434,7 @@
 				class="max-w-md rounded-lg border border-red-200 bg-red-50 p-8 dark:border-red-800 dark:bg-red-900/20"
 			>
 				<svg
-					class="mx-auto mb-4 h-12 w-12 text-red-400"
+					class="mx-auto mb-4 size-12 text-red-400"
 					fill="none"
 					viewBox="0 0 24 24"
 					stroke="currentColor"

@@ -73,7 +73,7 @@
 
 <div
 	data-testid="minigame.spin-wheel"
-	class="grid h-full min-h-0 w-full flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] items-center gap-[clamp(16px,3vw,56px)]"
+	class="grid size-full min-h-0 flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] items-center gap-[clamp(16px,3vw,56px)]"
 >
 	<div class="flex h-full min-h-0 items-center justify-center">
 		<div class="relative flex max-h-full max-w-full items-center justify-center">
@@ -90,8 +90,8 @@
 			>
 				<circle cx="150" cy="150" r="146" fill="#0f172a" stroke="#fde047" stroke-width="6" />
 				{#each miniGame.wedges as wedge, idx (idx)}
-					{@const iconPos = wedgePos(idx, wedgeCount, 66)}
-					{@const textPos = wedgePos(idx, wedgeCount, 110)}
+					{const iconPos = $derived(wedgePos(idx, wedgeCount, 66))}
+					{const textPos = $derived(wedgePos(idx, wedgeCount, 110))}
 					<path
 						d={slicePath(idx, wedgeCount)}
 						fill={SLICE_COLORS[idx % SLICE_COLORS.length]}

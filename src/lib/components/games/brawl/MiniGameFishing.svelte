@@ -16,14 +16,14 @@
 </script>
 
 {#snippet spotCard(spot: RewardEffect, idx: number)}
-	{@const isPicked = miniGame.pickedIndex === idx}
-	{@const isHazard = spot.kind === 'points' && spot.delta < 0}
+	{const isPicked = $derived(miniGame.pickedIndex === idx)}
+	{const isHazard = $derived(spot.kind === 'points' && spot.delta < 0)}
 	<button
 		type="button"
 		disabled={revealed}
 		data-testid={`fishing-spot-${LETTERS[idx]}`}
 		onclick={() => onCast(idx)}
-		class="relative flex h-full min-h-0 w-full min-w-0 flex-col items-center justify-center gap-[clamp(6px,1.2dvh,16px)] overflow-hidden rounded-2xl border-4 p-[clamp(8px,1.2vmin,18px)] font-black transition-all {revealed
+		class="relative flex size-full min-h-0 min-w-0 flex-col items-center justify-center gap-[clamp(6px,1.2dvh,16px)] overflow-hidden rounded-2xl border-4 p-[clamp(8px,1.2vmin,18px)] font-black transition-all {revealed
 			? isPicked
 				? 'border-slate-950 bg-cyan-300/95 text-slate-950 shadow-xl ring-4 ring-white'
 				: 'border-cyan-700/80 bg-cyan-950/90 text-cyan-50'
@@ -62,7 +62,7 @@
 
 <div
 	data-testid="minigame.fishing"
-	class="flex h-full min-h-0 w-full flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
+	class="flex size-full min-h-0 flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
 >
 	<div class="shrink-0">
 		<h2

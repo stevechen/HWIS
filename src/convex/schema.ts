@@ -1359,10 +1359,23 @@ export default defineSchema({
 		semesterId: v.id('esl_semesters'),
 		studentId: v.id('esl_students'),
 		schoolStudentId: v.string(),
-		trigger: v.union(v.literal('noBook'), v.literal('noHw')),
+		trigger: v.union(v.literal('noBook'), v.literal('noHw'), v.literal('manual')),
 		kind: v.union(v.literal('point'), v.literal('official')),
 		consumedDates: v.array(v.string()),
+		reasons: v.optional(
+			v.array(
+				v.object({
+					code: v.optional(v.string()),
+					en: v.string(),
+					zh: v.optional(v.string())
+				})
+			)
+		),
+		incidentDate: v.optional(v.string()),
+		period: v.optional(v.number()),
 		note: v.optional(v.string()),
+		printStatus: v.optional(v.union(v.literal('queued'), v.literal('printed'))),
+		printedAt: v.optional(v.number()),
 		issuedAt: v.number(),
 		issuedBy: v.id('users'),
 		revokedAt: v.optional(v.number()),
@@ -1372,6 +1385,40 @@ export default defineSchema({
 	})
 		.index('by_class_semester', ['classId', 'semesterId'])
 		.index('by_class_semester_student', ['classId', 'semesterId', 'studentId'])
+		.index('by_class_printStatus', ['classId', 'printStatus'])
+		.index('by_semester', ['semesterId'])
+		.index('by_e2eTag', ['e2eTag']),
+	esl_communication_slips: defineTable({
+		classId: v.id('esl_classes'),
+		semesterId: v.id('esl_semesters'),
+		studentId: v.id('esl_students'),
+		schoolStudentId: v.string(),
+		assignmentCode: v.union(
+			v.literal('recording'),
+			v.literal('passport'),
+			v.literal('workbook'),
+			v.literal('exam'),
+			v.literal('speech'),
+			v.literal('worksheet'),
+			v.literal('custom')
+		),
+		assignmentEn: v.string(),
+		assignmentZh: v.string(),
+		statusCode: v.union(v.literal('0'), v.literal('1')),
+		assignedDate: v.string(),
+		dueDate: v.string(),
+		lateDate: v.string(),
+		printStatus: v.union(v.literal('queued'), v.literal('printed')),
+		printedAt: v.optional(v.number()),
+		createdAt: v.number(),
+		createdBy: v.id('users'),
+		updatedAt: v.number(),
+		updatedBy: v.id('users'),
+		e2eTag: v.optional(v.string())
+	})
+		.index('by_class_semester', ['classId', 'semesterId'])
+		.index('by_class_semester_student', ['classId', 'semesterId', 'studentId'])
+		.index('by_class_printStatus', ['classId', 'printStatus'])
 		.index('by_semester', ['semesterId'])
 		.index('by_e2eTag', ['e2eTag']),
 	esl_classroom_settings: defineTable({
@@ -1441,6 +1488,15 @@ export default defineSchema({
 		userId: v.id('users'),
 		shortcuts: v.record(v.string(), v.string()),
 		classroomViewMode: v.optional(v.union(v.literal('3d'), v.literal('grid'))),
+		customViolationReasons: v.optional(
+			v.array(
+				v.object({
+					id: v.string(),
+					en: v.string(),
+					zh: v.optional(v.string())
+				})
+			)
+		),
 		updatedAt: v.number(),
 		e2eTag: v.optional(v.string())
 	})

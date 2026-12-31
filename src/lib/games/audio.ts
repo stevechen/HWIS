@@ -9,15 +9,31 @@ export type AudioSettings = {
 	volume: number;
 };
 
+export type AudioClipOptions = {
+	loop?: boolean;
+	volumeScale?: number;
+};
+
 type ActiveAudioEntry = {
 	name: GameSfxName;
 	audio: HTMLAudioElement;
+	cleanup: () => void;
 };
 
 type ActiveAudioClipEntry = {
 	key: string;
 	audio: HTMLAudioElement;
 	volumeScale: number;
+	cleanup: () => void;
+};
+
+type WebAudioMeta = { kind: 'brawl'; name: GameSfxName } | { kind: 'clip'; key: string };
+
+type ActiveWebAudioEntry = WebAudioMeta & {
+	volumeScale: number;
+	gainNode: GainNode | null;
+	source: AudioBufferSourceNode | null;
+	cancelled: boolean;
 };
 
 type ActiveBgmEntry = {
@@ -28,10 +44,22 @@ type ActiveBgmEntry = {
 const STORAGE_KEY = 'hwis:games-audio';
 const BGM_VOLUME_SCALE = 0.32;
 const ROAD_RUNNER_CLIP_KEY_PREFIX = 'road-runner:';
+const MAX_PRELOAD_CONCURRENCY = 4;
+const STALE_SFX_MS = 1500;
 
 const preloadedAudios = new Map<string, HTMLAudioElement>();
+const activeHtmlElements = new Set<HTMLAudioElement>();
 const activeAudios = new Set<ActiveAudioEntry>();
 const activeClips = new Set<ActiveAudioClipEntry>();
+const activeWebAudios = new Set<ActiveWebAudioEntry>();
+const decodedBuffers = new Map<string, AudioBuffer>();
+const bufferLoads = new Map<string, Promise<AudioBuffer | null>>();
+const failedBufferUrls = new Set<string>();
+const preloadQueue: string[] = [];
+const queuedPreloadUrls = new Set<string>();
+let activePreloadCount = 0;
+let audioCtx: AudioContext | null = null;
+let gestureUnlockRegistered = false;
 let activeBgm: ActiveBgmEntry | null = null;
 let settings: AudioSettings = loadAudioSettings();
 
@@ -49,14 +77,319 @@ function clampVolume(volume: number): number {
 	return Math.min(1, Math.max(0, volume));
 }
 
-function stopClipEntry(entry: ActiveAudioClipEntry): void {
-	activeClips.delete(entry);
+function normalizeVolumeScale(scale: number | undefined): number {
+	return typeof scale === 'number' && Number.isFinite(scale) ? Math.max(0, scale) : 1;
+}
+
+function getAudioContextConstructor(): typeof AudioContext | null {
+	if (!browser || typeof globalThis === 'undefined') return null;
+	if (typeof globalThis.AudioContext === 'function') return globalThis.AudioContext;
+	const withWebkit = globalThis as typeof globalThis & {
+		webkitAudioContext?: typeof AudioContext;
+	};
+	return typeof withWebkit.webkitAudioContext === 'function' ? withWebkit.webkitAudioContext : null;
+}
+
+function unlockAudioContext(): void {
+	if (!audioCtx || audioCtx.state !== 'suspended' || settings.muted || settings.volume <= 0) {
+		return;
+	}
+	void Promise.resolve(audioCtx.resume()).catch(() => {
+		// Ignore resume rejections outside a valid user gesture.
+	});
+}
+
+function registerGestureUnlock(): void {
+	if (!browser || gestureUnlockRegistered || typeof window === 'undefined') return;
+	gestureUnlockRegistered = true;
+	const opts: AddEventListenerOptions = { capture: true, passive: true };
+	window.addEventListener('pointerdown', unlockAudioContext, opts);
+	window.addEventListener('keydown', unlockAudioContext, opts);
+	window.addEventListener('touchstart', unlockAudioContext, opts);
+}
+
+function getAudioContext(): AudioContext | null {
+	const Ctor = getAudioContextConstructor();
+	if (!Ctor) return null;
+	if (!audioCtx) {
+		try {
+			audioCtx = new Ctor();
+		} catch {
+			return null;
+		}
+	}
+	registerGestureUnlock();
+	return audioCtx;
+}
+
+function loadAudioBuffer(url: string, ctx: AudioContext): Promise<AudioBuffer | null> {
+	const cached = decodedBuffers.get(url);
+	if (cached) return Promise.resolve(cached);
+	if (failedBufferUrls.has(url)) return Promise.resolve(null);
+	const existing = bufferLoads.get(url);
+	if (existing) return existing;
+
+	const promise = (async (): Promise<AudioBuffer | null> => {
+		try {
+			const res = await fetch(url, { credentials: 'same-origin' });
+			if (!res.ok) {
+				bufferLoads.delete(url);
+				return null;
+			}
+			const arrayBuffer = await res.arrayBuffer();
+			try {
+				const decoded = await ctx.decodeAudioData(arrayBuffer);
+				decodedBuffers.set(url, decoded);
+				bufferLoads.delete(url);
+				return decoded;
+			} catch {
+				failedBufferUrls.add(url);
+				bufferLoads.delete(url);
+				return null;
+			}
+		} catch {
+			bufferLoads.delete(url);
+			return null;
+		}
+	})();
+
+	bufferLoads.set(url, promise);
+	return promise;
+}
+
+function pumpPreloadQueue(): void {
+	const ctx = getAudioContext();
+	if (!ctx || typeof fetch !== 'function') {
+		preloadQueue.length = 0;
+		queuedPreloadUrls.clear();
+		return;
+	}
+	while (activePreloadCount < MAX_PRELOAD_CONCURRENCY && preloadQueue.length > 0) {
+		const url = preloadQueue.shift();
+		if (!url) continue;
+		queuedPreloadUrls.delete(url);
+		if (decodedBuffers.has(url) || failedBufferUrls.has(url) || bufferLoads.has(url)) {
+			continue;
+		}
+		activePreloadCount += 1;
+		void loadAudioBuffer(url, ctx).finally(() => {
+			activePreloadCount -= 1;
+			pumpPreloadQueue();
+		});
+	}
+}
+
+function stopWebAudioEntry(entry: ActiveWebAudioEntry): void {
+	entry.cancelled = true;
+	activeWebAudios.delete(entry);
+	if (entry.source) {
+		entry.source.onended = null;
+		try {
+			entry.source.stop();
+		} catch {
+			// Ignore already-stopped source nodes.
+		}
+		try {
+			entry.source.disconnect();
+		} catch {
+			// Ignore node disconnect failures.
+		}
+		entry.source = null;
+	}
+	if (entry.gainNode) {
+		try {
+			entry.gainNode.disconnect();
+		} catch {
+			// Ignore node disconnect failures.
+		}
+		entry.gainNode = null;
+	}
+}
+
+function startWebAudioBuffer(
+	ctx: AudioContext,
+	entry: ActiveWebAudioEntry,
+	buffer: AudioBuffer,
+	loop: boolean
+): void {
+	const source = ctx.createBufferSource();
+	const gainNode = ctx.createGain();
+	source.buffer = buffer;
+	source.loop = loop;
+	gainNode.gain.value = clampVolume(settings.volume * entry.volumeScale);
+	source.connect(gainNode);
+	gainNode.connect(ctx.destination);
+	entry.source = source;
+	entry.gainNode = gainNode;
+	source.onended = () => {
+		if (entry.source !== source) return;
+		stopWebAudioEntry(entry);
+	};
+	source.start(0);
+}
+
+function stopHtmlEntry(entry: ActiveAudioEntry): void {
+	entry.cleanup();
 	try {
 		entry.audio.pause();
 		entry.audio.currentTime = 0;
 	} catch {
 		// Ignore media element reset failures.
 	}
+}
+
+function stopClipEntry(entry: ActiveAudioClipEntry): void {
+	entry.cleanup();
+	try {
+		entry.audio.pause();
+		entry.audio.currentTime = 0;
+	} catch {
+		// Ignore media element reset failures.
+	}
+}
+
+function acquireHtmlAudio(url: string): HTMLAudioElement {
+	const preloaded = preloadedAudios.get(url);
+	if (preloaded && !activeHtmlElements.has(preloaded)) {
+		try {
+			preloaded.currentTime = 0;
+		} catch {
+			// Ignore reset failures on unloaded media elements.
+		}
+		return preloaded;
+	}
+	return new Audio(url);
+}
+
+function playHtmlAudioFallback(
+	meta: WebAudioMeta,
+	url: string,
+	loop: boolean,
+	volumeScale: number
+): void {
+	if (!browser || settings.muted || settings.volume <= 0 || typeof Audio === 'undefined') return;
+
+	try {
+		const audio = acquireHtmlAudio(url);
+		audio.loop = loop;
+		audio.volume = clampVolume(settings.volume * volumeScale);
+		if (meta.kind === 'brawl') {
+			const entry: ActiveAudioEntry = {
+				name: meta.name,
+				audio,
+				cleanup: () => {}
+			};
+			const cleanup = () => {
+				activeAudios.delete(entry);
+				activeHtmlElements.delete(audio);
+				audio.removeEventListener?.('ended', cleanup);
+				audio.removeEventListener?.('error', cleanup);
+				audio.removeEventListener?.('pause', cleanup);
+			};
+			entry.cleanup = cleanup;
+			audio.addEventListener?.('ended', cleanup, { once: true });
+			audio.addEventListener?.('error', cleanup, { once: true });
+			audio.addEventListener?.('pause', cleanup, { once: true });
+			activeAudios.add(entry);
+			activeHtmlElements.add(audio);
+			void Promise.resolve(audio.play()).catch(() => {
+				cleanup();
+			});
+		} else {
+			const entry: ActiveAudioClipEntry = {
+				key: meta.key,
+				audio,
+				volumeScale,
+				cleanup: () => {}
+			};
+			const cleanup = () => {
+				activeClips.delete(entry);
+				activeHtmlElements.delete(audio);
+				audio.removeEventListener?.('ended', cleanup);
+				audio.removeEventListener?.('error', cleanup);
+				audio.removeEventListener?.('pause', cleanup);
+			};
+			entry.cleanup = cleanup;
+			audio.addEventListener?.('ended', cleanup, { once: true });
+			audio.addEventListener?.('error', cleanup, { once: true });
+			audio.addEventListener?.('pause', cleanup, { once: true });
+			activeClips.add(entry);
+			activeHtmlElements.add(audio);
+			void Promise.resolve(audio.play()).catch(() => {
+				cleanup();
+			});
+		}
+	} catch {
+		// Ignore autoplay or unsupported audio errors in restricted/headless environments.
+	}
+}
+
+function playSfxInternal(meta: WebAudioMeta, url: string, opts?: AudioClipOptions): void {
+	if (!browser || settings.muted || settings.volume <= 0) return;
+
+	const loop = Boolean(opts?.loop);
+	const volumeScale = normalizeVolumeScale(opts?.volumeScale);
+	const ctx = getAudioContext();
+
+	if (ctx && typeof fetch === 'function' && !failedBufferUrls.has(url)) {
+		const entry: ActiveWebAudioEntry = {
+			...meta,
+			volumeScale,
+			gainNode: null,
+			source: null,
+			cancelled: false
+		};
+		activeWebAudios.add(entry);
+
+		const cachedBuffer = decodedBuffers.get(url);
+		if (cachedBuffer && ctx.state === 'running') {
+			try {
+				startWebAudioBuffer(ctx, entry, cachedBuffer, loop);
+				return;
+			} catch {
+				stopWebAudioEntry(entry);
+				playHtmlAudioFallback(meta, url, loop, volumeScale);
+				return;
+			}
+		}
+
+		// Resume synchronously inside the user gesture before awaiting fetch/decode.
+		const resumePromise =
+			ctx.state === 'suspended'
+				? Promise.resolve(ctx.resume()).catch(() => undefined)
+				: Promise.resolve();
+		const requestedAt = Date.now();
+		const bufferPromise = cachedBuffer ? Promise.resolve(cachedBuffer) : loadAudioBuffer(url, ctx);
+
+		void Promise.all([bufferPromise, resumePromise]).then(([buffer]) => {
+			if (entry.cancelled || settings.muted || settings.volume <= 0) {
+				stopWebAudioEntry(entry);
+				return;
+			}
+			if (!buffer) {
+				activeWebAudios.delete(entry);
+				playHtmlAudioFallback(meta, url, loop, volumeScale);
+				return;
+			}
+			if (!loop && Date.now() - requestedAt > STALE_SFX_MS) {
+				stopWebAudioEntry(entry);
+				return;
+			}
+			if (ctx.state !== 'running') {
+				stopWebAudioEntry(entry);
+				return;
+			}
+			try {
+				startWebAudioBuffer(ctx, entry, buffer, loop);
+			} catch {
+				stopWebAudioEntry(entry);
+				playHtmlAudioFallback(meta, url, loop, volumeScale);
+			}
+		});
+		return;
+	}
+
+	playHtmlAudioFallback(meta, url, loop, volumeScale);
 }
 
 export function loadAudioSettings(): AudioSettings {
@@ -91,6 +424,14 @@ export function saveAudioSettings(next: AudioSettings): void {
 				// Ignore media element volume assignment failures.
 			}
 		}
+		for (const entry of activeWebAudios) {
+			if (!entry.gainNode) continue;
+			try {
+				entry.gainNode.gain.value = clampVolume(normalized.volume * entry.volumeScale);
+			} catch {
+				// Ignore Web Audio gain assignment failures.
+			}
+		}
 		if (activeBgm) {
 			try {
 				activeBgm.audio.volume = clampVolume(normalized.volume * BGM_VOLUME_SCALE);
@@ -108,8 +449,27 @@ export function saveAudioSettings(next: AudioSettings): void {
 }
 
 export function preloadAudioUrls(urls: readonly string[]): void {
-	if (!browser || typeof Audio === 'undefined') return;
-	for (const url of new Set(urls)) {
+	if (!browser) return;
+	const uniqueUrls = [...new Set(urls)];
+	const ctx = getAudioContext();
+	if (ctx && typeof fetch === 'function') {
+		for (const url of uniqueUrls) {
+			if (
+				decodedBuffers.has(url) ||
+				failedBufferUrls.has(url) ||
+				bufferLoads.has(url) ||
+				queuedPreloadUrls.has(url)
+			) {
+				continue;
+			}
+			preloadQueue.push(url);
+			queuedPreloadUrls.add(url);
+		}
+		pumpPreloadQueue();
+		return;
+	}
+	if (typeof Audio === 'undefined') return;
+	for (const url of uniqueUrls) {
 		if (preloadedAudios.has(url)) continue;
 		try {
 			const audio = new Audio(url);
@@ -127,19 +487,19 @@ export function preloadSfx(): void {
 }
 
 export function preloadRoadRunnerSfx(): void {
-	preloadAudioUrls(Object.values(ROAD_RUNNER_ASSETS.sfx));
+	const bgmUrl = ROAD_RUNNER_ASSETS.sfx.roadRunnerBgm;
+	preloadAudioUrls(Object.values(ROAD_RUNNER_ASSETS.sfx).filter((url) => url !== bgmUrl));
 }
 
 export function stopSfx(name?: GameSfxName): void {
 	for (const entry of activeAudios) {
 		if (name !== undefined && entry.name !== name) continue;
-		activeAudios.delete(entry);
-		try {
-			entry.audio.pause();
-			entry.audio.currentTime = 0;
-		} catch {
-			// Ignore media element reset failures.
-		}
+		stopHtmlEntry(entry);
+	}
+	for (const entry of activeWebAudios) {
+		if (entry.kind !== 'brawl') continue;
+		if (name !== undefined && entry.name !== name) continue;
+		stopWebAudioEntry(entry);
 	}
 }
 
@@ -147,6 +507,11 @@ export function stopAudioClip(key?: string): void {
 	for (const entry of activeClips) {
 		if (key !== undefined && entry.key !== key) continue;
 		stopClipEntry(entry);
+	}
+	for (const entry of activeWebAudios) {
+		if (entry.kind !== 'clip') continue;
+		if (key !== undefined && entry.key !== key) continue;
+		stopWebAudioEntry(entry);
 	}
 }
 
@@ -156,63 +521,18 @@ export function stopAllSfx(): void {
 }
 
 /**
- * MP3 sound effect player backed by the swappable `BRAWL_ASSETS.sfx` manifest.
+ * Sound effect player backed by the swappable `BRAWL_ASSETS.sfx` manifest.
  */
 export function playSfx(name: GameSfxName): void {
-	if (!browser || settings.muted || settings.volume <= 0 || typeof Audio === 'undefined') return;
-
-	try {
-		const audio = new Audio(BRAWL_ASSETS.sfx[name]);
-		audio.volume = settings.volume;
-		const entry: ActiveAudioEntry = { name, audio };
-		const cleanup = () => {
-			activeAudios.delete(entry);
-		};
-		audio.addEventListener?.('ended', cleanup, { once: true });
-		audio.addEventListener?.('error', cleanup, { once: true });
-		audio.addEventListener?.('pause', cleanup, { once: true });
-		activeAudios.add(entry);
-		void Promise.resolve(audio.play()).catch(() => {
-			activeAudios.delete(entry);
-		});
-	} catch {
-		// Ignore autoplay or unsupported audio errors in restricted/headless environments.
-	}
+	playSfxInternal({ kind: 'brawl', name }, BRAWL_ASSETS.sfx[name]);
 }
 
-export function playAudioClip(
-	key: string,
-	url: string,
-	opts?: { loop?: boolean; volumeScale?: number }
-): void {
-	if (!browser || settings.muted || settings.volume <= 0 || typeof Audio === 'undefined') return;
-
-	const volumeScale =
-		typeof opts?.volumeScale === 'number' && Number.isFinite(opts.volumeScale)
-			? Math.max(0, opts.volumeScale)
-			: 1;
-
-	try {
-		const audio = new Audio(url);
-		audio.loop = Boolean(opts?.loop);
-		audio.volume = clampVolume(settings.volume * volumeScale);
-		const entry: ActiveAudioClipEntry = { key, audio, volumeScale };
-		const cleanup = () => {
-			activeClips.delete(entry);
-		};
-		audio.addEventListener?.('ended', cleanup, { once: true });
-		audio.addEventListener?.('error', cleanup, { once: true });
-		activeClips.add(entry);
-		void Promise.resolve(audio.play()).catch(() => {
-			activeClips.delete(entry);
-		});
-	} catch {
-		// Ignore autoplay or unsupported audio errors in restricted/headless environments.
-	}
+export function playAudioClip(key: string, url: string, opts?: AudioClipOptions): void {
+	playSfxInternal({ kind: 'clip', key }, url, opts);
 }
 
-export function playRoadRunnerSfx(name: RoadRunnerSfxName): void {
-	playAudioClip(`${ROAD_RUNNER_CLIP_KEY_PREFIX}${name}`, ROAD_RUNNER_ASSETS.sfx[name]);
+export function playRoadRunnerSfx(name: RoadRunnerSfxName, opts?: AudioClipOptions): void {
+	playAudioClip(`${ROAD_RUNNER_CLIP_KEY_PREFIX}${name}`, ROAD_RUNNER_ASSETS.sfx[name], opts);
 }
 
 export function stopRoadRunnerSfx(name?: RoadRunnerSfxName): void {
@@ -223,6 +543,10 @@ export function stopRoadRunnerSfx(name?: RoadRunnerSfxName): void {
 	for (const entry of activeClips) {
 		if (!entry.key.startsWith(ROAD_RUNNER_CLIP_KEY_PREFIX)) continue;
 		stopClipEntry(entry);
+	}
+	for (const entry of activeWebAudios) {
+		if (entry.kind !== 'clip' || !entry.key.startsWith(ROAD_RUNNER_CLIP_KEY_PREFIX)) continue;
+		stopWebAudioEntry(entry);
 	}
 }
 

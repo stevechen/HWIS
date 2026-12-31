@@ -91,7 +91,6 @@
 		clearZip();
 		moving = false;
 		facingLeft = false;
-		playRoadRunnerSfx('meepMeep');
 		onArrivalComplete?.();
 	}
 
@@ -242,7 +241,7 @@
 	<!-- Layer 2b: interactive reachable stops while moving -->
 	{#if movingPhase}
 		{#each movingPhase.reachableNodes as nodeId (nodeId)}
-			{@const node = NODE_BY_ID.get(nodeId)}
+			{const node = $derived(NODE_BY_ID.get(nodeId))}
 			{#if node}
 				<button
 					type="button"
@@ -295,11 +294,11 @@
 
 	<!-- Layer 3: active canyon items (above the cliff mask for easy visibility/clicking) -->
 	{#each gameState.items as item (item.id)}
-		{@const node = NODE_BY_ID.get(item.nodeId)}
+		{const node = $derived(NODE_BY_ID.get(item.nodeId))}
 		{#if node}
-			{@const itemX = ((node.itemX ?? node.x) / ROAD_RUNNER_MAP_WIDTH) * 100}
-			{@const itemY = ((node.itemY ?? node.y) / ROAD_RUNNER_MAP_HEIGHT) * 100}
-			{@const canCollect = movingPhase !== null && reachableSet.has(item.nodeId)}
+			{const itemX = $derived(((node.itemX ?? node.x) / ROAD_RUNNER_MAP_WIDTH) * 100)}
+			{const itemY = $derived(((node.itemY ?? node.y) / ROAD_RUNNER_MAP_HEIGHT) * 100)}
+			{const canCollect = $derived(movingPhase !== null && reachableSet.has(item.nodeId))}
 			{#if canCollect}
 				<button
 					type="button"

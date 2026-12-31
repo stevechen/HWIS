@@ -279,29 +279,34 @@
 					{week.weekIndex}
 				</div>
 				{#each week.days.filter((day) => !day.isWeekend) as day, col (day.date)}
-					{@const isHighlighted = highlight.has(day.date)}
-					{@const isDisabled = disabled.has(day.date)}
-					{@const clickable =
+					{const isHighlighted = $derived(highlight.has(day.date))}
+					{const isDisabled = $derived(disabled.has(day.date))}
+					{const clickable = $derived(
 						interactive &&
-						day.inRange &&
-						!day.isWeekend &&
-						(clickableChips || (day.offName === null && day.examLabel === null)) &&
-						!isDisabled}
-					{@const cellTitle = isDisabled
-						? day.examLabel !== null
-							? `${day.date} is set in ${day.examLabel} — pick a free day`
-							: (disabledTooltips[day.date] ?? `${day.date} is not pickable — pick a free day`)
-						: (day.offName ?? day.examLabel ?? day.date)}
-					{@const placement = `grid-column: ${3 + col}; grid-row: ${row + 2};`}
-					{@const box = `flex min-h-11 w-full flex-col items-stretch justify-start overflow-hidden px-1 py-1 text-[11px] leading-tight ${cellTone(
-						day.isWeekend,
-						day.inRange,
-						day.offName !== null,
-						day.examLabel !== null,
-						isHighlighted,
-						oldHighlight.has(day.date),
+							day.inRange &&
+							!day.isWeekend &&
+							(clickableChips || (day.offName === null && day.examLabel === null)) &&
+							!isDisabled
+					)}
+					{const cellTitle = $derived(
 						isDisabled
-					)} ${row === 0 ? 'border-t' : ''} ${col === 0 ? 'border-l' : ''}`}
+							? day.examLabel !== null
+								? `${day.date} is set in ${day.examLabel} — pick a free day`
+								: (disabledTooltips[day.date] ?? `${day.date} is not pickable — pick a free day`)
+							: (day.offName ?? day.examLabel ?? day.date)
+					)}
+					{const placement = $derived(`grid-column: ${3 + col}; grid-row: ${row + 2};`)}
+					{const box = $derived(
+						`flex min-h-11 w-full flex-col items-stretch justify-start overflow-hidden px-1 py-1 text-[11px] leading-tight ${cellTone(
+							day.isWeekend,
+							day.inRange,
+							day.offName !== null,
+							day.examLabel !== null,
+							isHighlighted,
+							oldHighlight.has(day.date),
+							isDisabled
+						)} ${row === 0 ? 'border-t' : ''} ${col === 0 ? 'border-l' : ''}`
+					)}
 					{#if interactive}
 						<button
 							type="button"

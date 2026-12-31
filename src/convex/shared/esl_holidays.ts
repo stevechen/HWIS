@@ -265,3 +265,28 @@ export function parseHolidayCsv(csvText: string): HolidayCsvRow[] {
 	}
 	return rows;
 }
+
+export type GovPreviewDay = {
+	/** `YYYY-MM-DD` in-window date. */
+	date: string;
+	/** Translated English name. */
+	name: string;
+	needsReview: boolean;
+};
+
+export type GovYearPreview = {
+	rocYear: string;
+	fileName: string | null;
+	status: 'ok' | 'missing' | 'unreadable';
+	days: number;
+	holidays: number;
+};
+
+export type GovPreviewResult = {
+	years: GovYearPreview[];
+	days: GovPreviewDay[];
+	skippedTaken: number;
+	outOfRange: number;
+	plainWeekends: number;
+	weekendHolidays: number;
+};

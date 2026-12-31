@@ -502,7 +502,7 @@
 				{:else}
 					<div class="divide-y">
 						{#each activeOverrides as override (override._id)}
-							{@const title = overrideTitle(override)}
+							{const title = $derived(overrideTitle(override))}
 							<div
 								class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
 								data-testid="admin-slideshow.power-override-row"
@@ -571,7 +571,7 @@
 				<Card.Content class="pt-0">
 					<div class="divide-y">
 						{#each pastOverrides as override (override._id)}
-							{@const title = overrideTitle(override)}
+							{const title = $derived(overrideTitle(override))}
 							<div class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
 								<div class="space-y-1">
 									<div class="flex flex-wrap items-center gap-2">

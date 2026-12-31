@@ -18,9 +18,9 @@
 </script>
 
 {#snippet stoneButton(idx: number)}
-	{@const isPicked = miniGame.pickedIndices.includes(idx)}
-	{@const isTrap = miniGame.trapIndices.includes(idx)}
-	{@const revealTrap = finished && isTrap}
+	{const isPicked = $derived(miniGame.pickedIndices.includes(idx))}
+	{const isTrap = $derived(miniGame.trapIndices.includes(idx))}
+	{const revealTrap = $derived(finished && isTrap)}
 	<button
 		type="button"
 		disabled={isPicked || finished}
@@ -97,7 +97,7 @@
 
 <div
 	data-testid="minigame.stepping-stones"
-	class="flex h-full min-h-0 w-full flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
+	class="flex size-full min-h-0 flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
 >
 	<div class="shrink-0">
 		<h2

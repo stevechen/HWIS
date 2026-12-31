@@ -479,6 +479,99 @@ describe('Brawl Arena core engine', () => {
 		expect(shuffled.timeLimitSec).toBe(15);
 	});
 
+	it('undoes question-stage choices (wrong MC, correct MC, open judge, steal pass) and keeps legacy frames returning to board', () => {
+		const questions: QuestionSnapshot[] = [
+			{
+				kind: 'multiple_choice',
+				prompt: 'Q1',
+				options: ['Right', 'Wrong'],
+				correctIndices: [0],
+				keepOptionOrder: true
+			},
+			{
+				kind: 'open_prompt',
+				prompt: 'Q2',
+				modelAnswer: 'Answer'
+			}
+		];
+		const config: BrawlArenaConfig = {
+			...DEFAULT_BRAWL_CONFIG,
+			boardSize: 2,
+			enabledMiniGames: ['mystery_boxes'],
+			chaosEnabled: false,
+			defaultTeamCount: 2
+		};
+
+		// Wrong MC -> undo stays on question, clears pendingWrongChoice, re-enables option
+		let state = createBrawlArenaState(questions, TEAMS.slice(0, 2), config, () => 0);
+		const mcTileIdx = state.tiles.findIndex((t) => t.question.kind === 'multiple_choice');
+		state = selectTile(state, mcTileIdx);
+		state = submitMcAnswer(state, 1, config, () => 0);
+		expect(state.phase.kind).toBe('question');
+		if (state.phase.kind === 'question') {
+			expect(state.phase.pendingWrongChoice).toBe(true);
+			expect(state.phase.eliminatedOptionIndices).toEqual([1]);
+		}
+		const afterUndoWrong = applyTeacherOverride(state, { kind: 'undo' });
+		expect(afterUndoWrong.phase.kind).toBe('question');
+		if (afterUndoWrong.phase.kind === 'question') {
+			expect(afterUndoWrong.phase.pendingWrongChoice).toBe(false);
+			expect(afterUndoWrong.phase.eliminatedOptionIndices).toEqual([]);
+		}
+
+		// Steal pass -> undo returns to previous team's pendingWrongChoice
+		const stolen = resolveWrongAnswer(state, { kind: 'steal', teamIndex: 1 });
+		expect(stolen.phase.kind).toBe('question');
+		if (stolen.phase.kind === 'question') {
+			expect(stolen.phase.attemptingTeamIndex).toBe(1);
+			expect(stolen.phase.isStealAttempt).toBe(true);
+		}
+		const undoneSteal = applyTeacherOverride(stolen, { kind: 'undo' });
+		expect(undoneSteal.phase.kind).toBe('question');
+		if (undoneSteal.phase.kind === 'question') {
+			expect(undoneSteal.phase.attemptingTeamIndex).toBe(0);
+			expect(undoneSteal.phase.isStealAttempt).toBe(false);
+			expect(undoneSteal.phase.pendingWrongChoice).toBe(true);
+		}
+
+		// Correct MC -> undo returns from minigame to question phase
+		const answeredCorrect = submitMcAnswer(afterUndoWrong, 0, config, () => 0);
+		expect(answeredCorrect.phase.kind).toBe('minigame');
+		const undoneCorrect = applyTeacherOverride(answeredCorrect, { kind: 'undo' });
+		expect(undoneCorrect.phase.kind).toBe('question');
+
+		// Open prompt judge false & true -> undo restores question phase
+		let openState = createBrawlArenaState(questions, TEAMS.slice(0, 2), config, () => 0);
+		const openTileIdx = openState.tiles.findIndex((t) => t.question.kind === 'open_prompt');
+		openState = selectTile(openState, openTileIdx);
+		const judgedFalse = judgeOpenAnswer(openState, false, config, () => 0);
+		expect(judgedFalse.phase.kind).toBe('question');
+		if (judgedFalse.phase.kind === 'question')
+			expect(judgedFalse.phase.pendingWrongChoice).toBe(true);
+		const undoneJudgeFalse = applyTeacherOverride(judgedFalse, { kind: 'undo' });
+		expect(undoneJudgeFalse.phase.kind).toBe('question');
+		if (undoneJudgeFalse.phase.kind === 'question') {
+			expect(undoneJudgeFalse.phase.pendingWrongChoice).toBe(false);
+		}
+		const judgedTrue = judgeOpenAnswer(openState, true, config, () => 0);
+		expect(judgedTrue.phase.kind).toBe('minigame');
+		expect(applyTeacherOverride(judgedTrue, { kind: 'undo' }).phase.kind).toBe('question');
+
+		// Legacy undo frame without phase still returns to board
+		const legacyState: BrawlArenaState = {
+			...openState,
+			undoStack: [
+				{
+					teams: openState.teams.map((t) => ({ ...t })),
+					activeTeamIndex: 0,
+					usedTileIndices: [],
+					description: 'Legacy frame'
+				}
+			]
+		};
+		expect(applyTeacherOverride(legacyState, { kind: 'undo' }).phase).toEqual({ kind: 'board' });
+	});
+
 	it('computes fair default board sizes as multiples of teamCount up to min(availableQuestions, target)', () => {
 		expect(DEFAULT_FAIR_BOARD_TARGET).toBe(20);
 		expect(DEFAULT_BRAWL_CONFIG.boardSize).toBe(20);

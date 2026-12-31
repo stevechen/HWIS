@@ -45,8 +45,6 @@
 		} else if (outcomeKind === 'grenade_trap') {
 			playRoadRunnerSfx('explosion');
 			playRoadRunnerSfx('coyoteGenius');
-		} else if (outcomeKind === 'taco_time_result') {
-			playRoadRunnerSfx(delta >= 0 ? 'tacoBell' : 'ohNo');
 		}
 
 		if (gameOverByTraps) {

@@ -28,11 +28,11 @@
 </script>
 
 <div
-	class="flex h-full min-h-0 w-full items-center justify-center px-[clamp(14px,2vw,36px)] py-[clamp(10px,1.5dvh,22px)]"
+	class="flex size-full min-h-0 items-center justify-center px-[clamp(14px,2vw,36px)] py-[clamp(10px,1.5dvh,22px)]"
 >
 	<div
 		data-testid="brawl.board"
-		class="grid h-full min-h-0 w-full gap-[clamp(8px,1.4dvh,18px)]"
+		class="grid size-full min-h-0 gap-[clamp(8px,1.4dvh,18px)]"
 		style={`grid-template-columns: repeat(${cols}, minmax(0, 1fr)); grid-template-rows: repeat(${rows}, minmax(0, 1fr));`}
 	>
 		{#each tiles as tile, idx (idx)}
@@ -42,7 +42,7 @@
 				data-testid={`brawl.tile-${tile.label}`}
 				aria-label={tile.used ? `Tile ${tile.label} used` : `Open tile ${tile.label}`}
 				onclick={() => onSelectTile(idx)}
-				class="group relative flex h-full min-h-0 w-full min-w-0 items-center justify-center overflow-hidden rounded-2xl border-4 font-black tracking-tight transition-all duration-150 {tile.used
+				class="group relative flex size-full min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-2xl border-4 font-black tracking-tight transition-all duration-150 {tile.used
 					? 'cursor-not-allowed border-slate-700/80 bg-slate-900/45 text-slate-500 backdrop-blur-[1px]'
 					: 'cursor-pointer border-slate-950 bg-slate-900/60 text-white shadow-[0_6px_0_#0f172a] backdrop-blur-[2px] hover:-translate-y-1 hover:bg-slate-800/70 hover:brightness-110 active:translate-y-0.5 active:shadow-[0_2px_0_#0f172a]'}"
 			>

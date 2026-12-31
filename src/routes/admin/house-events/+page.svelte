@@ -227,8 +227,10 @@
 	{:else}
 		<div class="grid gap-4">
 			{#each events as event (event._id)}
-				{@const hp = event.housePoints}
-				{@const hasPoints = hp != null && Object.values(hp).some((v) => v !== undefined && v !== 0)}
+				{const hp = $derived(event.housePoints)}
+				{const hasPoints = $derived(
+					hp != null && Object.values(hp).some((v) => v !== undefined && v !== 0)
+				)}
 				<Card.Root data-testid={`house-events.event-card.${event.title}`}>
 					<Card.Header class="flex flex-col gap-1 pb-3">
 						<div class="flex items-start justify-between gap-2">
@@ -272,8 +274,8 @@
 							</p>
 							<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
 								{#each HOUSES as h (h)}
-									{@const pts = hp?.[h]}
-									{@const colors = HOUSE_COLORS[h]}
+									{const pts = $derived(hp?.[h])}
+									{const colors = $derived(HOUSE_COLORS[h])}
 									<div
 										class="flex items-center justify-between rounded-lg px-3 py-2 {colors.lightBg} {colors.border} border"
 									>
@@ -353,7 +355,7 @@
 				</p>
 				<div class="grid grid-cols-2 gap-3">
 					{#each HOUSES as h (h)}
-						{@const colors = HOUSE_COLORS[h]}
+						{const colors = $derived(HOUSE_COLORS[h])}
 						<div>
 							<label for={`points-${h}`} class="mb-1 block text-xs font-semibold {colors.text}">
 								{h}

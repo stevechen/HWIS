@@ -15,7 +15,7 @@
 
 <div
 	data-testid="minigame.minesweeper"
-	class="flex h-full min-h-0 w-full flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
+	class="flex size-full min-h-0 flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
 >
 	<div class="shrink-0">
 		<h2
@@ -41,17 +41,17 @@
 
 	<div class="flex min-h-0 w-full flex-1 items-center justify-center">
 		<div
-			class="grid h-full max-h-full w-full max-w-[min(94vw,116dvh)] grid-cols-4 grid-rows-4 gap-[clamp(8px,1.3dvh,18px)]"
+			class="grid size-full max-h-full max-w-[min(94vw,116dvh)] grid-cols-4 grid-rows-4 gap-[clamp(8px,1.3dvh,18px)]"
 		>
 			{#each miniGame.cells as cell, idx (cell.label)}
-				{@const isPicked = miniGame.pickedIndices.includes(idx)}
-				{@const showFace = isPicked || miniGame.completed}
+				{const isPicked = $derived(miniGame.pickedIndices.includes(idx))}
+				{const showFace = $derived(isPicked || miniGame.completed)}
 				<button
 					type="button"
 					disabled={isPicked || miniGame.completed}
 					data-testid={`mine-cell-${cell.label}`}
 					onclick={() => onPickCell(idx)}
-					class="relative flex h-full min-h-0 w-full min-w-0 flex-col items-center justify-center overflow-hidden rounded-2xl border-4 border-slate-950 font-black transition-all {showFace
+					class="relative flex size-full min-h-0 min-w-0 flex-col items-center justify-center overflow-hidden rounded-2xl border-4 border-slate-950 font-black transition-all {showFace
 						? isPicked
 							? cell.kind === 'bomb'
 								? 'bg-rose-700/90 text-white shadow-lg'

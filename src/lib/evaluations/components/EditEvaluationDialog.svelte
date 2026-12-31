@@ -139,7 +139,7 @@
 				<legend class="text-sm font-medium">Points</legend>
 				<div class="grid grid-cols-4 gap-2" role="group" aria-label="Point values">
 					{#each [-2, -1, 1, 2] as p (p)}
-						{@const display = toDisplayPoints(p)}
+						{const display = $derived(toDisplayPoints(p))}
 						<Button
 							type="button"
 							variant="outline"

@@ -15,6 +15,7 @@
 		type EslUnavailableSlot
 	} from '$convex/shared/esl_timetable';
 	import { humanConvexErrorMessage } from '$lib/convex-error';
+	import EslAdminPageHeader from '$lib/components/esl/EslAdminPageHeader.svelte';
 	import ClassCard from './ClassCard.svelte';
 
 	const client = useConvexClient();
@@ -65,13 +66,32 @@
 
 	let yearFilter = $state('');
 	let gradeFilter = $state('');
+	let unassignedOnly = $state(false);
 
-	const visibleCohorts = $derived(
+	const yearGradeCohorts = $derived(
 		cohorts.filter(
 			(cohort) =>
 				(!yearFilter || cohort.year === yearFilter) &&
 				(!gradeFilter || cohort.grade === Number(gradeFilter))
 		)
+	);
+
+	const yearClassStats = $derived.by(() => {
+		let total = 0;
+		let assigned = 0;
+		for (const cohort of yearGradeCohorts) {
+			for (const cls of cohort.classes) {
+				total += 1;
+				if (cls.teacherId != null) assigned += 1;
+			}
+		}
+		return { total, assigned, unassigned: total - assigned };
+	});
+
+	const visibleCohorts = $derived(
+		unassignedOnly
+			? yearGradeCohorts.filter((cohort) => cohort.classes.some((cls) => cls.teacherId == null))
+			: yearGradeCohorts
 	);
 
 	const years = $derived([...new Set(cohorts.map((c) => c.year))].sort().reverse());
@@ -646,65 +666,55 @@
 		now costs one button rather than a bordered panel, which puts it in the same
 		weight class as the rest of the page furniture.
 	-->
-	<header class="flex flex-wrap items-center gap-3">
-		<h1
-			data-testid="esl-admin-classes.title"
-			class="flex items-baseline gap-2 text-2xl font-bold text-emerald-900 dark:text-emerald-100"
-		>
-			Classes
-			<span
-				data-testid="esl-admin-classes.count"
-				class="text-muted-foreground text-base font-normal"
-			>
-				({visibleClassCount})
-			</span>
-		</h1>
-		<a
-			href={`/esl/admin/students?import=1&year=${encodeURIComponent(shownYear)}`}
-			class="border-input bg-background hover:bg-accent hover:text-accent-foreground inline-flex h-8 items-center rounded-md border px-3 text-sm font-medium shadow-xs transition-colors"
-			data-testid="esl-admin-classes.import.link"
-		>
-			Import a roster
-		</a>
-		{#if readiness?.confirmedReason === 'signoff'}
-			<div class="text-muted-foreground ml-auto flex items-center gap-2 text-xs">
-				<span data-testid="esl-admin-classes.roster.confirmed">
-					Roster confirmed{readiness.confirmedBy ? ` by ${readiness.confirmedBy}` : ''}
-				</span>
-				<Button
-					variant="ghost"
-					size="sm"
-					disabled={gateBusy}
-					onclick={unconfirmYearRoster}
-					testId="esl-admin-classes.roster.unconfirm"
-				>
-					Withdraw
-				</Button>
+	<EslAdminPageHeader
+		title="Classes"
+		titleTestId="esl-admin-classes.title"
+		count={visibleClassCount}
+		countTestId="esl-admin-classes.count"
+		description="Assign teachers, classrooms, and weekly meeting schedules for each school year."
+	>
+		{#snippet meta()}
+			<div class="flex flex-wrap items-center gap-3 text-xs">
+				{#if yearClassStats.total > 0}
+					<span
+						data-testid="esl-admin-classes.assignment-progress"
+						class="rounded-full bg-emerald-100 px-2.5 py-0.5 font-medium text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100"
+					>
+						{yearClassStats.assigned} / {yearClassStats.total} teachers assigned
+						{#if yearClassStats.unassigned > 0}
+							· {yearClassStats.unassigned} unassigned
+						{/if}
+					</span>
+				{/if}
+				{#if readiness?.confirmedReason === 'signoff'}
+					<span class="text-muted-foreground inline-flex items-center gap-2">
+						<span data-testid="esl-admin-classes.roster.confirmed">
+							Roster confirmed{readiness.confirmedBy ? ` by ${readiness.confirmedBy}` : ''}
+						</span>
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={gateBusy}
+							onclick={unconfirmYearRoster}
+							testId="esl-admin-classes.roster.unconfirm"
+						>
+							Withdraw
+						</Button>
+					</span>
+				{/if}
 			</div>
-		{/if}
-	</header>
+		{/snippet}
+		{#snippet actions()}
+			<a
+				href={`/esl/admin/students?import=1&year=${encodeURIComponent(shownYear)}`}
+				class="border-input bg-background hover:bg-accent hover:text-accent-foreground inline-flex h-8 items-center rounded-md border px-3 text-sm font-medium shadow-xs transition-colors"
+				data-testid="esl-admin-classes.import.link"
+			>
+				Import roster (Students)
+			</a>
+		{/snippet}
+	</EslAdminPageHeader>
 
-	<!--
-		The importer lives on Students now: roster setup and the year's sign-off are
-		one task, and this page is the one that is gated by it. The link keeps the
-		old one-click path to a workbook from here.
-	-->
-
-	<!--
-		One row, two groups.
-
-		Left is *viewing* the grid — year, grade, lifecycle — and all three only change
-		what is already on screen. Right is *changing* it: archive takes a whole school
-		year out of every list on the page. Running those side by side with no visible
-		separation is what made the bar read as five interchangeable dropdowns, when
-		one of them is a destructive action sitting a thumb-width from "Grade".
-
-		The border and the rightward push are what mark the divide. Labels were
-		shortened to match: "Grade" says what "Filter by …" already implied, and
-		"Lifecycle" was the only label naming a concept rather than the thing being
-		chosen — the options inside it read "Current classes" and "Archived years",
-		which is what "Show" now leads with.
-	-->
 	<div class="flex flex-wrap items-end gap-x-3 gap-y-3">
 		<section aria-label="Filters" class="flex flex-wrap items-end gap-3">
 			<div class="space-y-1">
@@ -745,137 +755,22 @@
 					<NativeSelect.Option value="archived">Archived years</NativeSelect.Option>
 				</NativeSelect.Root>
 			</div>
+			<label class="flex h-9 cursor-pointer items-center gap-2 text-sm">
+				<input
+					type="checkbox"
+					class="size-4 rounded border accent-emerald-600"
+					data-testid="esl-admin-classes.filter.unassigned"
+					bind:checked={unassignedOnly}
+				/>
+				<span>Unassigned only</span>
+			</label>
 		</section>
-
-		<!--
-			The year-level archive, not a per-cohort button. A school year ends as a
-			whole — last year's cohorts retire together — and archiving them one at a
-			time is the same decision made a hundred times. It stays next to the filters
-			because it acts on the year they are showing; it is set apart because it is
-			the only control here that writes.
-
-			A dropdown rather than a single button whenever more than one year is on
-			offer: with several live years, "Archive 2026-2027" would be a guess about
-			which one the admin meant. The default is the *oldest*, because the oldest
-			year is the one most likely to have finished.
-		-->
-		{#if archivableYears.length > 0}
-			<section
-				aria-label="Archive a school year"
-				class="border-border ml-auto flex items-end gap-2 border-l pl-3"
-			>
-				<div class="space-y-1">
-					<Label for="esl-classes-archive-year">
-						{showArchived ? 'Restore year' : 'Archive year'}
-					</Label>
-					<!--
-						The dropdown and the button share a line. The year is already named
-						in the select beside it, so repeating it on the button said the same
-						thing twice; the button now only names the action it takes.
-
-						`aria-label` puts the year back onto the button, because its visible
-						text is just "Archive" — without it a screen reader would announce
-						the same bare verb as every other button on the page.
-					-->
-					<div class="flex gap-2">
-						{#if archivableYears.length > 1}
-							<NativeSelect.Root
-								id="esl-classes-archive-year"
-								class="flex-1"
-								data-testid="esl-admin-classes.archiveYearSelect"
-								bind:value={archiveTargetYear}
-							>
-								{#each archivableYears as year (year)}
-									<NativeSelect.Option value={year}>{year}</NativeSelect.Option>
-								{/each}
-							</NativeSelect.Root>
-						{:else}
-							<!--
-							    With one year there is nothing to pick, but the select is still rendered:
-							    it gives the label's `for` a real target, and it keeps the year on screen now
-							    that the button no longer names it.
-						    -->
-							<NativeSelect.Root
-								id="esl-classes-archive-year"
-								class="flex-1"
-								data-testid="esl-admin-classes.archiveYearSelect"
-								value={archiveTargetYear}
-								disabled
-							>
-								<NativeSelect.Option value={archiveTargetYear}
-									>{archiveTargetYear}</NativeSelect.Option
-								>
-							</NativeSelect.Root>
-						{/if}
-						<Button
-							variant="outline"
-							data-testid="esl-admin-classes.archiveYear"
-							aria-label={showArchived
-								? `Restore ${archiveTargetYear}`
-								: `Archive ${archiveTargetYear}`}
-							disabled={busyId === archiveTargetYear}
-							onclick={() => (pendingYear = archiveTargetYear)}
-						>
-							{showArchived ? 'Restore' : 'Archive'}
-						</Button>
-					</div>
-				</div>
-			</section>
-		{/if}
 	</div>
 
 	<!--
-		Everything below the filters: the archive confirmation, any notices, and the
-		grid. Outside the filters' flex row on purpose — a row of controls has no
-		business being the parent of a page of cards.
+		Everything below the filters: any notices and the grid.
 	-->
 	<div class="space-y-4">
-		<!--
-            The confirm step. Archiving hides a whole year from every list on the
-            page, and one mis-click among a hundred rows is not a mistake worth
-            risking — so it is a deliberate act, and restorable afterwards.
-        -->
-		{#if pendingYear !== null}
-			<div
-				class="rounded border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-950/30"
-				data-testid="esl-admin-classes.archiveConfirm"
-			>
-				<p class="text-sm text-amber-900 dark:text-amber-100">
-					{#if pendingIsArchive}
-						Archive every class in <strong>{pendingYear}</strong>? They will be hidden from every
-						list, and their rosters kept as history. You can restore the year afterwards.
-					{:else}
-						Restore every archived class in <strong>{pendingYear}</strong>? They will return to the
-						current lists.
-					{/if}
-				</p>
-				<div class="mt-3 flex gap-2">
-					<Button
-						size="sm"
-						data-testid="esl-admin-classes.archiveConfirm.yes"
-						onclick={() => {
-							const year = pendingYear;
-							const archiving = pendingIsArchive;
-							pendingYear = null;
-							if (year === null) return;
-							if (archiving) archiveYear(year);
-							else restoreYear(year);
-						}}
-					>
-						{pendingIsArchive ? 'Archive year' : 'Restore year'}
-					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						data-testid="esl-admin-classes.archiveConfirm.no"
-						onclick={() => (pendingYear = null)}
-					>
-						Cancel
-					</Button>
-				</div>
-			</div>
-		{/if}
-
 		{#if rowError}
 			<p
 				data-testid="esl-admin-classes.error"
@@ -1038,7 +933,7 @@
 												data-testid={`esl-admin-classes.pair.${cohort.code}`}
 											>
 												{#each cohort.classes as cls (cls._id)}
-													{@const schedule = scheduleByClassId.get(cls._id)}
+													{const schedule = $derived(scheduleByClassId.get(cls._id))}
 													<div class="min-w-0 flex-1">
 														<ClassCard
 															classRow={cls}
@@ -1063,7 +958,7 @@
 											</div>
 										{:else}
 											{#each cohort.classes as cls (cls._id)}
-												{@const schedule = scheduleByClassId.get(cls._id)}
+												{const schedule = $derived(scheduleByClassId.get(cls._id))}
 												<ClassCard
 													classRow={cls}
 													year={cohort.year}
@@ -1093,4 +988,107 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if archivableYears.length > 0}
+		<section
+			aria-label="Archive a school year"
+			data-testid="esl-admin-classes.year-maintenance"
+			class="mt-8 space-y-3 rounded-lg border border-dashed border-amber-300 bg-amber-50/40 p-5 dark:border-amber-800 dark:bg-amber-950/20"
+		>
+			<div class="flex flex-wrap items-end justify-between gap-4">
+				<div class="space-y-1">
+					<h2 class="text-sm font-semibold text-amber-950 dark:text-amber-100">
+						Year Lifecycle Maintenance
+					</h2>
+					<p class="text-muted-foreground text-xs">
+						Retire or restore an entire school year at once. Archived classes are hidden from active
+						lists and kept as history.
+					</p>
+				</div>
+				<div class="space-y-1">
+					<Label for="esl-classes-archive-year">
+						{showArchived ? 'Restore year' : 'Archive year'}
+					</Label>
+					<div class="flex gap-2">
+						{#if archivableYears.length > 1}
+							<NativeSelect.Root
+								id="esl-classes-archive-year"
+								class="flex-1"
+								data-testid="esl-admin-classes.archiveYearSelect"
+								bind:value={archiveTargetYear}
+							>
+								{#each archivableYears as year (year)}
+									<NativeSelect.Option value={year}>{year}</NativeSelect.Option>
+								{/each}
+							</NativeSelect.Root>
+						{:else}
+							<NativeSelect.Root
+								id="esl-classes-archive-year"
+								class="flex-1"
+								data-testid="esl-admin-classes.archiveYearSelect"
+								value={archiveTargetYear}
+								disabled
+							>
+								<NativeSelect.Option value={archiveTargetYear}
+									>{archiveTargetYear}</NativeSelect.Option
+								>
+							</NativeSelect.Root>
+						{/if}
+						<Button
+							variant="outline"
+							data-testid="esl-admin-classes.archiveYear"
+							aria-label={showArchived
+								? `Restore ${archiveTargetYear}`
+								: `Archive ${archiveTargetYear}`}
+							disabled={busyId === archiveTargetYear}
+							onclick={() => (pendingYear = archiveTargetYear)}
+						>
+							{showArchived ? 'Restore' : 'Archive'}
+						</Button>
+					</div>
+				</div>
+			</div>
+
+			{#if pendingYear !== null}
+				<div
+					class="rounded border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-950/30"
+					data-testid="esl-admin-classes.archiveConfirm"
+				>
+					<p class="text-sm text-amber-900 dark:text-amber-100">
+						{#if pendingIsArchive}
+							Archive every class in <strong>{pendingYear}</strong>? They will be hidden from every
+							list, and their rosters kept as history. You can restore the year afterwards.
+						{:else}
+							Restore every archived class in <strong>{pendingYear}</strong>? They will return to
+							the current lists.
+						{/if}
+					</p>
+					<div class="mt-3 flex gap-2">
+						<Button
+							size="sm"
+							data-testid="esl-admin-classes.archiveConfirm.yes"
+							onclick={() => {
+								const year = pendingYear;
+								const archiving = pendingIsArchive;
+								pendingYear = null;
+								if (year === null) return;
+								if (archiving) archiveYear(year);
+								else restoreYear(year);
+							}}
+						>
+							{pendingIsArchive ? 'Archive year' : 'Restore year'}
+						</Button>
+						<Button
+							variant="outline"
+							size="sm"
+							data-testid="esl-admin-classes.archiveConfirm.no"
+							onclick={() => (pendingYear = null)}
+						>
+							Cancel
+						</Button>
+					</div>
+				</div>
+			{/if}
+		</section>
+	{/if}
 </div>

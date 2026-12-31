@@ -21,7 +21,7 @@
 </script>
 
 {#if freshness.data && !freshness.data.freshness.ok}
-	{@const { reason, ageMs } = freshness.data.freshness}
+	{const { reason, ageMs } = $derived(freshness.data.freshness)}
 	<div
 		class="border-destructive/40 bg-destructive/10 text-destructive flex items-start gap-3 border-b px-4 py-3"
 		role="alert"

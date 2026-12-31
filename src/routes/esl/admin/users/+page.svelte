@@ -7,6 +7,7 @@
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import * as NativeSelect from '$lib/components/ui/native-select/index.js';
 	import { Badge } from '$lib/components/ui/badge';
+	import EslAdminPageHeader from '$lib/components/esl/EslAdminPageHeader.svelte';
 	import UserCard from '$lib/components/users/user-card.svelte';
 	import { initials } from '$lib/utils/names';
 
@@ -167,17 +168,17 @@
 </script>
 
 <div class="mx-auto w-full max-w-6xl space-y-6 p-8">
-	<header>
-		<h1
-			data-testid="esl-admin-users.title"
-			class="text-2xl font-bold text-emerald-900 dark:text-emerald-100"
-		>
-			ESL Department Users
-		</h1>
-		<p data-testid="esl-admin-users.summary" class="text-muted-foreground mt-2 text-sm">
-			{eslCount} in the department · {adminCount} ESL admin(s) · {staff.length} staff total
-		</p>
-	</header>
+	<EslAdminPageHeader
+		title="ESL Staff"
+		titleTestId="esl-admin-users.title"
+		description="Assign ESL Admin and ESL Teacher roles to school staff."
+	>
+		{#snippet meta()}
+			<p data-testid="esl-admin-users.summary" class="text-muted-foreground text-xs">
+				{eslCount} in the department · {adminCount} ESL admin(s) · {staff.length} staff total
+			</p>
+		{/snippet}
+	</EslAdminPageHeader>
 
 	<div class="flex flex-wrap items-end gap-4">
 		<div class="space-y-1">

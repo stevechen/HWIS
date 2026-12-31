@@ -89,7 +89,7 @@
 				All
 			</button>
 			{#each state.classOptions as cls (cls.key)}
-				{@const active = state.selectedClassOption?.key === cls.key}
+				{const active = $derived(state.selectedClassOption?.key === cls.key)}
 				<button
 					type="button"
 					data-testid="evaluations-new.class-filter-{cls.label}"
@@ -137,7 +137,7 @@
 			</div>
 		{:else}
 			{#each state.matched as student (student._id)}
-				{@const selected = state.selectedStudentIds.has(student._id)}
+				{const selected = $derived(state.selectedStudentIds.has(student._id))}
 				<div
 					data-testid="evaluations-new.student-row-{student.englishName}"
 					class="bg-background hover:bg-accent even:bg-muted/50 flex cursor-pointer items-center gap-4 border-b p-3 transition-colors last:border-b-0"

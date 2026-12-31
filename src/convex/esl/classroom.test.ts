@@ -1680,4 +1680,198 @@ describe('esl/classroom Convex functions', () => {
 		});
 		expect(nextDaySwap.applied).toBe(true);
 	});
+
+	it('supports manual violations, custom presets, print queue lifecycle, and ignores manual rows in M/W summary', async () => {
+		const { t, classId, siblingId, semesterId, studentIds } = await setup();
+		auth('class-teacher');
+		await t.mutation(api.esl.classroom.saveSettings, {
+			classId,
+			...defaults,
+			thresholdM: 1,
+			thresholdW: 1,
+			demeritPointCap: 2
+		});
+
+		// Save custom presets on teacher account
+		const savedPresets = await t.mutation(api.esl.classroom.saveCustomViolationReasons, {
+			customViolationReasons: [{ id: 'cv-phone', en: 'Using phone', zh: '上課滑手機' }]
+		});
+		expect(savedPresets).toEqual([{ id: 'cv-phone', en: 'Using phone', zh: '上課滑手機' }]);
+		const prefs = await t.query(api.esl.classroom.getTeacherPreferences, {});
+		expect(prefs.customViolationReasons).toEqual(savedPresets);
+
+		// Legacy row without printStatus should not appear in queuedSlips
+		await t.run(async (ctx) => {
+			await ctx.db.insert('esl_demerits', {
+				classId,
+				semesterId,
+				studentId: studentIds[1],
+				schoolStudentId: '20002',
+				trigger: 'noHw',
+				kind: 'point',
+				consumedDates: ['2025-09-01'],
+				issuedAt: 1000,
+				issuedBy: (await ctx.db
+					.query('users')
+					.filter((q) => q.eq(q.field('authId'), 'class-teacher'))
+					.first())!._id
+			});
+		});
+
+		// Manual violation for 2 students -> queued as point #1
+		const manual1 = await t.mutation(api.esl.classroom.issueManualViolations, {
+			classId,
+			semesterId,
+			studentIds: [studentIds[0], studentIds[1]],
+			reasons: [{ en: 'Sleep in class', zh: '上課睡覺' }],
+			incidentDate: '2025-09-02',
+			period: 3,
+			note: 'Repeated warning'
+		});
+		expect(manual1.results).toHaveLength(2);
+		expect(manual1.results[0]).toMatchObject({ kind: 'point', sequenceNumber: 1 });
+		expect(manual1.results[1]).toMatchObject({ kind: 'point', sequenceNumber: 2 });
+
+		// Manual rows must never pollute consumedHwDatesByStudent
+		const priorSummary = await t.query(api.esl.classroom.getPriorSemesterSummary, {
+			classId,
+			semesterId,
+			beforeDate: '2025-09-10'
+		});
+		expect(priorSummary.consumedHwDatesByStudent[studentIds[0]] ?? []).toEqual([]);
+
+		// Student 1 is now at cap (2/2) -> next violation is Official Warning & NOT queued
+		const officialRes = await t.mutation(api.esl.classroom.issueManualViolations, {
+			classId,
+			semesterId,
+			studentIds: [studentIds[1]],
+			reasons: [{ en: 'Class Disturbance', zh: '上課不守秩序' }],
+			incidentDate: '2025-09-03'
+		});
+		expect(officialRes.results[0]).toMatchObject({ kind: 'official', sequenceNumber: null });
+
+		await expect(
+			t.mutation(api.esl.classroom.setViolationPrintStatus, {
+				demeritIds: [officialRes.results[0].demeritId],
+				action: 'queue'
+			})
+		).rejects.toThrow(/Official Warnings/i);
+
+		// Workspace shows queued slips + legacy row in recentPrintedSlips (not queued!)
+		const ws = await t.query(api.esl.classroom.getViolationSlipsWorkspace, {
+			todayDate: '2025-09-05'
+		});
+		expect(ws.queuedSlips).toHaveLength(2);
+		expect(ws.recentPrintedSlips).toHaveLength(1);
+		expect(ws.recentPrintedSlips[0].reasons[0]).toMatchObject({
+			code: 'W',
+			en: "Didn't do homework x 1",
+			zh: '一次未寫作業'
+		});
+
+		// Mark first slip printed, dismiss second, verify revoke clears printStatus
+		await t.mutation(api.esl.classroom.setViolationPrintStatus, {
+			demeritIds: [manual1.results[0].demeritId],
+			action: 'mark_printed'
+		});
+		await t.mutation(api.esl.classroom.setViolationPrintStatus, {
+			demeritIds: [manual1.results[1].demeritId],
+			action: 'queue'
+		});
+		await t.mutation(api.esl.classroom.revokeDemerit, {
+			demeritId: manual1.results[1].demeritId
+		});
+		await expect(
+			t.mutation(api.esl.classroom.setViolationPrintStatus, {
+				demeritIds: [manual1.results[1].demeritId],
+				action: 'queue'
+			})
+		).rejects.toThrow(/Revoked/i);
+
+		const wsAfter = await t.query(api.esl.classroom.getViolationSlipsWorkspace, {
+			todayDate: '2025-09-05'
+		});
+		expect(wsAfter.queuedSlips).toHaveLength(0);
+		expect(
+			wsAfter.recentPrintedSlips.some((s) => s.demeritId === manual1.results[0].demeritId)
+		).toBe(true);
+
+		// Cross-teacher authorization check on setViolationPrintStatus and issueManualViolations
+		auth('class-other');
+		await expect(
+			t.mutation(api.esl.classroom.setViolationPrintStatus, {
+				demeritIds: [manual1.results[0].demeritId],
+				action: 'queue'
+			})
+		).rejects.toThrow(/Forbidden/i);
+		await expect(
+			t.mutation(api.esl.classroom.issueManualViolations, {
+				classId,
+				semesterId,
+				studentIds: [studentIds[0]],
+				reasons: [{ en: 'Sleep in class' }],
+				incidentDate: '2025-09-04'
+			})
+		).rejects.toThrow(/Forbidden/i);
+
+		// Admin can see all classes via scope: 'all'
+		auth('class-admin');
+		await t.mutation(api.esl.classes.assignTeacher, {
+			id: siblingId,
+			teacherId: await t.run(
+				async (ctx) =>
+					(await ctx.db
+						.query('users')
+						.filter((q) => q.eq(q.field('authId'), 'class-other'))
+						.first())!._id
+			)
+		});
+		const adminAll = await t.query(api.esl.classroom.getViolationSlipsWorkspace, {
+			todayDate: '2025-09-05',
+			scope: 'all'
+		});
+		expect(adminAll.classes.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it('returns valid scheduledSlots per class excluding cancelled no_school and no_class dates', async () => {
+		const { t, classId, semesterId } = await setup();
+		await t.run(async (ctx) => {
+			await ctx.db.insert('esl_class_meetings', {
+				classId,
+				year: '2025-2026',
+				day: 'Monday',
+				period: 2
+			});
+			await ctx.db.insert('esl_class_meetings', {
+				classId,
+				year: '2025-2026',
+				day: 'Wednesday',
+				period: 5
+			});
+			await ctx.db.insert('esl_events', {
+				semesterId,
+				type: 'no_school',
+				title: 'Holiday',
+				target: 'all',
+				date: '2025-09-08' // Monday
+			});
+			await ctx.db.insert('esl_events', {
+				semesterId,
+				type: 'no_class',
+				title: 'Sports Day',
+				target: 'all',
+				date: '2025-09-10' // Wednesday
+			});
+		});
+
+		auth('class-teacher');
+		const ws = await t.query(api.esl.classroom.getViolationSlipsWorkspace, {
+			todayDate: '2025-09-12'
+		});
+		const cls = ws.classes.find((c) => c._id === classId);
+		expect(cls?.scheduledSlots).toEqual([
+			{ date: '2025-09-01', period: 2, weekday: 'Monday' },
+			{ date: '2025-09-03', period: 5, weekday: 'Wednesday' }
+		]);
+	});
 });

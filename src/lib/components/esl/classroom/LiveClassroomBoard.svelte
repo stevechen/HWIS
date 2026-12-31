@@ -10,6 +10,7 @@
 		Gamepad2,
 		Gift,
 		History,
+		Keyboard,
 		LayoutGrid,
 		Maximize2,
 		Minimize2,
@@ -80,6 +81,7 @@
 	} from '$lib/esl/classroom-shortcuts';
 	import { taipeiDate } from '$lib/esl/time';
 	import { playClassroomSfx } from '$lib/esl/classroom-characters/audio';
+	import * as Popover from '$lib/components/ui/popover';
 	import BehaviorAwardModal from './BehaviorAwardModal.svelte';
 	import CharacterPickerModal from './CharacterPickerModal.svelte';
 	import ClassNotesDrawer from './ClassNotesDrawer.svelte';
@@ -232,6 +234,8 @@
 			: true
 	);
 	let notesDrawerOpen = $state(false);
+	let shortcutsPopoverOpen = $state(false);
+	let showKeycaps = $state(false);
 	let setupDialogTab = $state<ClassSetupTab | null>(null);
 	let behaviorModalPolarity = $state<ClassroomBehaviorPolarity | null>(null);
 	let redeemModalOpen = $state(false);
@@ -1468,6 +1472,22 @@
 		{ tool: 'picker', label: 'Picker' },
 		{ tool: 'games', label: 'Games' }
 	];
+
+	const SHORTCUT_LEGEND: readonly { action: ClassroomShortcutAction; label: string }[] = [
+		{ action: 'selectAll', label: 'Select all' },
+		{ action: 'clear', label: 'Clear selection' },
+		{ action: 'plus', label: 'Positive points' },
+		{ action: 'minus', label: 'Negative points' },
+		{ action: 'redeem', label: 'Redeem reward' },
+		{ action: 'rollCall', label: 'Roll Call' },
+		{ action: 'undo', label: 'Undo last' },
+		{ action: 'timer', label: 'Timer' },
+		{ action: 'groups', label: 'Groups' },
+		{ action: 'picker', label: 'Random picker' },
+		{ action: 'games', label: 'Review games' },
+		{ action: 'notes', label: 'Class notes' },
+		{ action: 'rail', label: 'Toggle side rail' }
+	];
 </script>
 
 <svelte:window
@@ -1490,32 +1510,37 @@
 {/snippet}
 
 {#snippet kbd(label: string)}
-	<kbd
-		class="hidden rounded border border-current/30 px-1 font-mono text-[10px] leading-4 opacity-70 sm:inline"
-		>{label}</kbd
-	>
+	{#if showKeycaps}
+		<kbd
+			class="hidden rounded border border-current/30 px-1 font-mono text-[10px] leading-4 opacity-70 sm:inline"
+			>{label}</kbd
+		>
+	{/if}
 {/snippet}
 
 {#snippet seatCard(student: SeatingStudent, compact: boolean)}
-	{@const attState = displayAttendanceFor(student._id)}
-	{@const lateTime = formatTimeHHMM(attState.lateAt)}
-	{@const balance = spendablePoints(student._id)}
-	{@const misses = missCountsByStudent.get(student._id)}
-	{@const isSelected = selected.has(student._id)}
-	{@const isProtected =
-		effectiveSeatMode === 'regular' && !compact && protectedSeatStudentIds.has(student._id)}
-	{@const isSwapMode = pendingSeatSwap !== null}
-	{@const isSwapSource = pendingSeatSwap?.studentId === student._id}
-	{@const isSwapUnseated = isSwapMode && compact}
-	{@const isSwapLocked = isSwapMode && !compact && !isSwapSource && isProtected}
-	{@const isSwapEligible = isSwapMode && !compact && !isSwapSource && !isProtected}
-	{@const name = studentDisplayName(student, labelByStudentId)}
-	{@const effect = seatEffects.get(student._id)}
-	{@const groupInfo =
-		effectiveSeatMode === 'group' ? groupTeamByStudentId.get(student._id) : undefined}
-	{@const isReturning =
+	{const attState = $derived(displayAttendanceFor(student._id))}
+	{const lateTime = $derived(formatTimeHHMM(attState.lateAt))}
+	{const balance = $derived(spendablePoints(student._id))}
+	{const misses = $derived(missCountsByStudent.get(student._id))}
+	{const isSelected = $derived(selected.has(student._id))}
+	{const isProtected = $derived(
+		effectiveSeatMode === 'regular' && !compact && protectedSeatStudentIds.has(student._id)
+	)}
+	{const isSwapMode = $derived(pendingSeatSwap !== null)}
+	{const isSwapSource = $derived(pendingSeatSwap?.studentId === student._id)}
+	{const isSwapUnseated = $derived(isSwapMode && compact)}
+	{const isSwapLocked = $derived(isSwapMode && !compact && !isSwapSource && isProtected)}
+	{const isSwapEligible = $derived(isSwapMode && !compact && !isSwapSource && !isProtected)}
+	{const name = $derived(studentDisplayName(student, labelByStudentId))}
+	{const effect = $derived(seatEffects.get(student._id))}
+	{const groupInfo = $derived(
+		effectiveSeatMode === 'group' ? groupTeamByStudentId.get(student._id) : undefined
+	)}
+	{const isReturning = $derived(
 		absentLastClassIds.has(student._id) &&
-		(attState.att === 'present' || attState.att === 'late' || attState.att === 'excused_late')}
+			(attState.att === 'present' || attState.att === 'late' || attState.att === 'excused_late')
+	)}
 	<div class="relative size-full overflow-visible">
 		<button
 			type="button"
@@ -1958,7 +1983,7 @@
 		>
 			<span class="font-medium">
 				{#if isDefaultedToPriorLastClass}
-					Off-class · Defaulted to last class ({formatEslMonthDay(viewingDate)})
+					Outside class time · Showing last class ({formatEslMonthDay(viewingDate)})
 				{:else}
 					Viewing past class · {formatEslMonthDay(viewingDate)}
 				{/if}
@@ -2042,7 +2067,7 @@
 				>
 					<span class="text-muted-foreground text-xs font-semibold">Teams:</span>
 					{#each savedSessionGroups.teams as team, idx (team.id)}
-						{@const allSelected = isTeamSelected(team)}
+						{const allSelected = $derived(isTeamSelected(team))}
 						<button
 							type="button"
 							aria-pressed={allSelected}
@@ -2136,8 +2161,10 @@
 									R{y + 1}
 								</div>
 								{#each axes.colIndices as x (x)}
-									{@const seat = seatByCoord.get(`${x},${y}`)}
-									{@const student = seat ? activeStudentById.get(seat.studentId) : undefined}
+									{const seat = $derived(seatByCoord.get(`${x},${y}`))}
+									{const student = $derived(
+										seat ? activeStudentById.get(seat.studentId) : undefined
+									)}
 									<div data-testid={`seat-cell.${y}.${x}`} data-student-id={student?._id ?? ''}>
 										{#if student}
 											{@render seatCard(student, false)}
@@ -2230,38 +2257,43 @@
 					{/if}
 				</section>
 
-				<section class="border-border rounded-xl border p-3" data-testid="classroom.top-disruptors">
-					<h3 class="mb-2 flex items-center gap-1.5 text-sm font-semibold">
-						<Flame class="size-4 text-rose-500" aria-hidden="true" /> Disruptors
-					</h3>
-					{#if disruptors.length === 0}
-						<p class="text-muted-foreground text-sm">No deductions yet.</p>
-					{:else}
-						<ol class="flex flex-col gap-1">
-							{#each disruptors as entry (entry.studentId)}
-								<li>
-									<button
-										type="button"
-										aria-pressed={selected.has(entry.studentId)}
-										data-testid={`classroom.rail.disruptor.${entry.studentId}`}
-										onclick={() => toggleSelected(entry.studentId)}
-										class={[
-											'flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-sm transition-colors',
-											selected.has(entry.studentId)
-												? 'bg-primary/15 text-primary font-medium'
-												: 'hover:bg-muted'
-										]}
-									>
-										<span class="truncate">{entry.name}</span>
-										<span class="font-semibold text-rose-700 tabular-nums dark:text-rose-300"
-											>{entry.netPoints}</span
+				{#if !presenterMode}
+					<section
+						class="border-border rounded-xl border p-3"
+						data-testid="classroom.top-disruptors"
+					>
+						<h3 class="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+							<Flame class="size-4 text-rose-500" aria-hidden="true" /> Needs Focus
+						</h3>
+						{#if disruptors.length === 0}
+							<p class="text-muted-foreground text-sm">No deductions yet.</p>
+						{:else}
+							<ol class="flex flex-col gap-1">
+								{#each disruptors as entry (entry.studentId)}
+									<li>
+										<button
+											type="button"
+											aria-pressed={selected.has(entry.studentId)}
+											data-testid={`classroom.rail.disruptor.${entry.studentId}`}
+											onclick={() => toggleSelected(entry.studentId)}
+											class={[
+												'flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-sm transition-colors',
+												selected.has(entry.studentId)
+													? 'bg-primary/15 text-primary font-medium'
+													: 'hover:bg-muted'
+											]}
 										>
-									</button>
-								</li>
-							{/each}
-						</ol>
-					{/if}
-				</section>
+											<span class="truncate">{entry.name}</span>
+											<span class="font-semibold text-rose-700 tabular-nums dark:text-rose-300"
+												>{entry.netPoints}</span
+											>
+										</button>
+									</li>
+								{/each}
+							</ol>
+						{/if}
+					</section>
+				{/if}
 
 				<section
 					class="border-border rounded-xl border p-3"
@@ -2309,7 +2341,7 @@
 
 	<!-- Bottom action & tools dock -->
 	<div
-		class="border-border bg-background/95 sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center gap-2 rounded-xl border p-2 shadow-lg backdrop-blur"
+		class="border-border bg-background/95 sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center gap-1.5 rounded-xl border p-2 shadow-lg backdrop-blur"
 		data-testid="classroom.dock"
 	>
 		{#if pendingSeatSwap && pendingSeatSwapStudent}
@@ -2441,6 +2473,14 @@
 					>
 						{selectedCount} selected
 					</span>
+					{#if selectedCount === 0}
+						<span
+							class="text-muted-foreground hidden text-xs 2xl:inline"
+							data-testid="classroom.selection-hint"
+						>
+							Click or drag seats
+						</span>
+					{/if}
 					<button
 						type="button"
 						class="border-border hover:bg-muted inline-flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs"
@@ -2468,8 +2508,9 @@
 				<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Student actions">
 					<button
 						type="button"
-						class="inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 text-sm font-medium text-white select-none hover:bg-emerald-700 disabled:pointer-events-none disabled:opacity-40"
+						class="inline-flex h-10 touch-manipulation items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-sm font-medium text-white select-none hover:bg-emerald-700 disabled:pointer-events-none disabled:opacity-40"
 						disabled={selectedCount === 0}
+						title={selectedCount === 0 ? 'Click or drag seats to select students first' : undefined}
 						onclick={() => (behaviorModalPolarity = 'positive')}
 						data-testid="classroom.action.plus"
 					>
@@ -2478,8 +2519,9 @@
 					</button>
 					<button
 						type="button"
-						class="inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg bg-rose-600 px-2.5 text-sm font-medium text-white select-none hover:bg-rose-700 disabled:pointer-events-none disabled:opacity-40"
+						class="inline-flex h-10 touch-manipulation items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-sm font-medium text-white select-none hover:bg-rose-700 disabled:pointer-events-none disabled:opacity-40"
 						disabled={selectedCount === 0}
+						title={selectedCount === 0 ? 'Click or drag seats to select students first' : undefined}
 						onclick={() => (behaviorModalPolarity = 'negative')}
 						data-testid="classroom.action.minus"
 					>
@@ -2488,8 +2530,9 @@
 					</button>
 					<button
 						type="button"
-						class="inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 text-sm font-medium text-white select-none hover:bg-amber-700 disabled:pointer-events-none disabled:opacity-40"
+						class="inline-flex h-10 touch-manipulation items-center gap-1 rounded-lg bg-amber-600 px-2.5 text-sm font-medium text-white select-none hover:bg-amber-700 disabled:pointer-events-none disabled:opacity-40"
 						disabled={selectedCount === 0}
+						title={selectedCount === 0 ? 'Click or drag seats to select students first' : undefined}
 						onclick={() => (redeemModalOpen = true)}
 						data-testid="classroom.action.redeem"
 					>
@@ -2511,10 +2554,10 @@
 						</button>
 					{/if}
 				</div>
-				<div class="flex flex-wrap items-center gap-1.5">
+				<div class="flex flex-wrap items-center gap-1">
 					<button
 						type="button"
-						class="border-border hover:bg-muted inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none"
+						class="border-border hover:bg-muted inline-flex h-10 touch-manipulation items-center gap-1 rounded-lg border px-2 text-sm select-none"
 						onclick={undoLast}
 						data-testid="classroom.undo"
 					>
@@ -2523,7 +2566,7 @@
 					<button
 						type="button"
 						class={[
-							'inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none',
+							'inline-flex h-10 touch-manipulation items-center gap-1 rounded-lg border px-2 text-sm select-none',
 							activityDrawerOpen ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'
 						]}
 						aria-pressed={activityDrawerOpen}
@@ -2541,12 +2584,12 @@
 				</div>
 			{/if}
 
-			<div class="ml-auto flex flex-wrap items-center gap-1.5" role="group" aria-label="Tools">
+			<div class="ml-auto flex flex-wrap items-center gap-1" role="group" aria-label="Tools">
 				{#each TOOL_BUTTONS as button (button.tool)}
 					<button
 						type="button"
 						class={[
-							'inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none',
+							'inline-flex h-10 touch-manipulation items-center gap-1 rounded-lg border px-2 text-sm select-none',
 							activeTool === button.tool
 								? 'border-primary bg-primary/10'
 								: 'border-border hover:bg-muted'
@@ -2563,7 +2606,7 @@
 				<button
 					type="button"
 					class={[
-						'relative inline-flex h-10 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none',
+						'relative inline-flex h-10 touch-manipulation items-center gap-1 rounded-lg border px-2 text-sm select-none',
 						notesDrawerOpen ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'
 					]}
 					aria-pressed={notesDrawerOpen}
@@ -2579,6 +2622,60 @@
 						></span>
 					{/if}
 				</button>
+				<Popover.Root bind:open={shortcutsPopoverOpen}>
+					<Popover.Trigger>
+						{#snippet child({ props })}
+							<button
+								{...props}
+								type="button"
+								class="border-border hover:bg-muted inline-flex size-10 touch-manipulation items-center justify-center rounded-lg border select-none"
+								aria-label="Keyboard shortcuts"
+								title="Keyboard shortcuts"
+								data-testid="classroom.shortcuts-help"
+							>
+								<Keyboard class="size-4" aria-hidden="true" />
+							</button>
+						{/snippet}
+					</Popover.Trigger>
+					<Popover.Content align="end" side="top" class="z-2100 w-72 space-y-3 p-3">
+						<div class="flex items-center justify-between">
+							<h4 class="text-xs font-semibold">Keyboard Shortcuts</h4>
+						</div>
+						<dl class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 text-xs">
+							{#each SHORTCUT_LEGEND as item (item.action)}
+								<dt class="text-muted-foreground">{item.label}</dt>
+								<dd class="text-right">
+									<kbd class="bg-muted rounded border px-1.5 py-0.5 font-mono text-[10px]">
+										{keycap(item.action)}
+									</kbd>
+								</dd>
+							{/each}
+						</dl>
+						<div class="border-border space-y-2 border-t pt-2">
+							<label class="flex cursor-pointer items-center gap-2 text-xs">
+								<input
+									type="checkbox"
+									class="size-3.5 rounded border accent-emerald-600"
+									bind:checked={showKeycaps}
+									data-testid="classroom.shortcuts-toggle-keycaps"
+								/>
+								<span>Show keycaps on buttons</span>
+							</label>
+							{#if canEdit}
+								<button
+									type="button"
+									class="text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-300"
+									onclick={() => {
+										shortcutsPopoverOpen = false;
+										setupDialogTab = 'shortcuts';
+									}}
+								>
+									Customize shortcuts…
+								</button>
+							{/if}
+						</div>
+					</Popover.Content>
+				</Popover.Root>
 				{#if canEdit}
 					<button
 						type="button"

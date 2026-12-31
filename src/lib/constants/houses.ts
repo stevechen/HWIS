@@ -1,5 +1,6 @@
-export const HOUSES = ['Heracles', 'Wukong', 'Ixbalam', 'Setna'] as const;
-export type House = (typeof HOUSES)[number];
+import { HOUSES, type House } from '$convex/shared/houses';
+
+export { HOUSES, type House };
 
 export const HOUSE_COLORS: Record<
 	House,

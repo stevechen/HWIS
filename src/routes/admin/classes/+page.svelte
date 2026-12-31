@@ -395,11 +395,13 @@
 	{:else}
 		<div class="flex flex-col gap-2 md:flex-row md:flex-wrap md:gap-0">
 			{#each grades as grade (grade)}
-				{@const gradeClasses = classesByGrade[grade] || []}
-				{@const totalStudents = gradeClasses.reduce((sum, c) => sum + c.students.length, 0)}
-				{@const isGradeVisible = visibleGrades.has(grade)}
-				{@const ibHasStudents = hasIBStudents(grade)}
-				{@const shouldShowIB = ibHasStudents || ibVisibleGrades.has(grade)}
+				{const gradeClasses = $derived(classesByGrade[grade] || [])}
+				{const totalStudents = $derived(
+					gradeClasses.reduce((sum, c) => sum + c.students.length, 0)
+				)}
+				{const isGradeVisible = $derived(visibleGrades.has(grade))}
+				{const ibHasStudents = $derived(hasIBStudents(grade))}
+				{const shouldShowIB = $derived(ibHasStudents || ibVisibleGrades.has(grade))}
 				{#if isGradeVisible}
 					<div class="w-full border-0 border-gray-200 md:w-auto">
 						<!-- Grade Header -->
@@ -467,20 +469,16 @@
 						<!-- Classes List -->
 						<div class="flex flex-col gap-0 md:flex-row md:flex-wrap">
 							{#each gradeClasses as cls (cls._id)}
-								{@const isIBClass = cls.class === 'IB'}
-								{@const shouldRenderClass = !isIBClass || shouldShowIB}
+								{const isIBClass = $derived(cls.class === 'IB')}
+								{const shouldRenderClass = $derived(!isIBClass || shouldShowIB)}
 								{#if shouldRenderClass}
-									{@const cardBg = getClassBackgroundStyle(
-										cls.grade,
-										cls.class,
-										gradeClasses.length
+									{const cardBg = $derived(
+										getClassBackgroundStyle(cls.grade, cls.class, gradeClasses.length)
 									)}
-									{@const studentListBg = getStudentListBackgroundStyle(
-										cls.grade,
-										cls.class,
-										gradeClasses.length
+									{const studentListBg = $derived(
+										getStudentListBackgroundStyle(cls.grade, cls.class, gradeClasses.length)
 									)}
-									{@const isDragOver = dragState.activeDropZoneId === cls._id}
+									{const isDragOver = $derived(dragState.activeDropZoneId === cls._id)}
 									<div
 										class={[
 											'border-b-none flex w-full flex-col gap-0 border-r p-0 transition-all md:min-w-25 md:flex-1',
@@ -634,8 +632,10 @@
 												{#if cls.students && cls.students.length > 0}
 													<div class="flex flex-col gap-0 overflow-y-auto max-md:gap-2">
 														{#each [...cls.students].sort( (a, b) => a.name.localeCompare(b.name) ) as student (student._id)}
-															{@const enrolled = student.status !== 'Not Enrolled'}
-															{@const isSelected = multiSelect.selectedIds.has(student._id)}
+															{const enrolled = $derived(student.status !== 'Not Enrolled')}
+															{const isSelected = $derived(
+																multiSelect.selectedIds.has(student._id)
+															)}
 															<div
 																data-testid={`admin-classes.grade-${cls.grade}.class-${cls.class}.student-${student.studentId}`}
 																class={[

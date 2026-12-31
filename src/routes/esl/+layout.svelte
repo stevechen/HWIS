@@ -12,6 +12,50 @@
 	const loaded = $derived(session.status !== 'loading' && session.status !== 'signedOut');
 	const allowed = $derived(session.status === 'active' && session.isEslStaff);
 	const isFullscreenGame = $derived(page.url.pathname.startsWith('/esl/games/play/'));
+	const pathname = $derived(page.url.pathname);
+
+	const navItems = $derived([
+		{
+			href: '/esl',
+			testId: 'esl.nav.home',
+			label: 'Home',
+			active: pathname === '/esl'
+		},
+		{
+			href: '/esl/classroom',
+			testId: 'esl.nav.classroom',
+			label: 'Classes',
+			active: pathname === '/esl/classroom' || pathname.startsWith('/esl/classroom/')
+		},
+		{
+			href: '/esl/schedule/calendar',
+			testId: 'esl.nav.schedule',
+			label: 'Schedule',
+			active: pathname === '/esl/schedule' || pathname.startsWith('/esl/schedule/')
+		},
+		{
+			href: '/esl/slips',
+			testId: 'esl.nav.slips',
+			label: 'Slips',
+			active: pathname === '/esl/slips' || pathname.startsWith('/esl/slips/')
+		},
+		{
+			href: '/esl/games',
+			testId: 'esl.nav.games',
+			label: 'Review Games',
+			active: pathname === '/esl/games' || pathname.startsWith('/esl/games/')
+		},
+		...(session.isEslAdmin
+			? [
+					{
+						href: '/esl/admin',
+						testId: 'esl.nav.admin',
+						label: 'Admin',
+						active: pathname === '/esl/admin' || pathname.startsWith('/esl/admin/')
+					}
+				]
+			: [])
+	]);
 
 	setEslAuthContext('staff', {
 		get loaded() {
@@ -45,39 +89,27 @@
 				data-testid="esl.nav"
 				class="border-b border-emerald-900 bg-emerald-700 text-white print:hidden"
 			>
-				<div class="mx-auto flex h-12 max-w-6xl items-center gap-1 px-4">
-					<span
+				<div
+					class="mx-auto flex h-12 max-w-6xl items-center gap-1 overflow-x-auto px-4 whitespace-nowrap"
+				>
+					<a
+						href="/esl"
 						data-testid="esl.nav-badge"
-						class="bg-card mr-2 rounded px-2 py-0.5 text-xs font-bold tracking-wide text-emerald-900 dark:text-emerald-100"
-						>ESL</span
+						aria-label="ESL Home"
+						class="bg-card mr-2 shrink-0 rounded px-2 py-0.5 text-xs font-bold tracking-wide text-emerald-900 transition-opacity hover:opacity-90 dark:text-emerald-100"
+						>ESL</a
 					>
-					<a
-						href="/esl/classroom"
-						data-testid="esl.nav.classroom"
-						class="rounded px-3 py-1.5 text-sm font-medium hover:bg-white/15">Classroom</a
-					>
-					<a
-						href="/esl/schedule"
-						data-testid="esl.nav.schedule"
-						class="rounded px-3 py-1.5 text-sm font-medium hover:bg-white/15">Schedule</a
-					>
-					<a
-						href="/esl/schedule/calendar"
-						data-testid="esl.nav.calendar"
-						class="rounded px-3 py-1.5 text-sm font-medium hover:bg-white/15">Calendar</a
-					>
-					<a
-						href="/esl/games"
-						data-testid="esl.nav.games"
-						class="rounded px-3 py-1.5 text-sm font-medium hover:bg-white/15">Games</a
-					>
-					{#if session.isEslAdmin}
+					{#each navItems as item (item.href)}
 						<a
-							href="/esl/admin"
-							data-testid="esl.nav.admin"
-							class="rounded px-3 py-1.5 text-sm font-medium hover:bg-white/15">Admin</a
+							href={item.href}
+							data-testid={item.testId}
+							aria-current={item.active ? 'page' : undefined}
+							class="shrink-0 rounded px-3 py-1.5 text-sm transition-colors {item.active
+								? 'bg-white/20 font-semibold text-white shadow-xs'
+								: 'font-medium text-emerald-50/90 hover:bg-white/15 hover:text-white'}"
+							>{item.label}</a
 						>
-					{/if}
+					{/each}
 				</div>
 			</nav>
 		{/if}

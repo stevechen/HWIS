@@ -135,22 +135,23 @@
 				<div class="grid grid-cols-[1.25rem_repeat(5,minmax(0,1fr))]">
 					<span class="text-muted-foreground flex items-center text-xs">P{slot.period}</span>
 					{#each ESL_DAYS as day (day)}
-						{@const cell = cellState(day, slot.period)}
-						{@const taught = cell.taught}
-						{@const blocked = cell.state === 'blocked'}
-						{@const note = cell.note}
-						{@const label = eslMeetingLabel({ day, period: slot.period })}
-						{@const marked = taught !== null || blocked}
-						{@const room = taught ? (taught.room ?? 'Room not set') : ''}
-						{@const short = taught ? eslClassShortLabel(taught.name) : ''}
-						{@const cellLabel =
+						{const cell = $derived(cellState(day, slot.period))}
+						{const taught = $derived(cell.taught)}
+						{const blocked = $derived(cell.state === 'blocked')}
+						{const note = $derived(cell.note)}
+						{const label = $derived(eslMeetingLabel({ day, period: slot.period }))}
+						{const marked = $derived(taught !== null || blocked)}
+						{const room = $derived(taught ? (taught.room ?? 'Room not set') : '')}
+						{const short = $derived(taught ? eslClassShortLabel(taught.name) : '')}
+						{const cellLabel = $derived(
 							taught !== null
 								? `${label} teaches ${taught.name} (${taught.type}, ${taught.cohortLabel}) in ${room}`
 								: note !== null
 									? `${label} unavailable: ${note}`
 									: blocked
 										? `${label} unavailable`
-										: label}
+										: label
+						)}
 						<span
 							class={[
 								'-mt-px -ml-px flex h-10 flex-col items-center justify-center border px-0.5 text-xs',

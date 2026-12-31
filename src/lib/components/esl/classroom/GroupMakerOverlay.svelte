@@ -1355,19 +1355,23 @@
 						>
 							{#each previewAxes.rowIndices as y (y)}
 								{#each previewAxes.colIndices as x (`${x},${y}`)}
-									{@const seat = groupSeatByCoord.get(`${x},${y}`)}
-									{@const student = seat ? studentById.get(seat.studentId) : undefined}
-									{@const teamIdx = student ? teamIndexByStudentId.get(student.id) : undefined}
-									{@const team = teamIdx !== undefined ? draftTeams[teamIdx] : undefined}
-									{@const isConflicted =
+									{const seat = $derived(groupSeatByCoord.get(`${x},${y}`))}
+									{const student = $derived(seat ? studentById.get(seat.studentId) : undefined)}
+									{const teamIdx = $derived(
+										student ? teamIndexByStudentId.get(student.id) : undefined
+									)}
+									{const team = $derived(teamIdx !== undefined ? draftTeams[teamIdx] : undefined)}
+									{const isConflicted = $derived(
 										!isFullscreen &&
-										seatPreviewOrientation === 'teacher' &&
-										student !== undefined &&
-										conflictedGroupSeatIds.has(student.id)}
-									{@const isSelected =
+											seatPreviewOrientation === 'teacher' &&
+											student !== undefined &&
+											conflictedGroupSeatIds.has(student.id)
+									)}
+									{const isSelected = $derived(
 										!isFullscreen &&
-										student !== undefined &&
-										selectedGroupSeatStudentId === student.id}
+											student !== undefined &&
+											selectedGroupSeatStudentId === student.id
+									)}
 									<button
 										type="button"
 										draggable={!isFullscreen && student !== undefined}
@@ -1479,7 +1483,7 @@
 							</div>
 							<ul class="flex flex-1 flex-wrap content-start gap-3 p-5">
 								{#each team.studentIds as studentId (studentId)}
-									{@const student = studentById.get(studentId)}
+									{const student = $derived(studentById.get(studentId))}
 									<li>
 										<span
 											class="inline-flex items-center rounded-xl border border-slate-700 bg-slate-950/90 px-4 py-2.5 text-xl font-bold text-white shadow sm:text-2xl"
@@ -1640,14 +1644,18 @@
 							>
 								{#each teacherAxes.rowIndices as y (y)}
 									{#each teacherAxes.colIndices as x (`${x},${y}`)}
-										{@const seat = groupSeatByCoord.get(`${x},${y}`)}
-										{@const student = seat ? studentById.get(seat.studentId) : undefined}
-										{@const teamIdx = student ? teamIndexByStudentId.get(student.id) : undefined}
-										{@const team = teamIdx !== undefined ? draftTeams[teamIdx] : undefined}
-										{@const isConflicted =
-											student !== undefined && conflictedGroupSeatIds.has(student.id)}
-										{@const isSelected =
-											student !== undefined && selectedGroupSeatStudentId === student.id}
+										{const seat = $derived(groupSeatByCoord.get(`${x},${y}`))}
+										{const student = $derived(seat ? studentById.get(seat.studentId) : undefined)}
+										{const teamIdx = $derived(
+											student ? teamIndexByStudentId.get(student.id) : undefined
+										)}
+										{const team = $derived(teamIdx !== undefined ? draftTeams[teamIdx] : undefined)}
+										{const isConflicted = $derived(
+											student !== undefined && conflictedGroupSeatIds.has(student.id)
+										)}
+										{const isSelected = $derived(
+											student !== undefined && selectedGroupSeatStudentId === student.id
+										)}
 										<button
 											type="button"
 											draggable={student !== undefined}
@@ -1730,7 +1738,7 @@
 							aria-label="Seating chart grid"
 						>
 							{#each teacherAxes.rowIndices as y (y)}
-								{@const rowNumber = y + 1}
+								{const rowNumber = $derived(y + 1)}
 								<div class="flex items-stretch gap-1.5">
 									<button
 										type="button"
@@ -1745,13 +1753,14 @@
 										style={`grid-template-columns: repeat(${cols}, minmax(0, 1fr));`}
 									>
 										{#each teacherAxes.colIndices as x (x)}
-											{@const seat = seatByCoord.get(`${x},${y}`)}
-											{@const student = seat ? studentById.get(seat.studentId) : undefined}
+											{const seat = $derived(seatByCoord.get(`${x},${y}`))}
+											{const student = $derived(seat ? studentById.get(seat.studentId) : undefined)}
 											{#if student}
-												{@const assignedIdx = teamIndexByStudentId.get(student.id)}
-												{@const assignedTeam =
-													assignedIdx !== undefined ? draftTeams[assignedIdx] : undefined}
-												{@const isStaged = stagedSeatIds.has(student.id)}
+												{const assignedIdx = $derived(teamIndexByStudentId.get(student.id))}
+												{const assignedTeam = $derived(
+													assignedIdx !== undefined ? draftTeams[assignedIdx] : undefined
+												)}
+												{const isStaged = $derived(stagedSeatIds.has(student.id))}
 												<button
 													type="button"
 													data-testid={`groups.seat.${y}.${x}`}
@@ -1825,10 +1834,11 @@
 							>
 								<span class="mr-1 text-[11px] font-semibold text-slate-400">Unseated:</span>
 								{#each unseatedStudents as student (student.id)}
-									{@const assignedIdx = teamIndexByStudentId.get(student.id)}
-									{@const assignedTeam =
-										assignedIdx !== undefined ? draftTeams[assignedIdx] : undefined}
-									{@const isStaged = stagedSeatIds.has(student.id)}
+									{const assignedIdx = $derived(teamIndexByStudentId.get(student.id))}
+									{const assignedTeam = $derived(
+										assignedIdx !== undefined ? draftTeams[assignedIdx] : undefined
+									)}
+									{const isStaged = $derived(stagedSeatIds.has(student.id))}
 									<button
 										type="button"
 										data-group-seat-id={student.id}
@@ -1863,10 +1873,11 @@
 							aria-label="Class roster"
 						>
 							{#each students as student (student.id)}
-								{@const assignedIdx = teamIndexByStudentId.get(student.id)}
-								{@const assignedTeam =
-									assignedIdx !== undefined ? draftTeams[assignedIdx] : undefined}
-								{@const isStaged = stagedSeatIds.has(student.id)}
+								{const assignedIdx = $derived(teamIndexByStudentId.get(student.id))}
+								{const assignedTeam = $derived(
+									assignedIdx !== undefined ? draftTeams[assignedIdx] : undefined
+								)}
+								{const isStaged = $derived(stagedSeatIds.has(student.id))}
 								<button
 									type="button"
 									data-group-seat-id={student.id}
@@ -1937,7 +1948,7 @@
 					{:else}
 						<div class="grid gap-3 {editGridColumnsClass}">
 							{#each draftTeams as team, teamIndex (team.id)}
-								{@const isTargetTeam = effectiveActiveTeamIndex === teamIndex}
+								{const isTargetTeam = $derived(effectiveActiveTeamIndex === teamIndex)}
 								<article
 									class="flex flex-col overflow-hidden rounded-2xl border-2 bg-slate-900/90 shadow-lg {isTargetTeam
 										? 'ring-2 ring-amber-300'
@@ -1989,10 +2000,10 @@
 											</li>
 										{:else}
 											{#each team.studentIds as studentId (studentId)}
-												{@const student = studentById.get(studentId)}
-												{@const isSelected =
-													swapSource?.teamIndex === teamIndex &&
-													swapSource?.studentId === studentId}
+												{const student = $derived(studentById.get(studentId))}
+												{const isSelected = $derived(
+													swapSource?.teamIndex === teamIndex && swapSource?.studentId === studentId
+												)}
 												<li
 													class="inline-flex items-center overflow-hidden rounded-lg border {isSelected
 														? 'border-amber-300 bg-amber-400/20 text-amber-100 ring-2 ring-amber-300'

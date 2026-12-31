@@ -106,11 +106,64 @@ function shuffle<T>(items: readonly T[], rng: Rng): T[] {
 	return copy;
 }
 
-function pushUndoFrame(state: BrawlArenaState, description: string): BrawlUndoFrame[] {
+function cloneMiniGameState(miniGame: BrawlMiniGameState): BrawlMiniGameState {
+	switch (miniGame.kind) {
+		case 'mystery_boxes':
+			return { ...miniGame, boxes: miniGame.boxes.map((b) => ({ ...b })) };
+		case 'spin_wheel':
+			return { ...miniGame, wedges: miniGame.wedges.map((w) => ({ ...w })) };
+		case 'minesweeper':
+			return {
+				...miniGame,
+				cells: miniGame.cells.map((c) => ({ ...c })),
+				pickedIndices: [...miniGame.pickedIndices]
+			};
+		case 'soccer_shot':
+			return { ...miniGame };
+		case 'bounty_posters':
+			return {
+				...miniGame,
+				values: [...miniGame.values],
+				pickedIndices: [...miniGame.pickedIndices]
+			};
+		case 'fishing':
+			return { ...miniGame, spots: miniGame.spots.map((s) => ({ ...s })) };
+		case 'basketball_shot':
+			return { ...miniGame, shots: miniGame.shots.map((s) => ({ ...s })) };
+		case 'stepping_stones':
+			return {
+				...miniGame,
+				trapIndices: [...miniGame.trapIndices],
+				pickedIndices: [...miniGame.pickedIndices]
+			};
+	}
+}
+
+function cloneBrawlPhase(phase: BrawlArenaState['phase']): BrawlArenaState['phase'] {
+	if (phase.kind === 'board') return { kind: 'board' };
+	if (phase.kind === 'podium') return { kind: 'podium' };
+	if (phase.kind === 'question') {
+		return {
+			...phase,
+			eliminatedOptionIndices: [...phase.eliminatedOptionIndices]
+		};
+	}
+	return {
+		...phase,
+		miniGame: cloneMiniGameState(phase.miniGame)
+	};
+}
+
+function pushUndoFrame(
+	state: BrawlArenaState,
+	description: string,
+	phase?: BrawlArenaState['phase']
+): BrawlUndoFrame[] {
 	const frame: BrawlUndoFrame = {
 		teams: state.teams.map((t) => ({ ...t })),
 		activeTeamIndex: state.activeTeamIndex,
 		usedTileIndices: state.tiles.map((t, idx) => (t.used ? idx : -1)).filter((idx) => idx >= 0),
+		...(phase ? { phase: cloneBrawlPhase(phase) } : {}),
 		description
 	};
 	return [...state.undoStack, frame].slice(-MAX_UNDO_FRAMES);
@@ -531,17 +584,29 @@ export function submitMcAnswer(
 
 	const isCorrect = (tile.question.correctIndices ?? []).includes(optionIndex);
 	if (isCorrect) {
-		return enterMiniGameForCorrectAnswer(
+		const undoStack = pushUndoFrame(
+			state,
+			`Tile ${tile.label}: answered "${tile.question.options[optionIndex]}"`,
+			state.phase
+		);
+		const next = enterMiniGameForCorrectAnswer(
 			state,
 			state.phase.tileIndex,
 			state.phase.attemptingTeamIndex,
 			config,
 			rng
 		);
+		return { ...next, undoStack };
 	}
 
+	const undoStack = pushUndoFrame(
+		state,
+		`Tile ${tile.label}: wrong choice "${tile.question.options[optionIndex]}"`,
+		state.phase
+	);
 	return {
 		...state,
+		undoStack,
 		phase: {
 			...state.phase,
 			eliminatedOptionIndices: [...state.phase.eliminatedOptionIndices, optionIndex],
@@ -573,17 +638,22 @@ export function judgeOpenAnswer(
 	if (state.phase.kind !== 'question') {
 		throw new Error('No question is currently active.');
 	}
+	const tile = state.tiles[state.phase.tileIndex];
 	if (correct) {
-		return enterMiniGameForCorrectAnswer(
+		const undoStack = pushUndoFrame(state, `Tile ${tile.label}: judged correct`, state.phase);
+		const next = enterMiniGameForCorrectAnswer(
 			state,
 			state.phase.tileIndex,
 			state.phase.attemptingTeamIndex,
 			config,
 			rng
 		);
+		return { ...next, undoStack };
 	}
+	const undoStack = pushUndoFrame(state, `Tile ${tile.label}: judged incorrect`, state.phase);
 	return {
 		...state,
+		undoStack,
 		phase: {
 			...state.phase,
 			pendingWrongChoice: true,
@@ -619,8 +689,14 @@ export function resolveWrongAnswer(
 	if (resolution.teamIndex < 0 || resolution.teamIndex >= state.teams.length) {
 		throw new Error('Steal team is out of range.');
 	}
+	const undoStack = pushUndoFrame(
+		state,
+		`Passed steal to ${state.teams[resolution.teamIndex].name}`,
+		state.phase
+	);
 	return {
 		...state,
+		undoStack,
 		phase: {
 			...state.phase,
 			pendingWrongChoice: false,
@@ -1091,7 +1167,7 @@ export function applyTeacherOverride(
 			teams: last.teams.map((t) => ({ ...t })),
 			activeTeamIndex: last.activeTeamIndex,
 			tiles: state.tiles.map((t, idx) => ({ ...t, used: usedSet.has(idx) })),
-			phase: { kind: 'board' },
+			phase: last.phase ? cloneBrawlPhase(last.phase) : { kind: 'board' },
 			undoStack,
 			lastBanner: `Undid: ${last.description}`
 		};

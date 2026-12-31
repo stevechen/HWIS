@@ -157,9 +157,40 @@ function cloneBoardItems(items: readonly RoadRunnerBoardItem[]): RoadRunnerBoard
 	return items.map((item) => ({ ...item, payload: cloneItemPayload(item.payload) }));
 }
 
+function cloneRoadRunnerPhase(phase: RoadRunnerPhase): RoadRunnerPhase {
+	if (phase.kind === 'board') return { kind: 'board' };
+	if (phase.kind === 'question') {
+		return {
+			...phase,
+			eliminatedOptionIndices: [...phase.eliminatedOptionIndices]
+		};
+	}
+	if (phase.kind === 'moving') {
+		return {
+			...phase,
+			reachableNodes: [...phase.reachableNodes]
+		};
+	}
+	if (phase.kind === 'taco_time') {
+		return {
+			...phase,
+			path: [...phase.path],
+			options: [...phase.options]
+		};
+	}
+	if (phase.kind === 'reveal') {
+		return {
+			...phase,
+			path: [...phase.path]
+		};
+	}
+	return { ...phase };
+}
+
 function pushRoadRunnerUndoFrame(
 	state: RoadRunnerState,
-	description: string
+	description: string,
+	phase?: RoadRunnerPhase
 ): RoadRunnerUndoFrame[] {
 	const frame: RoadRunnerUndoFrame = {
 		teams: state.teams.map((team) => ({ ...team })),
@@ -169,6 +200,7 @@ function pushRoadRunnerUndoFrame(
 		questionIndex: state.questionIndex,
 		questionsAnsweredCount: state.questionsAnsweredCount,
 		items: cloneBoardItems(state.items),
+		...(phase ? { phase: cloneRoadRunnerPhase(phase) } : {}),
 		description
 	};
 	return [...state.undoStack, frame].slice(-MAX_UNDO_FRAMES);
@@ -400,19 +432,31 @@ export function submitRoadRunnerMcAnswer(
 
 	const isCorrect = (question.correctIndices ?? []).includes(optionIndex);
 	if (isCorrect) {
+		const undoStack = pushRoadRunnerUndoFrame(
+			state,
+			`Answered "${question.options[optionIndex]}"`,
+			state.phase
+		);
 		const teamName = state.teams[state.phase.attemptingTeamIndex]?.name ?? 'Team';
 		return {
 			...state,
 			activeTeamIndex: state.phase.attemptingTeamIndex,
 			questionIndex: state.questionIndex + 1,
 			questionsAnsweredCount: state.questionsAnsweredCount + 1,
+			undoStack,
 			phase: { kind: 'ready_to_roll', consumedQuestion: true },
 			lastBanner: `${teamName} got it right! Roll the dice!`
 		};
 	}
 
+	const undoStack = pushRoadRunnerUndoFrame(
+		state,
+		`Wrong choice "${question.options[optionIndex]}"`,
+		state.phase
+	);
 	return {
 		...state,
+		undoStack,
 		phase: {
 			...state.phase,
 			eliminatedOptionIndices: [...state.phase.eliminatedOptionIndices, optionIndex],
@@ -443,18 +487,22 @@ export function judgeRoadRunnerOpenAnswer(
 		throw new Error('No question is currently active.');
 	}
 	if (correct) {
+		const undoStack = pushRoadRunnerUndoFrame(state, 'Judged answer correct', state.phase);
 		const teamName = state.teams[state.phase.attemptingTeamIndex]?.name ?? 'Team';
 		return {
 			...state,
 			activeTeamIndex: state.phase.attemptingTeamIndex,
 			questionIndex: state.questionIndex + 1,
 			questionsAnsweredCount: state.questionsAnsweredCount + 1,
+			undoStack,
 			phase: { kind: 'ready_to_roll', consumedQuestion: true },
 			lastBanner: `${teamName} got it right! Roll the dice!`
 		};
 	}
+	const undoStack = pushRoadRunnerUndoFrame(state, 'Judged answer incorrect', state.phase);
 	return {
 		...state,
+		undoStack,
 		phase: {
 			...state.phase,
 			pendingWrongChoice: true,
@@ -530,8 +578,14 @@ export function resolveRoadRunnerWrongAnswer(
 		throw new Error('Steal team is out of range.');
 	}
 
+	const undoStack = pushRoadRunnerUndoFrame(
+		state,
+		`Passed steal to ${state.teams[resolution.teamIndex].name}`,
+		state.phase
+	);
 	return {
 		...state,
+		undoStack,
 		phase: {
 			...state.phase,
 			pendingWrongChoice: false,
@@ -872,7 +926,7 @@ export function applyRoadRunnerTeacherOverride(
 			questionIndex: last.questionIndex,
 			questionsAnsweredCount: last.questionsAnsweredCount,
 			items: cloneBoardItems(last.items),
-			phase: { kind: 'board' },
+			phase: last.phase ? cloneRoadRunnerPhase(last.phase) : { kind: 'board' },
 			undoStack,
 			lastBanner: `Undid: ${last.description}`
 		};

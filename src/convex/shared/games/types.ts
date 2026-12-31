@@ -222,6 +222,7 @@ export type BrawlUndoFrame = {
 	teams: TeamState[];
 	activeTeamIndex: number;
 	usedTileIndices: number[];
+	phase?: BrawlArenaPhase;
 	description: string;
 };
 
@@ -288,6 +289,7 @@ export type RoadRunnerUndoFrame = {
 	questionIndex: number;
 	questionsAnsweredCount: number;
 	items: RoadRunnerBoardItem[];
+	phase?: RoadRunnerPhase;
 	description: string;
 };
 

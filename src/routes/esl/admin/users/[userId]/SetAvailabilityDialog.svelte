@@ -200,8 +200,8 @@
 				<div class="grid grid-cols-[1.25rem_repeat(5,minmax(0,1fr))]">
 					<span class="text-muted-foreground flex items-center text-xs">P{slot.period}</span>
 					{#each ESL_DAYS as day (day)}
-						{@const blocked = isBlocked(day, slot.period)}
-						{@const label = eslMeetingLabel({ day, period: slot.period })}
+						{const blocked = $derived(isBlocked(day, slot.period))}
+						{const label = $derived(eslMeetingLabel({ day, period: slot.period }))}
 						<button
 							type="button"
 							aria-pressed={blocked}

@@ -7,6 +7,7 @@ export interface PrivateKeyTarget {
 	isContentEditable?: boolean;
 	isSearchInput?: boolean;
 	inModalDialog?: boolean;
+	isGradeMathInput?: boolean;
 }
 
 export interface PrivateKeyEventLike {
@@ -66,6 +67,7 @@ export function matchesStudentMultiFilter(
 export function isFreeTextTarget(target: PrivateKeyTarget | null): boolean {
 	if (!target) return false;
 	if (target.isSearchInput || target.inModalDialog || target.isContentEditable) return true;
+	if (target.isGradeMathInput) return false;
 
 	const tag = (target.tagName ?? '').toUpperCase();
 	if (tag === 'TEXTAREA') return true;
@@ -111,7 +113,7 @@ export function resolvePrivateWindowKeyAction(
 	if (isFreeTextTarget(event.target)) return null;
 
 	if (event.key === '/') {
-		return { kind: 'focus-search' };
+		return event.target?.isGradeMathInput ? null : { kind: 'focus-search' };
 	}
 
 	if (ASCII_LETTER_RE.test(event.key)) {

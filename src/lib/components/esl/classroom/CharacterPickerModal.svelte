@@ -369,13 +369,13 @@
 				<div class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
 					<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
 						{#each filteredCharacters as character (character.id)}
-							{@const isCurrent = character.id === currentCharacterId}
-							{@const owner = ownerNameByCharacterId.get(character.id)}
-							{@const isUnlockable = character.tier === 'unlockable'}
-							{@const cost = effectiveCharacterRedeemCost(character, redeemCost)}
-							{@const shortage = cost - studentBalance}
-							{@const selectable = canSelect(character)}
-							{@const isPicked = pickedId === character.id}
+							{const isCurrent = $derived(character.id === currentCharacterId)}
+							{const owner = $derived(ownerNameByCharacterId.get(character.id))}
+							{const isUnlockable = $derived(character.tier === 'unlockable')}
+							{const cost = $derived(effectiveCharacterRedeemCost(character, redeemCost))}
+							{const shortage = $derived(cost - studentBalance)}
+							{const selectable = $derived(canSelect(character))}
+							{const isPicked = $derived(pickedId === character.id)}
 							<span
 								class="flex"
 								role="presentation"

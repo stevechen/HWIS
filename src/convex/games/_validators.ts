@@ -235,32 +235,34 @@ export const brawlMiniGameStateValidator = v.union(
 	})
 );
 
+export const brawlArenaPhaseValidator = v.union(
+	v.object({ kind: v.literal('board') }),
+	v.object({
+		kind: v.literal('question'),
+		tileIndex: v.number(),
+		eliminatedOptionIndices: v.array(v.number()),
+		answerRevealed: v.boolean(),
+		pendingWrongChoice: v.boolean(),
+		attemptingTeamIndex: v.number(),
+		isStealAttempt: v.boolean(),
+		wrongFeedback: v.optional(v.string())
+	}),
+	v.object({
+		kind: v.literal('minigame'),
+		tileIndex: v.number(),
+		miniGame: brawlMiniGameStateValidator,
+		awaitingSwap: v.boolean(),
+		swapSkipped: v.optional(v.boolean()),
+		outcomeLabel: v.optional(v.string()),
+		outcomeDelta: v.optional(v.number())
+	}),
+	v.object({ kind: v.literal('podium') })
+);
+
 export const brawlArenaStateValidator = v.object({
 	teams: v.array(teamStateValidator),
 	activeTeamIndex: v.number(),
-	phase: v.union(
-		v.object({ kind: v.literal('board') }),
-		v.object({
-			kind: v.literal('question'),
-			tileIndex: v.number(),
-			eliminatedOptionIndices: v.array(v.number()),
-			answerRevealed: v.boolean(),
-			pendingWrongChoice: v.boolean(),
-			attemptingTeamIndex: v.number(),
-			isStealAttempt: v.boolean(),
-			wrongFeedback: v.optional(v.string())
-		}),
-		v.object({
-			kind: v.literal('minigame'),
-			tileIndex: v.number(),
-			miniGame: brawlMiniGameStateValidator,
-			awaitingSwap: v.boolean(),
-			swapSkipped: v.optional(v.boolean()),
-			outcomeLabel: v.optional(v.string()),
-			outcomeDelta: v.optional(v.number())
-		}),
-		v.object({ kind: v.literal('podium') })
-	),
+	phase: brawlArenaPhaseValidator,
 	tiles: v.array(
 		v.object({
 			label: v.string(),
@@ -274,6 +276,7 @@ export const brawlArenaStateValidator = v.object({
 			teams: v.array(teamStateValidator),
 			activeTeamIndex: v.number(),
 			usedTileIndices: v.array(v.number()),
+			phase: v.optional(brawlArenaPhaseValidator),
 			description: v.string()
 		})
 	),
@@ -379,6 +382,7 @@ export const roadRunnerStateValidator = v.object({
 			questionIndex: v.number(),
 			questionsAnsweredCount: v.number(),
 			items: v.array(roadRunnerBoardItemValidator),
+			phase: v.optional(roadRunnerPhaseValidator),
 			description: v.string()
 		})
 	),

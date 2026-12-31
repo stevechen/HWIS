@@ -85,6 +85,18 @@ const config = {
 	// for more information about preprocessors
 	preprocess: vitePreprocess(),
 
+	// @sveltejs/kit 2.70.4 generates `{@const Pyramid_...}` in `.svelte-kit/generated/root.svelte`.
+	// Remove this once upgraded to SvelteKit 3.
+	onwarn(warning, defaultHandler) {
+		if (
+			warning.code === 'const_tag_deprecated' &&
+			warning.filename?.replaceAll('\\', '/').endsWith('.svelte-kit/generated/root.svelte')
+		) {
+			return;
+		}
+		defaultHandler(warning);
+	},
+
 	kit: {
 		// adapter-auto only supports some environments, see https://svelte.dev/docs/kit/adapter-auto for a list.
 		// If your environment is not supported, or you settled on a specific environment, switch out the adapter.

@@ -577,4 +577,106 @@ describe('Road Runner Play stage', () => {
 			await page.viewport(defaultViewport.width, defaultViewport.height);
 		}
 	});
+
+	it('keeps all 4 MC option buttons stationary (<0.5px shift) across timeout, pass/steal picker, and wrong choice, and exposes inline Undo', async () => {
+		vi.useFakeTimers();
+		const defaultViewport = { width: window.innerWidth, height: window.innerHeight };
+		await page.viewport(1280, 720);
+		try {
+			const cb = makeCallbacks();
+			const fourOptionQuestions: QuestionSnapshot[] = [
+				{
+					kind: 'multiple_choice',
+					prompt: 'Choose the right desert animal',
+					options: ['Roadrunner', 'Penguin', 'Dolphin', 'Polar Bear'],
+					correctIndices: [0]
+				}
+			];
+			const readRects = () =>
+				[0, 1, 2, 3].map((idx) => {
+					const r = page.getByTestId(`brawl.option-${idx}`).element().getBoundingClientRect();
+					return { top: r.top, left: r.left, width: r.width, height: r.height };
+				});
+			const expectNoShift = (
+				base: ReturnType<typeof readRects>,
+				next: ReturnType<typeof readRects>,
+				label: string
+			) => {
+				for (let i = 0; i < 4; i += 1) {
+					expect(Math.abs(next[i].top - base[i].top), `${label} option-${i} top`).toBeLessThan(0.5);
+					expect(Math.abs(next[i].left - base[i].left), `${label} option-${i} left`).toBeLessThan(
+						0.5
+					);
+					expect(
+						Math.abs(next[i].width - base[i].width),
+						`${label} option-${i} width`
+					).toBeLessThan(0.5);
+					expect(
+						Math.abs(next[i].height - base[i].height),
+						`${label} option-${i} height`
+					).toBeLessThan(0.5);
+				}
+			};
+
+			const mcPhase: RoadRunnerPhase = {
+				kind: 'question',
+				eliminatedOptionIndices: [],
+				answerRevealed: false,
+				pendingWrongChoice: false,
+				attemptingTeamIndex: 0,
+				isStealAttempt: false
+			};
+
+			const view = renderPlay(makeState({ questions: fourOptionQuestions, phase: mcPhase }), cb, {
+				config: { timerSec: 15 }
+			});
+			await expect.element(page.getByTestId('brawl.stage-footer')).toBeInTheDocument();
+			const initialRects = readRects();
+
+			await vi.advanceTimersByTimeAsync(15_000);
+			await expect.element(page.getByTestId('brawl.time-up')).toBeInTheDocument();
+			await expect.element(page.getByTestId('brawl.wrong-actions')).toBeInTheDocument();
+			expectNoShift(initialRects, readRects(), 'after timeout');
+
+			await page.getByTestId('brawl.pass-steal').click();
+			await expect.element(page.getByTestId('brawl.steal-picker')).toBeInTheDocument();
+			expectNoShift(initialRects, readRects(), 'with steal picker open');
+			view.unmount();
+
+			// Pending wrong choice with undoStack shows inline Undo and keeps buttons stationary
+			const undoFrame: RoadRunnerState['undoStack'][number] = {
+				teams: TEAMS,
+				activeTeamIndex: 0,
+				roadRunnerNode: 1,
+				trapsTriggered: 0,
+				questionIndex: 0,
+				questionsAnsweredCount: 0,
+				items: [],
+				phase: mcPhase,
+				description: 'Wrong choice "Penguin"'
+			};
+			const wrongView = renderPlay(
+				makeState({
+					questions: fourOptionQuestions,
+					phase: {
+						...mcPhase,
+						eliminatedOptionIndices: [1],
+						pendingWrongChoice: true,
+						wrongFeedback: '"Penguin" is not correct.'
+					},
+					undoStack: [undoFrame]
+				}),
+				cb,
+				{ config: { timerSec: 15 } }
+			);
+			await expect.element(page.getByTestId('brawl.wrong-actions')).toBeInTheDocument();
+			expectNoShift(initialRects, readRects(), 'on pendingWrongChoice');
+
+			await page.getByTestId('brawl.undo-choice').click();
+			expect(cb.onOverride).toHaveBeenCalledWith({ kind: 'undo' });
+			wrongView.unmount();
+		} finally {
+			await page.viewport(defaultViewport.width, defaultViewport.height);
+		}
+	});
 });

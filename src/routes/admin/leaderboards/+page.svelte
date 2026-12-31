@@ -167,7 +167,7 @@
 	selected: boolean,
 	busy: boolean
 )}
-	{@const thumb = thumbs[thumbKey(board, themeId)]}
+	{const thumb = $derived(thumbs[thumbKey(board, themeId)])}
 	<button
 		type="button"
 		class="flex w-full flex-col gap-1 rounded-lg border p-1.5 text-left transition-all {selected
@@ -285,9 +285,9 @@
 	{:else}
 		<div class="flex flex-col gap-8">
 			{#each configs as config (config.board)}
-				{@const board = config.board as Board}
-				{@const meta = BOARD_META[board]}
-				{@const busy = pendingBoard === board}
+				{const board = $derived(config.board as Board)}
+				{const meta = $derived(BOARD_META[board])}
+				{const busy = $derived(pendingBoard === board)}
 				<section class="rounded-xl border p-4" data-testid="admin-leaderboards.card-{board}">
 					<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
 						<div>

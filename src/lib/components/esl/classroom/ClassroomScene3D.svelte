@@ -312,9 +312,9 @@
 			<div class="classroom-overlay pointer-events-none absolute inset-0 z-10 overflow-hidden">
 				{#each axes.rowIndices as y (y)}
 					{#each axes.colIndices as x (`${x},${y}`)}
-						{@const seat = seatByCoord.get(`${x},${y}`)}
-						{@const student = seat ? activeStudentById.get(seat.studentId) : undefined}
-						{@const rect = rectByCoord.get(`${x},${y}`) ?? fallbackRectFor(x, y)}
+						{const seat = $derived(seatByCoord.get(`${x},${y}`))}
+						{const student = $derived(seat ? activeStudentById.get(seat.studentId) : undefined)}
+						{const rect = $derived(rectByCoord.get(`${x},${y}`) ?? fallbackRectFor(x, y))}
 						<div
 							data-testid={`seat-cell.${y}.${x}`}
 							data-student-id={student?._id ?? ''}
@@ -322,26 +322,29 @@
 							class="classroom-seat-cell absolute p-[1px]"
 						>
 							{#if student}
-								{@const attState = getAttendance(student._id)}
-								{@const lateTime = formatTimeHHMM(attState.lateAt)}
-								{@const balance = getSpendableBalance(student._id)}
-								{@const misses = missCountsByStudent.get(student._id)}
-								{@const isSelected = selected.has(student._id)}
-								{@const isProtected =
-									effectiveSeatMode === 'regular' && protectedStudentIds.has(student._id)}
-								{@const isSwapMode = seatSwapSourceId !== null}
-								{@const isSwapSource = seatSwapSourceId === student._id}
-								{@const isSwapLocked = isSwapMode && !isSwapSource && isProtected}
-								{@const isSwapEligible = isSwapMode && !isSwapSource && !isProtected}
-								{@const name = studentDisplayName(student, labelByStudentId)}
-								{@const effect = seatEffects.get(student._id)}
-								{@const groupInfo =
-									effectiveSeatMode === 'group' ? groupTeamByStudentId.get(student._id) : undefined}
-								{@const isReturning =
+								{const attState = $derived(getAttendance(student._id))}
+								{const lateTime = $derived(formatTimeHHMM(attState.lateAt))}
+								{const balance = $derived(getSpendableBalance(student._id))}
+								{const misses = $derived(missCountsByStudent.get(student._id))}
+								{const isSelected = $derived(selected.has(student._id))}
+								{const isProtected = $derived(
+									effectiveSeatMode === 'regular' && protectedStudentIds.has(student._id)
+								)}
+								{const isSwapMode = $derived(seatSwapSourceId !== null)}
+								{const isSwapSource = $derived(seatSwapSourceId === student._id)}
+								{const isSwapLocked = $derived(isSwapMode && !isSwapSource && isProtected)}
+								{const isSwapEligible = $derived(isSwapMode && !isSwapSource && !isProtected)}
+								{const name = $derived(studentDisplayName(student, labelByStudentId))}
+								{const effect = $derived(seatEffects.get(student._id))}
+								{const groupInfo = $derived(
+									effectiveSeatMode === 'group' ? groupTeamByStudentId.get(student._id) : undefined
+								)}
+								{const isReturning = $derived(
 									absentLastClassIds.has(student._id) &&
-									(attState.att === 'present' ||
-										attState.att === 'late' ||
-										attState.att === 'excused_late')}
+										(attState.att === 'present' ||
+											attState.att === 'late' ||
+											attState.att === 'excused_late')
+								)}
 								<div class="relative size-full overflow-visible">
 									<button
 										type="button"
@@ -605,19 +608,21 @@
 		{:else}
 			<div class="classroom-overlay pointer-events-none absolute inset-0 z-10 overflow-hidden">
 				{#each effectiveGridSeats as slot (slot.studentId)}
-					{@const student = activeStudentById.get(slot.studentId)}
+					{const student = $derived(activeStudentById.get(slot.studentId))}
 					{#if student}
-						{@const rect =
-							rectByCoord.get(`${slot.x},${slot.y}`) ?? fallbackRectFor(slot.x, slot.y)}
-						{@const isSelected = selected.has(student._id)}
-						{@const attState = getAttendance(student._id)}
-						{@const name = studentDisplayName(student, labelByStudentId)}
-						{@const balance = getSpendableBalance(student._id)}
-						{@const isReturning =
+						{const rect = $derived(
+							rectByCoord.get(`${slot.x},${slot.y}`) ?? fallbackRectFor(slot.x, slot.y)
+						)}
+						{const isSelected = $derived(selected.has(student._id))}
+						{const attState = $derived(getAttendance(student._id))}
+						{const name = $derived(studentDisplayName(student, labelByStudentId))}
+						{const balance = $derived(getSpendableBalance(student._id))}
+						{const isReturning = $derived(
 							absentLastClassIds.has(student._id) &&
-							(attState.att === 'present' ||
-								attState.att === 'late' ||
-								attState.att === 'excused_late')}
+								(attState.att === 'present' ||
+									attState.att === 'late' ||
+									attState.att === 'excused_late')
+						)}
 						<div
 							data-student-id={student._id}
 							style={`left:${rect.leftPct.toFixed(2)}%;top:${rect.topPct.toFixed(2)}%;width:${rect.widthPct.toFixed(2)}%;height:${rect.heightPct.toFixed(2)}%;`}

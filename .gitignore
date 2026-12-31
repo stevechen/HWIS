@@ -65,5 +65,8 @@ handoff/
 # Agent worktree checkouts
 worktrees/
 
+# UI verification artifacts
+.verify-artifacts/
+
 .vitest/
 .vitest-attachments/

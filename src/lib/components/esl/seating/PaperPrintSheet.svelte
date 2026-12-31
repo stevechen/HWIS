@@ -354,7 +354,7 @@
 										Student
 									</th>
 									{#each meetDates as date (date)}
-										{@const parts = splitCompactMeetDate(date)}
+										{const parts = $derived(splitCompactMeetDate(date))}
 										<th
 											data-testid={`seating.paper-date.${date}`}
 											class="square-col border border-slate-600 bg-slate-100 p-0 font-bold"

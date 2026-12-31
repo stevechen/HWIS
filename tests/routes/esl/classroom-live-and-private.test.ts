@@ -261,7 +261,8 @@ function makeDefaultHandlers(
 		}),
 		'esl/classroom:getTeacherPreferences': queryResult({
 			shortcuts: { ...DEFAULT_SHORTCUT_CODES },
-			classroomViewMode: '3d' as const
+			classroomViewMode: '3d' as const,
+			customViolationReasons: []
 		}),
 		'esl/classroom:listDemerits': queryResult([
 			{
@@ -531,7 +532,7 @@ describe('ESL Classroom Live & Private Workspace', () => {
 			.poll(() => page.getByTestId('classroom.top-performers').element().textContent ?? '')
 			.toContain('Jason L.');
 		const disruptorsText = page.getByTestId('classroom.top-disruptors').element().textContent ?? '';
-		expect(disruptorsText).toContain('Disruptors');
+		expect(disruptorsText).toContain('Needs Focus');
 		expect(disruptorsText).not.toContain('Top Disruptors');
 		expect(disruptorsText).toContain('Jason W.');
 
@@ -1413,7 +1414,7 @@ describe('ESL Classroom Live & Private Workspace', () => {
 		});
 	});
 
-	it('handles Private Demerits issue/revoke and History View Class Board callback', async () => {
+	it('handles Private Violations issue/queue/revoke and History View Class Board callback', async () => {
 		mockUseQuery.mockImplementation(createConvexQueryRouter(makeDefaultHandlers()));
 		const onVisitDate = vi.fn();
 
@@ -1430,6 +1431,9 @@ describe('ESL Classroom Live & Private Workspace', () => {
 			}
 		});
 
+		await expect
+			.element(page.getByTestId('private-workspace.tab-demerits'))
+			.toHaveTextContent('Violations');
 		await page.getByTestId('private-workspace.tab-demerits').click();
 		await expect
 			.element(page.getByTestId('private-demerits.queue-item.stu_3:noBook'))
@@ -1437,12 +1441,30 @@ describe('ESL Classroom Live & Private Workspace', () => {
 		await page.getByTestId('private-demerits.issue.stu_3:noBook').click();
 		expect(findMutationCall('esl/classroom:issueDemerit')?.[1]).toMatchObject({
 			studentId: 'stu_3',
-			trigger: 'noBook'
+			trigger: 'noBook',
+			incidentDate: '2026-09-07'
+		});
+
+		await page.getByTestId('private-demerits.queue-slip.dem_1').click();
+		expect(findMutationCall('esl/classroom:setViolationPrintStatus')?.[1]).toMatchObject({
+			demeritIds: ['dem_1'],
+			action: 'queue'
 		});
 
 		await page.getByTestId('private-demerits.revoke.dem_1').click();
 		expect(findMutationCall('esl/classroom:revokeDemerit')?.[1]).toMatchObject({
 			demeritId: 'dem_1'
+		});
+
+		await page.getByTestId('private-demerits.new-violation-btn').click();
+		await expect.element(page.getByTestId('create-violation.dialog')).toBeInTheDocument();
+		await page.getByTestId('create-violation.student.stu_1').click();
+		await page.getByTestId('create-violation.preset.sleep-in-class').click();
+		await page.getByTestId('create-violation.submit').click();
+		await expect.element(page.getByTestId('create-violation.dialog')).not.toBeInTheDocument();
+		expect(findMutationCall('esl/classroom:issueManualViolations')?.[1]).toMatchObject({
+			studentIds: ['stu_1'],
+			incidentDate: '2026-09-07'
 		});
 
 		await page.getByTestId('private-workspace.tab-history').click();
@@ -1673,10 +1695,15 @@ describe('ESL Classroom Live & Private Workspace', () => {
 			)
 			.not.toContain('Jason L.');
 
-		// / inside a grade cell focuses and selects search input
+		// / inside a numeric grade math cell does NOT jump to search (allows division); / outside still focuses and selects search input
 		const aliceWb1El = page.getByTestId('grades.cell.stu_3.wb1').element() as HTMLInputElement;
 		aliceWb1El.focus();
 		aliceWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+		);
+		expect(document.activeElement).toBe(aliceWb1El);
+
+		document.body.dispatchEvent(
 			new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
 		);
 		await vi.waitFor(() => {
@@ -1749,7 +1776,7 @@ describe('ESL Classroom Live & Private Workspace', () => {
 		await expect.element(page.getByTestId('private-demerits.row.dem_1')).toBeInTheDocument();
 
 		const optionalNote = page
-			.getByLabelText('Optional demerit note for Alice')
+			.getByLabelText('Optional violation note for Alice')
 			.element() as HTMLInputElement;
 		optionalNote.focus();
 		optionalNote.dispatchEvent(
@@ -1773,6 +1800,222 @@ describe('ESL Classroom Live & Private Workspace', () => {
 			.element(page.getByTestId('private-demerits.queue-item.stu_3:noBook'))
 			.not.toBeInTheDocument();
 		await expect.element(page.getByTestId('private-demerits.row.dem_1')).toBeInTheDocument();
+	});
+
+	it('supports inline math with live preview, overlay expansion, invalid-Enter focus retention, paste, and letter search jump', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-09-08T04:30:00Z'));
+
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/grades:getBlockGrades': queryResult({
+						gradeDocId: 'grade_clil_math',
+						scheme: 'clil',
+						examAnchor: 'Exam 1',
+						rows: [],
+						blockBehaviorByStudent: {},
+						historicalStudents: [
+							{
+								_id: 'stu_hist' as Id<'esl_students'>,
+								schoolStudentId: '100099',
+								englishName: 'Hannah',
+								chineseName: '陳漢娜',
+								status: 'disabled',
+								transferredOut: true
+							}
+						],
+						updatedAt: 1000
+					})
+				})
+			)
+		);
+
+		const getPatchCalls = () =>
+			mockMutation.mock.calls.filter(
+				([ref]) =>
+					getFunctionName(ref as FunctionReference<'mutation'>) === 'esl/grades:patchGradeCells'
+			);
+
+		const clilView = render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('grades.table')).toBeInTheDocument();
+
+		const searchInput = page.getByTestId('private-workspace.search').element() as HTMLInputElement;
+		const aliceWb1 = page.getByTestId('grades.cell.stu_3.wb1');
+		const aliceWb1El = aliceWb1.element() as HTMLInputElement;
+		const bobWb1El = page.getByTestId('grades.cell.stu_4.wb1').element() as HTMLInputElement;
+
+		expect(aliceWb1El.getAttribute('inputmode')).toBe('text');
+		expect(aliceWb1El.className).toContain('w-16');
+
+		// Typing math expands input, shows live preview, and keeps / inside the cell
+		aliceWb1El.focus();
+		await aliceWb1.fill('18/20*100');
+		aliceWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+		);
+		expect(document.activeElement).toBe(aliceWb1El);
+		expect(aliceWb1El.className).toContain('w-36');
+		await expect.element(page.getByTestId('grades.math-preview')).toHaveTextContent('= 90');
+
+		// Enter commits evaluated number 90 and advances to next row (Bob)
+		aliceWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(getPatchCalls().at(-1)?.[1]).toMatchObject({
+				patches: [{ studentId: 'stu_3', colKey: 'wb1', value: 90 }]
+			});
+			expect(document.activeElement).toBe(bobWb1El);
+		});
+		await expect.element(page.getByTestId('grades.math-preview')).not.toBeInTheDocument();
+
+		// Incomplete expression keeps preview hidden; Enter shows error and keeps focus
+		const bobWb1 = page.getByTestId('grades.cell.stu_4.wb1');
+		const patchCountBeforeInvalid = getPatchCalls().length;
+		await bobWb1.fill('18/');
+		await expect.element(page.getByTestId('grades.math-preview')).not.toBeInTheDocument();
+		bobWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		await expect.element(page.getByTestId('grades.error')).toBeInTheDocument();
+		expect(bobWb1El.getAttribute('aria-invalid')).toBe('true');
+		expect(document.activeElement).toBe(bobWb1El);
+		expect(getPatchCalls().length).toBe(patchCountBeforeInvalid);
+
+		// Fixing expression clears invalid state, previews, commits, and advances
+		const jasonWb1El = page.getByTestId('grades.cell.stu_1.wb1').element() as HTMLInputElement;
+		await bobWb1.fill('18/20*100');
+		expect(bobWb1El.getAttribute('aria-invalid')).toBe('false');
+		await expect.element(page.getByTestId('grades.math-preview')).toHaveTextContent('= 90');
+		bobWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(getPatchCalls().at(-1)?.[1]).toMatchObject({
+				patches: [{ studentId: 'stu_4', colKey: 'wb1', value: 90 }]
+			});
+			expect(document.activeElement).toBe(jasonWb1El);
+		});
+
+		// Out-of-range warning and div-by-zero warning; Enter keeps focus; ArrowDown leaves cell invalid; Escape reverts & clears error
+		const jasonWb1 = page.getByTestId('grades.cell.stu_1.wb1');
+		await jasonWb1.fill('60+50');
+		await expect
+			.element(page.getByTestId('grades.math-preview'))
+			.toHaveTextContent('= 110 · 0–100');
+		jasonWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		expect(document.activeElement).toBe(jasonWb1El);
+		await expect.element(jasonWb1).toHaveAttribute('aria-invalid', 'true');
+
+		await jasonWb1.fill('10/0');
+		await expect.element(page.getByTestId('grades.math-preview')).toHaveTextContent("Can't ÷ 0");
+		jasonWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		expect(document.activeElement).toBe(jasonWb1El);
+		await expect.element(jasonWb1).toHaveAttribute('aria-invalid', 'true');
+
+		const jasonWWb1El = page.getByTestId('grades.cell.stu_2.wb1').element() as HTMLInputElement;
+		jasonWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(jasonWWb1El);
+		});
+		expect(jasonWb1El.getAttribute('aria-invalid')).toBe('true');
+
+		jasonWb1El.focus();
+		jasonWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(jasonWb1El.getAttribute('aria-invalid')).toBe('false');
+		});
+		await expect.element(page.getByTestId('grades.error')).not.toBeInTheDocument();
+
+		// Transferred/former student numeric cell evaluates math with live preview
+		const histWb1 = page.getByTestId('grades.cell.stu_hist.wb1');
+		const histWb1El = histWb1.element() as HTMLInputElement;
+		expect(histWb1El.getAttribute('inputmode')).toBe('text');
+		histWb1El.focus();
+		await histWb1.fill('=40+35');
+		await expect.element(page.getByTestId('grades.math-preview')).toHaveTextContent('= 75');
+		histWb1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(getPatchCalls().at(-1)?.[1]).toMatchObject({
+				patches: [{ studentId: 'stu_hist', colKey: 'wb1', value: 75 }]
+			});
+		});
+
+		// Multi-line column paste with math commits evaluated numbers
+		const mathPasteDt = new DataTransfer();
+		mathPasteDt.setData('text/plain', '18/20*100\n=45+40');
+		aliceWb1El.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: mathPasteDt, bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(getPatchCalls().at(-1)?.[1]).toMatchObject({
+				patches: [
+					{ studentId: 'stu_3', colKey: 'wb1', value: 90 },
+					{ studentId: 'stu_4', colKey: 'wb1', value: 85 }
+				]
+			});
+		});
+
+		// Typing an ASCII letter while focused on uncommitted math commits evaluated score and jumps to search
+		const aliceQuiz1 = page.getByTestId('grades.cell.stu_3.quiz1');
+		const aliceQuiz1El = aliceQuiz1.element() as HTMLInputElement;
+		aliceQuiz1El.focus();
+		await aliceQuiz1.fill('=40+45');
+		aliceQuiz1El.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true })
+		);
+		await vi.waitFor(() => {
+			expect(document.activeElement).toBe(searchInput);
+			expect(searchInput.value).toBe('b');
+			expect(getPatchCalls().at(-1)?.[1]).toMatchObject({
+				patches: [{ studentId: 'stu_3', colKey: 'quiz1', value: 85 }]
+			});
+		});
+
+		clilView.unmount();
+
+		// Discrete Passport column rejects math pasted into it
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers(
+					{
+						'esl/grades:getBlockGrades': queryResult({
+							gradeDocId: 'grade_comm_math',
+							scheme: 'comm',
+							examAnchor: 'Exam 1',
+							rows: [],
+							blockBehaviorByStudent: {},
+							historicalStudents: [],
+							updatedAt: 1000
+						})
+					},
+					'Comm'
+				)
+			)
+		);
+		render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('grades.table')).toBeInTheDocument();
+		const passportCell = page.getByTestId('grades.cell.stu_3.passport').element() as HTMLElement;
+		const badPassportDt = new DataTransfer();
+		badPassportDt.setData('text/plain', '50+50');
+		const patchCountBeforePassport = getPatchCalls().length;
+		passportCell.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: badPassportDt, bubbles: true, cancelable: true })
+		);
+		await expect.element(page.getByTestId('grades.error')).toBeInTheDocument();
+		expect(page.getByTestId('grades.error').element().textContent).toContain('100, 50, 0');
+		expect(getPatchCalls().length).toBe(patchCountBeforePassport);
 	});
 
 	it('opens Q/E behavior modals, supports Zhuyin keys, custom temp points, toast discretion, animations, and activity reversal', async () => {
@@ -2084,7 +2327,7 @@ describe('ESL Classroom Live & Private Workspace', () => {
 		await expect.element(page.getByTestId('classroom.past-banner')).toBeInTheDocument();
 		await expect
 			.poll(() => page.getByTestId('classroom.past-banner').element().textContent ?? '')
-			.toContain('Off-class · Defaulted to last class (Sep. 7)');
+			.toContain('Outside class time · Showing last class (Sep. 7)');
 		await page.getByTestId('classroom.return-today').click();
 		await expect.element(page.getByTestId('classroom.past-banner')).not.toBeInTheDocument();
 	});
@@ -2899,5 +3142,55 @@ describe('ESL Classroom Live & Private Workspace', () => {
 			.poll(() => page.getByTestId('classroom.reward-option.rew-seats').element().textContent ?? '')
 			.toContain('No eligible seats');
 		view2.unmount();
+	});
+
+	it('hides Needs Focus in presenter mode and toggles button keycaps via Shortcuts popover', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-09-07T01:15:00Z'));
+
+		mockUseQuery.mockImplementation(
+			createConvexQueryRouter(
+				makeDefaultHandlers({
+					'esl/classroom:getSession': queryResult({
+						_id: 'sess_1',
+						classId: 'class_g8_clil',
+						semesterId: 'sem_1',
+						date: '2026-09-07',
+						entries: [
+							{ studentId: 'stu_1', schoolStudentId: '100001', att: 'present', plus: 2, minus: 0 },
+							{ studentId: 'stu_2', schoolStudentId: '100002', att: 'present', plus: 0, minus: 2 }
+						],
+						behaviorEvents: [],
+						redemptionEvents: []
+					})
+				})
+			)
+		);
+
+		render(ClassroomDetailPage);
+		await expect.element(page.getByTestId('classroom.live-board')).toBeInTheDocument();
+
+		// Needs Focus visible normally; hidden when presenter mode is active
+		await expect.element(page.getByTestId('classroom.top-disruptors')).toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('seating.open-calendar'))
+			.toHaveAttribute('href', '/esl/schedule/calendar?semesterId=sem_1&classId=class_g8_clil');
+		await page.getByTestId('classroom.presenter-toggle').click();
+		await expect.element(page.getByTestId('classroom.top-disruptors')).not.toBeInTheDocument();
+		await expect.element(page.getByTestId('seating.open-calendar')).not.toBeInTheDocument();
+		await page.getByTestId('classroom.presenter-toggle').click();
+		await expect.element(page.getByTestId('classroom.top-disruptors')).toBeInTheDocument();
+		await expect.element(page.getByTestId('seating.open-calendar')).toBeInTheDocument();
+
+		// Button keycaps are hidden by default and can be enabled from the Shortcuts popover
+		expect(page.getByTestId('classroom.dock').element().querySelectorAll('kbd')).toHaveLength(0);
+		await page.getByTestId('classroom.shortcuts-help').click();
+		await expect
+			.element(page.getByTestId('classroom.shortcuts-toggle-keycaps'))
+			.toBeInTheDocument();
+		await page.getByTestId('classroom.shortcuts-toggle-keycaps').click();
+		await expect
+			.poll(() => page.getByTestId('classroom.dock').element().querySelectorAll('kbd').length)
+			.toBeGreaterThan(0);
 	});
 });

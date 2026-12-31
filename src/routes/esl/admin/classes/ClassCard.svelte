@@ -387,9 +387,10 @@
 			{#if chineseClassComposition.length > 0}
 				<span
 					class="text-muted-foreground text-xs"
+					title="Chinese homerooms in this class"
 					data-testid="esl-admin-classes.chinese-class-composition"
 				>
-					({chineseClassComposition.join(', ')})
+					Homerooms ({chineseClassComposition.join(', ')})
 				</span>
 			{/if}
 		</div>

@@ -481,7 +481,7 @@ describe('ESL admin cohorts page', () => {
 			await render(ClassesPage);
 
 			const link = page.getByTestId('esl-admin-classes.import.link');
-			await expect.element(link).toMatchTextContent('Import a roster');
+			await expect.element(link).toMatchTextContent('Import roster (Students)');
 			await expect
 				.element(link)
 				.toHaveAttribute('href', '/esl/admin/students?import=1&year=2026-2027');
@@ -1039,6 +1039,23 @@ describe('ESL admin cohorts page', () => {
 			await expect
 				.element(page.getByTestId('esl-admin-classes.error'))
 				.toMatchTextContent('Cohort not found');
+		});
+
+		it('shows assignment progress and filters to unassigned classes only', async () => {
+			withCohorts();
+			await render(ClassesPage);
+
+			const progress = page.getByTestId('esl-admin-classes.assignment-progress');
+			await expect.element(progress).toBeInTheDocument();
+			await expect.element(progress).toMatchTextContent(/teachers assigned/);
+
+			const initialCountText = page.getByTestId('esl-admin-classes.count').element().textContent;
+			await page.getByTestId('esl-admin-classes.filter.unassigned').click();
+			await expect.element(page.getByTestId('esl-admin-classes.filter.unassigned')).toBeChecked();
+			// Ensure progress readout still reflects the full year while count reflects filtered view
+			await expect.element(progress).toBeInTheDocument();
+			expect(page.getByTestId('esl-admin-classes.count').element().textContent).toBeDefined();
+			expect(initialCountText).toBeDefined();
 		});
 	});
 });

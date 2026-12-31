@@ -307,7 +307,7 @@
 				}}
 			/>
 		{:else if gameState.phase.kind === 'question'}
-			{@const tile = gameState.tiles[gameState.phase.tileIndex]}
+			{const tile = $derived(gameState.tiles[gameState.phase.tileIndex])}
 			<QuestionStage
 				{tile}
 				teams={gameState.teams}
@@ -323,15 +323,17 @@
 					: undefined}
 				{teamRosters}
 				{studentCharacters}
+				canUndo={gameState.undoStack.length > 0}
 				{onSubmitMc}
 				{onRevealOpen}
 				{onJudgeOpen}
 				onEndTurn={() => onResolveWrong({ kind: 'end_turn' })}
 				onSteal={(teamIndex) => onResolveWrong({ kind: 'steal', teamIndex })}
+				onUndo={() => onOverride({ kind: 'undo' })}
 			/>
 		{:else if gameState.phase.kind === 'minigame'}
 			<div
-				class="flex h-full min-h-0 w-full flex-col items-center justify-between gap-[clamp(8px,1.4dvh,20px)] px-[clamp(16px,2.2vw,40px)] py-[clamp(10px,1.4dvh,22px)]"
+				class="flex size-full min-h-0 flex-col items-center justify-between gap-[clamp(8px,1.4dvh,20px)] px-[clamp(16px,2.2vw,40px)] py-[clamp(10px,1.4dvh,22px)]"
 			>
 				{#if gameState.phase.miniGame.kind === 'mystery_boxes'}
 					<MiniGameMysteryBoxes

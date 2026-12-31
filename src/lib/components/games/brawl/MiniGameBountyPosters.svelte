@@ -14,14 +14,14 @@
 </script>
 
 {#snippet posterCard(value: number, posterIdx: number)}
-	{@const isPicked = miniGame.pickedIndices.includes(posterIdx)}
-	{@const showFace = isPicked || miniGame.completed}
+	{const isPicked = $derived(miniGame.pickedIndices.includes(posterIdx))}
+	{const showFace = $derived(isPicked || miniGame.completed)}
 	<button
 		type="button"
 		disabled={isPicked || miniGame.completed}
 		data-testid={`bounty-poster-${posterIdx}`}
 		onclick={() => onPickPoster(posterIdx)}
-		class="group relative h-full min-h-0 w-full min-w-0 overflow-hidden rounded-2xl border-4 bg-amber-950 font-black transition-all {showFace
+		class="group relative size-full min-h-0 min-w-0 overflow-hidden rounded-2xl border-4 bg-amber-950 font-black transition-all {showFace
 			? isPicked
 				? 'border-amber-300 shadow-2xl ring-4 shadow-amber-400/25 ring-amber-300/70'
 				: 'border-amber-900'
@@ -66,7 +66,7 @@
 
 <div
 	data-testid="minigame.bounty-posters"
-	class="flex h-full min-h-0 w-full flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
+	class="flex size-full min-h-0 flex-1 flex-col items-center gap-[clamp(8px,1.5dvh,20px)] text-center"
 >
 	<div class="shrink-0">
 		<h2

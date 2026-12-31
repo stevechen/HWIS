@@ -1,5 +1,14 @@
 <script lang="ts">
-	import { AlertCircle, AlertTriangle, Check, RotateCcw, Save, ShieldAlert } from '@lucide/svelte';
+	import {
+		AlertCircle,
+		AlertTriangle,
+		Check,
+		Plus,
+		Printer,
+		RotateCcw,
+		Save,
+		ShieldAlert
+	} from '@lucide/svelte';
 	import { useConvexClient } from 'convex-svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { api } from '$convex/_generated/api';
@@ -9,6 +18,18 @@
 		computeUnconsumedMissDates,
 		formatEslMonthDay
 	} from '$convex/shared/esl_classroom';
+	import { deriveHomeroom } from '$convex/shared/esl_cohorts';
+	import type { EslDay } from '$convex/shared/esl_timetable';
+	import {
+		computeViolationSequenceNumbers,
+		formatSlipDate,
+		formatViolationReasonLabel,
+		resolveViolationReasons,
+		type CustomViolationReasonPreset,
+		type ScheduledClassSlot
+	} from '$convex/shared/esl_violations';
+	import CreateViolationDialog from '$lib/components/esl/slips/CreateViolationDialog.svelte';
+	import type { SlipClassOption } from '$lib/components/esl/slips/types';
 	import { studentDisplayName, type SeatingStudent } from '$lib/components/esl/seating/types';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -32,6 +53,12 @@
 
 	interface Props {
 		classId: Id<'esl_classes'>;
+		className?: string;
+		cohortGrade?: number;
+		meetings?: readonly { day: EslDay; period: number }[];
+		scheduledSlots?: readonly ScheduledClassSlot[];
+		teacherName?: string;
+		viewerId?: string;
 		semesterId: Id<'esl_semesters'> | null;
 		todayDate: string;
 		orderedStudents: readonly SeatingStudent[];
@@ -42,6 +69,12 @@
 
 	let {
 		classId,
+		className = 'Class',
+		cohortGrade = 7,
+		meetings = [],
+		scheduledSlots = [],
+		teacherName = '',
+		viewerId = '',
 		semesterId,
 		todayDate,
 		orderedStudents,
@@ -53,6 +86,7 @@
 	const client = useConvexClient();
 
 	const settingsQuery = useEslQuery(api.esl.classroom.getSettings, () => ({ classId }));
+	const prefsQuery = useEslQuery(api.esl.classroom.getTeacherPreferences, () => ({}));
 	const demeritsQuery = useEslQuery(api.esl.classroom.listDemerits, () =>
 		semesterId ? { classId, semesterId } : 'skip'
 	);
@@ -65,6 +99,11 @@
 	}));
 
 	const settings = $derived(settingsQuery.data ?? DEFAULT_CLASSROOM_SETTINGS);
+
+	let customPresetsOverride = $state<CustomViolationReasonPreset[] | null>(null);
+	const customPresets = $derived(
+		customPresetsOverride ?? prefsQuery.data?.customViolationReasons ?? []
+	);
 
 	let draftThresholdM = $state<number | null>(null);
 	let draftThresholdW = $state<number | null>(null);
@@ -118,6 +157,34 @@
 		return map;
 	});
 
+	const sequenceById = $derived(computeViolationSequenceNumbers(demeritsQuery.data ?? []));
+
+	const queuedCountForClass = $derived(
+		(demeritsQuery.data ?? []).filter(
+			(d) => d.revokedAt === undefined && d.kind === 'point' && d.printStatus === 'queued'
+		).length
+	);
+
+	const dialogClassOption = $derived<SlipClassOption>({
+		_id: classId,
+		name: className,
+		semesterId,
+		thresholdM: settings.thresholdM,
+		thresholdW: settings.thresholdW,
+		demeritPointCap: settings.demeritPointCap,
+		teacherName,
+		meetings,
+		scheduledSlots,
+		students: orderedStudents.map((s) => ({
+			_id: s._id,
+			chineseName: s.chineseName,
+			...(s.englishName ? { englishName: s.englishName } : {}),
+			schoolStudentId: s.schoolStudentId,
+			homeroom: s.chineseClass ? deriveHomeroom(cohortGrade, s.chineseClass) : null,
+			activeViolationCount: activeDemeritPointsByStudent.get(s._id) ?? 0
+		}))
+	});
+
 	const queueItems = $derived.by((): QueueItem[] => {
 		if (!semesterId || !priorQuery.data) return [];
 		const prior = priorQuery.data;
@@ -132,8 +199,8 @@
 				activePoints < settings.demeritPointCap ? 'point' : 'official';
 			const nextTierLabel =
 				nextKind === 'point'
-					? `Demerit Point ${activePoints + 1}/${settings.demeritPointCap}`
-					: 'OFFICIAL DEMERIT';
+					? `Violation ${activePoints + 1}/${settings.demeritPointCap}`
+					: 'Official Warning';
 
 			const triggers: ReadonlyArray<{ trigger: Trigger; threshold: number }> = [
 				{ trigger: 'noBook', threshold: settings.thresholdM },
@@ -189,16 +256,22 @@
 		return list.filter((demerit) => {
 			const student = studentById.get(demerit.studentId);
 			if (matchesStudentMultiFilter(searchQuery, [demerit.schoolStudentId])) return true;
-			return matchesSearch(student, demerit.note);
+			const reasonsText = resolveViolationReasons(demerit)
+				.map((r) => `${r.en} ${r.zh ?? ''}`)
+				.join(' ');
+			return matchesSearch(student, `${demerit.note ?? ''} ${reasonsText}`);
 		});
 	});
 
 	const noteDrafts = new SvelteMap<string, string>();
+	let showCreateDialog = $state(false);
+	let statusMessage = $state<string | null>(null);
 	let errorMessage = $state<string | null>(null);
 	let savingSettings = $state(false);
 	let settingsSavedAt = $state<number | null>(null);
 	let issuingKey = $state<string | null>(null);
 	let revokingId = $state<Id<'esl_demerits'> | null>(null);
+	let updatingPrintId = $state<Id<'esl_demerits'> | null>(null);
 
 	function toErrorMessage(error: unknown): string {
 		return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -218,7 +291,7 @@
 		const nextCap = demeritPointCap;
 		for (const n of [nextM, nextW, nextCap]) {
 			if (!Number.isInteger(n) || n < 1 || n > 10) {
-				errorMessage = 'Thresholds and demerit cap must be integers between 1 and 10.';
+				errorMessage = 'Thresholds and violation cap must be integers between 1 and 10.';
 				return;
 			}
 		}
@@ -259,17 +332,23 @@
 	async function handleIssueDemerit(item: QueueItem) {
 		if (!canEdit || !semesterId || issuingKey !== null) return;
 		errorMessage = null;
+		statusMessage = null;
 		issuingKey = item.key;
 		const trimmedNote = (noteDrafts.get(item.key) ?? '').trim();
 		try {
-			await client.mutation(api.esl.classroom.issueDemerit, {
+			const res = await client.mutation(api.esl.classroom.issueDemerit, {
 				classId,
 				semesterId,
 				studentId: item.student._id,
 				trigger: item.trigger,
+				incidentDate: todayDate,
 				...(trimmedNote ? { note: trimmedNote } : {})
 			});
 			noteDrafts.delete(item.key);
+			statusMessage =
+				res?.kind === 'official'
+					? 'Official Warning (4th+) recorded (excluded from Violation Slips — separate sheet later).'
+					: 'Violation recorded and slip queued for printing.';
 		} catch (error) {
 			errorMessage = toErrorMessage(error);
 		} finally {
@@ -280,6 +359,7 @@
 	async function handleRevokeDemerit(demeritId: Id<'esl_demerits'>) {
 		if (!canEdit || revokingId !== null) return;
 		errorMessage = null;
+		statusMessage = null;
 		revokingId = demeritId;
 		try {
 			await client.mutation(api.esl.classroom.revokeDemerit, { demeritId });
@@ -287,6 +367,27 @@
 			errorMessage = toErrorMessage(error);
 		} finally {
 			revokingId = null;
+		}
+	}
+
+	async function handlePrintStatus(demeritId: Id<'esl_demerits'>, action: 'queue' | 'dismiss') {
+		if (!canEdit || updatingPrintId !== null) return;
+		errorMessage = null;
+		statusMessage = null;
+		updatingPrintId = demeritId;
+		try {
+			await client.mutation(api.esl.classroom.setViolationPrintStatus, {
+				demeritIds: [demeritId],
+				action
+			});
+			statusMessage =
+				action === 'queue'
+					? 'Slip added to the Print Slips queue.'
+					: 'Slip removed from the print queue.';
+		} catch (error) {
+			errorMessage = toErrorMessage(error);
+		} finally {
+			updatingPrintId = null;
 		}
 	}
 </script>
@@ -313,6 +414,53 @@
 			</button>
 		</div>
 	{/if}
+
+	{#if statusMessage}
+		<div
+			role="status"
+			class="flex items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100"
+		>
+			<span>{statusMessage}</span>
+			<button
+				type="button"
+				class="font-medium underline underline-offset-2"
+				onclick={() => {
+					statusMessage = null;
+				}}
+			>
+				Dismiss
+			</button>
+		</div>
+	{/if}
+
+	<div class="flex flex-wrap items-center justify-between gap-3">
+		<div class="flex flex-wrap items-center gap-2">
+			<Button
+				size="sm"
+				disabled={!canEdit || orderedStudents.length === 0}
+				data-testid="private-demerits.new-violation-btn"
+				onclick={() => {
+					showCreateDialog = true;
+				}}
+			>
+				<Plus class="size-3.5" />
+				New Violation / Slip
+			</Button>
+			<a
+				href="/esl/slips"
+				data-testid="private-demerits.print-slips-link"
+				class="border-border bg-background hover:bg-muted inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
+			>
+				<Printer class="size-3.5" />
+				<span>Print Slips</span>
+				{#if queuedCountForClass > 0}
+					<Badge variant="secondary" class="ml-0.5 text-[10px]">
+						{queuedCountForClass} queued
+					</Badge>
+				{/if}
+			</a>
+		</div>
+	</div>
 
 	<section class="border-border bg-card rounded-lg border p-4">
 		<div class="flex flex-wrap items-end justify-between gap-4">
@@ -354,7 +502,7 @@
 				</label>
 
 				<label class="flex flex-col gap-1 text-xs font-medium">
-					<span class="text-muted-foreground">Demerit Point cap / sem</span>
+					<span class="text-muted-foreground">Violation cap / sem</span>
 					<input
 						type="number"
 						min="1"
@@ -398,7 +546,7 @@
 		<div
 			class="border-border bg-card text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm"
 		>
-			No semester resolved for this class date, so demerits cannot be loaded.
+			No semester resolved for this class date, so violations cannot be loaded.
 		</div>
 	{:else}
 		<section class="flex flex-col gap-3" data-testid="private-demerits.queue">
@@ -457,7 +605,7 @@
 								<input
 									type="text"
 									placeholder="Optional note…"
-									aria-label={`Optional demerit note for ${studentDisplayName(item.student, labelByStudentId)}`}
+									aria-label={`Optional violation note for ${studentDisplayName(item.student, labelByStudentId)}`}
 									value={noteDrafts.get(item.key) ?? ''}
 									disabled={!canEdit || issuingKey === item.key}
 									class="border-input bg-background placeholder:text-muted-foreground h-8 w-44 rounded-md border px-2.5 text-xs disabled:opacity-60"
@@ -485,35 +633,37 @@
 		</section>
 
 		<section class="flex flex-col gap-3" data-testid="private-demerits.ledger">
-			<h3 class="text-sm font-semibold">Permanent Demerit Ledger</h3>
+			<h3 class="text-sm font-semibold">Violation Ledger</h3>
 
 			<div class="border-border bg-card overflow-x-auto rounded-lg border">
 				{#if demeritsQuery.isLoading}
-					<p class="text-muted-foreground p-6 text-sm">Loading demerit ledger…</p>
+					<p class="text-muted-foreground p-6 text-sm">Loading violation ledger…</p>
 				{:else if filteredDemerits.length === 0}
 					<p class="text-muted-foreground p-6 text-sm">
 						{hasActiveStudentFilter(searchQuery)
-							? 'No demerit records match your search.'
-							: 'No demerits issued yet this semester.'}
+							? 'No violation records match your search.'
+							: 'No violations issued yet this semester.'}
 					</p>
 				{:else}
-					<table class="w-full min-w-[680px] border-collapse text-sm">
+					<table class="w-full min-w-[780px] border-collapse text-sm">
 						<thead>
 							<tr
 								class="border-border bg-muted/50 text-muted-foreground border-b text-left text-xs"
 							>
 								<th class="px-3 py-2.5 font-medium">Student</th>
 								<th class="px-3 py-2.5 font-medium">Tier</th>
-								<th class="px-3 py-2.5 font-medium">Trigger</th>
-								<th class="px-3 py-2.5 font-medium">Consumed Dates</th>
+								<th class="px-3 py-2.5 font-medium">Reason</th>
+								<th class="px-3 py-2.5 font-medium">Dates / Period</th>
 								<th class="px-3 py-2.5 font-medium">Note</th>
-								<th class="px-3 py-2.5 text-right font-medium">Action</th>
+								<th class="px-3 py-2.5 text-right font-medium">Slip / Action</th>
 							</tr>
 						</thead>
 						<tbody class="divide-border divide-y">
 							{#each filteredDemerits as demerit (demerit._id)}
-								{@const student = studentById.get(demerit.studentId)}
-								{@const revoked = demerit.revokedAt !== undefined}
+								{const student = $derived(studentById.get(demerit.studentId))}
+								{const revoked = $derived(demerit.revokedAt !== undefined)}
+								{const seq = $derived(sequenceById.get(demerit._id))}
+								{const reasons = $derived(resolveViolationReasons(demerit))}
 								<tr
 									data-testid={`private-demerits.row.${demerit._id}`}
 									class={revoked ? 'bg-muted/30 opacity-65' : 'hover:bg-muted/30 transition-colors'}
@@ -529,20 +679,34 @@
 									<td class="px-3 py-2.5">
 										<div class="flex flex-wrap items-center gap-1.5">
 											<Badge variant={demerit.kind === 'official' ? 'destructive' : 'secondary'}>
-												{demerit.kind === 'official' ? 'Official' : 'Point'}
+												{#if demerit.kind === 'official'}
+													Official Warning
+												{:else if seq !== undefined}
+													Violation {seq}/{settings.demeritPointCap}
+												{:else}
+													Violation
+												{/if}
 											</Badge>
 											{#if revoked}
 												<Badge variant="outline">Revoked</Badge>
 											{/if}
 										</div>
 									</td>
-									<td class="px-3 py-2.5 text-xs">
-										{demerit.trigger === 'noBook' ? 'No Book (M)' : 'No HW (W)'}
+									<td class="max-w-60 px-3 py-2.5 text-xs">
+										<span class="break-words">
+											{reasons.map(formatViolationReasonLabel).join('； ')}
+										</span>
 									</td>
 									<td class="px-3 py-2.5 text-xs">
-										{demerit.consumedDates.map((d) => formatEslMonthDay(d)).join(', ')}
+										{#if demerit.consumedDates.length > 0}
+											{demerit.consumedDates.map((d) => formatEslMonthDay(d)).join(', ')}
+										{:else if demerit.incidentDate}
+											{formatSlipDate(demerit.incidentDate, demerit.period)}
+										{:else}
+											<span class="text-muted-foreground italic">—</span>
+										{/if}
 									</td>
-									<td class="text-muted-foreground max-w-52 px-3 py-2.5 text-xs">
+									<td class="text-muted-foreground max-w-44 px-3 py-2.5 text-xs">
 										{#if demerit.note}
 											<span class="break-words">{demerit.note}</span>
 										{:else}
@@ -553,18 +717,50 @@
 										{#if revoked}
 											<span class="text-muted-foreground text-xs">Revoked</span>
 										{:else}
-											<Button
-												variant="outline"
-												size="sm"
-												disabled={!canEdit || revokingId !== null}
-												data-testid={`private-demerits.revoke.${demerit._id}`}
-												onclick={() => {
-													void handleRevokeDemerit(demerit._id);
-												}}
-											>
-												<RotateCcw class="size-3.5" />
-												{revokingId === demerit._id ? 'Revoking…' : 'Revoke'}
-											</Button>
+											<div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+												{#if demerit.kind === 'official'}
+													<Badge variant="outline" class="text-[10px]">Official sheet (4th+)</Badge>
+												{:else if demerit.printStatus === 'queued'}
+													<Badge variant="secondary" class="text-[10px]">Queued</Badge>
+													<Button
+														variant="outline"
+														size="sm"
+														disabled={!canEdit || updatingPrintId !== null}
+														data-testid={`private-demerits.dismiss-slip.${demerit._id}`}
+														onclick={() => {
+															void handlePrintStatus(demerit._id, 'dismiss');
+														}}
+													>
+														Remove from queue
+													</Button>
+												{:else}
+													<Button
+														variant="outline"
+														size="sm"
+														disabled={!canEdit || updatingPrintId !== null}
+														data-testid={`private-demerits.queue-slip.${demerit._id}`}
+														onclick={() => {
+															void handlePrintStatus(demerit._id, 'queue');
+														}}
+													>
+														<Printer class="size-3.5" />
+														{demerit.printStatus === 'printed' ? 'Reprint' : 'Queue Slip'}
+													</Button>
+												{/if}
+
+												<Button
+													variant="outline"
+													size="sm"
+													disabled={!canEdit || revokingId !== null}
+													data-testid={`private-demerits.revoke.${demerit._id}`}
+													onclick={() => {
+														void handleRevokeDemerit(demerit._id);
+													}}
+												>
+													<RotateCcw class="size-3.5" />
+													{revokingId === demerit._id ? 'Revoking…' : 'Revoke'}
+												</Button>
+											</div>
 										{/if}
 									</td>
 								</tr>
@@ -576,3 +772,33 @@
 		</section>
 	{/if}
 </div>
+
+{#if showCreateDialog}
+	<CreateViolationDialog
+		classes={[dialogClassOption]}
+		initialClassId={classId}
+		lockClass={true}
+		{todayDate}
+		{customPresets}
+		viewerId={viewerId || 'local'}
+		fallbackTeacherName={teacherName}
+		onClose={() => {
+			showCreateDialog = false;
+		}}
+		onRecorded={({ queuedCount, officialCount }) => {
+			if (officialCount > 0 && queuedCount > 0) {
+				statusMessage = `Recorded ${queuedCount} violation slip(s) queued + ${officialCount} Official Warning(s) excluded from slips.`;
+			} else if (officialCount > 0) {
+				statusMessage = `Recorded ${officialCount} Official Warning(s) (excluded from Violation Slips — separate sheet later).`;
+			} else {
+				statusMessage = `Recorded ${queuedCount} violation ${queuedCount === 1 ? 'slip' : 'slips'} and added to Print Slips queue.`;
+			}
+		}}
+		onPrintOnlyAdded={(_, addedCount) => {
+			statusMessage = `Added ${addedCount} print-only ${addedCount === 1 ? 'slip' : 'slips'} — open Print Slips to preview and print.`;
+		}}
+		onCustomPresetsChange={(presets) => {
+			customPresetsOverride = presets;
+		}}
+	/>
+{/if}

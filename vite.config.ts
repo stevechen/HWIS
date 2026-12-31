@@ -29,6 +29,10 @@ export default defineConfig({
 			{
 				name: 'vite-plus',
 				specifier: 'vite-plus/oxlint-plugin'
+			},
+			{
+				name: 'hwis',
+				specifier: resolve(__dirname, 'scripts/lint/hwis-oxlint-plugin.mjs')
 			}
 		],
 		categories: {
@@ -1176,6 +1180,7 @@ export default defineConfig({
 			'**/temp/',
 			'**/handoff/',
 			'**/worktrees/',
+			'.verify-artifacts/',
 			'src/convex/_generated/**/*',
 			'**/convex/_generated/**/*'
 		],
@@ -1294,7 +1299,11 @@ export default defineConfig({
 			'typescript/prefer-as-const': 'error',
 			'typescript/prefer-namespace-keyword': 'error',
 			'typescript/triple-slash-reference': 'error',
-			'vite-plus/prefer-vite-plus-imports': 'error'
+			'vite-plus/prefer-vite-plus-imports': 'error',
+			'hwis/import-boundaries': 'error',
+			'hwis/require-script-lang-ts': 'error',
+			'hwis/prefer-size-utility': 'error',
+			'hwis/no-anchored-popover-tw-vars': 'error'
 		},
 		overrides: [
 			{
@@ -1341,6 +1350,18 @@ export default defineConfig({
 					$inspect: 'readonly',
 					$host: 'readonly'
 				}
+			},
+			{
+				files: ['tests/**/*.ts', 'e2e/**/*.ts', 'scripts/**/*.test.ts'],
+				rules: {
+					'hwis/no-test-sleep': 'error'
+				}
+			},
+			{
+				files: ['e2e/convex-client.ts', 'e2e/recovery-client.ts'],
+				rules: {
+					'hwis/no-test-sleep': 'off'
+				}
 			}
 		],
 		options: {
@@ -1374,7 +1395,8 @@ export default defineConfig({
 			'/convex/',
 			'src/convex/_generated/',
 			'.convex/',
-			'worktrees/'
+			'worktrees/',
+			'.verify-artifacts/'
 		]
 	},
 	plugins,

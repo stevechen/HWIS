@@ -47,7 +47,20 @@ import {
 	type ScheduleMeetingInput
 } from '../shared/esl_schedule_join';
 import { deriveEffectiveSemesterEnd } from '../shared/esl_events';
-import { eslPeriodTimes } from '../shared/esl_timetable';
+import { compareEslStudents, deriveHomeroom } from '../shared/esl_cohorts';
+import {
+	MAX_VIOLATION_NOTE_LENGTH,
+	buildNoBookReason,
+	buildNoHwReason,
+	computeViolationSequenceNumbers,
+	extractScheduledClassSlots,
+	normalizeViolationReason,
+	resolveViolationReasons,
+	validateCustomViolationPresets,
+	validateViolationReasons
+} from '../shared/esl_violations';
+import { eslPeriodTimes, type EslDay } from '../shared/esl_timetable';
+import { displayStaffName } from '../shared/staff_name';
 
 type Ctx = QueryCtx | MutationCtx;
 async function requireAssignedTeacherOrEslAdmin(
@@ -810,8 +823,61 @@ export const getTeacherPreferences = query({
 			.first();
 		return {
 			shortcuts: normalizeTeacherShortcuts(doc?.shortcuts),
-			classroomViewMode: doc?.classroomViewMode ?? DEFAULT_CLASSROOM_VIEW_MODE
+			classroomViewMode: doc?.classroomViewMode ?? DEFAULT_CLASSROOM_VIEW_MODE,
+			customViolationReasons: doc?.customViolationReasons ?? []
 		};
+	}
+});
+
+const violationReasonValidator = v.object({
+	code: v.optional(v.string()),
+	en: v.string(),
+	zh: v.optional(v.string())
+});
+
+const customViolationReasonValidator = v.object({
+	id: v.string(),
+	en: v.string(),
+	zh: v.optional(v.string())
+});
+
+export const saveCustomViolationReasons = mutation({
+	args: {
+		customViolationReasons: v.array(customViolationReasonValidator),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const viewer = await requireEslStaff(ctx);
+		const normalized = args.customViolationReasons.map((preset) => {
+			const id = preset.id.trim();
+			const en = preset.en.trim();
+			const zh = preset.zh?.trim();
+			return { id, en, ...(zh ? { zh } : {}) };
+		});
+		const validationError = validateCustomViolationPresets(normalized);
+		if (validationError) throw new Error(validationError);
+
+		const existing = await ctx.db
+			.query('esl_teacher_preferences')
+			.withIndex('by_userId', (q) => q.eq('userId', viewer._id))
+			.first();
+		const now = Date.now();
+		if (existing) {
+			await ctx.db.patch(existing._id, {
+				customViolationReasons: normalized,
+				updatedAt: now,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		} else {
+			await ctx.db.insert('esl_teacher_preferences', {
+				userId: viewer._id,
+				shortcuts: normalizeTeacherShortcuts(undefined),
+				customViolationReasons: normalized,
+				updatedAt: now,
+				...(args.e2eTag === undefined ? {} : { e2eTag: args.e2eTag })
+			});
+		}
+		return normalized;
 	}
 });
 
@@ -1236,6 +1302,7 @@ export const getPriorSemesterSummary = query({
 		}
 		for (const d of demerits) {
 			if (d.revokedAt !== undefined) continue;
+			if (d.trigger !== 'noBook' && d.trigger !== 'noHw') continue;
 			const target = d.trigger === 'noBook' ? consumedBookDatesByStudent : consumedHwDatesByStudent;
 			const list = (target[d.studentId] ??= []);
 			for (const date of d.consumedDates) {
@@ -2522,11 +2589,19 @@ export const issueDemerit = mutation({
 		semesterId: v.id('esl_semesters'),
 		studentId: v.id('esl_students'),
 		trigger: v.union(v.literal('noBook'), v.literal('noHw')),
+		incidentDate: v.optional(v.string()),
 		note: v.optional(v.string()),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
 		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		if (args.incidentDate !== undefined && !isValidEslDate(args.incidentDate)) {
+			throw new Error('Incident date must be YYYY-MM-DD.');
+		}
+		const trimmedNote = args.note?.trim();
+		if (trimmedNote && trimmedNote.length > MAX_VIOLATION_NOTE_LENGTH) {
+			throw new Error(`Note must be at most ${MAX_VIOLATION_NOTE_LENGTH} characters.`);
+		}
 		const student = await ctx.db.get(args.studentId);
 		if (!student || student.cohortId !== classRecord.cohortId)
 			throw new Error('Student does not belong to this cohort.');
@@ -2562,12 +2637,17 @@ export const issueDemerit = mutation({
 			.sort();
 		const threshold = args.trigger === 'noBook' ? settings.thresholdM : settings.thresholdW;
 		if (dates.length < threshold)
-			throw new Error('Not enough unconsumed dates to issue a demerit.');
+			throw new Error('Not enough unconsumed dates to issue a violation.');
 		const consumedDates = dates.slice(0, threshold);
 		const activePoints = demerits.filter(
 			(d) => d.kind === 'point' && d.revokedAt === undefined
 		).length;
 		const kind = activePoints < settings.demeritPointCap ? 'point' : 'official';
+		const reason =
+			args.trigger === 'noBook'
+				? buildNoBookReason(consumedDates.length)
+				: buildNoHwReason(consumedDates.length);
+		const incidentDate = args.incidentDate ?? consumedDates[consumedDates.length - 1];
 		const demeritId = await ctx.db.insert('esl_demerits', {
 			classId: args.classId,
 			semesterId: args.semesterId,
@@ -2576,7 +2656,10 @@ export const issueDemerit = mutation({
 			trigger: args.trigger,
 			kind,
 			consumedDates,
-			...(args.note ? { note: args.note } : {}),
+			reasons: [reason],
+			...(incidentDate ? { incidentDate } : {}),
+			...(trimmedNote ? { note: trimmedNote } : {}),
+			...(kind === 'point' ? { printStatus: 'queued' as const } : {}),
 			issuedAt: Date.now(),
 			issuedBy: viewer._id,
 			...(args.e2eTag ? { e2eTag: args.e2eTag } : {})
@@ -2585,19 +2668,491 @@ export const issueDemerit = mutation({
 	}
 });
 
+export const issueManualViolations = mutation({
+	args: {
+		classId: v.id('esl_classes'),
+		semesterId: v.id('esl_semesters'),
+		studentIds: v.array(v.id('esl_students')),
+		reasons: v.array(violationReasonValidator),
+		incidentDate: v.string(),
+		period: v.optional(v.number()),
+		note: v.optional(v.string()),
+		e2eTag: v.optional(v.string())
+	},
+	handler: async (ctx, args) => {
+		const { viewer, classRecord } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
+		const semester = await ctx.db.get(args.semesterId);
+		if (!semester) throw new Error('Semester not found.');
+		if (!isValidEslDate(args.incidentDate)) {
+			throw new Error('Incident date must be YYYY-MM-DD.');
+		}
+		if (
+			args.period !== undefined &&
+			(!Number.isInteger(args.period) || args.period < 1 || args.period > 8)
+		) {
+			throw new Error('Period must be an integer between 1 and 8.');
+		}
+		const uniqueStudentIds = [...new Set(args.studentIds)];
+		if (uniqueStudentIds.length === 0) {
+			throw new Error('Select at least one student.');
+		}
+		const normalizedReasons = args.reasons.map(normalizeViolationReason);
+		const reasonError = validateViolationReasons(normalizedReasons);
+		if (reasonError) throw new Error(reasonError);
+		const trimmedNote = args.note?.trim();
+		if (trimmedNote && trimmedNote.length > MAX_VIOLATION_NOTE_LENGTH) {
+			throw new Error(`Note must be at most ${MAX_VIOLATION_NOTE_LENGTH} characters.`);
+		}
+
+		const cohortStudents = await ctx.db
+			.query('esl_students')
+			.withIndex('by_cohortId', (q) => q.eq('cohortId', classRecord.cohortId))
+			.take(500);
+		const studentById = new Map(cohortStudents.map((s) => [s._id, s]));
+		for (const studentId of uniqueStudentIds) {
+			if (!studentById.has(studentId)) {
+				throw new Error('Student does not belong to this cohort.');
+			}
+		}
+
+		const saved = await ctx.db
+			.query('esl_classroom_settings')
+			.withIndex('by_classId', (q) => q.eq('classId', args.classId))
+			.first();
+		const cap = saved?.demeritPointCap ?? DEFAULT_CLASSROOM_SETTINGS.demeritPointCap;
+		const baseNow = Date.now();
+		const results: Array<{
+			demeritId: Id<'esl_demerits'>;
+			studentId: Id<'esl_students'>;
+			kind: 'point' | 'official';
+			sequenceNumber: number | null;
+		}> = [];
+
+		for (let idx = 0; idx < uniqueStudentIds.length; idx++) {
+			const studentId = uniqueStudentIds[idx];
+			const student = studentById.get(studentId)!;
+			const existing = await ctx.db
+				.query('esl_demerits')
+				.withIndex('by_class_semester_student', (q) =>
+					q.eq('classId', args.classId).eq('semesterId', args.semesterId).eq('studentId', studentId)
+				)
+				.take(500);
+			const activePoints = existing.filter(
+				(d) => d.kind === 'point' && d.revokedAt === undefined
+			).length;
+			const kind: 'point' | 'official' = activePoints < cap ? 'point' : 'official';
+			const demeritId = await ctx.db.insert('esl_demerits', {
+				classId: args.classId,
+				semesterId: args.semesterId,
+				studentId,
+				schoolStudentId: student.schoolStudentId,
+				trigger: 'manual',
+				kind,
+				consumedDates: [],
+				reasons: normalizedReasons,
+				incidentDate: args.incidentDate,
+				...(args.period !== undefined ? { period: args.period } : {}),
+				...(trimmedNote ? { note: trimmedNote } : {}),
+				...(kind === 'point' ? { printStatus: 'queued' as const } : {}),
+				issuedAt: baseNow + idx,
+				issuedBy: viewer._id,
+				...(args.e2eTag ? { e2eTag: args.e2eTag } : {})
+			});
+			results.push({
+				demeritId,
+				studentId,
+				kind,
+				sequenceNumber: kind === 'point' ? activePoints + 1 : null
+			});
+		}
+
+		return { results };
+	}
+});
+
+export const setViolationPrintStatus = mutation({
+	args: {
+		demeritIds: v.array(v.id('esl_demerits')),
+		action: v.union(v.literal('queue'), v.literal('mark_printed'), v.literal('dismiss'))
+	},
+	handler: async (ctx, args) => {
+		await requireEslStaff(ctx);
+		const uniqueIds = [...new Set(args.demeritIds)];
+		if (uniqueIds.length === 0) return { updatedCount: 0 };
+
+		const docs = await Promise.all(uniqueIds.map((id) => ctx.db.get(id)));
+		const validDocs: Doc<'esl_demerits'>[] = [];
+		for (const doc of docs) {
+			if (!doc) throw new Error('Violation record not found.');
+			validDocs.push(doc);
+		}
+
+		const uniqueClassIds = [...new Set(validDocs.map((doc) => doc.classId))];
+		for (const classId of uniqueClassIds) {
+			await requireAssignedTeacherOrEslAdmin(ctx, classId);
+		}
+
+		const now = Date.now();
+		for (const doc of validDocs) {
+			if (args.action === 'queue' || args.action === 'mark_printed') {
+				if (doc.revokedAt !== undefined) {
+					throw new Error('Revoked violations cannot be printed or queued.');
+				}
+				if (doc.kind !== 'point') {
+					throw new Error(
+						'Official Warnings (4th+) use a separate sheet and cannot be added to Violation Slips.'
+					);
+				}
+			}
+			if (args.action === 'queue') {
+				await ctx.db.patch(doc._id, { printStatus: 'queued' });
+			} else if (args.action === 'mark_printed') {
+				await ctx.db.patch(doc._id, { printStatus: 'printed', printedAt: now });
+			} else {
+				await ctx.db.patch(doc._id, { printStatus: undefined });
+			}
+		}
+
+		return { updatedCount: validDocs.length };
+	}
+});
+
 export const revokeDemerit = mutation({
 	args: { demeritId: v.id('esl_demerits'), reason: v.optional(v.string()) },
 	handler: async (ctx, args) => {
 		const doc = await ctx.db.get(args.demeritId);
-		if (!doc) throw new Error('Demerit not found.');
+		if (!doc) throw new Error('Violation not found.');
 		const { viewer } = await requireAssignedTeacherOrEslAdmin(ctx, doc.classId);
-		if (doc.revokedAt !== undefined) throw new Error('Demerit is already revoked.');
+		if (doc.revokedAt !== undefined) throw new Error('Violation is already revoked.');
 		await ctx.db.patch(doc._id, {
 			revokedAt: Date.now(),
 			revokedBy: viewer._id,
-			revokeReason: args.reason
+			revokeReason: args.reason,
+			printStatus: undefined
 		});
 		return null;
+	}
+});
+
+export const getViolationSlipsWorkspace = query({
+	args: {
+		todayDate: v.string(),
+		scope: v.optional(v.union(v.literal('mine'), v.literal('all')))
+	},
+	handler: async (ctx, args) => {
+		const viewer = await requireEslStaff(ctx);
+		if (!isValidEslDate(args.todayDate)) {
+			throw new Error('Date must be YYYY-MM-DD.');
+		}
+		const admin = isEslAdmin(viewer);
+		const effectiveScope: 'mine' | 'all' = admin && args.scope === 'all' ? 'all' : 'mine';
+
+		const [prefsDoc, rawClasses] = await Promise.all([
+			ctx.db
+				.query('esl_teacher_preferences')
+				.withIndex('by_userId', (q) => q.eq('userId', viewer._id))
+				.first(),
+			effectiveScope === 'mine'
+				? ctx.db
+						.query('esl_classes')
+						.withIndex('by_teacherId', (q) => q.eq('teacherId', viewer._id))
+						.take(200)
+				: ctx.db.query('esl_classes').take(500)
+		]);
+
+		const activeClasses = rawClasses.filter((cls) => cls.status === 'active');
+		const uniqueCohortIds = [...new Set(activeClasses.map((cls) => cls.cohortId))];
+		const uniqueTeacherIds = [
+			...new Set(
+				activeClasses
+					.map((cls) => cls.teacherId)
+					.filter((id): id is Id<'users'> => id !== undefined)
+			)
+		];
+
+		const [cohortDocs, teacherDocs, studentLists] = await Promise.all([
+			Promise.all(uniqueCohortIds.map((id) => ctx.db.get(id))),
+			Promise.all(uniqueTeacherIds.map((id) => ctx.db.get(id))),
+			Promise.all(
+				uniqueCohortIds.map((cohortId) =>
+					ctx.db
+						.query('esl_students')
+						.withIndex('by_cohortId', (q) => q.eq('cohortId', cohortId))
+						.take(500)
+				)
+			)
+		]);
+
+		const cohortById = new Map<Id<'esl_cohorts'>, Doc<'esl_cohorts'>>();
+		uniqueCohortIds.forEach((id, idx) => {
+			const doc = cohortDocs[idx];
+			if (doc && doc.status === 'active') cohortById.set(id, doc);
+		});
+
+		const teacherById = new Map<Id<'users'>, Doc<'users'>>();
+		uniqueTeacherIds.forEach((id, idx) => {
+			const doc = teacherDocs[idx];
+			if (doc) teacherById.set(id, doc);
+		});
+
+		const studentsByCohort = new Map<Id<'esl_cohorts'>, Doc<'esl_students'>[]>();
+		uniqueCohortIds.forEach((id, idx) => {
+			studentsByCohort.set(id, studentLists[idx]);
+		});
+
+		const visibleClasses = activeClasses
+			.filter((cls) => cohortById.has(cls.cohortId))
+			.sort((a, b) => {
+				const ca = cohortById.get(a.cohortId)!;
+				const cb = cohortById.get(b.cohortId)!;
+				return (
+					cb.year.localeCompare(ca.year) || ca.grade - cb.grade || a.name.localeCompare(b.name)
+				);
+			});
+
+		const uniqueYears = [
+			...new Set(visibleClasses.map((cls) => cohortById.get(cls.cohortId)!.year))
+		];
+		const semesterLists = await Promise.all(
+			uniqueYears.map((year) =>
+				ctx.db
+					.query('esl_semesters')
+					.withIndex('by_year_term', (q) => q.eq('year', year))
+					.take(20)
+			)
+		);
+		const semesterByYear = new Map<string, Doc<'esl_semesters'> | null>();
+		uniqueYears.forEach((year, idx) => {
+			semesterByYear.set(year, resolveSemesterForDate(semesterLists[idx], args.todayDate));
+		});
+
+		const uniqueSemesterIds = [
+			...new Set(
+				[...semesterByYear.values()]
+					.filter((s): s is Doc<'esl_semesters'> => s !== null)
+					.map((s) => s._id)
+			)
+		];
+		const semesterEventLists = await Promise.all(
+			uniqueSemesterIds.map((semesterId) =>
+				ctx.db
+					.query('esl_events')
+					.withIndex('by_semester', (q) => q.eq('semesterId', semesterId))
+					.take(500)
+			)
+		);
+		const eventsBySemesterId = new Map<Id<'esl_semesters'>, ScheduleEventInput[]>();
+		uniqueSemesterIds.forEach((semesterId, idx) => {
+			const events: ScheduleEventInput[] = semesterEventLists[idx].map((e) => ({
+				type: e.type,
+				title: e.title,
+				target: e.target,
+				date: e.date,
+				...(e.endDate ? { endDate: e.endDate } : {}),
+				...(e.note ? { note: e.note } : {}),
+				...(e.classPeriods ? { classPeriods: e.classPeriods } : {}),
+				...(e.reminderKind ? { reminderKind: e.reminderKind } : {}),
+				...(e.isBanner === undefined ? {} : { isBanner: e.isBanner })
+			}));
+			eventsBySemesterId.set(semesterId, events);
+		});
+
+		const classDetails = await Promise.all(
+			visibleClasses.map(async (cls) => {
+				const cohort = cohortById.get(cls.cohortId)!;
+				const semester = semesterByYear.get(cohort.year) ?? null;
+				const [settingsDoc, rawMeetings, classDemerits] = await Promise.all([
+					ctx.db
+						.query('esl_classroom_settings')
+						.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+						.first(),
+					ctx.db
+						.query('esl_class_meetings')
+						.withIndex('by_classId', (q) => q.eq('classId', cls._id))
+						.take(50),
+					semester
+						? ctx.db
+								.query('esl_demerits')
+								.withIndex('by_class_semester', (q) =>
+									q.eq('classId', cls._id).eq('semesterId', semester._id)
+								)
+								.take(500)
+						: Promise.resolve([])
+				]);
+				return { cls, cohort, semester, settingsDoc, rawMeetings, classDemerits };
+			})
+		);
+
+		type EnrichedSlip = {
+			demeritId: Id<'esl_demerits'>;
+			classId: Id<'esl_classes'>;
+			className: string;
+			semesterId: Id<'esl_semesters'>;
+			studentId: Id<'esl_students'>;
+			chineseName: string;
+			englishName?: string;
+			schoolStudentId: string;
+			homeroom: string | null;
+			teacherName: string;
+			trigger: 'noBook' | 'noHw' | 'manual';
+			reasons: ReturnType<typeof resolveViolationReasons>;
+			consumedDates: string[];
+			incidentDate?: string;
+			period?: number;
+			note?: string;
+			timesRecorded: number;
+			pointCap: number;
+			issuedAt: number;
+			printStatus?: 'queued' | 'printed';
+			printedAt?: number;
+		};
+
+		const viewerName = displayStaffName(viewer.name);
+		const queuedSlips: EnrichedSlip[] = [];
+		const recentPrintedSlips: EnrichedSlip[] = [];
+
+		const classes = classDetails.map(
+			({ cls, cohort, semester, settingsDoc, rawMeetings, classDemerits }) => {
+				const thresholdM = settingsDoc?.thresholdM ?? DEFAULT_CLASSROOM_SETTINGS.thresholdM;
+				const thresholdW = settingsDoc?.thresholdW ?? DEFAULT_CLASSROOM_SETTINGS.thresholdW;
+				const pointCap = settingsDoc?.demeritPointCap ?? DEFAULT_CLASSROOM_SETTINGS.demeritPointCap;
+				const assignedTeacher = cls.teacherId ? teacherById.get(cls.teacherId) : undefined;
+				const teacherName = cls.teacherId ? displayStaffName(assignedTeacher?.name) : viewerName;
+
+				const sequenceById = computeViolationSequenceNumbers(classDemerits);
+				const activeCountByStudent = new Map<Id<'esl_students'>, number>();
+				for (const doc of classDemerits) {
+					if (doc.revokedAt !== undefined || doc.kind !== 'point') continue;
+					activeCountByStudent.set(
+						doc.studentId,
+						(activeCountByStudent.get(doc.studentId) ?? 0) + 1
+					);
+				}
+
+				const cohortStudents = studentsByCohort.get(cls.cohortId) ?? [];
+				const studentById = new Map(cohortStudents.map((s) => [s._id, s]));
+
+				if (semester) {
+					for (const doc of classDemerits) {
+						if (doc.revokedAt !== undefined || doc.kind !== 'point') continue;
+						const student = studentById.get(doc.studentId);
+						const homeroom = student?.chineseClass
+							? deriveHomeroom(cohort.grade, student.chineseClass)
+							: null;
+						const slip: EnrichedSlip = {
+							demeritId: doc._id,
+							classId: cls._id,
+							className: cls.name,
+							semesterId: doc.semesterId,
+							studentId: doc.studentId,
+							chineseName: student?.chineseName ?? doc.schoolStudentId,
+							...(student?.englishName ? { englishName: student.englishName } : {}),
+							schoolStudentId: doc.schoolStudentId,
+							homeroom,
+							teacherName,
+							trigger: doc.trigger,
+							reasons: resolveViolationReasons(doc),
+							consumedDates: [...doc.consumedDates],
+							...(doc.incidentDate ? { incidentDate: doc.incidentDate } : {}),
+							...(doc.period !== undefined ? { period: doc.period } : {}),
+							...(doc.note ? { note: doc.note } : {}),
+							timesRecorded: sequenceById.get(doc._id) ?? 1,
+							pointCap,
+							issuedAt: doc.issuedAt,
+							...(doc.printStatus ? { printStatus: doc.printStatus } : {}),
+							...(doc.printedAt !== undefined ? { printedAt: doc.printedAt } : {})
+						};
+						if (doc.printStatus === 'queued') {
+							queuedSlips.push(slip);
+						} else {
+							recentPrintedSlips.push(slip);
+						}
+					}
+				}
+
+				const activeStudents = cohortStudents
+					.filter((s) => s.status === 'active')
+					.sort(compareEslStudents)
+					.map((s) => ({
+						_id: s._id,
+						chineseName: s.chineseName,
+						...(s.englishName ? { englishName: s.englishName } : {}),
+						schoolStudentId: s.schoolStudentId,
+						homeroom: s.chineseClass ? deriveHomeroom(cohort.grade, s.chineseClass) : null,
+						activeViolationCount: activeCountByStudent.get(s._id) ?? 0
+					}));
+
+				const meetings = rawMeetings
+					.filter((m) => m.year === cohort.year)
+					.map((m) => ({ day: m.day as EslDay, period: m.period }));
+
+				const semesterEvents = semester ? (eventsBySemesterId.get(semester._id) ?? []) : [];
+				const scheduledSlots =
+					semester && meetings.length > 0
+						? extractScheduledClassSlots(
+								buildTeacherDayRows({
+									meetings: meetings.map((m) => ({
+										classId: cls._id,
+										type: cls.type,
+										cohortGrade: cohort.grade,
+										day: m.day,
+										period: m.period
+									})),
+									events: semesterEvents,
+									semesterStart: semester.startDate,
+									semesterEnd: (() => {
+										const derivedEnd = deriveEffectiveSemesterEnd(semester.term, semesterEvents);
+										return derivedEnd && derivedEnd >= semester.startDate
+											? derivedEnd
+											: args.todayDate >= semester.startDate
+												? args.todayDate
+												: semester.startDate;
+									})(),
+									term: semester.term,
+									fromDate: semester.startDate,
+									toDate: (() => {
+										const derivedEnd = deriveEffectiveSemesterEnd(semester.term, semesterEvents);
+										return derivedEnd && derivedEnd >= semester.startDate
+											? derivedEnd
+											: args.todayDate >= semester.startDate
+												? args.todayDate
+												: semester.startDate;
+									})()
+								})
+							)
+						: [];
+
+				return {
+					_id: cls._id,
+					name: cls.name,
+					type: cls.type,
+					grade: cohort.grade,
+					year: cohort.year,
+					teacherName,
+					semesterId: semester?._id ?? null,
+					thresholdM,
+					thresholdW,
+					demeritPointCap: pointCap,
+					meetings,
+					scheduledSlots,
+					students: activeStudents
+				};
+			}
+		);
+
+		queuedSlips.sort((a, b) => b.issuedAt - a.issuedAt);
+		recentPrintedSlips.sort((a, b) => (b.printedAt ?? b.issuedAt) - (a.printedAt ?? a.issuedAt));
+
+		return {
+			viewerId: viewer._id,
+			viewerName,
+			isEslAdmin: admin,
+			scope: effectiveScope,
+			customViolationReasons: prefsDoc?.customViolationReasons ?? [],
+			classes,
+			queuedSlips,
+			recentPrintedSlips: recentPrintedSlips.slice(0, 50)
+		};
 	}
 });
 

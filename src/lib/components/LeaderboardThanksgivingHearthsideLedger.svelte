@@ -67,8 +67,8 @@
 	<div class="mx-auto mt-6 max-w-5xl">
 		<div class="scribble-line" aria-hidden="true"></div>
 		{#each sorted as h (h.house)}
-			{@const Crest = houseLogos[h.house as House]}
-			{@const birds = turkeyFlock(h.totalPoints)}
+			{const Crest = $derived(houseLogos[h.house as House])}
+			{const birds = $derived(turkeyFlock(h.totalPoints))}
 			<div class="py-[clamp(0.75rem,1.5vw,1.25rem)]">
 				<div class="flex items-center gap-[clamp(0.5rem,1.2vw,1.25rem)]">
 					<div

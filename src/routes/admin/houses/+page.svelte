@@ -259,11 +259,11 @@
 		<div class="houses-board grid grid-cols-1 items-start gap-3 md:grid-cols-5">
 			<!-- Four Houses Grid -->
 			{#each HOUSES as house (house)}
-				{@const students = housesData[house] || []}
-				{@const colors = HOUSE_COLORS[house]}
-				{@const isDragOver = dragState.activeDropZoneId === house}
-				{@const Logo = houseLogos[house]}
-				{@const groupedStudents = getGroupedStudents(students)}
+				{const students = $derived(housesData[house] || [])}
+				{const colors = $derived(HOUSE_COLORS[house])}
+				{const isDragOver = $derived(dragState.activeDropZoneId === house)}
+				{const Logo = $derived(houseLogos[house])}
+				{const groupedStudents = $derived(getGroupedStudents(students))}
 				<div
 					class={[
 						'house-column flex min-h-0 flex-col rounded-lg transition-all',
@@ -430,7 +430,7 @@
 				{#if !collapsedHouses.has('__orphaned')}
 					<div class="house-column__body min-h-0 flex-1 rounded-b-md bg-gray-50 p-2">
 						{#if orphanedStudents.length > 0}
-							{@const groupedOrphaned = getGroupedStudents(orphanedStudents)}
+							{const groupedOrphaned = $derived(getGroupedStudents(orphanedStudents))}
 							<div class="house-column__groups flex flex-col gap-1">
 								{#each groupedOrphaned as group (group.className)}
 									<div class="flex flex-col gap-1">

@@ -23,6 +23,9 @@ import {
 	decodeHolidayBytes,
 	parseHolidayCsv,
 	translateHolidayCaption,
+	type GovPreviewDay,
+	type GovPreviewResult,
+	type GovYearPreview,
 	type HolidayCsvRow
 } from '../shared/esl_holidays';
 import {
@@ -37,6 +40,9 @@ export {
 	decodeHolidayBytes,
 	parseHolidayCsv,
 	translateHolidayCaption,
+	type GovPreviewDay,
+	type GovPreviewResult,
+	type GovYearPreview,
 	type HolidayCsvRow
 } from '../shared/esl_holidays';
 
@@ -210,22 +216,6 @@ async function fetchGovBytes(url: string, what: string): Promise<Uint8Array> {
 	return new Uint8Array(await response.arrayBuffer());
 }
 
-export type GovPreviewDay = {
-	/** `YYYY-MM-DD` in-window date. */
-	date: string;
-	/** Translated English name. */
-	name: string;
-	needsReview: boolean;
-};
-
-export type GovYearPreview = {
-	rocYear: string;
-	fileName: string | null;
-	status: 'ok' | 'missing' | 'unreadable';
-	days: number;
-	holidays: number;
-};
-
 /**
  * Resolve the picked ROC years to files and parse them, without writing
  * anything. Years with no listed file report `missing` (not published
@@ -276,15 +266,6 @@ async function resolveGovYears(rocYears: string[]): Promise<{
  * cost: 1 admin gate + 1 import-context read + dataset page + 1 CSV
  * fetch per picked year.
  */
-export type GovPreviewResult = {
-	years: GovYearPreview[];
-	days: GovPreviewDay[];
-	skippedTaken: number;
-	outOfRange: number;
-	plainWeekends: number;
-	weekendHolidays: number;
-};
-
 export const previewGovImport = action({
 	args: {
 		semesterId: v.optional(v.id('esl_semesters')),

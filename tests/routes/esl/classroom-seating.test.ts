@@ -218,7 +218,7 @@ describe('ESL Classroom Hub & Seating Chart UI', () => {
 		);
 
 		await render(ClassroomHubPage);
-		await expect.element(page.getByTestId('esl-classroom.title')).toHaveTextContent('Classroom');
+		await expect.element(page.getByTestId('esl-classroom.title')).toHaveTextContent('Classes');
 		await expect.element(page.getByTestId('esl-classroom.card.class_g8_comm')).toBeVisible();
 		await expect
 			.element(page.getByTestId('esl-classroom.card.class_g7_clil'))

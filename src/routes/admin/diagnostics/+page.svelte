@@ -26,7 +26,7 @@
 	{:else if !status.data}
 		<p class="mt-8 text-sm">Loading status…</p>
 	{:else}
-		{@const d = status.data}
+		{const d = $derived(status.data)}
 		<!-- Environment -->
 		<section class="mt-8">
 			<h2 class="mb-2 text-lg font-semibold">Environment</h2>

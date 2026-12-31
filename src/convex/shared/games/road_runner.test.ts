@@ -653,4 +653,106 @@ describe('Road Runner deck exhaustion, recycle, undo, and teacher overrides', ()
 		);
 		expect(state.phase.kind).toBe('question');
 	});
+
+	it('undoes question-stage choices (wrong MC, correct MC, open judge, steal pass) and preserves legacy board undo', () => {
+		const mcQuestion: QuestionSnapshot = {
+			kind: 'multiple_choice',
+			prompt: 'Capital of Taiwan?',
+			options: ['Taipei', 'Kaohsiung'],
+			correctIndices: [0],
+			keepOptionOrder: true
+		};
+		const openQuestion: QuestionSnapshot = {
+			kind: 'open_prompt',
+			prompt: 'Say hello!',
+			modelAnswer: 'Hello!'
+		};
+		let state = makeState({ questions: [mcQuestion, openQuestion], questionIndex: 0 });
+		state = startRoadRunnerQuestion(state, DEFAULT_ROAD_RUNNER_CONFIG, () => 0);
+
+		// Wrong MC -> undo stays on question, re-enables option, clears pendingWrongChoice
+		const wrong = submitRoadRunnerMcAnswer(state, 1);
+		expect(wrong.phase.kind).toBe('question');
+		if (wrong.phase.kind === 'question') {
+			expect(wrong.phase.pendingWrongChoice).toBe(true);
+			expect(wrong.phase.eliminatedOptionIndices).toEqual([1]);
+		}
+		const undoneWrong = applyRoadRunnerTeacherOverride(wrong, { kind: 'undo' });
+		expect(undoneWrong.phase.kind).toBe('question');
+		if (undoneWrong.phase.kind === 'question') {
+			expect(undoneWrong.phase.pendingWrongChoice).toBe(false);
+			expect(undoneWrong.phase.eliminatedOptionIndices).toEqual([]);
+		}
+
+		// Steal pass -> undo restores previous attemptingTeamIndex and pendingWrongChoice
+		const stolen = resolveRoadRunnerWrongAnswer(
+			wrong,
+			{ kind: 'steal', teamIndex: 1 },
+			DEFAULT_ROAD_RUNNER_CONFIG
+		);
+		expect(stolen.phase.kind).toBe('question');
+		if (stolen.phase.kind === 'question') {
+			expect(stolen.phase.attemptingTeamIndex).toBe(1);
+			expect(stolen.phase.isStealAttempt).toBe(true);
+		}
+		const undoneSteal = applyRoadRunnerTeacherOverride(stolen, { kind: 'undo' });
+		expect(undoneSteal.phase.kind).toBe('question');
+		if (undoneSteal.phase.kind === 'question') {
+			expect(undoneSteal.phase.attemptingTeamIndex).toBe(0);
+			expect(undoneSteal.phase.isStealAttempt).toBe(false);
+			expect(undoneSteal.phase.pendingWrongChoice).toBe(true);
+		}
+
+		// Correct MC -> undo returns from ready_to_roll to question and restores counters
+		const correct = submitRoadRunnerMcAnswer(stolen, 0);
+		expect(correct.phase).toEqual({ kind: 'ready_to_roll', consumedQuestion: true });
+		expect(correct.activeTeamIndex).toBe(1);
+		expect(correct.questionIndex).toBe(1);
+		expect(correct.questionsAnsweredCount).toBe(1);
+		const undoneCorrect = applyRoadRunnerTeacherOverride(correct, { kind: 'undo' });
+		expect(undoneCorrect.phase.kind).toBe('question');
+		expect(undoneCorrect.activeTeamIndex).toBe(0);
+		expect(undoneCorrect.questionIndex).toBe(0);
+		expect(undoneCorrect.questionsAnsweredCount).toBe(0);
+
+		// Open prompt judge false & true
+		let openState = makeState({ questions: [openQuestion], questionIndex: 0 });
+		openState = startRoadRunnerQuestion(openState, DEFAULT_ROAD_RUNNER_CONFIG, () => 0);
+		const judgedFalse = judgeRoadRunnerOpenAnswer(openState, false);
+		expect(judgedFalse.phase.kind).toBe('question');
+		if (judgedFalse.phase.kind === 'question') {
+			expect(judgedFalse.phase.pendingWrongChoice).toBe(true);
+		}
+		const undoneJudgeFalse = applyRoadRunnerTeacherOverride(judgedFalse, { kind: 'undo' });
+		expect(undoneJudgeFalse.phase.kind).toBe('question');
+		if (undoneJudgeFalse.phase.kind === 'question') {
+			expect(undoneJudgeFalse.phase.pendingWrongChoice).toBe(false);
+		}
+		const judgedTrue = judgeRoadRunnerOpenAnswer(openState, true);
+		expect(judgedTrue.phase).toEqual({ kind: 'ready_to_roll', consumedQuestion: true });
+		const undoneJudgeTrue = applyRoadRunnerTeacherOverride(judgedTrue, { kind: 'undo' });
+		expect(undoneJudgeTrue.phase.kind).toBe('question');
+		expect(undoneJudgeTrue.questionIndex).toBe(0);
+		expect(undoneJudgeTrue.questionsAnsweredCount).toBe(0);
+
+		// Legacy undo frame without phase returns to board
+		const legacyState: RoadRunnerState = {
+			...openState,
+			undoStack: [
+				{
+					teams: openState.teams.map((t) => ({ ...t })),
+					activeTeamIndex: 0,
+					roadRunnerNode: 1,
+					trapsTriggered: 0,
+					questionIndex: 0,
+					questionsAnsweredCount: 0,
+					items: [],
+					description: 'Legacy frame'
+				}
+			]
+		};
+		expect(applyRoadRunnerTeacherOverride(legacyState, { kind: 'undo' }).phase).toEqual({
+			kind: 'board'
+		});
+	});
 });

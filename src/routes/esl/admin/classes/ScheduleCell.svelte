@@ -434,16 +434,18 @@
 							>
 								<span class="text-muted-foreground flex items-center text-xs">P{slot.period}</span>
 								{#each ESL_DAYS as day (day)}
-									{@const selected = draft.some((m) => m.day === day && m.period === slot.period)}
-									{@const blocked = cellBlocked(day, slot.period)}
-									{@const reasons = cellReasons(day, slot.period)}
-									{@const naBlocked = availabilityBlocked(day, slot.period)}
+									{const selected = $derived(
+										draft.some((m) => m.day === day && m.period === slot.period)
+									)}
+									{const blocked = $derived(cellBlocked(day, slot.period))}
+									{const reasons = $derived(cellReasons(day, slot.period))}
+									{const naBlocked = $derived(availabilityBlocked(day, slot.period))}
 									<!-- The draft's own pick wins over NA (story 25): a blocked pick already reads as a red conflict, so NA would double-report it. -->
-									{@const showNa = naBlocked && !selected}
-									{@const divergent = divergentOwner(day, slot.period) !== null}
-									{@const conflict =
-										selected &&
-										draftProblems.some((p) => p.day === day && p.period === slot.period)}
+									{const showNa = $derived(naBlocked && !selected)}
+									{const divergent = $derived(divergentOwner(day, slot.period) !== null)}
+									{const conflict = $derived(
+										selected && draftProblems.some((p) => p.day === day && p.period === slot.period)
+									)}
 									<label
 										for="slot-{classRecord.classId}-{day}-{slot.period}"
 										// Blocked cells stay *visible*, never hidden: a cell that
@@ -515,8 +517,8 @@
 					<legend class="text-muted-foreground text-xs font-medium">Room</legend>
 					<div class="grid grid-cols-3" role="group" aria-label="Room choices">
 						{#each roomOptions as option, index (option.value)}
-							{@const busyMark = roomBusy(option.value)}
-							{@const selectedRoom = draftRoom === option.value}
+							{const busyMark = $derived(roomBusy(option.value))}
+							{const selectedRoom = $derived(draftRoom === option.value)}
 							<button
 								type="button"
 								id="room-{classRecord.classId}-{index}"

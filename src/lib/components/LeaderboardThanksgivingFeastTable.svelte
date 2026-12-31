@@ -50,7 +50,7 @@
 		class="mx-auto mt-[1.5vh] grid min-h-0 w-full flex-1 grid-cols-1 gap-[clamp(1.5rem,2.5vw,2rem)] sm:grid-cols-2 lg:grid-cols-4 xl:gap-[clamp(2rem,3vw,2.5rem)]"
 	>
 		{#each sorted as h (h.house)}
-			{@const Crest = houseLogos[h.house as House]}
+			{const Crest = $derived(houseLogos[h.house as House])}
 			<article
 				class="flex flex-1 flex-col overflow-hidden rounded-3xl border bg-amber-950/60 px-[clamp(1rem,1.4vw,2.5rem)] py-[1.2vh] text-center shadow-[0_20px_60px_-20px_rgba(217,119,6,0.5)] {h.rank ===
 				1

@@ -46,6 +46,7 @@ const ESL_TARGET_TABLES = new Set([
 	'esl_classroom_sessions',
 	'esl_group_presets',
 	'esl_demerits',
+	'esl_communication_slips',
 	'esl_classroom_settings',
 	'esl_grades',
 	'esl_teacher_preferences',
@@ -611,6 +612,13 @@ async function deleteEslByTag(teardown: TeardownContext) {
 		.collect()) {
 		demeritIds.add(row._id);
 	}
+	const whiteSlipIds = new Set<Id<'esl_communication_slips'>>();
+	for (const row of await ctx.db
+		.query('esl_communication_slips')
+		.withIndex('by_e2eTag', (q) => q.eq('e2eTag', e2eTag))
+		.collect()) {
+		whiteSlipIds.add(row._id);
+	}
 	const classroomSettingIds = new Set<Id<'esl_classroom_settings'>>();
 	for (const row of await ctx.db
 		.query('esl_classroom_settings')
@@ -676,6 +684,12 @@ async function deleteEslByTag(teardown: TeardownContext) {
 			demeritIds.add(row._id);
 		}
 		for (const row of await ctx.db
+			.query('esl_communication_slips')
+			.withIndex('by_class_semester', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			whiteSlipIds.add(row._id);
+		}
+		for (const row of await ctx.db
 			.query('esl_classroom_settings')
 			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
 			.collect()) {
@@ -704,6 +718,10 @@ async function deleteEslByTag(teardown: TeardownContext) {
 		await ctx.db.delete(id);
 	}
 	if (demeritIds.size > 0) bump(teardown, 'esl_demerits', demeritIds.size);
+	for (const id of whiteSlipIds) {
+		await ctx.db.delete(id);
+	}
+	if (whiteSlipIds.size > 0) bump(teardown, 'esl_communication_slips', whiteSlipIds.size);
 	for (const id of classroomSettingIds) {
 		await ctx.db.delete(id);
 	}
@@ -978,6 +996,13 @@ async function deleteEslSweep(teardown: TeardownContext) {
 		.collect()) {
 		demeritIds.add(row._id);
 	}
+	const whiteSlipIds = new Set<Id<'esl_communication_slips'>>();
+	for (const row of await ctx.db
+		.query('esl_communication_slips')
+		.filter((q) => q.neq(q.field('e2eTag'), undefined))
+		.collect()) {
+		whiteSlipIds.add(row._id);
+	}
 	const classroomSettingIds = new Set<Id<'esl_classroom_settings'>>();
 	for (const row of await ctx.db
 		.query('esl_classroom_settings')
@@ -1043,6 +1068,12 @@ async function deleteEslSweep(teardown: TeardownContext) {
 			demeritIds.add(row._id);
 		}
 		for (const row of await ctx.db
+			.query('esl_communication_slips')
+			.withIndex('by_class_semester', (q) => q.eq('classId', cls._id))
+			.collect()) {
+			whiteSlipIds.add(row._id);
+		}
+		for (const row of await ctx.db
 			.query('esl_classroom_settings')
 			.withIndex('by_classId', (q) => q.eq('classId', cls._id))
 			.collect()) {
@@ -1071,6 +1102,10 @@ async function deleteEslSweep(teardown: TeardownContext) {
 		await ctx.db.delete(id);
 	}
 	if (demeritIds.size > 0) bump(teardown, 'esl_demerits', demeritIds.size);
+	for (const id of whiteSlipIds) {
+		await ctx.db.delete(id);
+	}
+	if (whiteSlipIds.size > 0) bump(teardown, 'esl_communication_slips', whiteSlipIds.size);
 	for (const id of classroomSettingIds) {
 		await ctx.db.delete(id);
 	}
@@ -1522,6 +1557,7 @@ export const verifyCleanTeardown = query({
 			'esl_classroom_sessions',
 			'esl_group_presets',
 			'esl_demerits',
+			'esl_communication_slips',
 			'esl_classroom_settings',
 			'esl_grades',
 			'esl_teacher_preferences',

@@ -377,13 +377,13 @@
 	{:else if boardThemeId === 'halloween' && houses.length > 0}
 		<LeaderboardHalloweenHouseWeb {houses} {categories} />
 	{:else if housesQuery.data}
-		<div class="relative z-10 flex h-full min-h-0 w-full max-w-full min-w-0 flex-col">
+		<div class="relative z-10 flex size-full min-h-0 max-w-full min-w-0 flex-col">
 			<div class="relative z-10 grid min-h-0 min-w-0 flex-1 grid-cols-4 grid-rows-1 gap-3 sm:gap-4">
 				{#each houses as houseData (houseData.house)}
-					{@const house = houseData.house as House}
-					{@const Logo = houseLogos[house]}
-					{@const hc = houseTheme[house]}
-					{@const isFirst = houseData.rank === 1}
+					{const house = $derived(houseData.house as House)}
+					{const Logo = $derived(houseLogos[house])}
+					{const hc = $derived(houseTheme[house])}
+					{const isFirst = $derived(houseData.rank === 1)}
 					<article
 						class="house-{house} relative z-10 grid min-h-0 max-w-full min-w-0 grid-cols-1 grid-rows-[auto_auto_1fr] overflow-hidden border {isFirst
 							? `organic-border ${firstPlaceCard[house]} backdrop-blur-2xl`

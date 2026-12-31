@@ -107,7 +107,7 @@
 			Morning
 		</button>
 		{#each MORNING as p (p)}
-			{@const isOff = offPeriods.includes(p)}
+			{const isOff = $derived(offPeriods.includes(p))}
 			<button
 				type="button"
 				{disabled}
@@ -135,7 +135,7 @@
 			Afternoon
 		</button>
 		{#each AFTERNOON as p (p)}
-			{@const isOff = offPeriods.includes(p)}
+			{const isOff = $derived(offPeriods.includes(p))}
 			<button
 				type="button"
 				{disabled}

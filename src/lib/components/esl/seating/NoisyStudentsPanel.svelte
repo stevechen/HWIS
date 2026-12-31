@@ -51,7 +51,7 @@
 	{:else}
 		<div class="mt-2.5 flex max-h-44 flex-wrap gap-1.5 overflow-y-auto">
 			{#each sortedStudents as student (student._id)}
-				{@const isNoisy = noisyStudentIds.has(student._id)}
+				{const isNoisy = $derived(noisyStudentIds.has(student._id))}
 				<button
 					type="button"
 					disabled={!editable || saving}

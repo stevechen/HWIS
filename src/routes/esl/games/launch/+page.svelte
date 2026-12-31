@@ -165,6 +165,8 @@
 	let prefilled = $state(false);
 	let loadedPresetId = $state<Id<'game_presets'> | undefined>(undefined);
 	let droppedPresetSets = $state(0);
+	let brawlBgFailed = $state(false);
+	let brawlWordmarkFailed = $state(false);
 
 	$effect(() => {
 		if (prefilled) return;
@@ -390,23 +392,41 @@
 						onclick={() => (templateId = tpl.id)}
 					>
 						{#if tpl.id === 'brawl_arena'}
-							<div class="relative mb-3 h-24 w-full overflow-hidden rounded-md bg-slate-950">
-								<img
-									src={BRAWL_ASSETS.backgrounds.board}
-									alt=""
-									aria-hidden="true"
-									class="size-full object-cover"
-								/>
+							<div
+								class="relative mb-3 h-24 w-full overflow-hidden rounded-md bg-linear-to-br from-indigo-950 via-blue-900 to-slate-950"
+							>
+								{#if !brawlBgFailed}
+									<img
+										src={BRAWL_ASSETS.backgrounds.board}
+										alt=""
+										aria-hidden="true"
+										class="size-full object-cover"
+										onerror={() => {
+											brawlBgFailed = true;
+										}}
+									/>
+								{/if}
 								<div
 									aria-hidden="true"
 									class="absolute inset-0 flex items-center justify-center bg-slate-950/35"
 								>
-									<img
-										src={BRAWL_ASSETS.brand.wordmark}
-										alt=""
-										aria-hidden="true"
-										class="h-12 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.85)]"
-									/>
+									{#if !brawlWordmarkFailed}
+										<img
+											src={BRAWL_ASSETS.brand.wordmark}
+											alt=""
+											aria-hidden="true"
+											class="h-12 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.85)]"
+											onerror={() => {
+												brawlWordmarkFailed = true;
+											}}
+										/>
+									{:else}
+										<span
+											class="rounded bg-amber-400 px-3 py-1 text-sm font-black tracking-wide text-slate-950 uppercase shadow"
+										>
+											BRAWL ARENA
+										</span>
+									{/if}
 								</div>
 							</div>
 						{:else if tpl.id === 'road_runner'}
@@ -463,13 +483,26 @@
 			</Card.Header>
 			<Card.Content>
 				{#if allSets.length === 0}
-					<p class="text-muted-foreground text-sm">
-						No question sets found. Create a set first in Review Games.
-					</p>
+					<div
+						data-testid="launch.empty-sets"
+						class="border-border space-y-3 rounded-lg border border-dashed p-6 text-center"
+					>
+						<p class="text-muted-foreground text-sm">
+							No question sets yet. Create a question set or browse shared sets before launching a
+							game.
+						</p>
+						<div class="flex flex-wrap items-center justify-center gap-2">
+							<Button href="/esl/games/sets/new" size="sm">
+								<Plus class="size-3.5" />
+								Create Question Set
+							</Button>
+							<Button href="/esl/games" variant="outline" size="sm">Browse ESL Library</Button>
+						</div>
+					</div>
 				{:else}
 					<div class="grid gap-2 sm:grid-cols-2">
 						{#each allSets as set (set._id)}
-							{@const checked = selectedSetIds.includes(set._id)}
+							{const checked = $derived(selectedSetIds.includes(set._id))}
 							<label
 								class="flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors {checked
 									? 'border-emerald-600 bg-emerald-500/5'
@@ -575,15 +608,18 @@
 								{/each}
 							</select>
 						</div>
-						<div class="flex items-end pb-1">
+						<div class="flex flex-col justify-end gap-1 pb-1">
 							<label class="flex cursor-pointer items-center gap-2 text-sm">
 								<input
 									type="checkbox"
 									class="size-4 rounded border accent-emerald-600"
 									bind:checked={chaosEnabled}
 								/>
-								<span>Enable Chaos Events (Switch Points &amp; Lose All)</span>
+								<span>Enable Chaos Events</span>
 							</label>
+							<p class="text-muted-foreground pl-6 text-xs">
+								Adds surprise point twists like Switch Points and Lose All.
+							</p>
 						</div>
 					</div>
 
@@ -591,7 +627,7 @@
 						<span class="text-sm font-medium">Reward Mini-Games</span>
 						<div class="grid gap-2 sm:grid-cols-2">
 							{#each AVAILABLE_BRAWL_MINI_GAMES as mgId (mgId)}
-								{@const meta = BRAWL_MINI_GAME_META[mgId]}
+								{const meta = $derived(BRAWL_MINI_GAME_META[mgId])}
 								<label
 									class="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm"
 								>
@@ -836,7 +872,12 @@
 			<p role="alert" class="text-destructive text-sm">{error}</p>
 		{/if}
 
-		<div class="flex justify-end gap-3">
+		<div class="flex flex-wrap items-center justify-end gap-3">
+			{#if selectedSetIds.length === 0 && !launching}
+				<p class="text-muted-foreground mr-auto text-xs">
+					Select at least one question set in Step 2 to enable launching.
+				</p>
+			{/if}
 			<Button type="button" variant="outline" href="/esl/games">Cancel</Button>
 			<Button type="submit" size="lg" testId="launch.submit" disabled={launching}>
 				<Play class="size-4" />

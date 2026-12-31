@@ -38,7 +38,8 @@
 		"precommit": "bun run lint",
 		"lint": "vp lint . && vp fmt --check .",
 		"format": "vp fmt .",
-		"convex:gen": "convex codegen"
+		"convex:gen": "convex codegen",
+		"verify:ui": "bun run scripts/verify-app.ts"
 	},
 	"devDependencies": {
 		"@edge-runtime/vm": "^5.0.0",
@@ -66,7 +67,7 @@
 		"clsx": "^2.1.1",
 		"convex-test": "^0.0.41",
 		"dotenv": "^17.4.2",
-		"eslint-plugin-svelte": "^3.17.1",
+		"eslint-plugin-svelte": "^3.25.0",
 		"globals": "^16.5.0",
 		"husky": "^9.1.7",
 		"istanbul-lib-coverage": "3.2.2",
@@ -74,8 +75,8 @@
 		"istanbul-reports": "3.2.0",
 		"jsdom": "^27.4.0",
 		"playwright": "1.62.0",
-		"svelte": "^5.55.9",
-		"svelte-check": "^4.4.8",
+		"svelte": "^5.64.0",
+		"svelte-check": "^4.8.2",
 		"tailwind-merge": "^3.6.0",
 		"tailwind-variants": "^3.2.2",
 		"tailwindcss": "4.3.3",

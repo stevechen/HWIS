@@ -164,17 +164,18 @@
 			</div>
 		{:else}
 			{#each visible() as user (user._id)}
-				{@const isApproved = approvedIds[user._id]}
-				{@const isNew = isNewPending(user)}
-				{@const isPending = user.status === 'pending' && !isApproved}
-				{@const isActive = isApproved || user.status === 'active'}
-				{@const currentRole = (roleStates[user._id] ?? user.role) as Role}
-				{@const highlightClass =
+				{const isApproved = $derived(approvedIds[user._id])}
+				{const isNew = $derived(isNewPending(user))}
+				{const isPending = $derived(user.status === 'pending' && !isApproved)}
+				{const isActive = $derived(isApproved || user.status === 'active')}
+				{const currentRole = $derived((roleStates[user._id] ?? user.role) as Role)}
+				{const highlightClass = $derived(
 					isPending && checked.includes(user._id)
 						? 'border-primary/70 ring-primary/30 ring-2'
 						: isPending
 							? 'border-amber-400/60'
-							: 'border-border'}
+							: 'border-border'
+				)}
 				<UserCard
 					name={cleanName(user.name) || 'Unknown'}
 					subtitle={user.email || 'No email'}

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { ChevronDown, MapPin, NotebookPen, Timer, Users } from '@lucide/svelte';
+	import { ChevronDown, LayoutGrid, MapPin, NotebookPen, Timer, Users } from '@lucide/svelte';
 	import type { ScheduleDayRow } from '$convex/shared/esl_schedule_join';
 	import { buttonLabel, currentRowNow, isOffTime, nextRemainingRow } from './calendar-now';
 	import { renderSafeNoteMarkdown } from '$lib/esl/note-markdown';
@@ -45,6 +45,7 @@
 		fragments = [],
 		nextDate = null,
 		notes = {},
+		skipInitialAutoJump = false,
 		onSelectClass = () => {},
 		onSaveNote = () => {}
 	}: {
@@ -55,6 +56,7 @@
 		fragments?: CalendarWeekFragment[];
 		nextDate?: string | null;
 		notes?: Record<string, string>;
+		skipInitialAutoJump?: boolean;
 		onSelectClass?: (classId: string) => void;
 		onSaveNote?: (date: string, text: string) => void;
 	} = $props();
@@ -182,6 +184,10 @@
 	}
 
 	function runInitialNavigation(): void {
+		if (skipInitialAutoJump) {
+			void scrollToWeek(grid.currentWeek);
+			return;
+		}
 		const at = new Date();
 		if (isOffTime(at)) {
 			// After 5pm is planning time: leave the calendar on the current
@@ -264,7 +270,7 @@
 			class="bg-card/95 sticky top-13.5 z-50 -mx-4 border-b border-emerald-900/10 px-4 py-1 shadow-sm backdrop-blur sm:-mx-8 sm:px-8"
 		>
 			<div class="flex min-w-0 items-center gap-x-3">
-				<h1
+				<h2
 					class="flex min-w-0 items-center gap-x-2 text-lg font-bold text-emerald-900 dark:text-emerald-100"
 				>
 					<button
@@ -289,8 +295,8 @@
 						<MapPin class="size-4 shrink-0" aria-hidden="true" />
 						{selected.room ?? 'No room'}
 					</span>
-				</h1>
-				<div class="relative flex shrink-0 items-center gap-2">
+				</h2>
+				<div class="relative ml-auto flex shrink-0 items-center gap-2">
 					<button
 						class="shrink-0 rounded-full border border-emerald-700 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:text-emerald-100 dark:hover:bg-emerald-900/40"
 						onclick={() => scrollToWeek(grid.currentWeek)}>● Today</button
@@ -301,6 +307,15 @@
 					>
 						{classButtonText}
 					</button>
+					<a
+						href={`/esl/classroom/${selected.id}`}
+						data-testid="teacher-calendar.open-classroom"
+						title="Open this class in Classroom view"
+						class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+					>
+						<LayoutGrid class="size-3.5" aria-hidden="true" />
+						<span>Classroom</span>
+					</a>
 				</div>
 			</div>
 			{#if allWeekdays.length > 0}
@@ -315,7 +330,7 @@
 							Week
 						</div>
 						{#each allWeekdays as day (day)}
-							{@const period = grid.weekdayPeriods[day]}
+							{const period = $derived(grid.weekdayPeriods[day])}
 							<div
 								class="flex items-center justify-center gap-1 bg-emerald-800 px-3 py-2 text-sm font-semibold tracking-wider text-white uppercase"
 							>
@@ -368,7 +383,7 @@
 
 	<div class="border-border bg-card overflow-hidden border-x border-b">
 		{#each fragments as fragment (`w${fragment.weekIndex}`)}
-			{@const cardsByWeekday = Object.groupBy(fragment.cards, (card) => card.weekdayLabel)}
+			{const cardsByWeekday = $derived(Object.groupBy(fragment.cards, (card) => card.weekdayLabel))}
 			<section
 				id="week-{fragment.weekIndex}"
 				data-testid="teacher-calendar.week-{fragment.weekIndex}"
@@ -407,10 +422,11 @@
 							shorter than its neighbours. -->
 							<div class="bg-card flex min-h-30 min-w-0 flex-col">
 								{#each cardsByWeekday[day] ?? [] as card (`${card.date}-p${card.period}`)}
-									{@const boundaryClass =
+									{const boundaryClass = $derived(
 										grid.monthBoundaryClasses.get(
 											calendarCardKey(fragment.weekIndex, card.date, card.period)
-										) ?? ''}
+										) ?? ''
+									)}
 									<article
 										data-testid="teacher-calendar.card-{card.date}"
 										data-date={card.date}

@@ -466,13 +466,13 @@
 	<div class="bg-card rounded-lg border shadow-sm">
 		{#if auditLogs.isLoading}
 			<div class="text-muted-foreground flex flex-col items-center justify-center gap-4 p-16">
-				<div class="border-muted border-t-primary h-8 w-8 animate-spin rounded-full border-3"></div>
+				<div class="border-muted border-t-primary size-8 animate-spin rounded-full border-3"></div>
 				<p>Loading audit logs...</p>
 			</div>
 		{:else if auditLogs.data && auditLogs.data.length > 0}
 			{#if getSortedLogs().length === 0}
 				<div class="text-muted-foreground flex flex-col items-center justify-center gap-4 p-16">
-					<FileText class="h-8 w-8 opacity-50" />
+					<FileText class="size-8 opacity-50" />
 					<p>No matching audit logs found.</p>
 				</div>
 			{:else}
@@ -572,7 +572,7 @@
 			{/if}
 		{:else}
 			<div class="text-muted-foreground flex flex-col items-center justify-center gap-4 p-16">
-				<FileText class="h-8 w-8 opacity-50" />
+				<FileText class="size-8 opacity-50" />
 				<p>No audit logs found.</p>
 			</div>
 		{/if}

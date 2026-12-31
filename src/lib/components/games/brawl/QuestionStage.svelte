@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { BrawlTile, TeamState } from '$convex/shared/games/types';
-	import { Check, Eye, SkipForward, Users, X, ZoomIn } from '@lucide/svelte';
+	import { Check, Eye, SkipForward, Undo2, Users, X, ZoomIn } from '@lucide/svelte';
 	import { playSfx, stopSfx } from '$lib/games/audio';
 	import { resolveCurrentSpeaker, type BrawlTeamRoster } from '$lib/games/brawl-roster';
 	import StudentChallengerSpotlight3D from './StudentChallengerSpotlight3D.svelte';
@@ -19,11 +19,13 @@
 		imageUrl,
 		teamRosters = null,
 		studentCharacters = null,
+		canUndo = false,
 		onSubmitMc,
 		onRevealOpen,
 		onJudgeOpen,
 		onEndTurn,
 		onSteal,
+		onUndo,
 		onPlaySfx,
 		onStopTimerWarn
 	}: {
@@ -39,11 +41,13 @@
 		imageUrl?: string;
 		teamRosters?: readonly BrawlTeamRoster[] | null;
 		studentCharacters?: Readonly<Record<string, string>> | null;
+		canUndo?: boolean;
 		onSubmitMc: (optionIndex: number) => void;
 		onRevealOpen: () => void;
 		onJudgeOpen: (correct: boolean) => void;
 		onEndTurn: () => void;
 		onSteal: (teamIndex: number) => void;
+		onUndo?: () => void;
 		onPlaySfx?: (kind: 'correct' | 'wrong' | 'timerWarn') => void;
 		onStopTimerWarn?: () => void;
 	} = $props();
@@ -168,10 +172,24 @@
 		};
 	});
 
+	let prevPendingWrongChoice = false;
+	$effect(() => {
+		const pending = pendingWrongChoice;
+		if (!showWrongActions || (prevPendingWrongChoice && !pending)) {
+			stealPickerOpen = false;
+		}
+		prevPendingWrongChoice = pending;
+	});
+
 	const attemptingTeam = $derived(teams[attemptingTeamIndex]);
 	const attemptingSpeaker = $derived(
 		resolveCurrentSpeaker(attemptingTeam, teamRosters, studentCharacters)
 	);
+
+	function handleUndoClick() {
+		stealPickerOpen = false;
+		onUndo?.();
+	}
 
 	function handleOptionClick(idx: number) {
 		if (celebrating || pendingWrongChoice || eliminatedOptionIndices.includes(idx)) return;
@@ -210,7 +228,7 @@
 </script>
 
 {#snippet optionButton(option: string, idx: number)}
-	{@const eliminated = eliminatedOptionIndices.includes(idx)}
+	{const eliminated = $derived(eliminatedOptionIndices.includes(idx))}
 	<button
 		type="button"
 		disabled={eliminated || pendingWrongChoice || celebrating}
@@ -231,33 +249,37 @@
 	</button>
 {/snippet}
 
-{#snippet wrongActionsPanel(fullHeight: boolean)}
+{#snippet wrongActionsPanel()}
 	<div
 		data-testid="brawl.wrong-actions"
-		class="rounded-3xl border-4 border-rose-500/80 bg-rose-950/90 text-center shadow-2xl backdrop-blur-md {fullHeight
-			? 'flex h-full min-h-0 flex-col items-center justify-center gap-[clamp(16px,2.4dvh,30px)] p-[clamp(20px,2.8vmin,40px)]'
-			: 'flex shrink-0 flex-col items-center gap-[clamp(8px,1.2dvh,14px)] px-[clamp(16px,2vw,32px)] py-[clamp(10px,1.4dvh,18px)]'}"
+		class="relative flex size-full flex-col items-center justify-center gap-1 rounded-2xl border-4 border-rose-500/80 bg-rose-950/92 px-[clamp(12px,1.6vw,24px)] py-1 text-center shadow-2xl backdrop-blur-md lg:flex-row lg:justify-between lg:gap-4 lg:py-1.5"
 	>
-		{#if fullHeight}
-			<span
-				class="rounded-full border-2 border-rose-300/60 bg-rose-600/80 px-5 py-1 text-[clamp(18px,2.2dvh,26px)] font-black tracking-wider text-white uppercase"
-			>
-				Wrong Answer
-			</span>
-		{/if}
-		<p class="text-[clamp(28px,4.4dvh,54px)] leading-tight font-black text-rose-50">
+		<p
+			class="min-w-0 truncate text-[clamp(14px,2dvh,20px)] leading-none font-black text-rose-50 lg:text-left lg:text-[clamp(18px,2.6dvh,28px)]"
+		>
 			{pendingWrongChoice ? (wrongFeedback ?? 'Wrong answer!') : "Time's up!"}
 		</p>
-		<div class="flex flex-wrap items-center justify-center gap-[clamp(10px,1.4vw,20px)]">
+		<div class="flex shrink-0 items-center justify-center gap-[clamp(6px,0.9vw,12px)]">
+			{#if pendingWrongChoice && canUndo && onUndo}
+				<button
+					type="button"
+					data-testid="brawl.undo-choice"
+					onclick={handleUndoClick}
+					class="flex h-[clamp(34px,5.2dvh,50px)] cursor-pointer items-center gap-1.5 rounded-xl border-2 border-slate-950 bg-slate-700 px-[clamp(10px,1.2vw,18px)] text-[clamp(13px,1.9dvh,20px)] font-black whitespace-nowrap text-white shadow-[0_3px_0_#0f172a] hover:bg-slate-600 lg:h-[clamp(40px,5.6dvh,54px)] lg:border-4 lg:text-[clamp(16px,2.2dvh,24px)]"
+				>
+					<Undo2 class="size-[clamp(14px,2dvh,22px)] shrink-0" />
+					<span>Undo</span>
+				</button>
+			{/if}
 			{#if !pendingWrongChoice && isTimeUp && tile.question.kind === 'open_prompt'}
 				<button
 					type="button"
 					disabled={celebrating}
 					data-testid="brawl.judge-correct"
 					onclick={() => handleJudgeClick(true)}
-					class="flex min-h-[clamp(56px,7.5dvh,84px)] cursor-pointer items-center gap-2 rounded-2xl border-4 border-slate-950 bg-emerald-500 px-[clamp(20px,2.4vw,40px)] text-[clamp(22px,3dvh,36px)] font-black text-white shadow-[0_4px_0_#0f172a] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+					class="flex h-[clamp(34px,5.2dvh,50px)] cursor-pointer items-center gap-1.5 rounded-xl border-2 border-slate-950 bg-emerald-500 px-[clamp(10px,1.3vw,20px)] text-[clamp(13px,1.9dvh,20px)] font-black whitespace-nowrap text-white shadow-[0_3px_0_#0f172a] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60 lg:h-[clamp(40px,5.6dvh,54px)] lg:border-4 lg:text-[clamp(16px,2.2dvh,24px)]"
 				>
-					<Check class="size-[clamp(22px,2.8dvh,32px)]" />
+					<Check class="size-[clamp(14px,2dvh,22px)] shrink-0" />
 					<span>Correct!</span>
 				</button>
 			{/if}
@@ -265,34 +287,42 @@
 				type="button"
 				data-testid="brawl.end-turn"
 				onclick={onEndTurn}
-				class="flex min-h-[clamp(56px,7.5dvh,84px)] cursor-pointer items-center gap-2 rounded-2xl border-4 border-slate-950 bg-slate-100 px-[clamp(20px,2.4vw,40px)] text-[clamp(22px,3dvh,36px)] font-black text-slate-950 shadow-[0_4px_0_#0f172a] hover:bg-white"
+				class="flex h-[clamp(34px,5.2dvh,50px)] cursor-pointer items-center gap-1.5 rounded-xl border-2 border-slate-950 bg-slate-100 px-[clamp(10px,1.3vw,20px)] text-[clamp(13px,1.9dvh,20px)] font-black whitespace-nowrap text-slate-950 shadow-[0_3px_0_#0f172a] hover:bg-white lg:h-[clamp(40px,5.6dvh,54px)] lg:border-4 lg:text-[clamp(16px,2.2dvh,24px)]"
 			>
-				<SkipForward class="size-[clamp(22px,2.8dvh,32px)]" />
+				<SkipForward class="size-[clamp(14px,2dvh,22px)] shrink-0" />
 				<span>End Turn</span>
 			</button>
 			<button
 				type="button"
 				data-testid="brawl.pass-steal"
+				aria-expanded={stealPickerOpen}
 				onclick={() => (stealPickerOpen = !stealPickerOpen)}
-				class="flex min-h-[clamp(56px,7.5dvh,84px)] cursor-pointer items-center gap-2 rounded-2xl border-4 border-slate-950 bg-amber-400 px-[clamp(20px,2.4vw,40px)] text-[clamp(22px,3dvh,36px)] font-black text-slate-950 shadow-[0_4px_0_#0f172a] hover:bg-amber-300"
+				class="flex h-[clamp(34px,5.2dvh,50px)] cursor-pointer items-center gap-1.5 rounded-xl border-2 border-slate-950 bg-amber-400 px-[clamp(10px,1.3vw,20px)] text-[clamp(13px,1.9dvh,20px)] font-black whitespace-nowrap text-slate-950 shadow-[0_3px_0_#0f172a] hover:bg-amber-300 lg:h-[clamp(40px,5.6dvh,54px)] lg:border-4 lg:text-[clamp(16px,2.2dvh,24px)]"
 			>
-				<Users class="size-[clamp(22px,2.8dvh,32px)]" />
+				<Users class="size-[clamp(14px,2dvh,22px)] shrink-0" />
 				<span>Pass / Steal</span>
 			</button>
 		</div>
 
 		{#if stealPickerOpen}
 			<div
-				class="flex max-h-[18dvh] flex-wrap justify-center overflow-y-auto {teams.length >= 7
+				data-testid="brawl.steal-picker"
+				class="absolute right-0 bottom-[calc(100%+10px)] z-30 flex max-h-[26dvh] max-w-full flex-wrap justify-end overflow-y-auto rounded-2xl border-4 border-amber-400/90 bg-slate-950/96 p-[clamp(10px,1.4vw,18px)] shadow-2xl backdrop-blur-md {teams.length >=
+				7
 					? 'gap-[clamp(6px,0.7vw,10px)]'
 					: 'gap-[clamp(8px,1vw,14px)]'}"
 			>
 				{#each teams as team, idx (team.id)}
 					{#if idx !== attemptingTeamIndex}
-						{@const nextSpeaker = resolveCurrentSpeaker(team, teamRosters, studentCharacters)}
+						{const nextSpeaker = $derived(
+							resolveCurrentSpeaker(team, teamRosters, studentCharacters)
+						)}
 						<button
 							type="button"
-							onclick={() => onSteal(idx)}
+							onclick={() => {
+								stealPickerOpen = false;
+								onSteal(idx);
+							}}
 							class="inline-flex cursor-pointer items-center gap-2 rounded-xl border-2 border-slate-950 bg-indigo-500 font-black text-white shadow hover:bg-indigo-400 {teams.length >=
 							7
 								? 'min-h-[clamp(38px,4.8dvh,52px)] px-[clamp(12px,1.4vw,20px)] text-[clamp(15px,1.9dvh,22px)]'
@@ -318,7 +348,7 @@
 {#snippet promptContent()}
 	{#if imageUrl}
 		<div
-			class="grid h-full min-h-0 w-full grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] items-center gap-[clamp(14px,2vw,28px)]"
+			class="grid size-full min-h-0 grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] items-center gap-[clamp(14px,2vw,28px)]"
 		>
 			<h2
 				class="max-h-full overflow-y-auto text-left font-black text-balance text-white {promptSizeClass(
@@ -333,7 +363,7 @@
 				data-testid="brawl.question-image-trigger"
 				aria-label="Enlarge question image"
 				onclick={() => (imageZoomOpen = true)}
-				class="group relative flex h-full min-h-0 w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-2xl border-2 border-slate-600 bg-slate-950/80 p-1.5 transition hover:border-amber-300"
+				class="group relative flex size-full min-h-0 cursor-zoom-in items-center justify-center overflow-hidden rounded-2xl border-2 border-slate-600 bg-slate-950/80 p-1.5 transition hover:border-amber-300"
 			>
 				<img
 					src={imageUrl}
@@ -361,23 +391,28 @@
 
 <svelte:window
 	onkeydown={(e) => {
-		if (e.key === 'Escape' && imageZoomOpen) {
-			e.preventDefault();
-			imageZoomOpen = false;
+		if (e.key === 'Escape') {
+			if (imageZoomOpen) {
+				e.preventDefault();
+				imageZoomOpen = false;
+			} else if (stealPickerOpen) {
+				e.preventDefault();
+				stealPickerOpen = false;
+			}
 		}
 	}}
 />
 
 <div
 	data-testid="brawl.question-stage"
-	class="flex h-full min-h-0 w-full flex-col gap-[clamp(10px,1.6dvh,22px)] px-[clamp(16px,2.4vw,44px)] py-[clamp(10px,1.5dvh,22px)]"
+	class="flex size-full min-h-0 flex-col gap-[clamp(10px,1.6dvh,22px)] px-[clamp(16px,2.4vw,44px)] py-[clamp(10px,1.5dvh,22px)]"
 >
 	{#if !attemptingSpeaker && (attemptingTeam || duration > 0)}
-		<div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
-			<div class="flex items-center gap-[clamp(8px,1vw,14px)]">
+		<div class="flex shrink-0 flex-nowrap items-center justify-between gap-3">
+			<div class="flex min-w-0 items-center gap-[clamp(8px,1vw,14px)]">
 				{#if attemptingTeam}
 					<span
-						class="rounded-2xl border-2 border-slate-700 bg-slate-900/90 px-[clamp(14px,1.5vw,24px)] py-[clamp(5px,0.7dvh,10px)] text-[clamp(18px,2.4dvh,30px)] leading-tight font-black text-white"
+						class="min-w-0 truncate rounded-2xl border-2 border-slate-700 bg-slate-900/90 px-[clamp(14px,1.5vw,24px)] py-[clamp(5px,0.7dvh,10px)] text-[clamp(18px,2.4dvh,30px)] leading-tight font-black text-white"
 					>
 						{isStealAttempt ? 'STEAL: ' : ''}{attemptingTeam.name}
 					</span>
@@ -385,7 +420,7 @@
 			</div>
 
 			{#if duration > 0}
-				<div data-testid="brawl.timer" class="flex items-center gap-3">
+				<div data-testid="brawl.timer" class="flex shrink-0 items-center gap-3">
 					{#if isTimeUp}
 						<span
 							data-testid="brawl.time-up"
@@ -440,9 +475,24 @@
 					{/each}
 				</div>
 
-				{#if showWrongActions}
-					{@render wrongActionsPanel(false)}
-				{/if}
+				<div
+					class="relative h-[clamp(78px,10.5dvh,108px)] w-full shrink-0 lg:h-[clamp(68px,8.5dvh,88px)]"
+				>
+					{#if showWrongActions}
+						{@render wrongActionsPanel()}
+					{:else}
+						<div
+							data-testid="brawl.stage-footer"
+							class="flex size-full items-center justify-center rounded-2xl border-2 border-slate-700/80 bg-slate-900/75 px-4 text-center text-[clamp(15px,2.1dvh,22px)] font-bold text-slate-200 backdrop-blur-md"
+						>
+							<span class="truncate">
+								{isStealAttempt
+									? `Steal attempt — choose an answer for ${attemptingTeam?.name ?? 'Team'}`
+									: `Choose an answer for ${attemptingTeam?.name ?? 'Team'}`}
+							</span>
+						</div>
+					{/if}
+				</div>
 			</div>
 		{:else}
 			<div class="flex min-h-0 w-full flex-1 flex-col gap-[clamp(10px,1.6dvh,22px)]">
@@ -486,34 +536,36 @@
 						</div>
 					{/if}
 
-					{#if showWrongActions}
-						<div class="w-full shrink-0">
-							{@render wrongActionsPanel(false)}
-						</div>
-					{:else}
-						<div class="flex shrink-0 flex-wrap justify-center gap-[clamp(14px,2vw,28px)]">
-							<button
-								type="button"
-								disabled={celebrating}
-								data-testid="brawl.judge-correct"
-								onclick={() => handleJudgeClick(true)}
-								class="flex min-h-[clamp(60px,8.5dvh,96px)] min-w-[clamp(220px,22vw,360px)] cursor-pointer items-center justify-center gap-3 rounded-2xl border-4 border-slate-950 bg-emerald-500 px-8 text-[clamp(24px,3.2dvh,40px)] font-black text-white shadow-[0_5px_0_#0f172a] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
-							>
-								<Check class="size-[clamp(24px,3.2dvh,40px)]" />
-								<span>Correct!</span>
-							</button>
-							<button
-								type="button"
-								disabled={celebrating}
-								data-testid="brawl.judge-wrong"
-								onclick={() => handleJudgeClick(false)}
-								class="flex min-h-[clamp(60px,8.5dvh,96px)] min-w-[clamp(220px,22vw,360px)] cursor-pointer items-center justify-center gap-3 rounded-2xl border-4 border-slate-950 bg-rose-600 px-8 text-[clamp(24px,3.2dvh,40px)] font-black text-white shadow-[0_5px_0_#0f172a] hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-60"
-							>
-								<X class="size-[clamp(24px,3.2dvh,40px)]" />
-								<span>Incorrect</span>
-							</button>
-						</div>
-					{/if}
+					<div
+						class="relative h-[clamp(78px,10.5dvh,108px)] w-full shrink-0 lg:h-[clamp(68px,8.5dvh,88px)]"
+					>
+						{#if showWrongActions}
+							{@render wrongActionsPanel()}
+						{:else}
+							<div class="flex size-full items-center justify-center gap-[clamp(12px,2vw,28px)]">
+								<button
+									type="button"
+									disabled={celebrating}
+									data-testid="brawl.judge-correct"
+									onclick={() => handleJudgeClick(true)}
+									class="flex h-full max-h-[clamp(48px,7dvh,76px)] min-w-[clamp(140px,22vw,340px)] cursor-pointer items-center justify-center gap-2.5 rounded-2xl border-4 border-slate-950 bg-emerald-500 px-[clamp(16px,2.2vw,32px)] text-[clamp(20px,2.9dvh,36px)] font-black text-white shadow-[0_5px_0_#0f172a] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+								>
+									<Check class="size-[clamp(20px,2.8dvh,34px)] shrink-0" />
+									<span>Correct!</span>
+								</button>
+								<button
+									type="button"
+									disabled={celebrating}
+									data-testid="brawl.judge-wrong"
+									onclick={() => handleJudgeClick(false)}
+									class="flex h-full max-h-[clamp(48px,7dvh,76px)] min-w-[clamp(140px,22vw,340px)] cursor-pointer items-center justify-center gap-2.5 rounded-2xl border-4 border-slate-950 bg-rose-600 px-[clamp(16px,2.2vw,32px)] text-[clamp(20px,2.9dvh,36px)] font-black text-white shadow-[0_5px_0_#0f172a] hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-60"
+								>
+									<X class="size-[clamp(20px,2.8dvh,34px)] shrink-0" />
+									<span>Incorrect</span>
+								</button>
+							</div>
+						{/if}
+					</div>
 				</div>
 			</div>
 		{/if}

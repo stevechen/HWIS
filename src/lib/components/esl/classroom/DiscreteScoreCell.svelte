@@ -67,7 +67,7 @@
 		onpaste={onPaste}
 	>
 		{#each options as option (option.value)}
-			{@const selected = value === option.value}
+			{const selected = $derived(value === option.value)}
 			<button
 				type="button"
 				tabindex={-1}

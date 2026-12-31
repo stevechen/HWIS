@@ -53,7 +53,7 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<div class="text-primary mb-2 flex items-center gap-3">
-						<History class="h-5 w-5" />
+						<History class="size-5" />
 						<Card.Title class="text-lg">Weekly Reports</Card.Title>
 					</div>
 					<Card.Description>Review weekly reports.</Card.Description>
@@ -66,7 +66,7 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<div class="text-primary mb-2 flex items-center gap-3">
-						<FileText class="h-5 w-5" />
+						<FileText class="size-5" />
 						<Card.Title class="text-lg">My Evaluation Review</Card.Title>
 					</div>
 					<Card.Description>View and review evaluation history.</Card.Description>
@@ -79,7 +79,7 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<div class="text-primary mb-2 flex items-center gap-3">
-						<FileText class="h-5 w-5" />
+						<FileText class="size-5" />
 						<Card.Title class="text-lg">All Evaluations</Card.Title>
 					</div>
 					<Card.Description>View all evaluations by all teachers.</Card.Description>
@@ -122,7 +122,7 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<div class="text-primary mb-2 flex items-center gap-3">
-						<Trophy class="h-5 w-5" />
+						<Trophy class="size-5" />
 						<Card.Title class="text-lg">House Events</Card.Title>
 					</div>
 					<Card.Description
@@ -137,7 +137,7 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<div class="text-primary mb-2 flex items-center gap-3">
-						<GraduationCap class="h-5 w-5" />
+						<GraduationCap class="size-5" />
 						<Card.Title class="text-lg">Student Management</Card.Title>
 					</div>
 					<Card.Description
@@ -152,7 +152,7 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<div class="text-primary mb-2 flex items-center gap-3">
-						<Users class="h-5 w-5" />
+						<Users class="size-5" />
 						<Card.Title class="text-lg">Class Management</Card.Title>
 					</div>
 					<Card.Description
@@ -167,7 +167,7 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<div class="text-primary mb-2 flex items-center gap-3">
-						<Home class="h-5 w-5" />
+						<Home class="size-5" />
 						<Card.Title class="text-lg">House Management</Card.Title>
 					</div>
 					<Card.Description
@@ -212,7 +212,7 @@
 			<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 				<Card.Header>
 					<div class="text-primary mb-2 flex items-center gap-3">
-						<Tags class="h-5 w-5" />
+						<Tags class="size-5" />
 						<Card.Title class="text-lg">Categories</Card.Title>
 					</div>
 					<Card.Description
@@ -229,7 +229,7 @@
 			class="text-muted-foreground hover:text-foreground mb-4 flex items-center gap-2 text-lg font-semibold transition-colors"
 			onclick={() => (showSettings = !showSettings)}
 		>
-			<Settings class="h-5 w-5" />
+			<Settings class="size-5" />
 			Settings
 			{#if showSettings}
 				<ChevronDown class="size-4" />
@@ -247,7 +247,7 @@
 					<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 						<Card.Header>
 							<div class="text-primary mb-2 flex items-center gap-3">
-								<ShieldAlert class="h-5 w-5" />
+								<ShieldAlert class="size-5" />
 								<Card.Title class="text-lg">Audit Log</Card.Title>
 							</div>
 							<Card.Description>View system activity, changes, and history.</Card.Description>
@@ -260,7 +260,7 @@
 					<Card.Root class="hover:border-primary/50 cursor-pointer transition-all hover:shadow-md">
 						<Card.Header>
 							<div class="text-primary mb-2 flex items-center gap-3">
-								<CloudBackup class="h-5 w-5" />
+								<CloudBackup class="size-5" />
 								<Card.Title class="text-lg">Backup</Card.Title>
 							</div>
 							<Card.Description>Create backups, restore data, or clear database.</Card.Description>
@@ -275,7 +275,7 @@
 					>
 						<Card.Header>
 							<div class="text-destructive mb-2 flex items-center gap-3">
-								<ShieldAlert class="h-5 w-5" />
+								<ShieldAlert class="size-5" />
 								<Card.Title class="text-lg">Archive & Reset</Card.Title>
 							</div>
 							<Card.Description
@@ -293,7 +293,7 @@
 						>
 							<Card.Header>
 								<div class="mb-2 flex items-center gap-3 text-amber-600">
-									<Database class="h-5 w-5" />
+									<Database class="size-5" />
 									<Card.Title class="text-lg">System Diagnostics</Card.Title>
 								</div>
 								<Card.Description
@@ -313,7 +313,7 @@
 					<Card.Root class="pointer-events-none">
 						<Card.Header>
 							<div class="text-primary mb-2 flex items-center gap-3">
-								<Database class="h-5 w-5" />
+								<Database class="size-5" />
 								<Card.Title class="text-lg">Seed Initial Data</Card.Title>
 							</div>
 							<Card.Description

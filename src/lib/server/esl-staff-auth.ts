@@ -13,9 +13,11 @@ type CachedAuthDecision = {
 };
 
 const staffAuthCache = new Map<string, CachedAuthDecision>();
+const pendingAuthChecks = new Map<string, Promise<boolean>>();
 
 export function clearEslStaffAuthCache(): void {
 	staffAuthCache.clear();
+	pendingAuthChecks.clear();
 }
 
 export function hashAuthToken(token: string): string {
@@ -33,15 +35,29 @@ export async function isCachedActiveEslStaff(
 		return cached.allowed;
 	}
 
-	const allowed = await verify();
-	if (staffAuthCache.size >= MAX_AUTH_CACHE_ENTRIES) {
-		staffAuthCache.clear();
+	const pending = pendingAuthChecks.get(key);
+	if (pending) {
+		return pending;
 	}
-	staffAuthCache.set(key, {
-		allowed,
-		expiresAt: now + STAFF_AUTH_TTL_MS
-	});
-	return allowed;
+
+	const promise = (async () => {
+		try {
+			const allowed = await verify();
+			if (staffAuthCache.size >= MAX_AUTH_CACHE_ENTRIES) {
+				staffAuthCache.clear();
+			}
+			staffAuthCache.set(key, {
+				allowed,
+				expiresAt: now + STAFF_AUTH_TTL_MS
+			});
+			return allowed;
+		} finally {
+			pendingAuthChecks.delete(key);
+		}
+	})();
+
+	pendingAuthChecks.set(key, promise);
+	return promise;
 }
 
 export async function verifyActiveEslStaffToken(

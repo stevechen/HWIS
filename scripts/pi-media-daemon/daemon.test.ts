@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vite-plus/test';
+import { describe, it, expect, afterEach, vi } from 'vite-plus/test';
 import { mkdtemp, rm, readdir, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -491,8 +491,8 @@ describe('Raspberry Pi local media sync daemon (#307)', () => {
 			body: '{}'
 		});
 
-		// Let the loopback POST reach the daemon before the in-flight download completes.
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		// Wait until the loopback POST queues a trailing sync before the in-flight download completes.
+		await vi.waitFor(() => expect(daemon.hasPendingSync()).toBe(true));
 
 		manifestFiles = [
 			...manifestFiles,
@@ -1820,11 +1820,24 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 		it('serializes concurrent CEC operations behind a single queue', async () => {
 			let active = 0;
 			let maxActive = 0;
+			let calls = 0;
+			let signalFirstCallStarted!: () => void;
+			const firstCallStarted = new Promise<void>((resolve) => {
+				signalFirstCallStarted = resolve;
+			});
+			let releaseFirstCall!: () => void;
+			const firstCallReleased = new Promise<void>((resolve) => {
+				releaseFirstCall = resolve;
+			});
 			const exec: CecExecFileImpl = async (file, args) => {
 				if (file !== 'cec-ctl') throw new Error(`Unexpected binary ${file}`);
+				calls += 1;
 				active += 1;
 				maxActive = Math.max(maxActive, active);
-				await new Promise((resolve) => setTimeout(resolve, 5));
+				if (calls === 1) {
+					signalFirstCallStarted();
+					await firstCallReleased;
+				}
 				active -= 1;
 				if (args.includes('--phys-addr')) {
 					return { stdout: 'phys-addr: 1.0.0.0\n', stderr: '' };
@@ -1838,10 +1851,13 @@ describe('Raspberry Pi HDMI-CEC power controller, schedules, and commands (#319)
 				cecDevice: '/dev/cec0',
 				execFileImpl: exec
 			});
-			const [onRes, statusRes] = await Promise.all([
-				controller.turnOn(),
-				controller.queryPowerStatus()
-			]);
+			const onPromise = controller.turnOn();
+			const statusPromise = controller.queryPowerStatus();
+			await firstCallStarted;
+			await Promise.resolve();
+			expect(active).toBe(1);
+			releaseFirstCall();
+			const [onRes, statusRes] = await Promise.all([onPromise, statusPromise]);
 			expect(onRes.ok).toBe(true);
 			expect(statusRes.ok).toBe(true);
 			expect(maxActive).toBe(1);

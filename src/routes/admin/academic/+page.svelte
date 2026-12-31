@@ -32,9 +32,9 @@
 				<Card.Header>
 					<div class="mb-2 flex items-center gap-3">
 						<div
-							class="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-100 dark:bg-blue-900"
+							class="flex size-10 items-center justify-center rounded-lg bg-blue-100 dark:bg-blue-900"
 						>
-							<RotateCcw class="h-5 w-5 text-blue-600 dark:text-blue-400" />
+							<RotateCcw class="size-5 text-blue-600 dark:text-blue-400" />
 						</div>
 						<Card.Title>Advance Academic Year</Card.Title>
 					</div>

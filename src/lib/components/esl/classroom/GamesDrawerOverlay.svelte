@@ -413,7 +413,7 @@
 		aria-modal="true"
 		aria-label="Classroom Review Games"
 		data-testid="classroom.games-overlay"
-		class="flex h-full w-full max-w-xl flex-col border-l border-slate-800 bg-slate-950 text-white shadow-2xl"
+		class="flex size-full max-w-xl flex-col border-l border-slate-800 bg-slate-950 text-white shadow-2xl"
 	>
 		<!-- Header -->
 		<header
@@ -455,7 +455,7 @@
 			</div>
 			<div class="grid grid-cols-2 gap-2.5" role="group" aria-label="Game template">
 				{#each TEMPLATE_IDS as id (id)}
-					{@const active = selectedTemplateId === id}
+					{const active = $derived(selectedTemplateId === id)}
 					<button
 						type="button"
 						data-testid={`classroom.games.template-${id}`}
@@ -873,8 +873,8 @@
 
 				<div class="flex flex-wrap items-center gap-1.5">
 					{#each PRESET_TOPIC_LABELS as label (label)}
-						{@const key = label.toLowerCase()}
-						{@const active = selectedTopics.has(key)}
+						{const key = $derived(label.toLowerCase())}
+						{const active = $derived(selectedTopics.has(key))}
 						<button
 							type="button"
 							aria-pressed={active}
@@ -940,8 +940,8 @@
 				{:else}
 					<div class="space-y-2">
 						{#each filteredSets as set (set._id)}
-							{@const checked = selectedSetIds.has(set._id)}
-							{@const unitSummary = formatUnitsSummary(set.units)}
+							{const checked = $derived(selectedSetIds.has(set._id))}
+							{const unitSummary = $derived(formatUnitsSummary(set.units))}
 							<div
 								class="flex items-start justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors {checked
 									? 'border-amber-400/60 bg-amber-500/10'

@@ -166,12 +166,15 @@
 		</thead>
 		<tbody>
 			{#each rows as row, index (`${row.date}-${row.classId}-${row.period}`)}
-				{@const week = weekIndexOf(row.date, semesterStart)}
-				{@const newWeek = index === 0 || weekIndexOf(rows[index - 1].date, semesterStart) !== week}
-				{@const greyed =
-					row.status === 'off' || row.status === 'no_class' || row.status === 'g9_mock'}
-				{@const isExam = row.status === 'exam'}
-				{@const banners = weekBanners.get(week) ?? []}
+				{const week = $derived(weekIndexOf(row.date, semesterStart))}
+				{const newWeek = $derived(
+					index === 0 || weekIndexOf(rows[index - 1].date, semesterStart) !== week
+				)}
+				{const greyed = $derived(
+					row.status === 'off' || row.status === 'no_class' || row.status === 'g9_mock'
+				)}
+				{const isExam = $derived(row.status === 'exam')}
+				{const banners = $derived(weekBanners.get(week) ?? [])}
 				{#if newWeek && banners.length > 0}
 					<tr data-testid="esl-schedule.banner-row">
 						<td

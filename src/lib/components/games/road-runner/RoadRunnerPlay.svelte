@@ -450,7 +450,7 @@
 
 	<main class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
 		{#if questionPhase}
-			{@const question = gameState.questions[gameState.questionIndex]}
+			{const question = $derived(gameState.questions[gameState.questionIndex])}
 			{#if question}
 				<QuestionStage
 					tile={{ label: `Q ${gameState.questionIndex + 1}`, question }}
@@ -465,11 +465,13 @@
 					imageUrl={question.imageStorageId ? imageUrls[question.imageStorageId] : undefined}
 					{teamRosters}
 					{studentCharacters}
+					canUndo={gameState.undoStack.length > 0}
 					{onSubmitMc}
 					{onRevealOpen}
 					{onJudgeOpen}
 					onEndTurn={() => onResolveWrong({ kind: 'end_turn' })}
 					onSteal={(teamIndex) => onResolveWrong({ kind: 'steal', teamIndex })}
+					onUndo={() => onOverride({ kind: 'undo' })}
 					onPlaySfx={(kind) => {
 						if (kind === 'correct') playRoadRunnerSfx('meepMeep');
 						else if (kind === 'wrong') playRoadRunnerSfx('ohNo');

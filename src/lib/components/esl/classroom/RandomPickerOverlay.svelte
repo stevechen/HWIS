@@ -487,9 +487,9 @@
 						{/if}
 					</p>
 				{:else if spinning}
-					{@const previewChar = previewCharacterId
-						? getClassroomCharacter(previewCharacterId)
-						: null}
+					{const previewChar = $derived(
+						previewCharacterId ? getClassroomCharacter(previewCharacterId) : null
+					)}
 					{#if previewChar}
 						<img
 							src={previewChar.thumbnailPath}
@@ -504,9 +504,9 @@
 						{previewLabel}
 					</p>
 				{:else if pickedStudent}
-					{@const pickedChar = pickedStudent.characterId
-						? getClassroomCharacter(pickedStudent.characterId)
-						: null}
+					{const pickedChar = $derived(
+						pickedStudent.characterId ? getClassroomCharacter(pickedStudent.characterId) : null
+					)}
 					<div class="flex flex-col items-center gap-3">
 						{#if pickedChar}
 							<img
