@@ -4,10 +4,12 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
 	ALL_SUITE_NAMES,
+	PHASE2_SUITE_NAMES,
 	SUITE_CONFIGS,
 	buildBombadilCommandArgs,
 	buildRoleCookieHeaders,
 	ensureLeaderboardsEnabled,
+	formatContextCookieHeader,
 	formatCookieHeader,
 	formatSummary,
 	parseBombadilArgs,
@@ -90,8 +92,16 @@ describe('run-bombadil helpers', () => {
 	});
 
 	describe('resolveBombadilSuites', () => {
-		it('expands all and deduplicates explicit suites', () => {
+		it('expands all, phase2, every, and deduplicates explicit suites', () => {
 			expect(resolveBombadilSuites(['all']).map((s) => s.name)).toEqual([...ALL_SUITE_NAMES]);
+			expect(resolveBombadilSuites(['phase2']).map((s) => s.name)).toEqual([...PHASE2_SUITE_NAMES]);
+			expect(resolveBombadilSuites(['every']).map((s) => s.name)).toEqual([
+				...ALL_SUITE_NAMES,
+				...PHASE2_SUITE_NAMES
+			]);
+			expect(
+				resolveBombadilSuites(['esl-games', 'esl-classroom', 'esl-wizard']).map((s) => s.name)
+			).toEqual(['esl-games', 'esl-classroom', 'esl-wizard']);
 			expect(resolveBombadilSuites(['displays', 'admin', 'displays']).map((s) => s.name)).toEqual([
 				'displays',
 				'admin'
@@ -124,6 +134,22 @@ describe('run-bombadil helpers', () => {
 		it('includes Secure on https:// origins', () => {
 			const header = formatCookieHeader(baseCookie, 'https://hwis.vercel.app');
 			expect(header).toBe('better-auth.session_token=abc.sig; Path=/; HttpOnly; Secure');
+		});
+	});
+
+	describe('formatContextCookieHeader', () => {
+		it('encodes dynamic Phase 2 context JSON as a path-scoped cookie header', () => {
+			const header = formatContextCookieHeader({
+				startPath: '/esl/games/play/abc123',
+				routes: ['/esl/games/play/abc123', '/esl/games/play/def456']
+			});
+			expect(header.startsWith('hwis_bombadil_context=')).toBe(true);
+			expect(header.endsWith('; Path=/')).toBe(true);
+			const encoded = header.slice('hwis_bombadil_context='.length, -'; Path=/'.length);
+			expect(JSON.parse(decodeURIComponent(encoded))).toEqual({
+				startPath: '/esl/games/play/abc123',
+				routes: ['/esl/games/play/abc123', '/esl/games/play/def456']
+			});
 		});
 	});
 

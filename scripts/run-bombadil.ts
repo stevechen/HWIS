@@ -9,7 +9,21 @@ import { CONVEX_JWT_COOKIE_NAME, E2E_SESSION_TOKEN_KEY } from '../src/lib/e2e/se
 
 export type BombadilRole = 'anon' | 'teacher' | 'admin' | 'super' | 'esladmin';
 export type BombadilMode = 'test' | 'fuzz';
-export type BombadilSuiteName = 'displays' | 'anon' | 'teacher' | 'admin' | 'super' | 'esladmin';
+export type BombadilSuiteName =
+	| 'displays'
+	| 'anon'
+	| 'teacher'
+	| 'admin'
+	| 'super'
+	| 'esladmin'
+	| 'esl-games'
+	| 'esl-classroom'
+	| 'esl-wizard';
+
+export type BombadilSuiteContext = {
+	startPath?: string;
+	routes?: string[];
+};
 
 export type SuiteConfig = {
 	name: BombadilSuiteName;
@@ -54,10 +68,28 @@ export const SUITE_CONFIGS: Record<BombadilSuiteName, SuiteConfig> = {
 		role: 'esladmin',
 		startPath: '/esl/admin',
 		specPath: 'bombadil/specs/role-esladmin.ts'
+	},
+	'esl-games': {
+		name: 'esl-games',
+		role: 'esladmin',
+		startPath: '/esl/games',
+		specPath: 'bombadil/specs/esl-games.ts'
+	},
+	'esl-classroom': {
+		name: 'esl-classroom',
+		role: 'esladmin',
+		startPath: '/esl/classroom',
+		specPath: 'bombadil/specs/esl-classroom.ts'
+	},
+	'esl-wizard': {
+		name: 'esl-wizard',
+		role: 'esladmin',
+		startPath: '/esl/admin/semesters/new/wizard',
+		specPath: 'bombadil/specs/esl-wizard.ts'
 	}
 };
 
-export const ALL_SUITE_NAMES: readonly BombadilSuiteName[] = [
+export const PHASE1_SUITE_NAMES: readonly BombadilSuiteName[] = [
 	'displays',
 	'anon',
 	'teacher',
@@ -65,6 +97,18 @@ export const ALL_SUITE_NAMES: readonly BombadilSuiteName[] = [
 	'super',
 	'esladmin'
 ];
+
+export const PHASE2_SUITE_NAMES: readonly BombadilSuiteName[] = [
+	'esl-games',
+	'esl-classroom',
+	'esl-wizard'
+];
+
+export const ALL_SUITE_NAMES: readonly BombadilSuiteName[] = PHASE1_SUITE_NAMES;
+
+export function formatContextCookieHeader(context: BombadilSuiteContext): string {
+	return `hwis_bombadil_context=${encodeURIComponent(JSON.stringify(context))}; Path=/`;
+}
 
 export type BombadilOptions = {
 	help: boolean;
@@ -257,19 +301,29 @@ export function resolveBombadilSuites(suiteArgs: readonly string[]): SuiteConfig
 		const token = raw.trim();
 		if (!token) continue;
 		if (token === 'all') {
-			for (const name of ALL_SUITE_NAMES) pushSuite(name);
+			for (const name of PHASE1_SUITE_NAMES) pushSuite(name);
+			continue;
+		}
+		if (token === 'phase2') {
+			for (const name of PHASE2_SUITE_NAMES) pushSuite(name);
+			continue;
+		}
+		if (token === 'every') {
+			for (const name of [...PHASE1_SUITE_NAMES, ...PHASE2_SUITE_NAMES]) pushSuite(name);
 			continue;
 		}
 		if (token in SUITE_CONFIGS) {
 			pushSuite(token as BombadilSuiteName);
 			continue;
 		}
-		throw new Error(`Unknown suite "${token}". Valid suites: all, ${ALL_SUITE_NAMES.join(', ')}.`);
+		throw new Error(
+			`Unknown suite "${token}". Valid suites: all, phase2, every, ${[...PHASE1_SUITE_NAMES, ...PHASE2_SUITE_NAMES].join(', ')}.`
+		);
 	}
 
 	if (results.length === 0) {
 		throw new Error(
-			`Specify at least one suite. Valid suites: all, ${ALL_SUITE_NAMES.join(', ')}.`
+			`Specify at least one suite. Valid suites: all, phase2, every, ${[...PHASE1_SUITE_NAMES, ...PHASE2_SUITE_NAMES].join(', ')}.`
 		);
 	}
 
@@ -470,7 +524,7 @@ function formatUsage(): string {
 		'Usage: bun run test:bombadil -- [options]',
 		'',
 		'Options:',
-		`  --suite <name>          Comma-separated or repeatable: all | ${ALL_SUITE_NAMES.join(' | ')} (default: all)`,
+		`  --suite <name>          Comma-separated or repeatable: all | phase2 | every | ${[...PHASE1_SUITE_NAMES, ...PHASE2_SUITE_NAMES].join(' | ')} (default: all)`,
 		'  --mode <mode>           test (default) | fuzz',
 		'  --time-limit <dur>      Duration for test mode or total fuzz campaign (default: 20s)',
 		'  --time-limit-run <dur>  Per-run duration for fuzz mode (default: 20s)',
@@ -554,6 +608,14 @@ async function main(): Promise<void> {
 	}
 
 	const suites = resolveBombadilSuites(options.suites);
+	if (
+		options.skipSeed &&
+		suites.some((s) => s.name === 'esl-games' || s.name === 'esl-classroom')
+	) {
+		throw new Error(
+			'Suites esl-games and esl-classroom require seeded tagged fixtures and cannot run with --skip-seed.'
+		);
+	}
 	const neededRoles = new Set<AuthenticatedRole>();
 	for (const suite of suites) {
 		if (suite.role !== 'anon') neededRoles.add(suite.role);
@@ -566,10 +628,18 @@ async function main(): Promise<void> {
 		await import('../e2e/convex-client');
 	const { teardownAllTagged, teardownTestUsers } = await import('../e2e/recovery-client');
 
-	const e2eTag = `bombadil-phase1-${Date.now()}`;
+	const e2eTag = `bombadil-${Date.now()}`;
 	let seededFixtures = false;
 	let leaderboardClient: LeaderboardAdminClient | null = null;
 	let disabledBoardsToRestore: LeaderboardBoard[] = [];
+	const phase2Contexts = new Map<BombadilSuiteName, BombadilSuiteContext>();
+	if (suites.some((s) => s.name === 'esl-wizard')) {
+		const wizardPath = `/esl/admin/semesters/new/wizard?e2eTag=${encodeURIComponent(e2eTag)}`;
+		phase2Contexts.set('esl-wizard', {
+			startPath: wizardPath,
+			routes: [wizardPath]
+		});
+	}
 
 	try {
 		if (!options.skipSeed) {
@@ -588,12 +658,12 @@ async function main(): Promise<void> {
 			}
 			setAuthToken(adminJwt);
 			seededFixtures = true;
+			const convexUrl = process.env.CONVEX_URL || 'http://127.0.0.1:3210';
 			if (suites.some((s) => s.name === 'displays')) {
 				const [{ ConvexHttpClient }, { api }] = await Promise.all([
 					import('convex/browser'),
 					import('../src/convex/_generated/api')
 				]);
-				const convexUrl = process.env.CONVEX_URL || 'http://127.0.0.1:3210';
 				const adminClient = new ConvexHttpClient(convexUrl, { auth: adminJwt });
 				leaderboardClient = {
 					listBoards: async () => {
@@ -605,6 +675,149 @@ async function main(): Promise<void> {
 					}
 				};
 				disabledBoardsToRestore = await ensureLeaderboardsEnabled(leaderboardClient);
+			}
+			if (suites.some((s) => s.name === 'esl-games' || s.name === 'esl-classroom')) {
+				const eslAdminState = roleStates.get('esladmin');
+				const eslAdminJwt = eslAdminState?.cookies.find(
+					(c) => c.name === CONVEX_JWT_COOKIE_NAME
+				)?.value;
+				if (!eslAdminJwt) {
+					throw new Error('Missing esladmin Convex JWT cookie after setupTestUsers().');
+				}
+				const [{ ConvexHttpClient }, { api }] = await Promise.all([
+					import('convex/browser'),
+					import('../src/convex/_generated/api')
+				]);
+				const eslAdminClient = new ConvexHttpClient(convexUrl, { auth: eslAdminJwt });
+
+				if (suites.some((s) => s.name === 'esl-games')) {
+					const { listGameTemplates } = await import('../src/convex/shared/games/registry');
+					const { setId } = await eslAdminClient.mutation(api.games.sets.saveSetWithQuestions, {
+						title: `Bombadil Fuzz Set ${e2eTag}`,
+						description: 'Seeded question set for Bombadil Phase 2 fuzzing',
+						visibility: 'shared',
+						units: [1, 2],
+						tags: ['oxford-discover-3'],
+						questions: [
+							...Array.from({ length: 8 }, (_, i) => ({
+								kind: 'multiple_choice' as const,
+								prompt: `MC Question ${i + 1}: pick the correct answer`,
+								options: [`Correct ${i + 1}`, `Distractor A${i + 1}`, `Distractor B${i + 1}`],
+								correctIndices: [0],
+								keepOptionOrder: false
+							})),
+							...Array.from({ length: 4 }, (_, i) => ({
+								kind: 'open_prompt' as const,
+								prompt: `Open Prompt ${i + 1}: answer in a full sentence`,
+								modelAnswer: `Sample model answer ${i + 1}`
+							}))
+						],
+						e2eTag
+					});
+					const teams = [
+						{ id: 'team-1', name: 'Red Sharks', mascotId: 'blaze', color: '#ef4444' },
+						{ id: 'team-2', name: 'Blue Waves', mascotId: 'nova', color: '#3b82f6' },
+						{ id: 'team-3', name: 'Green Falcons', mascotId: 'pip', color: '#10b981' },
+						{ id: 'team-4', name: 'Gold Lions', mascotId: 'aegis', color: '#f59e0b' }
+					];
+					const templates = listGameTemplates();
+					const sessionIds = await Promise.all(
+						templates.map((template) => {
+							const config =
+								template.defaultConfig.templateId === 'brawl_arena'
+									? { ...template.defaultConfig, boardSize: 12 }
+									: template.defaultConfig.templateId === 'road_runner'
+										? { ...template.defaultConfig, trapLimit: 4 as const, recycleQuestions: true }
+										: template.defaultConfig;
+							return eslAdminClient.mutation(api.games.sessions.launchSession, {
+								title: `Bombadil ${template.name} ${e2eTag}`,
+								templateId: template.id,
+								sourceSetIds: [setId],
+								config,
+								teams,
+								e2eTag
+							});
+						})
+					);
+					const gameRoutes = sessionIds.map((id) => `/esl/games/play/${id}`);
+					if (gameRoutes.length === 0) {
+						throw new Error('No game templates registered for esl-games Bombadil suite.');
+					}
+					phase2Contexts.set('esl-games', {
+						startPath: gameRoutes[0],
+						routes: gameRoutes
+					});
+				}
+
+				if (suites.some((s) => s.name === 'esl-classroom')) {
+					const classroomYear = '2097-2098';
+					await eslAdminClient.mutation(api.esl.semesters.create, {
+						year: classroomYear,
+						term: 'S1',
+						startDate: '2097-09-01',
+						eslRoomLimit: 'E',
+						e2eTag
+					});
+					const cohort = await eslAdminClient.mutation(api.esl.cohorts.create, {
+						year: classroomYear,
+						grade: 7,
+						level: 'Intermediate',
+						classNumber: '1',
+						e2eTag
+					});
+					const classId = cohort.classIds[0];
+					if (!classId) {
+						throw new Error('Failed to create ESL class for esl-classroom Bombadil suite.');
+					}
+					await eslAdminClient.mutation(api.esl.classes.setSchedule, {
+						classId,
+						year: classroomYear,
+						meetings: [
+							{ day: 'Monday', period: 1 },
+							{ day: 'Wednesday', period: 3 },
+							{ day: 'Friday', period: 2 }
+						]
+					});
+					const seedStudents = [
+						{ englishName: 'Alex Lin', chineseName: '林亞歷', schoolStudentId: '970101' },
+						{ englishName: 'Alex Chen', chineseName: '陳亞歷', schoolStudentId: '970102' },
+						{ englishName: 'Bella Wu', chineseName: '吳貝拉', schoolStudentId: '970103' },
+						{ englishName: 'Caleb Ho', chineseName: '何凱文', schoolStudentId: '970104' },
+						{ englishName: 'Dana Tsai', chineseName: '蔡丹娜', schoolStudentId: '970105' },
+						{ englishName: 'Ethan Huang', chineseName: '黃伊森', schoolStudentId: '970106' },
+						{ englishName: 'Fiona Chang', chineseName: '張菲歐', schoolStudentId: '970107' },
+						{ englishName: 'Grace Liu', chineseName: '劉葛蕾', schoolStudentId: '970108' }
+					];
+					const studentIds = [];
+					for (const student of seedStudents) {
+						const id = await eslAdminClient.mutation(api.esl.students.create, {
+							cohortId: cohort.cohortId,
+							englishName: student.englishName,
+							chineseName: student.chineseName,
+							schoolStudentId: student.schoolStudentId,
+							chineseClass: 'J101'
+						});
+						studentIds.push(id);
+					}
+					await eslAdminClient.mutation(api.esl.seating.createChart, {
+						classId,
+						name: 'Bombadil Plan',
+						layout: { kind: 'grid', cols: 4, rows: 3, blackboardSide: 'front' },
+						seats: studentIds.map((studentId, index) => ({
+							seatId: `seat-${index}`,
+							studentId,
+							x: index % 4,
+							y: Math.floor(index / 4)
+						})),
+						setActive: true,
+						e2eTag
+					});
+					const classroomPath = `/esl/classroom/${classId}`;
+					phase2Contexts.set('esl-classroom', {
+						startPath: classroomPath,
+						routes: [classroomPath]
+					});
+				}
 			}
 			await createHouseEvent({
 				title: `Bombadil Points ${e2eTag}`,
@@ -630,8 +843,13 @@ async function main(): Promise<void> {
 			const tracePath = path.join(options.outDir, `${suite.name}.bin`);
 			const roleState = suite.role === 'anon' ? undefined : roleStates.get(suite.role);
 			const cookies = roleState ? buildRoleCookieHeaders(roleState, options.baseUrl) : [];
+			const context = phase2Contexts.get(suite.name);
+			const suiteForRun = context?.startPath ? { ...suite, startPath: context.startPath } : suite;
+			if (context) {
+				cookies.push(formatContextCookieHeader(context));
+			}
 			const cmdArgs = buildBombadilCommandArgs({
-				suite,
+				suite: suiteForRun,
 				options,
 				cookies,
 				tracePath,

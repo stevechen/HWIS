@@ -43,6 +43,10 @@
 		"test:bombadil": "bash scripts/run-bombadil.sh",
 		"test:bombadil:displays": "bash scripts/run-bombadil.sh --suite displays",
 		"test:bombadil:roles": "bash scripts/run-bombadil.sh --suite anon,teacher,admin,super,esladmin",
+		"test:bombadil:phase2": "bash scripts/run-bombadil.sh --suite phase2",
+		"test:bombadil:games": "bash scripts/run-bombadil.sh --suite esl-games",
+		"test:bombadil:classroom": "bash scripts/run-bombadil.sh --suite esl-classroom",
+		"test:bombadil:wizard": "bash scripts/run-bombadil.sh --suite esl-wizard",
 		"bombadil:inspect": "bunx bombadil browser inspect"
 	},
 	"devDependencies": {

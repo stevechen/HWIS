@@ -1,4 +1,4 @@
-import { always, eventually, now, type Formula } from '@antithesishq/bombadil';
+import { always, eventually, now, type Cell, type Formula } from '@antithesishq/bombadil';
 import { isAction, type ActionGenerator } from '@antithesishq/bombadil/actions';
 import {
 	actions,
@@ -140,25 +140,106 @@ export function createAuthBootstrap(startPath: string): ActionGenerator<ActionTe
 	return actions(() => (authBootstrapped.current ? [] : [bootstrapAuth(startPath)]));
 }
 
-export function createDomNodeLeakProperty(growthLimit = 2000, windowSeconds = 5): Formula {
+export type BombadilContext = {
+	startPath?: string;
+	routes?: string[];
+};
+
+export function readBombadilContext(cookie: string): BombadilContext {
+	const match = /(?:^|;\s*)hwis_bombadil_context=([^;]+)/.exec(cookie);
+	if (!match?.[1]) return {};
+	try {
+		const parsed = JSON.parse(decodeURIComponent(match[1])) as unknown;
+		if (typeof parsed !== 'object' || parsed === null) return {};
+		const record = parsed as Record<string, unknown>;
+		return {
+			...(typeof record.startPath === 'string' ? { startPath: record.startPath } : {}),
+			...(Array.isArray(record.routes)
+				? { routes: record.routes.filter((r): r is string => typeof r === 'string') }
+				: {})
+		};
+	} catch {
+		return {};
+	}
+}
+
+export const contextRoutes = extract((state) => {
+	const ctx = readBombadilContext(state.document.cookie);
+	return Array.isArray(ctx.routes) ? ctx.routes : [];
+});
+
+export const contextStartPath = extract((state) => {
+	const ctx = readBombadilContext(state.document.cookie);
+	return typeof ctx.startPath === 'string' ? ctx.startPath : '';
+});
+
+const bootstrapAuthFromContext = registerCustomAction(
+	'bootstrapAuthFromContext',
+	async (document, window, fallbackPath: string) => {
+		const match = /(?:^|;\s*)hwis_bombadil_token=([^;]+)/.exec(document.cookie);
+		if (!match?.[1]) {
+			throw new Error('Missing hwis_bombadil_token cookie for Bombadil auth bootstrap');
+		}
+		window.localStorage.setItem('e2eSessionToken', decodeURIComponent(match[1]));
+		const ctx = readBombadilContext(document.cookie);
+		window.location.assign(ctx.startPath || fallbackPath);
+	}
+);
+
+export function createContextAuthBootstrap(fallbackPath: string): ActionGenerator<ActionTemplate> {
+	return actions(() => (authBootstrapped.current ? [] : [bootstrapAuthFromContext(fallbackPath)]));
+}
+
+export function createContextRouteProber(): ActionGenerator<ActionTemplate> {
+	return actions(() =>
+		contextRoutes.current
+			.filter((route) => route !== fullPath.current)
+			.map((route) => navigateTo(route))
+	).when(hydrated);
+}
+
+export function createReturnToContextAction(
+	allowedPathPrefix: string
+): ActionGenerator<ActionTemplate> {
+	return actions(() =>
+		contextStartPath.current !== '' && !pathname.current.startsWith(allowedPathPrefix)
+			? [navigateTo(contextStartPath.current)]
+			: []
+	).when(authReady);
+}
+
+export function hasNoNaNText(text: string): boolean {
+	return !/\bNaN\b|\bInvalid Date\b/.test(text);
+}
+
+export function createDomNodeLeakProperty(
+	growthLimit = 2000,
+	windowSeconds = 5,
+	ready: Cell<boolean> = hydrated
+): Formula {
 	return always(
 		now(() => {
-			if (!hydrated.current) return true;
+			if (!ready.current) return true;
 			const baseline = liveDomNodes.current;
-			return always(
-				() => !hydrated.current || liveDomNodes.current - baseline <= growthLimit
-			).within(windowSeconds, 'seconds');
+			return always(() => !ready.current || liveDomNodes.current - baseline <= growthLimit).within(
+				windowSeconds,
+				'seconds'
+			);
 		})
 	);
 }
 
-export function createEventListenerLeakProperty(growthLimit = 400, windowSeconds = 10): Formula {
+export function createEventListenerLeakProperty(
+	growthLimit = 400,
+	windowSeconds = 10,
+	ready: Cell<boolean> = hydrated
+): Formula {
 	return always(
 		now(() => {
-			if (!hydrated.current) return true;
+			if (!ready.current) return true;
 			const baseline = eventListeners.current;
 			return always(
-				() => !hydrated.current || eventListeners.current - baseline <= growthLimit
+				() => !ready.current || eventListeners.current - baseline <= growthLimit
 			).within(windowSeconds, 'seconds');
 		})
 	);
@@ -193,7 +274,7 @@ const DESTRUCTIVE_LABEL_RE =
 const DESTRUCTIVE_TEST_ID_RE =
 	/\b(clear-data|delete|submit|save|create|confirm|restore|remove|revoke|export|import|upload)\b/i;
 
-function isAllowedHref(href: string): boolean {
+export function isAllowedHref(href: string): boolean {
 	if (href.startsWith('mailto:') || href.startsWith('tel:')) return false;
 	if (
 		(href.startsWith('http://') || href.startsWith('https://')) &&
