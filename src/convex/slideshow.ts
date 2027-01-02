@@ -1,14 +1,13 @@
 import {
 	internalMutation,
 	internalQuery,
-	mutation,
-	query,
 	type MutationCtx,
 	type QueryCtx
 } from './_generated/server';
+import { adminMutation, adminQuery, publicQuery } from './functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
-import { getEnvValue, requireAdminRole } from './auth';
+import { getEnvValue } from './auth';
 import { verifyActiveDisplayToken } from './displays';
 import { buildPowerPayloadForDisplay } from './displayPower';
 import { generateRandomHex } from './shared/display_pairing';
@@ -254,7 +253,7 @@ const scheduleTargetScopeValidator = v.union(v.literal('all'), v.literal('displa
  * for distinct referenced scheduled playlists + 3 indexed lookups on `settings.by_key`.
  * Never reads `slideshow_media` or `leaderboard_thumbnails` (ADR-0019 / ADR-0021).
  */
-export const getForDisplay = query({
+export const getForDisplay = publicQuery({
 	args: {
 		displayToken: v.string()
 	},
@@ -331,10 +330,9 @@ export const getForDisplay = query({
 });
 
 /** Admin playlist library view with current leaderboard enabled flags and missing-source warnings. */
-export const getAdminState = query({
+export const getAdminState = adminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminRole(ctx);
 		const [playlists, boards, lastSyncRow, scheduleRows] = await Promise.all([
 			readAllPlaylists(ctx),
 			readBoardFlags(ctx),
@@ -423,10 +421,9 @@ export const getAdminState = query({
 });
 
 /** Admin view of configured Google Drive folder and media service account email. */
-export const getDriveConfig = query({
+export const getDriveConfig = adminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminRole(ctx);
 		const [folderRow, syncRow] = await Promise.all([
 			ctx.db
 				.query('settings')
@@ -458,12 +455,12 @@ export const getDriveConfig = query({
  * Admin saves or updates the school Google Drive folder URL/ID for the Media Library.
  * Cost: 1 indexed read (`settings.by_key`) + 2 writes (`settings` patch/insert, `audit_logs` insert).
  */
-export const setDriveFolder = mutation({
+export const setDriveFolder = adminMutation({
 	args: {
 		folderInput: v.string()
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const folderId = parseDriveFolderId(args.folderInput);
 		if (!folderId) {
 			throw new Error('Enter a valid Google Drive folder URL or folder ID.');
@@ -504,10 +501,9 @@ export const setDriveFolder = mutation({
 });
 
 /** Admin Media Library list synced from Google Drive (never subscribed to by live TVs). */
-export const listMediaLibrary = query({
+export const listMediaLibrary = adminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminRole(ctx);
 		const [items, folderRow, syncRow] = await Promise.all([
 			ctx.db.query('slideshow_media').take(MAX_MEDIA_LIBRARY_ITEMS),
 			ctx.db
@@ -541,10 +537,9 @@ export const listMediaLibrary = query({
 });
 
 /** Admin Web URLs library for student showcases (never subscribed to by live TVs). */
-export const listUrlLibrary = query({
+export const listUrlLibrary = adminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminRole(ctx);
 		const items = await ctx.db
 			.query('slideshow_urls')
 			.withIndex('by_updatedAt')
@@ -568,14 +563,14 @@ export const listUrlLibrary = query({
  * Adds a reusable `https://` showcase URL to the admin Web URLs library.
  * Cost: indexed duplicate lookup (`slideshow_urls.by_url`) + bounded cap check + 2 writes (`slideshow_urls` insert, `audit_logs` insert) + 1 point-get.
  */
-export const createUrl = mutation({
+export const createUrl = adminMutation({
 	args: {
 		title: v.string(),
 		url: v.string(),
 		note: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const validated = validateUrlLibraryInput(args);
 
 		const duplicate = await ctx.db
@@ -623,7 +618,7 @@ export const createUrl = mutation({
  * Updates a Web URL library item and propagates its updated title/URL to every playlist referencing it.
  * Cost: point-get + indexed duplicate check + bounded playlist scan + patches + `audit_logs` insert.
  */
-export const updateUrl = mutation({
+export const updateUrl = adminMutation({
 	args: {
 		urlId: v.id('slideshow_urls'),
 		title: v.string(),
@@ -631,7 +626,7 @@ export const updateUrl = mutation({
 		note: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const existing = await ctx.db.get(args.urlId);
 		if (!existing) {
 			throw new Error('Web URL not found');
@@ -733,12 +728,12 @@ export const updateUrl = mutation({
  * Deletes an unused Web URL from the library. Blocks deletion if any playlist still references it.
  * Cost: point-get + bounded playlist scan + delete + `audit_logs` insert.
  */
-export const deleteUrl = mutation({
+export const deleteUrl = adminMutation({
 	args: {
 		urlId: v.id('slideshow_urls')
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const existing = await ctx.db.get(args.urlId);
 		if (!existing) {
 			throw new Error('Web URL not found');
@@ -790,12 +785,12 @@ export const deleteUrl = mutation({
  * `updatedAt` on the URL row and all referencing playlists so live displays sync immediately.
  * Cost: 1 point-get + bounded playlist scan + patches + `audit_logs` insert.
  */
-export const refreshUrlSnapshot = mutation({
+export const refreshUrlSnapshot = adminMutation({
 	args: {
 		urlId: v.id('slideshow_urls')
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const existing = await ctx.db.get(args.urlId);
 		if (!existing) {
 			throw new Error('Web URL not found');
@@ -1311,14 +1306,14 @@ function formatScheduleSummary(
  * Enforces non-empty slides for the Global Default, assigned displays, and scheduled playlists.
  * Cost: batch point-gets on referenced `slideshow_urls` + bounded reads on playlists/displays/schedules + 2 writes (playlist + `audit_logs`).
  */
-export const savePlaylist = mutation({
+export const savePlaylist = adminMutation({
 	args: {
 		playlistId: v.optional(v.id('slideshow_playlists')),
 		name: v.string(),
 		slides: v.array(slideDraftValidator)
 	},
 	handler: async (ctx, args): Promise<NormalizedPlaylist> => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const name = args.name.trim();
 		if (!name) {
 			throw new Error('Playlist name is required');
@@ -1465,13 +1460,13 @@ export const savePlaylist = mutation({
  * Renames an existing playlist without modifying its slides.
  * Cost: 1 point-get (`slideshow_playlists`) + 2 writes (`slideshow_playlists` patch, `audit_logs` insert).
  */
-export const renamePlaylist = mutation({
+export const renamePlaylist = adminMutation({
 	args: {
 		playlistId: v.id('slideshow_playlists'),
 		name: v.string()
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const name = args.name.trim();
 		if (!name) {
 			throw new Error('Playlist name is required');
@@ -1506,13 +1501,13 @@ export const renamePlaylist = mutation({
  * Duplicates an existing playlist into a new non-default playlist.
  * Cost: 1 point-get + bounded playlist count read + 2 writes (`slideshow_playlists` insert, `audit_logs` insert).
  */
-export const duplicatePlaylist = mutation({
+export const duplicatePlaylist = adminMutation({
 	args: {
 		playlistId: v.id('slideshow_playlists'),
 		name: v.optional(v.string())
 	},
 	handler: async (ctx, args): Promise<NormalizedPlaylist> => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const source = await ctx.db.get(args.playlistId);
 		if (!source) {
 			throw new Error('Playlist not found');
@@ -1563,12 +1558,12 @@ export const duplicatePlaylist = mutation({
  * Promotes a non-empty playlist to be the Global Default fallback playlist.
  * Cost: 1 point-get + indexed default lookup + 2-3 writes (playlist patches + `audit_logs` insert).
  */
-export const setGlobalDefaultPlaylist = mutation({
+export const setGlobalDefaultPlaylist = adminMutation({
 	args: {
 		playlistId: v.id('slideshow_playlists')
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const target = await ctx.db.get(args.playlistId);
 		if (!target) {
 			throw new Error('Playlist not found');
@@ -1603,12 +1598,12 @@ export const setGlobalDefaultPlaylist = mutation({
  * Deletes a non-default, unused playlist and cleans up any expired past schedules referencing it.
  * Cost: 1 point-get + 2 indexed dependency lookups + deletes + 1 `audit_logs` insert.
  */
-export const deletePlaylist = mutation({
+export const deletePlaylist = adminMutation({
 	args: {
 		playlistId: v.id('slideshow_playlists')
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const target = await ctx.db.get(args.playlistId);
 		if (!target) {
 			throw new Error('Playlist not found');
@@ -1752,7 +1747,7 @@ async function validateAndCheckSchedule(
  * Cost: bounded indexed overlap check + point-gets + 2 writes (`slideshow_schedules` insert, `audit_logs` insert).
  * Enforces a cap of MAX_SCHEDULES active/upcoming schedules and prunes ancient expired schedules.
  */
-export const createSchedule = mutation({
+export const createSchedule = adminMutation({
 	args: {
 		playlistId: v.id('slideshow_playlists'),
 		targetScope: scheduleTargetScopeValidator,
@@ -1761,7 +1756,7 @@ export const createSchedule = mutation({
 		endAt: v.number()
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const now = Date.now();
 		const { playlist, normalizedDisplayIds } = await validateAndCheckSchedule(ctx, args);
 
@@ -1827,7 +1822,7 @@ export const createSchedule = mutation({
  * Updates an existing playlist schedule entry with conflict validation.
  * Cost: bounded indexed overlap check + point-gets + 2 writes (`slideshow_schedules` patch, `audit_logs` insert).
  */
-export const updateSchedule = mutation({
+export const updateSchedule = adminMutation({
 	args: {
 		scheduleId: v.id('slideshow_schedules'),
 		playlistId: v.id('slideshow_playlists'),
@@ -1837,7 +1832,7 @@ export const updateSchedule = mutation({
 		endAt: v.number()
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const existing = await ctx.db.get(args.scheduleId);
 		if (!existing) {
 			throw new Error('Schedule not found');
@@ -1890,12 +1885,12 @@ export const updateSchedule = mutation({
  * Deletes a playlist schedule entry.
  * Cost: 1 point-get (`slideshow_schedules`) + 2 writes (delete, `audit_logs` insert).
  */
-export const deleteSchedule = mutation({
+export const deleteSchedule = adminMutation({
 	args: {
 		scheduleId: v.id('slideshow_schedules')
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const existing = await ctx.db.get(args.scheduleId);
 		if (!existing) {
 			throw new Error('Schedule not found');

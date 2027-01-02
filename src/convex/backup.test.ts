@@ -1332,7 +1332,11 @@ describe('department-scoped backup authorization', () => {
 
 		// The rows survive every attempt.
 		const backups = await t.run(async (ctx) => ctx.db.query('backups').collect());
-		expect(backups.map((backup) => backup.name).sort()).toEqual(['HWIS Backup', 'Legacy Backup']);
+		expect(
+			backups
+				.map((backup) => backup.name)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['HWIS Backup', 'Legacy Backup']);
 	});
 
 	test('an International admin cannot touch an ESL backup', async () => {
@@ -1382,8 +1386,14 @@ describe('department-scoped backup authorization', () => {
 		await t.mutation(api.backup.clearAllData, {});
 
 		const remaining = await t.run(async (ctx) => ctx.db.query('backups').collect());
-		expect(remaining.map((backup) => backup._id).sort()).toEqual(
-			[eslBackupId, eslChunkBackupId].sort()
+		expect(
+			remaining
+				.map((backup) => backup._id)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(
+			[eslBackupId, eslChunkBackupId].sort((a, b) =>
+				(a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0
+			)
 		);
 		expect(await t.run(async (ctx) => ctx.db.get(internationalBackupId))).toBeNull();
 		expect(await t.run(async (ctx) => ctx.db.get(legacyBackupId))).toBeNull();
@@ -1422,8 +1432,14 @@ describe('department-scoped backup authorization', () => {
 		});
 
 		const list = await t.query(api.backup.listBackups, {});
-		expect(list.map((backup) => backup._id).sort()).toEqual(
-			[international.backupId, esl.backupId].sort()
+		expect(
+			list
+				.map((backup) => backup._id)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(
+			[international.backupId, esl.backupId].sort((a, b) =>
+				(a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0
+			)
 		);
 	});
 

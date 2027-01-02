@@ -1,7 +1,7 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx, type QueryCtx } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import {
 	chineseClassCode,
 	cohortLabel,
@@ -50,7 +50,7 @@ type SearchHit = {
  * cost: 1 indexed take of the year's cohorts + 1 roster take per active cohort.
  * Bounded by one programme-year; returns at most `limit` hits.
  */
-export const search = query({
+export const search = eslStaffQuery({
 	args: {
 		year: v.string(),
 		query: v.string(),
@@ -58,8 +58,6 @@ export const search = query({
 		includeDisabled: v.optional(v.boolean())
 	},
 	handler: async (ctx, args): Promise<SearchHit[]> => {
-		await requireEslStaff(ctx);
-
 		const needle = args.query.trim().toLowerCase();
 		if (needle === '') return [];
 
@@ -250,14 +248,14 @@ async function levelMoveChangesBand(
  * a refusal: the admin may be deliberately joining bands, but the class's week
  * may then need attention.
  */
-export const transferLevel = mutation({
+export const transferLevel = eslAdminMutation({
 	args: {
 		studentId: v.id('esl_students'),
 		toCohortId: v.id('esl_cohorts'),
 		reason: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const user = await requireEslAdmin(ctx);
+		const user = ctx.user;
 		const { student, fromCohort, toCohort } = await loadMove(ctx, args.studentId, args.toCohortId);
 		if (toCohort === null) throw new Error('Target cohort not found');
 		if (toCohort.status !== 'active') throw new Error('Target cohort is archived');
@@ -300,14 +298,14 @@ export const transferLevel = mutation({
  * roster import uses. The cohort's band is derived before and after the patch;
  * a changed component is returned as `bandChanged` for the UI to warn about.
  */
-export const transferHomeroom = mutation({
+export const transferHomeroom = eslAdminMutation({
 	args: {
 		studentId: v.id('esl_students'),
 		chineseClass: v.string(),
 		reason: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const user = await requireEslAdmin(ctx);
+		const user = ctx.user;
 		const { student, fromCohort } = await loadMove(ctx, args.studentId);
 
 		const parsed = parseChineseClass(args.chineseClass, fromCohort.grade);
@@ -348,14 +346,12 @@ export const transferHomeroom = mutation({
  * paginating. Student and cohort names are joined here so the list is readable
  * without a second round of queries in the browser.
  */
-export const history = query({
+export const history = eslStaffQuery({
 	args: {
 		year: v.string(),
 		limit: v.optional(v.number())
 	},
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const rows = await ctx.db
 			.query('esl_student_transfers')
 			.withIndex('by_year', (q) => q.eq('year', args.year))

@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vite-plus/test';
 import plugin, {
+	analyzeCollectCall,
+	checkConvexServerImport,
 	checkImportBoundary,
 	findAnchoredPopoverTwViolations,
 	findEqualWidthHeightPairs,
 	findMissingScriptLangTs,
+	hasQuotaOkAnnotation,
 	isForbiddenAnchoredTwToken
 } from './hwis-oxlint-plugin.mjs';
 
@@ -153,13 +156,159 @@ describe('hwis-oxlint-plugin helpers', () => {
 		});
 	});
 
+	describe('checkConvexServerImport', () => {
+		const root = '/repo';
+
+		it('blocks raw query and mutation imports outside functions.ts and tests', () => {
+			expect(
+				checkConvexServerImport(
+					'src/convex/esl/semesters.ts',
+					'../_generated/server',
+					'query',
+					false,
+					root
+				)
+			).toContain('src/convex/functions');
+			expect(
+				checkConvexServerImport(
+					'src/convex/classes.ts',
+					'./_generated/server',
+					'mutation',
+					false,
+					root
+				)
+			).toContain('src/convex/functions');
+		});
+
+		it('allows functions.ts, test files, internal builders, actions, and type-only imports', () => {
+			expect(
+				checkConvexServerImport(
+					'src/convex/functions.ts',
+					'./_generated/server',
+					'query',
+					false,
+					root
+				)
+			).toBeNull();
+			expect(
+				checkConvexServerImport(
+					'src/convex/foo.test.ts',
+					'./_generated/server',
+					'query',
+					false,
+					root
+				)
+			).toBeNull();
+			expect(
+				checkConvexServerImport(
+					'src/convex/classes.ts',
+					'./_generated/server',
+					'internalMutation',
+					false,
+					root
+				)
+			).toBeNull();
+			expect(
+				checkConvexServerImport(
+					'src/convex/esl/holidays.ts',
+					'../_generated/server',
+					'action',
+					false,
+					root
+				)
+			).toBeNull();
+			expect(
+				checkConvexServerImport('src/convex/classes.ts', './_generated/server', 'query', true, root)
+			).toBeNull();
+		});
+	});
+
+	describe('analyzeCollectCall and hasQuotaOkAnnotation', () => {
+		it('detects indexed and unindexed query().collect() chains', () => {
+			const unindexed = {
+				type: 'CallExpression',
+				callee: {
+					type: 'MemberExpression',
+					computed: false,
+					property: { type: 'Identifier', name: 'collect' },
+					object: {
+						type: 'CallExpression',
+						callee: {
+							type: 'MemberExpression',
+							computed: false,
+							property: { type: 'Identifier', name: 'query' },
+							object: { type: 'Identifier', name: 'db' }
+						},
+						arguments: [{ type: 'Literal', value: 'evaluations' }],
+						loc: { start: { line: 10 } }
+					}
+				}
+			};
+			expect(analyzeCollectCall(unindexed)).toMatchObject({
+				isQueryCollect: true,
+				tableName: 'evaluations',
+				hasWithIndex: false
+			});
+
+			const indexed = {
+				type: 'CallExpression',
+				callee: {
+					type: 'MemberExpression',
+					computed: false,
+					property: { type: 'Identifier', name: 'collect' },
+					object: {
+						type: 'CallExpression',
+						callee: {
+							type: 'MemberExpression',
+							computed: false,
+							property: { type: 'Identifier', name: 'withIndex' },
+							object: unindexed.callee.object
+						},
+						arguments: []
+					}
+				}
+			};
+			expect(analyzeCollectCall(indexed)).toMatchObject({
+				isQueryCollect: true,
+				tableName: 'evaluations',
+				hasWithIndex: true
+			});
+
+			const nonQuery = {
+				type: 'CallExpression',
+				callee: {
+					type: 'MemberExpression',
+					computed: false,
+					property: { type: 'Identifier', name: 'collect' },
+					object: { type: 'Identifier', name: 'items' }
+				}
+			};
+			expect(analyzeCollectCall(nonQuery).isQueryCollect).toBe(false);
+		});
+
+		it('requires a non-empty reason in quota-ok comments within the window', () => {
+			const good =
+				'// quota-ok: admin-only one-off migration\nconst rows = await ctx.db\n  .query("users")\n  .collect();';
+			expect(hasQuotaOkAnnotation(good, 2, 4)).toBe(true);
+
+			const emptyReason = '// quota-ok:   \nconst rows = await ctx.db.query("users").collect();';
+			expect(hasQuotaOkAnnotation(emptyReason, 2, 2)).toBe(false);
+
+			const blockOk =
+				'/* quota-ok: small bounded table */\nconst rows = await ctx.db.query("classes").collect();';
+			expect(hasQuotaOkAnnotation(blockOk, 2, 2)).toBe(true);
+		});
+	});
+
 	describe('plugin export shape', () => {
-		it('exposes all five hwis rules', () => {
+		it('exposes all seven hwis rules', () => {
 			expect(plugin.meta?.name).toBe('hwis');
 			expect(Object.keys(plugin.rules).sort()).toEqual([
 				'import-boundaries',
 				'no-anchored-popover-tw-vars',
+				'no-raw-convex-functions',
 				'no-test-sleep',
+				'no-unbounded-collect',
 				'prefer-size-utility',
 				'require-script-lang-ts'
 			]);

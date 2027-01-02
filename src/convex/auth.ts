@@ -493,6 +493,19 @@ type BetterAuthNonAssignableRow = {
 };
 
 /**
+ * Returns the Better Auth database adapter, normalizing sync/Promise implementations
+ * (in tests, spies on `authComponent.adapter` may return a Promise at runtime even
+ * though `@convex-dev/better-auth`'s type omits `Promise<...>`).
+ */
+export async function getAuthAdapter(ctx: AuthCtx) {
+	return await Promise.resolve(
+		authComponent.adapter(ctx)({
+			user: { fields: undefined }
+		})
+	);
+}
+
+/**
  * Resolves `authId -> email` mappings for reserved non-assignable accounts.
  *
  * `users` does not store email directly; in production `users.authId` holds
@@ -507,9 +520,7 @@ async function loadNonAssignableEmailByAuthId(ctx: AuthCtx): Promise<Map<string,
 	}
 
 	try {
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 		for (const email of NON_ASSIGNABLE_EMAILS) {
 			const rows = (await adapter.findMany({
 				model: 'user',

@@ -1,11 +1,11 @@
-import { mutation } from './_generated/server';
+import { publicMutation } from './functions';
 import { v } from 'convex/values';
 import {
-	authComponent,
 	getEnvValue,
 	isProdDeployment,
 	requireAdminForSensitiveOperation,
-	requireSuperForSensitiveOperation
+	requireSuperForSensitiveOperation,
+	getAuthAdapter
 } from './auth';
 import {
 	resolveDepartmentRoles,
@@ -91,7 +91,7 @@ const TEST_USER_SPECS: readonly TestUserSpec[] = [
 
 const departmentArg = v.union(v.literal('all'), v.literal('international'), v.literal('esl'));
 
-export const setupTestUsers = mutation({
+export const setupTestUsers = publicMutation({
 	args: {
 		testToken: v.optional(v.string()),
 		department: v.optional(departmentArg)
@@ -105,9 +105,7 @@ export const setupTestUsers = mutation({
 			throw new Error('Forbidden: test-only mutation is disabled in production');
 		}
 		await requireAdminForSensitiveOperation(ctx, args.testToken);
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 		const now = Date.now();
 		const department = args.department ?? 'all';
 		const specs = TEST_USER_SPECS.filter(
@@ -220,7 +218,7 @@ export const setupTestUsers = mutation({
  * `esl/staff.setEslRole` (which refuses self-edits; this one does not, since
  * the caller is the admin session, not the target).
  */
-export const setEslRoleByEmail = mutation({
+export const setEslRoleByEmail = publicMutation({
 	args: {
 		email: v.string(),
 		eslRole: v.union(v.literal('admin'), v.literal('teacher'), v.null()),
@@ -236,9 +234,7 @@ export const setEslRoleByEmail = mutation({
 		}
 		await requireAdminForSensitiveOperation(ctx, args.testToken);
 
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 		const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as Array<{
 			id: string;
 			email?: string;
@@ -282,7 +278,7 @@ export const setEslRoleByEmail = mutation({
  * Requires a Super user (or the unit-test super token) like other sensitive
  * test-only mutations. Useful for manual testing and E2E test teardown.
  */
-export const clearEslData = mutation({
+export const clearEslData = publicMutation({
 	args: {
 		testToken: v.optional(v.string())
 	},

@@ -86,6 +86,7 @@ export async function countWeekStudents(
 	ctx: Pick<QueryCtx, 'db'>,
 	weekStart: number
 ): Promise<number> {
+	// quota-ok: indexed single-week scan for snapshot recompute (ADR-0022)
 	const evaluations = await ctx.db
 		.query('evaluations')
 		.withIndex('by_timestamp', (q) =>

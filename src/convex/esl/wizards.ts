@@ -1,9 +1,8 @@
-import { mutation } from '../_generated/server';
+import { eslAdminMutation } from '../functions';
 import { v } from 'convex/values';
 import { normalizeEslCustomRooms, isEslRoomLimit } from '../shared/esl_rooms';
 import { ESL_PERIOD_NUMBERS } from '../shared/esl_timetable';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslAdmin } from '../auth';
 import { eslEventTargetValidator } from './_validators';
 import {
 	isValidEslDate,
@@ -449,14 +448,12 @@ function buildWizardWrites(payload: WizardSavePayload): DesiredRow[] {
  * database insert, then writes the semester row and every event in one
  * transaction.
  */
-export const saveSemester = mutation({
+export const saveSemester = eslAdminMutation({
 	args: { ...semesterPayloadArgs, e2eTag: v.optional(v.string()) },
 	handler: async (
 		ctx,
 		args
 	): Promise<{ semesterId: Id<'esl_semesters'>; eventIds: Id<'esl_events'>[] }> => {
-		await requireEslAdmin(ctx);
-
 		if (!isValidSchoolYear(args.year)) {
 			throw new Error('Year must be in YYYY-YYYY form');
 		}
@@ -959,7 +956,7 @@ function planReconcile(
 	assertEventSetExclusivity([
 		...existing
 			.filter((row) => !deleteIds.has(row._id))
-			.map((row) => ({ ...row, ...(patchFieldsById.get(row._id) ?? {}) })),
+			.map((row) => ({ ...row, ...patchFieldsById.get(row._id) })),
 		...inserts.map((row) => ({ ...row }))
 	]);
 
@@ -998,7 +995,7 @@ function summarize(
  * Pass `dryRun: true` for the change summary the confirm step shows — it
  * validates and reports without writing.
  */
-export const updateSemester = mutation({
+export const updateSemester = eslAdminMutation({
 	args: {
 		...semesterPayloadArgs,
 		semesterId: v.id('esl_semesters'),
@@ -1007,8 +1004,6 @@ export const updateSemester = mutation({
 		deleteEventIds: v.optional(v.array(v.id('esl_events')))
 	},
 	handler: async (ctx, args): Promise<ReconcileSummary> => {
-		await requireEslAdmin(ctx);
-
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found');
 		if (semester.year !== args.year || semester.term !== args.term) {

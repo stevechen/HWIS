@@ -1,6 +1,5 @@
-import { mutation, query } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import { ESL_PERIODS } from '../shared/esl_timetable';
 import { eslDayValidator } from './_validators';
 
@@ -24,11 +23,9 @@ const blockValidator = v.object({
  * cost: 1 indexed take of `by_year`. Free-Quota Impact: one year's blocks
  * (tens of rows), not the table.
  */
-export const listByYear = query({
+export const listByYear = eslStaffQuery({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		return await ctx.db
 			.query('esl_teacher_availability')
 			.withIndex('by_year', (q) => q.eq('year', args.year))
@@ -53,7 +50,7 @@ export const listByYear = query({
  * cost: 1 point read of the teacher, 1 indexed take of the old rows, then one
  * delete per old row and one insert per new block.
  */
-export const setBlocks = mutation({
+export const setBlocks = eslAdminMutation({
 	args: {
 		teacherId: v.id('users'),
 		year: v.string(),
@@ -61,8 +58,6 @@ export const setBlocks = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const teacher = await ctx.db.get(args.teacherId);
 		if (!teacher) throw new Error('Teacher not found');
 

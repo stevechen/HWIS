@@ -206,7 +206,7 @@ describe('esl class schedules', () => {
 
 			const rows = await meetingsOf(t, classIds[0]);
 			expect(rows).toHaveLength(3);
-			expect(rows.map((r) => r.period).sort()).toEqual([4, 7, 8]);
+			expect(rows.map((r) => r.period).sort((a, b) => a - b)).toEqual([4, 7, 8]);
 		});
 
 		// Absence is a legitimate state, not a malformed one: a newly

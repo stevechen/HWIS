@@ -543,7 +543,15 @@ describe('department predicates', () => {
 	});
 
 	it('denies every department to students and role-less subjects', () => {
-		for (const denied of [makeUser({ role: 'student' }), makeUser({ role: undefined })]) {
+		for (const denied of [
+			makeUser({ role: 'student' }),
+			makeUser({ role: undefined }),
+			makeUser({ role: 'student', departmentRoles: { international: 'admin', esl: 'admin' } }),
+			makeUser({ role: undefined, departmentRoles: { international: 'admin', esl: 'admin' } })
+		]) {
+			expect(resolveDepartmentRoles(denied)).toEqual({});
+			expect(canAdministerDepartment(denied, 'international')).toBe(false);
+			expect(canAdministerDepartment(denied, 'esl')).toBe(false);
 			expect(isInternationalStaff(denied)).toBe(false);
 			expect(isInternationalAdmin(denied)).toBe(false);
 			expect(isEslStaff(denied)).toBe(false);

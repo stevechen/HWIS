@@ -1,13 +1,12 @@
-import { mutation, query } from '../_generated/server';
 import { v } from 'convex/values';
-import { assertCanReadSet, canReadSet, requireGameAccess } from './_auth';
+import { assertCanReadSet, canReadSet, gameMutation, gameQuery } from './_auth';
 import { gameConfigValidator, gameTemplateIdValidator } from './_validators';
 import { validateGameConfig } from '../shared/games/registry';
 
-export const listMyPresets = query({
+export const listMyPresets = gameQuery({
 	args: {},
 	handler: async (ctx) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const rows = await ctx.db
 			.query('game_presets')
 			.withIndex('by_department_owner', (q) =>
@@ -53,7 +52,7 @@ export const listMyPresets = query({
 	}
 });
 
-export const createPreset = mutation({
+export const createPreset = gameMutation({
 	args: {
 		title: v.string(),
 		templateId: gameTemplateIdValidator,
@@ -62,7 +61,7 @@ export const createPreset = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const title = args.title.trim();
 		if (!title) throw new Error('Saved game title is required.');
 		if (title.length > 120) throw new Error('Title must be at most 120 characters.');
@@ -97,7 +96,7 @@ export const createPreset = mutation({
 	}
 });
 
-export const updatePreset = mutation({
+export const updatePreset = gameMutation({
 	args: {
 		presetId: v.id('game_presets'),
 		title: v.optional(v.string()),
@@ -105,7 +104,7 @@ export const updatePreset = mutation({
 		config: v.optional(gameConfigValidator)
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const existing = await ctx.db.get(args.presetId);
 		if (
 			!existing ||
@@ -142,12 +141,12 @@ export const updatePreset = mutation({
 	}
 });
 
-export const deletePreset = mutation({
+export const deletePreset = gameMutation({
 	args: {
 		presetId: v.id('game_presets')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const existing = await ctx.db.get(args.presetId);
 		if (
 			!existing ||

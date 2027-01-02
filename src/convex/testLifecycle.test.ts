@@ -384,7 +384,11 @@ describe('test data lifecycle', () => {
 		});
 
 		const classes = await t.run(async (ctx) => ctx.db.query('classes').collect());
-		expect(classes.map((cls) => cls.class).sort()).toEqual(['2', '3']);
+		expect(
+			classes
+				.map((cls) => cls.class)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['2', '3']);
 	});
 
 	it('teardownByTag scope categories only removes tagged categories', async () => {
@@ -642,7 +646,11 @@ describe('test data lifecycle', () => {
 		});
 
 		// Every deleted key names an HWIS table; nothing prefixed `esl` appears.
-		expect(Object.keys(result.deleted).sort()).toEqual([
+		expect(
+			Object.keys(result.deleted).sort((a, b) =>
+				(a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0
+			)
+		).toEqual([
 			'audit_logs',
 			'classes',
 			'evaluations',
@@ -806,7 +814,11 @@ describe('test data lifecycle', () => {
 		expect(result.deleted.users).toBe(1);
 
 		const users = await t.run(async (ctx) => ctx.db.query('users').collect());
-		expect(users.map((u) => u.authId).sort()).toEqual(['e2e_hwis_only', 'e2e_hybrid']);
+		expect(
+			users
+				.map((u) => u.authId)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['e2e_hwis_only', 'e2e_hybrid']);
 	});
 
 	it('scope international deletes an International-only test user but keeps shared and ESL users', async () => {
@@ -844,7 +856,11 @@ describe('test data lifecycle', () => {
 		expect(result.deleted.users).toBe(1);
 
 		const users = await t.run(async (ctx) => ctx.db.query('users').collect());
-		expect(users.map((u) => u.authId).sort()).toEqual(['e2e_esl_only', 'e2e_hybrid']);
+		expect(
+			users
+				.map((u) => u.authId)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['e2e_esl_only', 'e2e_hybrid']);
 	});
 
 	it('scope all keeps a user who holds roles in both departments', async () => {
@@ -1024,7 +1040,11 @@ describe('test data lifecycle', () => {
 		expect(result.deleted.users).toBe(1);
 
 		const users = await t.run(async (ctx) => ctx.db.query('users').collect());
-		expect(users.map((u) => u.authId).sort()).toEqual(['esl-admin-id', 'hybrid-id']);
+		expect(
+			users
+				.map((u) => u.authId)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['esl-admin-id', 'hybrid-id']);
 		expect(mock.state.users.some((u) => u.email === 'esladmin@hwis.test')).toBe(true);
 	});
 

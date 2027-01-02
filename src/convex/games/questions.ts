@@ -1,16 +1,10 @@
-import { mutation } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
-import {
-	assertCanEditSet,
-	attachMediaRefs,
-	releaseMediaRefsAndSweep,
-	requireGameAccess
-} from './_auth';
+import { assertCanEditSet, attachMediaRefs, releaseMediaRefsAndSweep, gameMutation } from './_auth';
 import { gameQuestionKindValidator, validateQuestionPayload } from './_validators';
 import { MAX_BULK_IMPORT_ROWS } from '../shared/games/import_export';
 
-export const createQuestion = mutation({
+export const createQuestion = gameMutation({
 	args: {
 		setId: v.id('game_sets'),
 		kind: gameQuestionKindValidator,
@@ -24,7 +18,7 @@ export const createQuestion = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const set = await assertCanEditSet(ctx, access, args.setId);
 		const validated = validateQuestionPayload(args);
 
@@ -71,7 +65,7 @@ export const createQuestion = mutation({
 	}
 });
 
-export const updateQuestion = mutation({
+export const updateQuestion = gameMutation({
 	args: {
 		questionId: v.id('game_questions'),
 		kind: v.optional(gameQuestionKindValidator),
@@ -86,7 +80,7 @@ export const updateQuestion = mutation({
 		clearTimeLimitSec: v.optional(v.boolean())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const existing = await ctx.db.get(args.questionId);
 		if (!existing || existing.department !== access.department) {
 			throw new Error('Question not found.');
@@ -137,12 +131,12 @@ export const updateQuestion = mutation({
 	}
 });
 
-export const deleteQuestion = mutation({
+export const deleteQuestion = gameMutation({
 	args: {
 		questionId: v.id('game_questions')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const existing = await ctx.db.get(args.questionId);
 		if (!existing || existing.department !== access.department) {
 			throw new Error('Question not found.');
@@ -170,13 +164,13 @@ export const deleteQuestion = mutation({
 	}
 });
 
-export const reorderQuestions = mutation({
+export const reorderQuestions = gameMutation({
 	args: {
 		setId: v.id('game_sets'),
 		orderedQuestionIds: v.array(v.id('game_questions'))
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const set = await assertCanEditSet(ctx, access, args.setId);
 		const existing = await ctx.db
 			.query('game_questions')
@@ -204,7 +198,7 @@ export const reorderQuestions = mutation({
 	}
 });
 
-export const bulkImportQuestions = mutation({
+export const bulkImportQuestions = gameMutation({
 	args: {
 		setId: v.id('game_sets'),
 		questions: v.array(
@@ -220,7 +214,7 @@ export const bulkImportQuestions = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const set = await assertCanEditSet(ctx, access, args.setId);
 
 		if (args.questions.length === 0) {

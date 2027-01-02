@@ -1,4 +1,4 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx, type QueryCtx } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
 import {
@@ -6,8 +6,9 @@ import {
 	attachMediaRefs,
 	canReadSet,
 	releaseMediaRefsAndSweep,
-	requireGameAccess,
-	type GameAccess
+	type GameAccess,
+	gameMutation,
+	gameQuery
 } from './_auth';
 import {
 	gameConfigValidator,
@@ -152,10 +153,10 @@ async function attachUsedSessionMediaRefs(
 	}
 }
 
-export const listMySessions = query({
+export const listMySessions = gameQuery({
 	args: {},
 	handler: async (ctx) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const rows = await ctx.db
 			.query('game_sessions')
 			.withIndex('by_department_owner_updatedAt', (q) =>
@@ -205,12 +206,12 @@ export const listMySessions = query({
 	}
 });
 
-export const getSession = query({
+export const getSession = gameQuery({
 	args: {
 		sessionId: v.id('game_sessions')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 
 		// Media refs store typed `Id<'_storage'>` values so URL resolution avoids casts.
@@ -263,7 +264,7 @@ export const getSession = query({
 	}
 });
 
-export const launchSession = mutation({
+export const launchSession = gameMutation({
 	args: {
 		title: v.optional(v.string()),
 		templateId: gameTemplateIdValidator,
@@ -276,7 +277,7 @@ export const launchSession = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const uniqueSetIds = [...new Set(args.sourceSetIds)];
 		if (uniqueSetIds.length === 0) {
 			throw new Error('Select at least one question set to launch.');
@@ -356,13 +357,13 @@ export const launchSession = mutation({
 	}
 });
 
-export const selectTileMutation = mutation({
+export const selectTileMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
 		tileIndex: v.number()
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		if (!isBrawlArenaState(session.state) || !isBrawlArenaConfig(session.config)) {
 			throw new Error('This action is only available for Brawl Arena sessions.');
@@ -372,13 +373,13 @@ export const selectTileMutation = mutation({
 	}
 });
 
-export const submitMcAnswerMutation = mutation({
+export const submitMcAnswerMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
 		optionIndex: v.number()
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
 		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
@@ -392,12 +393,12 @@ export const submitMcAnswerMutation = mutation({
 	}
 });
 
-export const revealOpenAnswerMutation = mutation({
+export const revealOpenAnswerMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
 		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
@@ -411,13 +412,13 @@ export const revealOpenAnswerMutation = mutation({
 	}
 });
 
-export const judgeOpenAnswerMutation = mutation({
+export const judgeOpenAnswerMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
 		correct: v.boolean()
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
 		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
@@ -431,7 +432,7 @@ export const judgeOpenAnswerMutation = mutation({
 	}
 });
 
-export const resolveWrongAnswerMutation = mutation({
+export const resolveWrongAnswerMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
 		resolution: v.union(
@@ -440,7 +441,7 @@ export const resolveWrongAnswerMutation = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
 		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
@@ -468,13 +469,13 @@ const miniGameStepValidator = v.union(
 	v.object({ kind: v.literal('continue') })
 );
 
-export const playMiniGameStepMutation = mutation({
+export const playMiniGameStepMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
 		action: miniGameStepValidator
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		if (!isBrawlArenaState(session.state) || !isBrawlArenaConfig(session.config)) {
 			throw new Error('This action is only available for Brawl Arena sessions.');
@@ -485,13 +486,13 @@ export const playMiniGameStepMutation = mutation({
 	}
 });
 
-export const playRoadRunnerActionMutation = mutation({
+export const playRoadRunnerActionMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
 		action: roadRunnerActionValidator
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		if (!isRoadRunnerState(session.state) || !isRoadRunnerConfig(session.config)) {
 			throw new Error('This action is only available for Road Runner sessions.');
@@ -501,7 +502,7 @@ export const playRoadRunnerActionMutation = mutation({
 	}
 });
 
-export const teacherOverrideMutation = mutation({
+export const teacherOverrideMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
 		action: v.union(
@@ -517,7 +518,7 @@ export const teacherOverrideMutation = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
 		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
@@ -539,12 +540,12 @@ function cloneQuestionSnapshot(question: QuestionSnapshot): QuestionSnapshot {
 	};
 }
 
-export const playAgain = mutation({
+export const playAgain = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		const template = getGameTemplate(session.templateId);
 
@@ -587,10 +588,10 @@ export const playAgain = mutation({
 	}
 });
 
-export const listSessionsForClass = query({
+export const listSessionsForClass = gameQuery({
 	args: { eslClassId: v.id('esl_classes') },
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const sessions = await ctx.db
 			.query('game_sessions')
 			.withIndex('by_department_owner_updatedAt', (q) =>
@@ -614,7 +615,7 @@ export const listSessionsForClass = query({
 	}
 });
 
-export const awardClassroomWinners = mutation({
+export const awardClassroomWinners = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
 		teamIds: v.array(v.string()),
@@ -622,7 +623,7 @@ export const awardClassroomWinners = mutation({
 		date: v.string()
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		if (!session.eslClassId) throw new Error('Game session is not linked to a classroom.');
 		const cls = await ctx.db.get(session.eslClassId);
@@ -698,12 +699,12 @@ export const awardClassroomWinners = mutation({
 	}
 });
 
-export const deleteSession = mutation({
+export const deleteSession = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		await releaseMediaRefsAndSweep(ctx, 'session', session._id);
 		await ctx.db.delete(session._id);

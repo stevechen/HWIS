@@ -3,7 +3,7 @@
  * lunar off-day clustering, and S1/S2 end-date suggestion helpers.
  */
 
-import { nextEslDate, previousEslDate, shiftEslDate } from './esl_dates';
+import { nextEslDate, shiftEslDate } from './esl_dates';
 
 /** One Taiwan-Calendar day row, as the holiday API serves it (`YYYYMMDD`). */
 export type TaiwanCalendarDayRow = {

@@ -1,7 +1,7 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import { type MutationCtx, type QueryCtx } from './_generated/server';
+import { adminMutation, adminQuery, publicMutation, publicQuery } from './functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
-import { requireAdminRole } from './auth';
 import { migrateLegacySlides } from './shared/slideshow';
 import {
 	generateRandomHex,
@@ -52,7 +52,7 @@ async function upsertDisplayHeartbeat(ctx: MutationCtx, displayId: Id<'displays'
  * Unpaired TV initiates a 6-digit pairing request valid for 10 minutes.
  * Returns a one-time `claimSecret` kept only in the TV's memory until claimed.
  */
-export const requestPairing = mutation({
+export const requestPairing = publicMutation({
 	args: {},
 	handler: async (ctx) => {
 		const now = Date.now();
@@ -93,7 +93,7 @@ export const requestPairing = mutation({
  * Waiting TV subscribes to its pairing request status without reading wall clock.
  * Free-Quota Impact: 1 point-get on `display_pairing_requests`.
  */
-export const watchPairingStatus = query({
+export const watchPairingStatus = publicQuery({
 	args: {
 		requestId: v.id('display_pairing_requests'),
 		claimSecret: v.string()
@@ -118,7 +118,7 @@ export const watchPairingStatus = query({
  * Waiting TV exchanges an approved pairing request for a fresh plaintext token once.
  * Only the SHA-256 hash is stored on the `displays` row.
  */
-export const claimDisplayToken = mutation({
+export const claimDisplayToken = publicMutation({
 	args: {
 		requestId: v.id('display_pairing_requests'),
 		claimSecret: v.string()
@@ -168,7 +168,7 @@ export const claimDisplayToken = mutation({
  * when an admin revokes the display.
  * Free-Quota Impact: 1 indexed lookup on `displays.by_tokenHash`.
  */
-export const getSession = query({
+export const getSession = publicQuery({
 	args: {
 		displayToken: v.string()
 	},
@@ -190,7 +190,7 @@ export const getSession = query({
  * into the isolated `display_heartbeats` table so `displays` subscribers do not
  * re-run).
  */
-export const heartbeat = mutation({
+export const heartbeat = publicMutation({
 	args: {
 		displayToken: v.string()
 	},
@@ -225,10 +225,9 @@ export type AdminDisplaySummary = {
 };
 
 /** Admin list of paired displays (never exposes `tokenHash`). */
-export const list = query({
+export const list = adminQuery({
 	args: {},
 	handler: async (ctx): Promise<AdminDisplaySummary[]> => {
-		await requireAdminRole(ctx);
 		const displays = await ctx.db.query('displays').order('desc').take(100);
 		const heartbeats = await Promise.all(
 			displays.map((d) =>
@@ -257,13 +256,13 @@ export const list = query({
  * Uses `requireAdminRole` directly (no non-prod test-token bypass) to keep
  * display pairing strictly gated to real Admin/Super sessions (ADR-0010).
  */
-export const approvePairing = mutation({
+export const approvePairing = adminMutation({
 	args: {
 		code: v.string(),
 		name: v.string()
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const normalizedCode = normalizePairingCode(args.code);
 		if (!isValidPairingCode(normalizedCode)) {
 			throw new Error('Pairing code must be 6 digits');
@@ -318,12 +317,12 @@ export const approvePairing = mutation({
  * Admin revokes a paired display immediately and records an audit log entry.
  * Cost: 1 point-get (`displays`) + 2 writes (`displays` patch, `audit_logs` insert).
  */
-export const revoke = mutation({
+export const revoke = adminMutation({
 	args: {
 		displayId: v.id('displays')
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const display = await ctx.db.get(args.displayId);
 		if (!display) {
 			throw new Error('Display not found');
@@ -355,13 +354,13 @@ export const revoke = mutation({
  * Rejects revoked displays and empty playlists.
  * Cost: 2 point-gets (`displays`, `slideshow_playlists`) + 2 writes (`displays` patch, `audit_logs` insert).
  */
-export const setDefaultPlaylist = mutation({
+export const setDefaultPlaylist = adminMutation({
 	args: {
 		displayId: v.id('displays'),
 		playlistId: v.union(v.id('slideshow_playlists'), v.null())
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const display = await ctx.db.get(args.displayId);
 		if (!display) {
 			throw new Error('Display not found');

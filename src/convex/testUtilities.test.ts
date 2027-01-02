@@ -30,7 +30,9 @@ describe('test utilities', () => {
 		await t.mutation(api.testSetup.setupTestUsers, {});
 
 		const users = await t.run(async (ctx) => ctx.db.query('users').collect());
-		const authIds = users.map((u) => u.authId).sort();
+		const authIds = users
+			.map((u) => u.authId)
+			.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0));
 
 		// The three pre-existing infrastructure users survive, the junk user is
 		// deleted, and the four provisioned test users exist. The ESL admin is in
@@ -78,7 +80,9 @@ describe('test utilities', () => {
 		const result = await t.mutation(api.testSetup.setupTestUsers, { department: 'esl' });
 
 		const users = await t.run(async (ctx) => ctx.db.query('users').collect());
-		const names = users.map((u) => u.name).sort();
+		const names = users
+			.map((u) => u.name)
+			.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0));
 		expect(names).toEqual(['Test ESL Admin', 'Test Super Admin']);
 
 		const eslAdmin = users.find((u) => u.name === 'Test ESL Admin');

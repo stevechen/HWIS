@@ -1,7 +1,7 @@
-import { mutation, query, type MutationCtx } from '../_generated/server';
+import { type MutationCtx } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import {
 	EXAM_SEED_WEEKDAYS,
 	expandExamDays,
@@ -245,7 +245,7 @@ async function createG9MockGroup(
  * cost: field validation (no reads) + exclusivity lookups + 1 insert per
  * row (1 for every type but exam and g9_mock).
  */
-export const create = mutation({
+export const create = eslAdminMutation({
 	args: {
 		semesterId: v.id('esl_semesters'),
 		type: typeValidator,
@@ -262,8 +262,6 @@ export const create = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found');
 
@@ -337,11 +335,9 @@ export const create = mutation({
 /**
  * One event by id. cost: 1 point read.
  */
-export const get = query({
+export const get = eslStaffQuery({
 	args: { eventId: v.id('esl_events') },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const event = await ctx.db.get(args.eventId);
 		if (!event) throw new Error('Event not found');
 		return event;
@@ -360,7 +356,7 @@ export const get = query({
  *
  * cost: 1 point read + exclusivity lookups over the new span + 1 patch.
  */
-export const update = mutation({
+export const update = eslAdminMutation({
 	args: {
 		eventId: v.id('esl_events'),
 		type: v.optional(typeValidator),
@@ -379,8 +375,6 @@ export const update = mutation({
 		unverified: v.optional(v.boolean())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const event = await ctx.db.get(args.eventId);
 		if (!event) throw new Error('Event not found');
 
@@ -487,11 +481,9 @@ export const update = mutation({
  *
  * cost: 1 point read + 1 delete.
  */
-export const remove = mutation({
+export const remove = eslAdminMutation({
 	args: { eventId: v.id('esl_events') },
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const event = await ctx.db.get(args.eventId);
 		if (!event) throw new Error('Event not found');
 		if (isProtectedSeedEvent(event)) {
@@ -508,11 +500,9 @@ export const remove = mutation({
  * teacher join core. cost: 1 indexed take of the semester's events (tens of
  * rows), not the table.
  */
-export const listBySemester = query({
+export const listBySemester = eslStaffQuery({
 	args: { semesterId: v.id('esl_semesters') },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const events = await ctx.db
 			.query('esl_events')
 			.withIndex('by_semester', (q) => q.eq('semesterId', args.semesterId))
@@ -533,11 +523,10 @@ export const listBySemester = query({
  * cost: 1 full take of `esl_events` (tens of rows per semester) + 1 patch
  * per row that still needs it.
  */
-export const migrateToV3 = mutation({
+export const migrateToV3 = eslAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireEslAdmin(ctx);
-
+		// quota-ok: admin-only one-off v3 event migration
 		const events = await ctx.db.query('esl_events').collect();
 		let migrated = 0;
 		const skipped: string[] = [];
@@ -621,11 +610,10 @@ export const migrateToV3 = mutation({
  *
  * cost: 1 full take of `esl_events` + 1 patch per legacy due row.
  */
-export const migrateToReminder = mutation({
+export const migrateToReminder = eslAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireEslAdmin(ctx);
-
+		// quota-ok: admin-only one-off reminder event migration
 		const events = await ctx.db.query('esl_events').collect();
 		let migrated = 0;
 		const skipped: string[] = [];

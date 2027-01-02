@@ -1,6 +1,6 @@
-import { mutation, query, type QueryCtx } from '../_generated/server';
+import { type QueryCtx } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import { cohortLabel, deriveHomeroom } from '../shared/esl_cohorts';
 import { displayStaffName } from '../shared/staff_name';
 
@@ -186,10 +186,9 @@ async function computeReadiness(ctx: QueryCtx, year: string) {
  * opening. `confirmedReason` says which. `canConfirm` is false while a blocker
  * remains.
  */
-export const readiness = query({
+export const readiness = eslStaffQuery({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
 		return await computeReadiness(ctx, args.year);
 	}
 });
@@ -201,7 +200,7 @@ export const readiness = query({
  * intentionally avoids roster reads on every page load; the detailed readiness
  * query runs only when an admin opens the confirmation review.
  */
-export const overview = query({
+export const overview = eslStaffQuery({
 	args: { year: v.string() },
 	returns: v.object({
 		year: v.string(),
@@ -213,7 +212,6 @@ export const overview = query({
 		confirmedBy: v.union(v.string(), v.null())
 	}),
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
 		const cohorts = await ctx.db.query('esl_cohorts').withIndex('by_year').order('desc').take(100);
 		const yearCohorts = await ctx.db
 			.query('esl_cohorts')
@@ -253,10 +251,10 @@ export const overview = query({
  * sibling detection lie. Idempotent: re-confirming an already signed year
  * returns the existing record rather than writing a second row.
  */
-export const confirm = mutation({
+export const confirm = eslAdminMutation({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
-		const user = await requireEslAdmin(ctx);
+		const user = ctx.user;
 
 		const status = await computeReadiness(ctx, args.year);
 		if (!status.canConfirm) {
@@ -284,11 +282,9 @@ export const confirm = mutation({
  * Withdraw the sign-off. Schedules are untouched; the Classes page returns to
  * its gate screen, which is the point of allowing a late correction.
  */
-export const unconfirm = mutation({
+export const unconfirm = eslAdminMutation({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const existing = await ctx.db
 			.query('esl_year_signoffs')
 			.withIndex('by_year', (q) => q.eq('year', args.year))

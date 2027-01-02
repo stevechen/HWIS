@@ -1,13 +1,7 @@
-import {
-	internalMutation,
-	mutation,
-	query,
-	type MutationCtx,
-	type QueryCtx
-} from './_generated/server';
+import { internalMutation, type MutationCtx, type QueryCtx } from './_generated/server';
+import { adminMutation, adminQuery, publicQuery } from './functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
-import { requireAdminRole } from './auth';
 import { verifyActiveDisplayToken } from './displays';
 import { generateRandomHex } from './shared/display_pairing';
 import {
@@ -121,7 +115,7 @@ export async function buildPowerPayloadForDisplay(
  * Free-Quota Impact: 1 indexed lookup on `displays.by_tokenHash` +
  * `buildPowerPayloadForDisplay` (3 bounded indexed reads).
  */
-export const getForDisplay = query({
+export const getForDisplay = publicQuery({
 	args: {
 		displayToken: v.string()
 	},
@@ -133,10 +127,9 @@ export const getForDisplay = query({
 });
 
 /** Admin snapshot of global schedule, overrides, per-display configs, and reported status. */
-export const getAdminPowerState = query({
+export const getAdminPowerState = adminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminRole(ctx);
 		const [globalRow, overrides, configs, states] = await Promise.all([
 			ctx.db
 				.query('display_power_schedules')
@@ -214,13 +207,13 @@ async function writePowerCommandForExisting(
  * Cost: 1 point-get (`displays`) + 1 indexed lookup (`display_power_configs.by_displayId`) +
  * 2 writes (`display_power_configs` upsert, `audit_logs` insert).
  */
-export const sendCommand = mutation({
+export const sendCommand = adminMutation({
 	args: {
 		displayId: v.id('displays'),
 		action: powerCommandActionValidator
 	},
 	handler: async (ctx, args): Promise<DisplayPowerCommand> => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const display = await ctx.db.get(args.displayId);
 		if (!display) {
 			throw new Error('Display not found');
@@ -267,12 +260,12 @@ export const sendCommand = mutation({
  * Cost: 1 indexed take of N active `displays` + batch read of N `display_power_configs` +
  * N parallel config writes + 1 `audit_logs` insert.
  */
-export const sendBulkCommand = mutation({
+export const sendBulkCommand = adminMutation({
 	args: {
 		action: v.union(v.literal('on'), v.literal('off'))
 	},
 	handler: async (ctx, args): Promise<{ count: number; displayIds: Id<'displays'>[] }> => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const now = Date.now();
 		const activeDisplays = await ctx.db
 			.query('displays')
@@ -323,7 +316,7 @@ export const sendBulkCommand = mutation({
  * Cost: 1 indexed lookup (`display_power_schedules.by_key`) + 2 writes
  * (`display_power_schedules` upsert, `audit_logs` insert).
  */
-export const saveGlobalSchedule = mutation({
+export const saveGlobalSchedule = adminMutation({
 	args: {
 		enabled: v.boolean(),
 		days: weeklyPowerScheduleValidator
@@ -332,7 +325,7 @@ export const saveGlobalSchedule = mutation({
 		ctx,
 		args
 	): Promise<{ enabled: boolean; days: WeeklyPowerSchedule; updatedAt: number }> => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const days = validateWeeklyPowerSchedule(args.days);
 		const now = Date.now();
 		const existing = await ctx.db
@@ -380,14 +373,14 @@ export const saveGlobalSchedule = mutation({
  * Cost: 1 point-get (`displays`) + 1 indexed lookup (`display_power_configs.by_displayId`) +
  * 2 writes (`display_power_configs` upsert, `audit_logs` insert).
  */
-export const setDisplaySchedule = mutation({
+export const setDisplaySchedule = adminMutation({
 	args: {
 		displayId: v.id('displays'),
 		mode: v.union(v.literal('inherit'), v.literal('custom'), v.literal('manual')),
 		customDays: v.optional(weeklyPowerScheduleValidator)
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const display = await ctx.db.get(args.displayId);
 		if (!display) {
 			throw new Error('Display not found');
@@ -545,10 +538,10 @@ const overrideFieldsValidator = {
  * Cost: batch gets + batch config checks for N target displays + bounded `.take(MAX_POWER_OVERRIDES + 1)`
  * overlap/count checks + 2 writes (`display_power_overrides` insert, `audit_logs` insert).
  */
-export const createOverride = mutation({
+export const createOverride = adminMutation({
 	args: overrideFieldsValidator,
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const validated = validatePowerOverrideInput(args);
 		await validateOverrideTargets(ctx, validated.targetScope, validated.displayIds);
 
@@ -608,13 +601,13 @@ export const createOverride = mutation({
  * Cost: 1 point-get (`display_power_overrides`) + batch target checks + bounded overlap read +
  * 2 writes (`display_power_overrides` patch, `audit_logs` insert).
  */
-export const updateOverride = mutation({
+export const updateOverride = adminMutation({
 	args: {
 		overrideId: v.id('display_power_overrides'),
 		...overrideFieldsValidator
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const existing = await ctx.db.get(args.overrideId);
 		if (!existing) {
 			throw new Error('Power override not found');
@@ -678,12 +671,12 @@ export const updateOverride = mutation({
  * Deletes an existing power override.
  * Cost: 1 point-get (`display_power_overrides`) + 2 writes (`display_power_overrides` delete, `audit_logs` insert).
  */
-export const deleteOverride = mutation({
+export const deleteOverride = adminMutation({
 	args: {
 		overrideId: v.id('display_power_overrides')
 	},
 	handler: async (ctx, args) => {
-		const admin = await requireAdminRole(ctx);
+		const admin = ctx.user;
 		const existing = await ctx.db.get(args.overrideId);
 		if (!existing) {
 			throw new Error('Power override not found');

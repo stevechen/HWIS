@@ -1,12 +1,7 @@
-import { mutation, query } from '../_generated/server';
+import { eslAdminMutation, eslAdminQuery, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import {
-	attachNonAssignableEmails,
-	authComponent,
-	requireEslAdmin,
-	requireEslStaff
-} from '../auth';
+import { attachNonAssignableEmails, getAuthAdapter } from '../auth';
 import {
 	resolveDepartmentRoles,
 	isSuper,
@@ -51,11 +46,9 @@ function staffRole(role: Doc<'users'>['role']): StaffRow['role'] | null {
  * cost: 1 bounded take of the users table (the school has tens of staff, never
  * a full-table scan) — the ESL admin screen is the only caller.
  */
-export const list = query({
+export const list = eslAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireEslAdmin(ctx);
-
 		const users = await ctx.db.query('users').take(200);
 
 		return users
@@ -93,14 +86,12 @@ export const list = query({
  * 1 batched cohort read + 1 indexed meeting read per class + 1 indexed take of
  * the year's cohorts for the year picker. Bounded by one teacher's caseload.
  */
-export const getProfile = query({
+export const getProfile = eslAdminQuery({
 	args: {
 		userId: v.id('users'),
 		year: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const user = await ctx.db.get(args.userId);
 		if (!user) throw new Error('User not found');
 		if (staffRole(user.role) === null) throw new Error('Students cannot hold ESL roles');
@@ -110,9 +101,7 @@ export const getProfile = query({
 		let email: string | undefined;
 		let image: string | null | undefined;
 		try {
-			const adapter = await authComponent.adapter(ctx)({
-				user: { fields: undefined }
-			});
+			const adapter = await getAuthAdapter(ctx);
 			const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as BetterAuthUser[];
 			const match = user.authId
 				? baUsers.find((u) => u._id === user.authId || u.id === user.authId)
@@ -201,11 +190,9 @@ export const getProfile = query({
  *
  * cost: 1 bounded users take + 1 Better Auth lookup per non-assignable email.
  */
-export const listAssignable = query({
+export const listAssignable = eslStaffQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireEslStaff(ctx);
-
 		const users = await ctx.db.query('users').take(200);
 		const staff = await attachNonAssignableEmails(ctx, users);
 
@@ -227,12 +214,12 @@ export const listAssignable = query({
  * cohorts, timetable meetings, and teacher notes remain intact, and cleans up
  * linked Better Auth rows when present.
  */
-export const deleteUser = mutation({
+export const deleteUser = eslAdminMutation({
 	args: {
 		userId: v.id('users')
 	},
 	handler: async (ctx, args) => {
-		const actor = await requireEslAdmin(ctx);
+		const actor = ctx.user;
 		if (!isSuper(actor)) throw new Error('Only Super can delete users');
 		if (args.userId === actor._id) throw new Error('You cannot delete yourself');
 
@@ -279,6 +266,7 @@ export const deleteUser = mutation({
 
 		// Also delete session links to avoid orphaned session rows
 		const sessions = await ctx.db
+			// quota-ok: super-only user deletion session cleanup
 			.query('sessions')
 			.filter((q) => q.eq(q.field('userId'), args.userId))
 			.collect();
@@ -293,9 +281,7 @@ export const deleteUser = mutation({
 		// cannot reuse an orphaned Better Auth session.
 		if (user.authId) {
 			try {
-				const adapter = await authComponent.adapter(ctx)({
-					user: { fields: undefined }
-				});
+				const adapter = await getAuthAdapter(ctx);
 				const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as BetterAuthUser[];
 				const match = baUsers.find(
 					(u) => u._id === user.authId || u.id === user.authId || u.email === user.authId
@@ -332,14 +318,12 @@ export const deleteUser = mutation({
  * lets an ESL admin onboard an ESL-only teacher or admin without first
  * granting them International (HWIS) access.
  */
-export const approveAsEslOnly = mutation({
+export const approveAsEslOnly = eslAdminMutation({
 	args: {
 		userId: v.id('users'),
 		eslRole: v.union(v.literal('admin'), v.literal('teacher'))
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const user = await ctx.db.get(args.userId);
 		if (!user) throw new Error('User not found');
 		if (staffRole(user.role) === null) throw new Error('Students cannot hold ESL roles');
@@ -364,13 +348,13 @@ export const approveAsEslOnly = mutation({
  * Lets Super convert an existing hybrid/International staff member into
  * ESL-only (or restore International access) while preserving their ESL slot.
  */
-export const setInternationalRole = mutation({
+export const setInternationalRole = eslAdminMutation({
 	args: {
 		userId: v.id('users'),
 		internationalRole: v.union(v.literal('admin'), v.literal('teacher'), v.null())
 	},
 	handler: async (ctx, args) => {
-		const actor = await requireEslAdmin(ctx);
+		const actor = ctx.user;
 		if (!isSuper(actor)) throw new Error('Only Super can change International department roles');
 		if (args.userId === actor._id) throw new Error('You cannot change your own International role');
 
@@ -405,13 +389,13 @@ export const setInternationalRole = mutation({
  *
  * cost: 1 point read + 1 patch.
  */
-export const setEslRole = mutation({
+export const setEslRole = eslAdminMutation({
 	args: {
 		userId: v.id('users'),
 		eslRole: v.union(v.literal('admin'), v.literal('teacher'), v.null())
 	},
 	handler: async (ctx, args) => {
-		const actor = await requireEslAdmin(ctx);
+		const actor = ctx.user;
 
 		const user = await ctx.db.get(args.userId);
 		if (!user) throw new Error('User not found');

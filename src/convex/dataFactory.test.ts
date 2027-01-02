@@ -157,7 +157,11 @@ describe('dataFactory department-aware factories', () => {
 
 		const classes = await t.run((ctx) => Promise.all(classIds.map((id) => ctx.db.get(id))));
 		expect(classes.every((cls) => cls?.cohortId === cohortId)).toBe(true);
-		expect(classes.map((cls) => cls?.type).sort()).toEqual(['CLIL', 'Comm']);
+		expect(
+			classes
+				.map((cls) => cls?.type)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['CLIL', 'Comm']);
 
 		const hwisClasses = await t.run((ctx) => ctx.db.query('classes').collect());
 		expect(hwisClasses).toHaveLength(0);

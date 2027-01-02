@@ -1,7 +1,8 @@
-import { mutation, type MutationCtx } from './_generated/server';
+import { type MutationCtx } from './_generated/server';
+import { sensitiveAdminMutation } from './functions';
 import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
-import { authComponent, getAuthenticatedUser, requireAdminForSensitiveOperation } from './auth';
+import { authComponent, getAuthenticatedUser } from './auth';
 import { GRADES } from './shared/class_roster';
 import { applyEvaluationDeltas, readSnapshotState, requestBoardRefresh } from './board_rollups';
 
@@ -112,10 +113,9 @@ function generateChineseName(): string {
 	return surname + givenName;
 }
 
-export const seedBaseline = mutation({
+export const seedBaseline = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const now = Date.now();
 
 		// Real user emails to PRESERVE
@@ -261,14 +261,12 @@ export const seedBaseline = mutation({
 	}
 });
 
-export const createEvaluationForStudent = mutation({
+export const createEvaluationForStudent = sensitiveAdminMutation({
 	args: {
 		studentId: v.string(),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		let teacherId: Id<'users'> | null = null;
 		let resolvedFromJwt = false;
 
@@ -364,7 +362,7 @@ export const createEvaluationForStudent = mutation({
 	}
 });
 
-export const createStudent = mutation({
+export const createStudent = sensitiveAdminMutation({
 	args: {
 		englishName: v.optional(v.string()),
 		chineseName: v.optional(v.string()),
@@ -376,7 +374,6 @@ export const createStudent = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const tag = args.e2eTag || getE2ETag();
 		const studentDocId = await ctx.db.insert('students', {
 			englishName: args.englishName ?? generateStudentName(),
@@ -391,7 +388,7 @@ export const createStudent = mutation({
 	}
 });
 
-export const createStudentWithId = mutation({
+export const createStudentWithId = sensitiveAdminMutation({
 	args: {
 		studentId: v.string(),
 		englishName: v.optional(v.string()),
@@ -402,7 +399,6 @@ export const createStudentWithId = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const tag = args.e2eTag || getE2ETag();
 
 		// Get or create class
@@ -443,7 +439,7 @@ export const createStudentWithId = mutation({
 	}
 });
 
-export const seedManyStudents = mutation({
+export const seedManyStudents = sensitiveAdminMutation({
 	args: {
 		count: v.number(),
 		grade: v.number(),
@@ -451,7 +447,6 @@ export const seedManyStudents = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const tag = args.e2eTag || getE2ETag();
 		const className = args.class || 'default';
 		const classId = await getOrCreateClass(ctx, args.grade, className, tag);
@@ -477,7 +472,7 @@ export const seedManyStudents = mutation({
 	}
 });
 
-export const createCategory = mutation({
+export const createCategory = sensitiveAdminMutation({
 	args: {
 		name: v.optional(v.string()),
 		e2eTag: v.optional(v.string()),
@@ -488,7 +483,6 @@ export const createCategory = mutation({
 		demeritCriteria: v.optional(v.array(v.string()))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const tag = args.e2eTag || getE2ETag();
 		return await ctx.db.insert('point_categories', {
 			name: args.name ?? `Category_${Date.now().toString().slice(-6)}`,
@@ -500,13 +494,12 @@ export const createCategory = mutation({
 	}
 });
 
-export const setStudentE2eTag = mutation({
+export const setStudentE2eTag = sensitiveAdminMutation({
 	args: {
 		studentId: v.string(),
 		e2eTag: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const student = await ctx.db
 			.query('students')
 			.withIndex('by_studentId', (q) => q.eq('studentId', args.studentId))
@@ -521,15 +514,13 @@ export const setStudentE2eTag = mutation({
 	}
 });
 
-export const setE2eTag = mutation({
+export const setE2eTag = sensitiveAdminMutation({
 	args: {
 		dataType: v.union(v.literal('students'), v.literal('categories'), v.literal('evaluations')),
 		dataId: v.string(),
 		e2eTag: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		if (args.dataType === 'students') {
 			const student = await ctx.db
 				.query('students')
@@ -568,14 +559,13 @@ export const setE2eTag = mutation({
 			return { success: true, dataType: args.dataType, dataId: args.dataId };
 		}
 
-		throw new Error(`Unknown data type: ${args.dataType}`);
+		throw new Error(`Unknown data type: ${String(args.dataType)}`);
 	}
 });
 
-export const tagHouseEventsByTitle = mutation({
+export const tagHouseEventsByTitle = sensitiveAdminMutation({
 	args: { titlePart: v.string(), e2eTag: v.string() },
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const events = await ctx.db.query('house_events').collect();
 		let tagged = 0;
 		for (const event of events) {
@@ -654,14 +644,13 @@ function defaultEslClassTypes(grade: number) {
  * Create an International (`classes`) row. Explicit counterpart to
  * {@link createEslClass}, so a spec states which department's class it needs.
  */
-export const createHwisClass = mutation({
+export const createHwisClass = sensitiveAdminMutation({
 	args: {
 		grade: v.number(),
 		class: v.optional(v.string()),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const tag = args.e2eTag || getE2ETag();
 		const classId = await getOrCreateClass(ctx, args.grade, args.class || 'default', tag);
 		await refreshBoardsIfReady(ctx);
@@ -672,7 +661,7 @@ export const createHwisClass = mutation({
 /**
  * Create an ESL semester. Writes `esl_semesters` only.
  */
-export const createEslSemester = mutation({
+export const createEslSemester = sensitiveAdminMutation({
 	args: {
 		year: v.optional(v.string()),
 		term: v.optional(eslTermValidator),
@@ -680,7 +669,6 @@ export const createEslSemester = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		return await ctx.db.insert('esl_semesters', {
 			year: args.year ?? '2025-2026',
 			term: args.term ?? 'S1',
@@ -695,7 +683,7 @@ export const createEslSemester = mutation({
  * `esl_classes` only; the cohort carries the tag because `esl_classes` has no
  * tag column of its own.
  */
-export const createEslCohort = mutation({
+export const createEslCohort = sensitiveAdminMutation({
 	args: {
 		year: v.optional(v.string()),
 		grade: v.optional(v.number()),
@@ -705,7 +693,6 @@ export const createEslCohort = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const tag = args.e2eTag || getE2ETag();
 		const year = args.year ?? '2025-2026';
 		const grade = args.grade ?? 7;
@@ -744,7 +731,7 @@ export const createEslCohort = mutation({
 /**
  * Add one class to an existing ESL cohort. Writes `esl_classes` only.
  */
-export const createEslClass = mutation({
+export const createEslClass = sensitiveAdminMutation({
 	args: {
 		cohortId: v.id('esl_cohorts'),
 		type: v.optional(eslClassTypeValidator),
@@ -754,7 +741,6 @@ export const createEslClass = mutation({
 		status: v.optional(v.union(v.literal('active'), v.literal('archived')))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const cohort = await ctx.db.get(args.cohortId);
 		if (!cohort) throw new Error('Cohort not found');
 		const type = args.type ?? 'CLIL';
@@ -774,7 +760,7 @@ export const createEslClass = mutation({
  * Create an ESL student in a cohort. Writes `esl_students` only — an ESL
  * student references `esl_cohorts`, never an International `classes` row.
  */
-export const createEslStudent = mutation({
+export const createEslStudent = sensitiveAdminMutation({
 	args: {
 		cohortId: v.id('esl_cohorts'),
 		englishName: v.optional(v.string()),
@@ -785,7 +771,6 @@ export const createEslStudent = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const cohort = await ctx.db.get(args.cohortId);
 		if (!cohort) throw new Error('Cohort not found');
 		return await ctx.db.insert('esl_students', {
@@ -804,7 +789,7 @@ export const createEslStudent = mutation({
 /**
  * Create an ESL event in a semester. Writes `esl_events` only.
  */
-export const createEslEvent = mutation({
+export const createEslEvent = sensitiveAdminMutation({
 	args: {
 		semesterId: v.id('esl_semesters'),
 		type: v.optional(eslEventTypeValidator),
@@ -816,7 +801,6 @@ export const createEslEvent = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found');
 		return await ctx.db.insert('esl_events', {
@@ -835,7 +819,7 @@ export const createEslEvent = mutation({
 /**
  * Create one weekly meeting for an ESL class. Writes `esl_class_meetings` only.
  */
-export const createEslMeeting = mutation({
+export const createEslMeeting = sensitiveAdminMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		year: v.optional(v.string()),
@@ -844,7 +828,6 @@ export const createEslMeeting = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const cls = await ctx.db.get(args.classId);
 		if (!cls) throw new Error('ESL class not found');
 		return await ctx.db.insert('esl_class_meetings', {
@@ -860,7 +843,7 @@ export const createEslMeeting = mutation({
 /**
  * Create a teacher's note for an ESL class date. Writes `teacher_notes` only.
  */
-export const createEslNote = mutation({
+export const createEslNote = sensitiveAdminMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		teacherId: v.id('users'),
@@ -869,7 +852,6 @@ export const createEslNote = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const cls = await ctx.db.get(args.classId);
 		if (!cls) throw new Error('ESL class not found');
 		return await ctx.db.insert('teacher_notes', {
@@ -887,7 +869,7 @@ export const createEslNote = mutation({
 /**
  * Create a teacher availability block. Writes `esl_teacher_availability` only.
  */
-export const createEslAvailability = mutation({
+export const createEslAvailability = sensitiveAdminMutation({
 	args: {
 		teacherId: v.id('users'),
 		year: v.optional(v.string()),
@@ -897,7 +879,6 @@ export const createEslAvailability = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		return await ctx.db.insert('esl_teacher_availability', {
 			teacherId: args.teacherId,
 			year: args.year ?? '2025-2026',
@@ -916,7 +897,7 @@ export const createEslAvailability = mutation({
  * teardown preserves such a user in every scope because removing them would
  * strip the other department's access.
  */
-export const createTestUser = mutation({
+export const createTestUser = sensitiveAdminMutation({
 	args: {
 		authId: v.string(),
 		name: v.optional(v.string()),
@@ -929,7 +910,6 @@ export const createTestUser = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const role = args.role ?? 'teacher';
 		if (role === 'student' && args.department !== undefined) {
 			throw new Error('Students cannot hold department roles');

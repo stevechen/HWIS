@@ -72,7 +72,9 @@ describe('advanceGrade', () => {
 					level: c.level,
 					classNumber: c.classNumber
 				})),
-				students: students.map((s) => s.schoolStudentId).sort()
+				students: students
+					.map((s) => s.schoolStudentId)
+					.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
 			};
 		});
 	}
@@ -119,7 +121,9 @@ describe('advanceGrade', () => {
 			const classes = (await ctx.db.query('esl_classes').collect()).filter(
 				(x) => x.cohortId === cohort._id
 			);
-			return classes.map((c) => c.type).sort();
+			return classes
+				.map((c) => c.type)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0));
 		});
 
 		expect(types).toEqual(['CLIL', 'Comm']);
@@ -393,10 +397,11 @@ describe('esl roster import', () => {
 			const cohorts = await t.query(api.esl.cohorts.list, { year: YEAR, grade: 9 });
 			const advanced = cohorts.find((c) => c.level === 'Advanced');
 			const roster = await rosterOf(t, advanced!._id);
-			expect(roster.map((s: { schoolStudentId: string }) => s.schoolStudentId).sort()).toEqual([
-				'1130001',
-				'1130002'
-			]);
+			expect(
+				roster
+					.map((s: { schoolStudentId: string }) => s.schoolStudentId)
+					.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+			).toEqual(['1130001', '1130002']);
 			// The roster reads by English name, so the name is checked on its own row.
 			const yoyo = roster.find((s: { schoolStudentId: string }) => s.schoolStudentId === '1130001');
 			expect(yoyo!.englishName).toBe('Yoyo Lin');
@@ -659,7 +664,11 @@ describe('what it refuses', () => {
 		const cohorts = await t.query(api.esl.cohorts.list, { year: YEAR, grade: 10 });
 		expect(cohorts).toHaveLength(2);
 		expect(cohorts.map((c: { classNumber: string }) => c.classNumber)).toEqual(['01', '01']);
-		expect(cohorts.map((c: { level?: string }) => c.level).sort()).toEqual(['A', 'B']);
+		expect(
+			cohorts
+				.map((c: { level?: string }) => c.level)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['A', 'B']);
 		// And each is taught by its own single class.
 		for (const cohort of cohorts) {
 			const classes = await t.query(api.esl.classes.listByCohort, { cohortId: cohort._id });
@@ -712,8 +721,12 @@ describe('rosterSnapshot', () => {
 
 		const snapshot = await t.query(api.esl.import.rosterSnapshot, { year: YEAR, grade: 9 });
 
-		expect(snapshot.cohorts.map((c: { id: string }) => c.id).sort()).toEqual(
-			[advanced, basic].sort()
+		expect(
+			snapshot.cohorts
+				.map((c: { id: string }) => c.id)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(
+			[advanced, basic].sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
 		);
 		expect(snapshot.students).toHaveLength(2);
 		expect(snapshot.students[0]).toMatchObject({

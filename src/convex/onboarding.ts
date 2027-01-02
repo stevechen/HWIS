@@ -1,8 +1,7 @@
-import { mutation } from './_generated/server';
 import { v } from 'convex/values';
+import { authenticatedMutation, publicMutation, sensitiveAdminMutation } from './functions';
 import {
 	getAuthenticatedUser,
-	requireUserProfile,
 	getAllowlistedRole,
 	isAuthorizedEmail,
 	authComponent,
@@ -26,7 +25,7 @@ function mapRoleToInternational(role: 'super' | 'admin' | 'teacher'): 'admin' | 
 	return role === 'super' ? 'admin' : role;
 }
 
-export const ensureUserProfile = mutation({
+export const ensureUserProfile = publicMutation({
 	args: {},
 	handler: async (ctx) => {
 		const authUser = await getAuthenticatedUser(ctx);
@@ -118,16 +117,17 @@ export const ensureUserProfile = mutation({
 	}
 });
 
-export const setMyRole = mutation({
+export const setMyRole = authenticatedMutation({
 	args: {
 		role: v.optional(v.union(v.literal('super'), v.literal('admin'), v.literal('teacher'))),
 		status: v.optional(v.union(v.literal('pending'), v.literal('active')))
 	},
 	handler: async (ctx, args) => {
-		const userDoc = await requireUserProfile(ctx);
+		const userDoc = ctx.user;
 		const desiredRole = args.role ?? userDoc.role;
 		const desiredStatus = args.status ?? userDoc.status;
 
+		// quota-ok: bootstrap privilege check on small users table
 		const allUsers = await ctx.db.query('users').collect();
 		const hasPrivilegedUser = allUsers.some((user) => isAdmin(user));
 
@@ -165,14 +165,13 @@ export const setMyRole = mutation({
 	}
 });
 
-export const createUserProfile = mutation({
+export const createUserProfile = sensitiveAdminMutation({
 	args: {
 		authId: v.string(),
 		role: v.optional(v.union(v.literal('super'), v.literal('admin'), v.literal('teacher'))),
 		status: v.optional(v.union(v.literal('pending'), v.literal('active')))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const existing = await ctx.db
 			.query('users')
 			.withIndex('by_authId', (q) => q.eq('authId', args.authId))
@@ -195,10 +194,10 @@ export const createUserProfile = mutation({
 	}
 });
 
-export const deleteAllUserProfiles = mutation({
+export const deleteAllUserProfiles = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
+		// quota-ok: admin-only deleteAllUserProfiles script
 		const allUsers = await ctx.db.query('users').collect();
 		for (const user of allUsers) {
 			await ctx.db.delete(user._id);
@@ -207,13 +206,12 @@ export const deleteAllUserProfiles = mutation({
 	}
 });
 
-export const updateUserName = mutation({
+export const updateUserName = sensitiveAdminMutation({
 	args: {
 		authId: v.string(),
 		name: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const existing = await ctx.db
 			.query('users')
 			.withIndex('by_authId', (q) => q.eq('authId', args.authId))

@@ -3,7 +3,7 @@
  * detection, and room suggestion defaults.
  */
 
-import { classTypeLabel, isSharedRosterGrade, type EslClassType } from './esl_cohorts';
+import { classTypeLabel, type EslClassType } from './esl_cohorts';
 
 /** Teaching weekdays in timetable order (ADR-0027). */
 export const ESL_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'] as const;

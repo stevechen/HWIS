@@ -1,6 +1,7 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { requireEslStaff } from '../auth';
+import { createCustomMutation, createCustomQuery } from '../functions';
 import { isEslAdmin, type Department } from '../shared/authorization';
 
 export type GameAccess = {
@@ -8,6 +9,9 @@ export type GameAccess = {
 	department: Department;
 	isModerator: boolean;
 };
+
+export type GameQueryCtx = QueryCtx & { user: Doc<'users'>; gameAccess: GameAccess };
+export type GameMutationCtx = MutationCtx & { user: Doc<'users'>; gameAccess: GameAccess };
 
 /**
  * Centralized authorization seam for the Review Games module (ADR-0034).
@@ -22,6 +26,16 @@ export async function requireGameAccess(ctx: QueryCtx | MutationCtx): Promise<Ga
 		isModerator: isEslAdmin(viewer)
 	};
 }
+
+export const gameQuery = createCustomQuery(async (ctx) => {
+	const gameAccess = await requireGameAccess(ctx);
+	return { user: gameAccess.viewer, gameAccess };
+});
+
+export const gameMutation = createCustomMutation(async (ctx) => {
+	const gameAccess = await requireGameAccess(ctx);
+	return { user: gameAccess.viewer, gameAccess };
+});
 
 export function canReadSet(access: GameAccess, set: Doc<'game_sets'>): boolean {
 	if (set.department !== access.department) return false;

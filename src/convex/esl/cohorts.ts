@@ -1,7 +1,7 @@
-import { internalMutation, mutation, query, type MutationCtx } from '../_generated/server';
+import { internalMutation, type MutationCtx } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import { isValidSchoolYear } from '../shared/esl_dates';
 import {
 	ESL_CLASS_NUMBERS,
@@ -81,15 +81,13 @@ function assertValidCohortKey(key: {
  * read per cohort for its active roster. Free-Quota Impact: N is the cohort count
  * (tens); both per-cohort reads go through `by_cohortId`, never a full scan.
  */
-export const list = query({
+export const list = eslStaffQuery({
 	args: {
 		year: v.optional(v.string()),
 		grade: v.optional(v.number()),
 		status: v.optional(v.union(v.literal('active'), v.literal('archived'), v.literal('all')))
 	},
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const cohorts =
 			args.year !== undefined
 				? await ctx.db
@@ -173,11 +171,9 @@ export const list = query({
 });
 
 /** A single cohort with its classes. cost: 1 point read + 1 indexed read. */
-export const getById = query({
+export const getById = eslStaffQuery({
 	args: { id: v.id('esl_cohorts') },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const cohort = await ctx.db.get(args.id);
 		if (!cohort) return null;
 
@@ -201,7 +197,7 @@ export const getById = query({
  *
  * cost: 1 indexed uniqueness lookup + (1 + #classes) inserts.
  */
-export const create = mutation({
+export const create = eslAdminMutation({
 	args: {
 		year: v.string(),
 		grade: v.number(),
@@ -212,7 +208,6 @@ export const create = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
 		assertValidCohortKey(args);
 
 		const key = {
@@ -291,7 +286,9 @@ export const repairLegacyGrade10 = internalMutation({
 		// Reads are deliberately tolerant: a row that fails the current
 		// validator still comes back as plain data, which is the only way to
 		// reach the rows that violate it.
+		// quota-ok: internal one-off legacy Grade 10 repair
 		const cohorts = await ctx.db.query('esl_cohorts').collect();
+		// quota-ok: internal one-off legacy Grade 10 repair
 		const classes = await ctx.db.query('esl_classes').collect();
 
 		const plan = planLegacyGrade10Repair(cohorts, classes);
@@ -335,6 +332,7 @@ export const repairLegacyGrade10 = internalMutation({
 export const repairLegacyLevels = internalMutation({
 	args: {},
 	handler: async (ctx) => {
+		// quota-ok: internal one-off legacy level repair
 		const cohorts = await ctx.db.query('esl_cohorts').collect();
 		const plan = planLegacyLevelRepair(cohorts);
 
@@ -373,7 +371,9 @@ export const repairLegacyLevels = internalMutation({
 export const purgeOrphanedClasses = internalMutation({
 	args: {},
 	handler: async (ctx) => {
+		// quota-ok: internal one-off orphan class purge
 		const classes = await ctx.db.query('esl_classes').collect();
+		// quota-ok: internal one-off orphan class purge
 		const live = new Set((await ctx.db.query('esl_cohorts').collect()).map((c) => c._id));
 		const orphaned = classes.filter((c) => !live.has(c.cohortId));
 
@@ -398,14 +398,12 @@ export const purgeOrphanedClasses = internalMutation({
  *
  * cost: 1 point read + 1 patch.
  */
-export const update = mutation({
+export const update = eslAdminMutation({
 	args: {
 		id: v.id('esl_cohorts'),
 		status: v.union(v.literal('active'), v.literal('archived'))
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const cohort = await ctx.db.get(args.id);
 		if (!cohort) throw new Error('Cohort not found');
 
@@ -483,10 +481,9 @@ async function applyYearStatus(
  *
  * cost: as `applyYearStatus`.
  */
-export const archiveYear = mutation({
+export const archiveYear = eslAdminMutation({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
 		if (!isValidSchoolYear(args.year)) {
 			throw new Error('Year must be in YYYY-YYYY form');
 		}
@@ -502,10 +499,9 @@ export const archiveYear = mutation({
  *
  * cost: as `applyYearStatus`.
  */
-export const restoreYear = mutation({
+export const restoreYear = eslAdminMutation({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
 		if (!isValidSchoolYear(args.year)) {
 			throw new Error('Year must be in YYYY-YYYY form');
 		}

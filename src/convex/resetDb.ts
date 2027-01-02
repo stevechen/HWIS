@@ -1,5 +1,5 @@
-import { mutation } from './_generated/server';
-import { authComponent, requireAdminForSensitiveOperation } from './auth';
+import { getAuthAdapter } from './auth';
+import { sensitiveAdminMutation } from './functions';
 import { resetRollupsToEmptyInDb, scheduleImmediateRefreshIfReady } from './board_rollups';
 
 type BetterAuthUser = {
@@ -7,13 +7,10 @@ type BetterAuthUser = {
 	email?: string;
 };
 
-export const resetDatabase = mutation({
+export const resetDatabase = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 
 		// Get all Better Auth users
 		const adapterUsers = (await adapter.findMany({

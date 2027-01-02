@@ -1,16 +1,17 @@
-import { query, mutation, type MutationCtx } from './_generated/server';
+import { type MutationCtx } from './_generated/server';
+import {
+	authenticatedMutation,
+	authenticatedQuery,
+	internationalStaffQuery,
+	publicQuery,
+	sensitiveAdminQuery,
+	sensitiveUserMutation
+} from './functions';
 import type { Id } from './_generated/dataModel';
 import { v } from 'convex/values';
 import { paginationOptsValidator } from 'convex/server';
 import { readEvaluations } from './shared/evaluation_read_model';
-import {
-	requireAdminForSensitiveOperation,
-	getAuthenticatedUser,
-	requireUserProfile,
-	requireInternationalStaff,
-	requireUserProfileForSensitiveOperation,
-	isTestRuntime
-} from './auth';
+import { getAuthenticatedUser, isTestRuntime } from './auth';
 import { weekStartOf, weekEndOf, isEditable } from './shared/evaluation_week';
 import { listWeeklyReports } from './weekly_report_snapshots';
 import { enrichEvaluations } from './shared/enrichment';
@@ -79,7 +80,7 @@ function buildEvaluationUpdateDeltas(
 	];
 }
 
-export const getUserByAuthId = query({
+export const getUserByAuthId = publicQuery({
 	args: { authId: v.string() },
 	handler: async (ctx, args) => {
 		const currentUser = await getAuthenticatedUser(ctx);
@@ -96,7 +97,7 @@ export const getUserByAuthId = query({
 	}
 });
 
-export const create = mutation({
+export const create = authenticatedMutation({
 	args: {
 		studentIds: v.array(v.id('students')),
 		value: v.number(),
@@ -106,7 +107,7 @@ export const create = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const userDoc = await requireUserProfile(ctx);
+		const userDoc = ctx.user;
 		requireEvaluationCreate(userDoc);
 		const teacherId = userDoc._id;
 
@@ -167,12 +168,12 @@ export const create = mutation({
 	}
 });
 
-export const remove = mutation({
+export const remove = authenticatedMutation({
 	args: {
 		id: v.id('evaluations')
 	},
 	handler: async (ctx, args) => {
-		const userDoc = await requireUserProfile(ctx);
+		const userDoc = ctx.user;
 
 		const evaluation = await ctx.db.get(args.id);
 		if (!evaluation) {
@@ -214,7 +215,7 @@ export const remove = mutation({
 	}
 });
 
-export const listRecent = query({
+export const listRecent = publicQuery({
 	args: {
 		studentFilter: v.optional(v.string())
 	},
@@ -256,7 +257,7 @@ export const listRecent = query({
  * client decides which batches are actionable (calendar lock + role), keeping
  * this query cache-friendly.
  */
-export const listRecentBatches = query({
+export const listRecentBatches = publicQuery({
 	args: {},
 	handler: async (ctx) => {
 		const authUser = await getAuthenticatedUser(ctx);
@@ -319,25 +320,22 @@ export const listRecentBatches = query({
 	}
 });
 
-export const getWeeklyReportsList = query({
+export const getWeeklyReportsList = sensitiveAdminQuery({
 	args: {
 		// Optional lower bound for tests and tools; the server owns the default
 		// 52-week window (ADR-0022).
 		sinceTimestamp: v.optional(v.number())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		return await listWeeklyReports(ctx, { sinceTimestamp: args.sinceTimestamp });
 	}
 });
 
-export const getWeeklyReportDetail = query({
+export const getWeeklyReportDetail = sensitiveAdminQuery({
 	args: {
 		fridayDate: v.number()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		// `fridayDate` is actually the Monday that starts the week (kept for the
 		// established query contract); the week spans Monday 00:00 through Sunday
 		// 23:59:59.999 of the same week, inclusive on both ends. The old bounds
@@ -348,6 +346,7 @@ export const getWeeklyReportDetail = query({
 		const startOfWeek = weekStartOf(args.fridayDate);
 		const endOfWeek = weekEndOf(args.fridayDate);
 
+		// quota-ok: admin-only indexed single-week report detail
 		const evaluations = await ctx.db
 			.query('evaluations')
 			.withIndex('by_timestamp', (q) => q.gte('timestamp', startOfWeek).lte('timestamp', endOfWeek))
@@ -358,19 +357,17 @@ export const getWeeklyReportDetail = query({
 });
 
 // Get student details by ID
-export const getStudent = query({
+export const getStudent = internationalStaffQuery({
 	args: { studentId: v.id('students') },
 	handler: async (ctx, args) => {
-		await requireInternationalStaff(ctx);
 		return await ctx.db.get(args.studentId);
 	}
 });
 
 // Get student by custom studentId code (e.g., "S1001")
-export const getStudentByStudentIdCode = query({
+export const getStudentByStudentIdCode = internationalStaffQuery({
 	args: { studentIdCode: v.string() },
 	handler: async (ctx, args) => {
-		await requireInternationalStaff(ctx);
 		return await ctx.db
 			.query('students')
 			.withIndex('by_studentId', (q) => q.eq('studentId', args.studentIdCode))
@@ -379,12 +376,12 @@ export const getStudentByStudentIdCode = query({
 });
 
 // Get evaluation history for a student (teacher view - only their own evaluations)
-export const getStudentEvaluationsByTeacher = query({
+export const getStudentEvaluationsByTeacher = internationalStaffQuery({
 	args: {
 		studentId: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		const user = await requireInternationalStaff(ctx);
+		const user = ctx.user;
 		if (!canReadTeacherHistory(user)) throw new Error('Forbidden: Teacher history access required');
 
 		return await readEvaluations(ctx, {
@@ -398,12 +395,12 @@ export const getStudentEvaluationsByTeacher = query({
 });
 
 // Get evaluation history for a student by custom studentId code (teacher view)
-export const getStudentEvaluationsByTeacherByStudentIdCode = query({
+export const getStudentEvaluationsByTeacherByStudentIdCode = internationalStaffQuery({
 	args: {
 		studentIdCode: v.string()
 	},
 	handler: async (ctx, args) => {
-		const user = await requireInternationalStaff(ctx);
+		const user = ctx.user;
 		if (!canReadTeacherHistory(user)) throw new Error('Forbidden: Teacher history access required');
 
 		// Look up student by custom studentId code to get the Convex ID
@@ -429,12 +426,12 @@ export const getStudentEvaluationsByTeacherByStudentIdCode = query({
 // Get ALL evaluation history for a student (teacher view - cross-teacher).
 // Teachers may opt into seeing every teacher's evaluations for a student; the
 // default teacher-facing UI still offers the "mine only" scope.
-export const getStudentEvaluationsAllByTeacher = query({
+export const getStudentEvaluationsAllByTeacher = internationalStaffQuery({
 	args: {
 		studentId: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		const user = await requireInternationalStaff(ctx);
+		const user = ctx.user;
 		if (!canReadTeacherHistory(user)) throw new Error('Forbidden: Teacher history access required');
 
 		return await readEvaluations(ctx, {
@@ -447,12 +444,12 @@ export const getStudentEvaluationsAllByTeacher = query({
 });
 
 // Get ALL evaluation history for a student by custom studentId code (teacher view)
-export const getStudentEvaluationsAllByTeacherByStudentIdCode = query({
+export const getStudentEvaluationsAllByTeacherByStudentIdCode = internationalStaffQuery({
 	args: {
 		studentIdCode: v.string()
 	},
 	handler: async (ctx, args) => {
-		const user = await requireInternationalStaff(ctx);
+		const user = ctx.user;
 		if (!canReadTeacherHistory(user)) throw new Error('Forbidden: Teacher history access required');
 
 		const student = await ctx.db
@@ -474,12 +471,11 @@ export const getStudentEvaluationsAllByTeacherByStudentIdCode = query({
 });
 
 // Get all evaluation history for a student (admin view - all evaluations)
-export const getStudentEvaluationsAll = query({
+export const getStudentEvaluationsAll = sensitiveAdminQuery({
 	args: {
 		studentId: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const rows = await readEvaluations(ctx, {
 			scope: 'admin',
 			studentId: args.studentId,
@@ -491,13 +487,11 @@ export const getStudentEvaluationsAll = query({
 });
 
 // Get all evaluations for a student by custom studentId code (e.g., "S1001")
-export const getStudentEvaluationsAllByStudentIdCode = query({
+export const getStudentEvaluationsAllByStudentIdCode = sensitiveAdminQuery({
 	args: {
 		studentIdCode: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		// Look up student by custom studentId code to get the Convex ID
 		const student = await ctx.db
 			.query('students')
@@ -518,15 +512,13 @@ export const getStudentEvaluationsAllByStudentIdCode = query({
 });
 
 // Get all evaluations from all teachers (admin view)
-export const listAllEvaluations = query({
+export const listAllEvaluations = sensitiveAdminQuery({
 	args: {
 		studentFilter: v.optional(v.string()),
 		teacherFilter: v.optional(v.string()),
 		showUnenrolled: v.optional(v.boolean())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		return await readEvaluations(ctx, {
 			scope: 'admin',
 			filters: {
@@ -540,7 +532,7 @@ export const listAllEvaluations = query({
 });
 
 // Paginated version of listAllEvaluations for infinite scroll
-export const listAllEvaluationsPaginated = query({
+export const listAllEvaluationsPaginated = sensitiveAdminQuery({
 	args: {
 		studentFilter: v.optional(v.string()),
 		teacherFilter: v.optional(v.string()),
@@ -549,7 +541,6 @@ export const listAllEvaluationsPaginated = query({
 		paginationOpts: paginationOptsValidator
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		return await readEvaluations(ctx, {
 			scope: 'admin',
 			filters: {
@@ -563,7 +554,7 @@ export const listAllEvaluationsPaginated = query({
 	}
 });
 
-export const update = mutation({
+export const update = sensitiveUserMutation({
 	args: {
 		id: v.id('evaluations'),
 		value: v.optional(v.number()),
@@ -571,7 +562,7 @@ export const update = mutation({
 		details: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const userDoc = await requireUserProfileForSensitiveOperation(ctx);
+		const userDoc = ctx.user;
 		const evaluation = await ctx.db.get(args.id);
 
 		if (!evaluation) {
@@ -620,7 +611,7 @@ export const update = mutation({
 	}
 });
 
-export const updateMany = mutation({
+export const updateMany = sensitiveUserMutation({
 	args: {
 		ids: v.array(v.id('evaluations')),
 		value: v.optional(v.number()),
@@ -628,7 +619,7 @@ export const updateMany = mutation({
 		details: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const userDoc = await requireUserProfileForSensitiveOperation(ctx);
+		const userDoc = ctx.user;
 
 		if (args.categoryId !== undefined) {
 			const category = await ctx.db.get(args.categoryId);
@@ -688,12 +679,12 @@ export const updateMany = mutation({
 	}
 });
 
-export const removeMany = mutation({
+export const removeMany = authenticatedMutation({
 	args: {
 		ids: v.array(v.id('evaluations'))
 	},
 	handler: async (ctx, args) => {
-		const userDoc = await requireUserProfile(ctx);
+		const userDoc = ctx.user;
 
 		const timestamp = Date.now();
 		const deltas: EvaluationDelta[] = [];
@@ -746,10 +737,10 @@ export const removeMany = mutation({
 	}
 });
 
-export const getEvaluation = query({
+export const getEvaluation = authenticatedQuery({
 	args: { id: v.id('evaluations') },
 	handler: async (ctx, args) => {
-		const user = await requireUserProfile(ctx);
+		const user = ctx.user;
 
 		const evaluation = await ctx.db.get(args.id);
 		if (!evaluation) return null;
@@ -766,7 +757,7 @@ export const getEvaluation = query({
 
 // Get evaluations for a student (anonymous view - no teacher names)
 // Used by students to view their own evaluations
-export const getStudentEvaluationsAnonymous = query({
+export const getStudentEvaluationsAnonymous = publicQuery({
 	args: {},
 	handler: async (ctx) => {
 		const authUser = await getAuthenticatedUser(ctx);

@@ -243,7 +243,13 @@ describe('evaluations.listRecentBatches', () => {
 		);
 		expect(batchA).toBeTruthy();
 		const allIds = batches.flatMap((b) => b.evaluations.map((e) => e.id));
-		expect([...idsA, ...idsB].sort()).toEqual([...allIds].sort());
+		expect(
+			[...idsA, ...idsB].sort((a, b) =>
+				(a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0
+			)
+		).toEqual(
+			[...allIds].sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		);
 	});
 
 	test('excludes evaluations owned by other teachers', async () => {
@@ -273,7 +279,9 @@ describe('evaluations.listRecentBatches', () => {
 		const batches: RecentBatch[] = await t.query(api.evaluations.listRecentBatches, {});
 		expect(batches).toHaveLength(1);
 		const values = batches[0].evaluations.map((e) => e.value);
-		expect(values.sort()).toEqual([1, 1, 2]);
+		expect(
+			values.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual([1, 1, 2]);
 	});
 
 	test('groups legacy rows without batchId via the derived key', async () => {

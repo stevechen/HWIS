@@ -10,6 +10,11 @@ import {
 	resolveMediaDriveCredential
 } from './shared/slideshow_drive';
 
+function requestUrl(input: string | URL | Request): string {
+	if (typeof input === 'string') return input;
+	return input instanceof URL ? input.toString() : input.url;
+}
+
 describe('slideshow Drive sync and Media Library (#305)', () => {
 	beforeEach(() => {
 		vi.unstubAllEnvs();
@@ -176,7 +181,7 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 
 		const fetchMock = vi.spyOn(globalThis, 'fetch');
 		fetchMock.mockImplementation(async (input) => {
-			const url = String(input);
+			const url = requestUrl(input);
 			if (url.includes('/files/1SchoolLobbyFolderId12345?')) {
 				return new Response(
 					JSON.stringify({
@@ -260,7 +265,7 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 
 		// Second sync: sports-day.png was deleted from Drive
 		fetchMock.mockImplementation(async (input) => {
-			const url = String(input);
+			const url = requestUrl(input);
 			if (url.includes('/files/1SchoolLobbyFolderId12345?')) {
 				return new Response(
 					JSON.stringify({
@@ -371,7 +376,7 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 		const fetchMock = vi.spyOn(globalThis, 'fetch');
 		const mockDriveList = (files: unknown[]) => {
 			fetchMock.mockImplementation(async (input) => {
-				const url = String(input);
+				const url = requestUrl(input);
 				if (url.includes('/files/1ThumbFolderId12345?')) {
 					return new Response(
 						JSON.stringify({
@@ -493,7 +498,7 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 		const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
 		fetchMock.mockImplementation(async (input, init?) => {
-			const url = String(input);
+			const url = requestUrl(input);
 			if (url.includes('/files/1CapTestFolderId12345?')) {
 				return new Response(
 					JSON.stringify({
@@ -535,7 +540,7 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 		];
 
 		fetchMock.mockImplementation(async (input, init?) => {
-			const url = String(input);
+			const url = requestUrl(input);
 			if (url.includes('/files/1CapTestFolderId12345?')) {
 				return new Response(
 					JSON.stringify({
@@ -579,7 +584,7 @@ describe('slideshow Drive sync and Media Library (#305)', () => {
 		}));
 
 		fetchMock.mockImplementation(async (input) => {
-			const url = String(input);
+			const url = requestUrl(input);
 			if (url.includes('/files/1CapTestFolderId12345?')) {
 				return new Response(
 					JSON.stringify({

@@ -1,8 +1,7 @@
 import { v } from 'convex/values';
-import { query } from '../_generated/server';
+import { eslAdminQuery } from '../functions';
 import type { QueryCtx } from '../_generated/server';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslAdmin } from '../auth';
 import { connectedBandComponent, deriveHomeroom } from '../shared/esl_cohorts';
 
 /**
@@ -126,10 +125,9 @@ export async function findBandCohorts(
 }
 
 /** The active cohorts in the same band as the given cohort. */
-export const bandCohorts = query({
+export const bandCohorts = eslAdminQuery({
 	args: { cohortId: v.id('esl_cohorts') },
 	handler: async (ctx, args): Promise<Doc<'esl_cohorts'>[]> => {
-		await requireEslAdmin(ctx);
 		const cohort = await ctx.db.get(args.cohortId);
 		if (cohort === null) return [];
 		return findBandCohorts(ctx, cohort);

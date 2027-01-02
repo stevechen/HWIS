@@ -1,7 +1,11 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import {
+	eslStaffMutation,
+	eslStaffQuery,
+	type AuthenticatedMutationCtx,
+	type AuthenticatedQueryCtx
+} from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslStaff } from '../auth';
 import { isEslAdmin } from '../shared/authorization';
 import { resolveSemesterForDate, schemeForClassType } from '../shared/esl_classroom';
 import { compareEslStudents, deriveHomeroom } from '../shared/esl_cohorts';
@@ -18,7 +22,7 @@ import {
 } from '../shared/esl_white_slips';
 import { displayStaffName } from '../shared/staff_name';
 
-type Ctx = QueryCtx | MutationCtx;
+type Ctx = AuthenticatedQueryCtx | AuthenticatedMutationCtx;
 
 const MAX_CREATE_ENTRIES = 200;
 const MAX_COHORT_STUDENTS = 500;
@@ -42,7 +46,7 @@ async function requireAssignedTeacherOrEslAdmin(
 	classId: Id<'esl_classes'>,
 	options: { allowArchived?: boolean } = {}
 ) {
-	const viewer = await requireEslStaff(ctx);
+	const viewer = ctx.user;
 	const classRecord = await ctx.db.get(classId);
 	if (!classRecord) throw new Error('Class not found');
 	if (classRecord.status !== 'active' && !options.allowArchived) {
@@ -146,13 +150,13 @@ function enrichSlip(args: {
 	};
 }
 
-export const getWhiteSlipsWorkspace = query({
+export const getWhiteSlipsWorkspace = eslStaffQuery({
 	args: {
 		todayDate: v.string(),
 		scope: v.optional(v.union(v.literal('mine'), v.literal('all')))
 	},
 	handler: async (ctx, args) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 		if (!isValidEslDate(args.todayDate)) {
 			throw new Error('Date must be YYYY-MM-DD.');
 		}
@@ -412,7 +416,7 @@ export const getWhiteSlipsWorkspace = query({
 	}
 });
 
-export const listClassWhiteSlips = query({
+export const listClassWhiteSlips = eslStaffQuery({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters')
@@ -471,7 +475,7 @@ export const listClassWhiteSlips = query({
 	}
 });
 
-export const createWhiteSlips = mutation({
+export const createWhiteSlips = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -567,7 +571,7 @@ export const createWhiteSlips = mutation({
 	}
 });
 
-export const updateWhiteSlip = mutation({
+export const updateWhiteSlip = eslStaffMutation({
 	args: {
 		slipId: v.id('esl_communication_slips'),
 		assignmentCode: assignmentCodeValidator,
@@ -614,7 +618,7 @@ export const updateWhiteSlip = mutation({
 	}
 });
 
-export const deleteWhiteSlip = mutation({
+export const deleteWhiteSlip = eslStaffMutation({
 	args: {
 		slipId: v.id('esl_communication_slips')
 	},
@@ -627,7 +631,7 @@ export const deleteWhiteSlip = mutation({
 	}
 });
 
-export const setWhiteSlipPrintStatus = mutation({
+export const setWhiteSlipPrintStatus = eslStaffMutation({
 	args: {
 		slipIds: v.array(v.id('esl_communication_slips')),
 		action: v.union(v.literal('mark_printed'), v.literal('queue'))
@@ -670,7 +674,7 @@ export const setWhiteSlipPrintStatus = mutation({
 	}
 });
 
-export const bulkUpdateWhiteSlips = mutation({
+export const bulkUpdateWhiteSlips = eslStaffMutation({
 	args: {
 		slipIds: v.array(v.id('esl_communication_slips')),
 		assignmentCode: v.optional(assignmentCodeValidator),
@@ -758,7 +762,7 @@ export const bulkUpdateWhiteSlips = mutation({
 	}
 });
 
-export const bulkDeleteWhiteSlips = mutation({
+export const bulkDeleteWhiteSlips = eslStaffMutation({
 	args: {
 		slipIds: v.array(v.id('esl_communication_slips'))
 	},

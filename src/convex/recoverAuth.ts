@@ -1,5 +1,5 @@
-import { mutation } from './_generated/server';
-import { authComponent, getAllowlistedRole, requireAdminForSensitiveOperation } from './auth';
+import { getAllowlistedRole, getAuthAdapter } from './auth';
+import { sensitiveAdminMutation } from './functions';
 import { normalizeStaffName } from './shared/staff_name';
 
 type BetterAuthUser = {
@@ -16,13 +16,10 @@ type RecoverAuthResult = {
 	authId: string;
 };
 
-export const forceCreateUser = mutation({
+export const forceCreateUser = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 
 		const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as BetterAuthUser[];
 		const results: RecoverAuthResult[] = [];

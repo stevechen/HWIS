@@ -318,7 +318,9 @@ export async function buildBoardStatsFromRollups(
 	ctx: QueryCtx
 ): Promise<{ houses: HousesStats; classes: ClassStats }> {
 	const [rollups, students, classes, categories, houseEvents] = await Promise.all([
+		// quota-ok: internal rollup rebuild read
 		ctx.db.query('student_point_totals').collect(),
+		// quota-ok: internal rollup rebuild read
 		ctx.db.query('students').collect(),
 		ctx.db.query('classes').take(100),
 		ctx.db.query('point_categories').take(100),
@@ -494,6 +496,7 @@ async function resetSnapshotStateInDb(
 
 /** Clears rollup rows and marks the board ready for a dirty full refresh. */
 export async function resetRollupsToEmptyInDb(db: GenericDatabaseWriter<DataModel>): Promise<void> {
+	// quota-ok: internal rollup reset
 	const rows = await db.query('student_point_totals').collect();
 	await Promise.all(rows.map((row) => db.delete(row._id)));
 	await resetSnapshotStateInDb(db, 'ready');

@@ -1,10 +1,9 @@
-import { mutation } from './_generated/server';
-import { requireAdminForSensitiveOperation } from './auth';
+import { sensitiveAdminMutation } from './functions';
 
-export const seedAllUsersAsAdmin = mutation({
+export const seedAllUsersAsAdmin = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
+		// quota-ok: admin one-off seed script on small users table
 		const allUsers = await ctx.db.query('users').collect();
 
 		for (const user of allUsers) {

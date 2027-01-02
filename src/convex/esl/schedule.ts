@@ -1,6 +1,5 @@
-import { query } from '../_generated/server';
+import { eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
-import { requireEslStaff } from '../auth';
 import { isValidEslDate } from '../shared/esl_dates';
 import { deriveEffectiveSemesterEnd } from '../shared/esl_events';
 import { type EslDay } from '../shared/esl_timetable';
@@ -24,7 +23,7 @@ import {
  * meeting read per class. Bounded by one teacher's caseload and one
  * semester's events (tens of rows each), never the tables.
  */
-export const teacherDays = query({
+export const teacherDays = eslStaffQuery({
 	args: {
 		teacherId: v.id('users'),
 		semesterId: v.id('esl_semesters'),
@@ -32,8 +31,6 @@ export const teacherDays = query({
 		toDate: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		if (!isValidEslDate(args.fromDate) || !isValidEslDate(args.toDate)) {
 			throw new Error('Dates must be YYYY-MM-DD.');
 		}

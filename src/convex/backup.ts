@@ -1,18 +1,14 @@
+import { internalMutation, type MutationCtx, type QueryCtx } from './_generated/server';
 import {
-	query,
-	mutation,
-	internalMutation,
-	type MutationCtx,
-	type QueryCtx
-} from './_generated/server';
+	publicMutation,
+	publicQuery,
+	sensitiveAdminMutation,
+	sensitiveSuperMutation,
+	sensitiveUserMutation,
+	sensitiveUserQuery
+} from './functions';
 import { v } from 'convex/values';
-import {
-	authComponent,
-	requireAdminForSensitiveOperation,
-	requireDepartmentAdminForSensitiveOperation,
-	requireSuperForSensitiveOperation,
-	requireUserProfileForSensitiveOperation
-} from './auth';
+import { authComponent, requireDepartmentAdminForSensitiveOperation, getAuthAdapter } from './auth';
 import {
 	canAdministerDepartment,
 	canDownloadBackup,
@@ -87,9 +83,7 @@ function createEmailAuthIdResolver(ctx: MutationCtx): (email: string) => Promise
 
 		let resolved: string | null = null;
 		try {
-			const adapter = await authComponent.adapter(ctx)({
-				user: { fields: undefined }
-			});
+			const adapter = await getAuthAdapter(ctx);
 			const match = (await adapter.findOne({
 				model: 'user',
 				where: [{ field: 'email', value: normalized }]
@@ -103,7 +97,7 @@ function createEmailAuthIdResolver(ctx: MutationCtx): (email: string) => Promise
 	};
 }
 
-export const exportData = query({
+export const exportData = publicQuery({
 	args: {
 		department: v.optional(departmentValidator)
 	},
@@ -115,7 +109,7 @@ export const exportData = query({
 	}
 });
 
-export const exportDataForCron = query({
+export const exportDataForCron = publicQuery({
 	args: {
 		cronSecret: v.string(),
 		department: v.optional(departmentValidator)
@@ -131,7 +125,7 @@ export const exportDataForCron = query({
 	}
 });
 
-export const createBackup = mutation({
+export const createBackup = publicMutation({
 	args: {
 		name: v.optional(v.string()),
 		e2eTag: v.optional(v.string()),
@@ -164,7 +158,7 @@ export const createBackup = mutation({
 	}
 });
 
-export const restoreFromBackup = mutation({
+export const restoreFromBackup = publicMutation({
 	args: {
 		backupId: v.id('backups')
 	},
@@ -221,7 +215,7 @@ export const createDailyBackup = internalMutation({
 	}
 });
 
-export const restoreFromBackupPayload = mutation({
+export const restoreFromBackupPayload = publicMutation({
 	args: {
 		backupData: v.any(),
 		department: v.optional(departmentValidator),
@@ -280,7 +274,7 @@ export const restoreFromBackupPayload = mutation({
 	}
 });
 
-export const clearAllData = mutation({
+export const clearAllData = publicMutation({
 	args: {},
 	handler: async (ctx) => {
 		// International-only, like the year-end migration: this clears HWIS
@@ -335,22 +329,21 @@ export const clearAllData = mutation({
  * leaving International tables, users, and backups untouched. Accepts no
  * `testToken` — E2E/unit test teardown stays in `testSetup.clearEslData`.
  */
-export const clearEslData = mutation({
+export const clearEslData = sensitiveSuperMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireSuperForSensitiveOperation(ctx);
 		await clearEslEntityTables(ctx, { includeHolidayCache: true });
 		return { message: 'ESL data cleared' };
 	}
 });
 
-export const listBackups = query({
+export const listBackups = sensitiveUserQuery({
 	args: {
 		_trigger: v.optional(v.number()),
 		department: v.optional(departmentValidator)
 	},
 	handler: async (ctx, args) => {
-		const user = await requireUserProfileForSensitiveOperation(ctx);
+		const user = ctx.user;
 		// The backend decides visibility; the page's own department filter is
 		// defence in depth, not the authorization boundary (ADR-0010).
 		const requested =
@@ -383,13 +376,13 @@ export const listBackups = query({
 	}
 });
 
-export const getBackupChunk = query({
+export const getBackupChunk = sensitiveUserQuery({
 	args: {
 		backupId: v.id('backups'),
 		chunkIndex: v.number()
 	},
 	handler: async (ctx, args) => {
-		const user = await requireUserProfileForSensitiveOperation(ctx);
+		const user = ctx.user;
 		const backup = await ctx.db.get(args.backupId);
 		if (!backup) throw new Error('Backup not found');
 
@@ -406,13 +399,13 @@ export const getBackupChunk = query({
 	}
 });
 
-export const renameBackup = mutation({
+export const renameBackup = sensitiveUserMutation({
 	args: {
 		backupId: v.id('backups'),
 		name: v.string()
 	},
 	handler: async (ctx, args) => {
-		const user = await requireUserProfileForSensitiveOperation(ctx);
+		const user = ctx.user;
 		const backup = await ctx.db.get(args.backupId);
 		if (!backup) throw new Error('Backup not found');
 
@@ -431,12 +424,12 @@ export const renameBackup = mutation({
 	}
 });
 
-export const deleteBackup = mutation({
+export const deleteBackup = sensitiveUserMutation({
 	args: {
 		backupId: v.id('backups')
 	},
 	handler: async (ctx, args) => {
-		const user = await requireUserProfileForSensitiveOperation(ctx);
+		const user = ctx.user;
 		const backup = await ctx.db.get(args.backupId);
 		if (!backup) throw new Error('Backup not found');
 
@@ -454,10 +447,9 @@ export const deleteBackup = mutation({
 	}
 });
 
-export const migrateLegacyBackups = mutation({
+export const migrateLegacyBackups = sensitiveSuperMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireSuperForSensitiveOperation(ctx);
 		const backups = await ctx.db.query('backups').collect();
 		const superUsers = (await ctx.db.query('users').collect()).filter(
 			(u) => u.role === 'super' && u.status === 'active'
@@ -485,10 +477,9 @@ export const migrateLegacyBackups = mutation({
 	}
 });
 
-export const clearEvaluations = mutation({
+export const clearEvaluations = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const evaluations = await ctx.db.query('evaluations').collect();
 		for (const evaluation of evaluations) {
 			await ctx.db.delete(evaluation._id);
@@ -512,7 +503,7 @@ export const clearEvaluations = mutation({
 	}
 });
 
-export const advanceGradesAndClearEvaluations = mutation({
+export const advanceGradesAndClearEvaluations = publicMutation({
 	args: { e2eTag: v.optional(v.string()) },
 	handler: async (ctx, args) => {
 		// International-only: ESL advancement is a separate flow and is never
@@ -531,10 +522,9 @@ export const advanceGradesAndClearEvaluations = mutation({
 	}
 });
 
-export const pruneExpiredBackups = mutation({
+export const pruneExpiredBackups = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		return await pruneOldBackups(ctx);
 	}
 });

@@ -1,7 +1,12 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx } from '../_generated/server';
+import {
+	eslStaffMutation,
+	eslStaffQuery,
+	type AuthenticatedMutationCtx,
+	type AuthenticatedQueryCtx
+} from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslStaff } from '../auth';
 import { isEslAdmin } from '../shared/authorization';
 import { cohortLabel, compareEslStudents } from '../shared/esl_cohorts';
 import { deriveEffectiveSemesterEnd } from '../shared/esl_events';
@@ -50,7 +55,7 @@ const nameSuffixValidator = v.object({
 	suffix: v.string()
 });
 
-type SeatingCtx = QueryCtx | MutationCtx;
+type SeatingCtx = AuthenticatedQueryCtx | AuthenticatedMutationCtx;
 
 function canEditSeating(viewer: Doc<'users'>, classRecord: Doc<'esl_classes'>): boolean {
 	if (classRecord.status === 'archived') return false;
@@ -59,7 +64,7 @@ function canEditSeating(viewer: Doc<'users'>, classRecord: Doc<'esl_classes'>): 
 }
 
 async function requireEditableClass(ctx: SeatingCtx, classId: Id<'esl_classes'>) {
-	const viewer = await requireEslStaff(ctx);
+	const viewer = ctx.user;
 	const classRecord = await ctx.db.get(classId);
 	if (!classRecord) throw new Error('Class not found');
 	if (classRecord.status === 'archived') {
@@ -182,13 +187,13 @@ async function clearActiveFlagForClass(
  * cost: bounded indexed take on `esl_classes` (`by_teacherId` for `mine`, or
  * bounded take for `all`) + batched cohort/teacher/chart/meeting/student reads.
  */
-export const listClassroomClasses = query({
+export const listClassroomClasses = eslStaffQuery({
 	args: {
 		scope: v.union(v.literal('mine'), v.literal('all')),
 		includeArchived: v.optional(v.boolean())
 	},
 	handler: async (ctx, args) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 		const includeArchived = args.includeArchived ?? false;
 
 		const rawClasses =
@@ -320,14 +325,14 @@ export const listClassroomClasses = query({
  *
  * cost: 3 point reads + 6 bounded indexed takes.
  */
-export const getWorkspace = query({
+export const getWorkspace = eslStaffQuery({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.optional(v.id('esl_semesters')),
 		today: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 
 		const classRecord = await ctx.db.get(args.classId);
 		if (!classRecord) return null;
@@ -448,7 +453,7 @@ export const getWorkspace = query({
 });
 
 /** Create a new named seating plan for a class. First plan automatically becomes active. */
-export const createChart = mutation({
+export const createChart = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		name: v.string(),
@@ -496,7 +501,7 @@ export const createChart = mutation({
 });
 
 /** Update an existing seating plan's name, layout, or seat placements. */
-export const updateChart = mutation({
+export const updateChart = eslStaffMutation({
 	args: {
 		chartId: v.id('esl_seating_charts'),
 		name: v.optional(v.string()),
@@ -527,7 +532,7 @@ export const updateChart = mutation({
 });
 
 /** Mark one saved seating plan as the class's Active chart. */
-export const setActiveChart = mutation({
+export const setActiveChart = eslStaffMutation({
 	args: {
 		chartId: v.id('esl_seating_charts')
 	},
@@ -547,7 +552,7 @@ export const setActiveChart = mutation({
 });
 
 /** Duplicate an existing saved seating plan under a new name (inactive by default). */
-export const duplicateChart = mutation({
+export const duplicateChart = eslStaffMutation({
 	args: {
 		chartId: v.id('esl_seating_charts'),
 		name: v.optional(v.string()),
@@ -582,7 +587,7 @@ export const duplicateChart = mutation({
 });
 
 /** Delete a saved seating plan; promotes the most recently updated sibling if it was active. */
-export const deleteChart = mutation({
+export const deleteChart = eslStaffMutation({
 	args: {
 		chartId: v.id('esl_seating_charts')
 	},
@@ -609,7 +614,7 @@ export const deleteChart = mutation({
 });
 
 /** Save a class's per-class separation ("keep apart") conflict groups. */
-export const saveAvoidGroups = mutation({
+export const saveAvoidGroups = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		avoidGroups: v.array(avoidGroupValidator),
@@ -661,7 +666,7 @@ export const saveAvoidGroups = mutation({
 });
 
 /** Save optional duplicate first-name disambiguation suffixes for the A4 paper view. */
-export const saveNameSuffixes = mutation({
+export const saveNameSuffixes = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		nameSuffixes: v.array(nameSuffixValidator),
@@ -722,7 +727,7 @@ export const saveNameSuffixes = mutation({
 });
 
 /** Save the list of students marked as noisy for Edit Mode visual highlighting. */
-export const saveNoisyStudents = mutation({
+export const saveNoisyStudents = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		studentIds: v.array(v.id('esl_students')),

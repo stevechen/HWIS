@@ -15,10 +15,10 @@
  * cleanly back to the manual upload.
  */
 
-import { action, mutation, query } from '../_generated/server';
+import { action } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { internal } from '../_generated/api';
 import { v } from 'convex/values';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import {
 	decodeHolidayBytes,
 	parseHolidayCsv,
@@ -72,13 +72,12 @@ function checkRocYears(rocYears: string[]): void {
  *
  * cost: 1 year take + deletes + inserts, one transaction.
  */
-export const upload = mutation({
+export const upload = eslAdminMutation({
 	args: {
 		year: v.string(),
 		csvText: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
 		checkYear(args.year);
 
 		const rows = parseHolidayCsv(args.csvText);
@@ -95,14 +94,12 @@ export const upload = mutation({
  * cost: 1 semester read + 1 sibling lookup + 1 events take + 1 insert
  * per new off day, one transaction.
  */
-export const importOffDays = mutation({
+export const importOffDays = eslAdminMutation({
 	args: {
 		semesterId: v.id('esl_semesters'),
 		csvText: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found');
 		const rows = parseHolidayCsv(args.csvText);
@@ -436,10 +433,9 @@ export const importGovOffDays = action({
  *
  * cost: 1 indexed take of the year's rows.
  */
-export const getByYear = query({
+export const getByYear = eslStaffQuery({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
 		const rows = await ctx.db
 			.query('esl_holiday_cache')
 			.withIndex('by_year', (q) => q.eq('year', args.year))

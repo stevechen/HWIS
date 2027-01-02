@@ -1,7 +1,11 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import {
+	eslStaffMutation,
+	eslStaffQuery,
+	type AuthenticatedMutationCtx,
+	type AuthenticatedQueryCtx
+} from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslStaff } from '../auth';
 import { isEslAdmin } from '../shared/authorization';
 import {
 	formatAllowedValuesError,
@@ -11,7 +15,7 @@ import {
 } from '../shared/esl_classroom';
 import { isValidEslDate } from '../shared/esl_dates';
 
-type Ctx = QueryCtx | MutationCtx;
+type Ctx = AuthenticatedQueryCtx | AuthenticatedMutationCtx;
 type GradeRow = Doc<'esl_grades'>['rows'][number];
 
 export type BlockBehaviorSummary = {
@@ -44,7 +48,7 @@ async function requireAssignedTeacherOrEslAdmin(
 	classId: Id<'esl_classes'>,
 	options: { allowArchived?: boolean } = {}
 ) {
-	const viewer = await requireEslStaff(ctx);
+	const viewer = ctx.user;
 	const classRecord = await ctx.db.get(classId);
 	if (!classRecord) throw new Error('Class not found');
 	if (classRecord.status !== 'active' && !options.allowArchived) {
@@ -110,7 +114,7 @@ function cloneRowsToMap(rows: readonly GradeRow[]): Map<Id<'esl_students'>, Grad
  * cost: 1 class get + 1 indexed grade first + 1 indexed session take (<=200)
  * + 1 indexed cohort take (<=500) + 1 get per historical student.
  */
-export const getBlockGrades = query({
+export const getBlockGrades = eslStaffQuery({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -233,7 +237,7 @@ export const getBlockGrades = query({
  * Allows editing/clearing existing rows for transferred-out students while
  * rejecting new writes for students outside the class cohort.
  */
-export const patchGradeCells = mutation({
+export const patchGradeCells = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -341,7 +345,7 @@ export const patchGradeCells = mutation({
  * Bulk-apply suggested Attitude scores in `fill_blanks` or `overwrite_all` mode,
  * returning the previous Attitude snapshot for clean client-side undo.
  */
-export const bulkSetAttitude = mutation({
+export const bulkSetAttitude = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -448,7 +452,7 @@ export const bulkSetAttitude = mutation({
  * Atomically fill only blank cells for active cohort students in a column that
  * opts into bulk fill (currently Passport), returning `previousValues` for undo.
  */
-export const bulkFillGradeColumn = mutation({
+export const bulkFillGradeColumn = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),

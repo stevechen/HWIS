@@ -1,12 +1,10 @@
-import { mutation, query } from './_generated/server';
+import { sensitiveAdminMutation, sensitiveAdminQuery } from './functions';
 import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
-import { requireAdminForSensitiveOperation } from './auth';
 
-export const e2eSeedAll = mutation({
+export const e2eSeedAll = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const now = Date.now();
 
 		// Create test admin user for Convex auth
@@ -210,10 +208,9 @@ export const e2eSeedAll = mutation({
 	}
 });
 
-export const e2eSeedCategoriesForDelete = mutation({
+export const e2eSeedCategoriesForDelete = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		await ctx.db.insert('point_categories', {
 			name: 'Category Without Evals'
 		});
@@ -226,10 +223,9 @@ export const e2eSeedCategoriesForDelete = mutation({
 	}
 });
 
-export const e2eCreateEvaluationForCategory = mutation({
+export const e2eCreateEvaluationForCategory = sensitiveAdminMutation({
 	args: { categoryName: v.string() },
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		console.log('[e2e] Starting e2eCreateEvaluationForCategory for:', args.categoryName);
 
 		// Get the category
@@ -277,10 +273,9 @@ export const e2eCreateEvaluationForCategory = mutation({
 	}
 });
 
-export const e2eCheckEvaluationExists = query({
+export const e2eCheckEvaluationExists = sensitiveAdminQuery({
 	args: { categoryId: v.id('point_categories') },
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const evaluations = await ctx.db
 			.query('evaluations')
 			.withIndex('by_categoryId', (q) => q.eq('categoryId', args.categoryId))
@@ -289,10 +284,9 @@ export const e2eCheckEvaluationExists = query({
 	}
 });
 
-export const e2eSeedStudentsForDisable = mutation({
+export const e2eSeedStudentsForDisable = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const existingStudents = await ctx.db.query('students').collect();
 		for (const s of existingStudents) {
 			if (s.studentId.startsWith('S9') || s.studentId.startsWith('S8')) {
@@ -402,10 +396,9 @@ export const e2eSeedStudentsForDisable = mutation({
 	}
 });
 
-export const e2eSeedAuditLogs = mutation({
+export const e2eSeedAuditLogs = sensitiveAdminMutation({
 	args: { authId: v.optional(v.string()) },
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const authId = args.authId || 'default_user';
 
 		// Check if user already exists, if so reuse it
@@ -463,7 +456,7 @@ export const e2eSeedAuditLogs = mutation({
 	}
 });
 
-export const e2eCreateEvaluationInternal = mutation({
+export const e2eCreateEvaluationInternal = sensitiveAdminMutation({
 	args: {
 		studentId: v.id('students'),
 		value: v.number(),
@@ -472,7 +465,6 @@ export const e2eCreateEvaluationInternal = mutation({
 		semesterId: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const users = await ctx.db.query('users').collect();
 		const teacher = users.find((u) => u.role === 'teacher' || u.role === 'admin');
 

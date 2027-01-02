@@ -1,5 +1,5 @@
-import { mutation } from './_generated/server';
-import { authComponent, requireAdminForSensitiveOperation } from './auth';
+import { getAuthAdapter } from './auth';
+import { sensitiveAdminMutation } from './functions';
 import type { Id } from './_generated/dataModel';
 
 type User = {
@@ -13,16 +13,14 @@ type BAUser = {
 	email?: string;
 };
 
-export const dedupeUsers = mutation({
+export const dedupeUsers = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 
 		const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as BAUser[];
 
+		// quota-ok: admin one-off user deduplication script
 		const allUsers = (await ctx.db.query('users').collect()) as User[];
 
 		const usersByAuthId = new Map<string, User[]>();

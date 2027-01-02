@@ -1,8 +1,8 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx, type QueryCtx } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import { api } from '../_generated/api';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import { isValidSchoolYear } from '../shared/esl_dates';
 import { isValidEslGrade } from '../shared/esl_cohorts';
 import {
@@ -345,7 +345,7 @@ async function loadAdvancementInputs(
  * cost: O(#cohorts) indexed reads for the source grade, one roster read per
  * source cohort, then an insert per carried cohort and per carried student.
  */
-export const advanceGrade = mutation({
+export const advanceGrade = eslAdminMutation({
 	args: {
 		fromYear: v.string(),
 		toYear: v.string(),
@@ -353,8 +353,6 @@ export const advanceGrade = mutation({
 		fromGrade: v.number()
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		if (!isValidSchoolYear(args.fromYear) || !isValidSchoolYear(args.toYear)) {
 			throw new Error('Both years must be in YYYY-YYYY form');
 		}
@@ -452,13 +450,12 @@ export const advanceGrade = mutation({
  * table size (ADR-0021). Free-Quota Impact: ~500 document reads, once per staged
  * file, which is why the parse itself happens in the browser instead.
  */
-export const rosterSnapshot = query({
+export const rosterSnapshot = eslStaffQuery({
 	args: {
 		year: v.string(),
 		grade: v.number()
 	},
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
 		if (!isValidSchoolYear(args.year))
 			throw new Error(`${args.year} is not a YYYY-YYYY school year`);
 		return await loadSnapshot(ctx, args.year, args.grade);
@@ -484,7 +481,7 @@ export const rosterSnapshot = query({
  * and per disable. Free-Quota Impact: ~500 document reads and up to
  * `MAX_STUDENTS_PER_IMPORT` writes per file, a few times a year.
  */
-export const applyRosterImport = mutation({
+export const applyRosterImport = eslAdminMutation({
 	args: {
 		year: v.string(),
 		grade: v.number(),
@@ -502,8 +499,6 @@ export const applyRosterImport = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		if (!isValidSchoolYear(args.year)) {
 			throw new Error(`${args.year} is not a YYYY-YYYY school year`);
 		}

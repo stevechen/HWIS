@@ -1,5 +1,5 @@
-import { query } from './_generated/server';
-import { authComponent, requireAdminForSensitiveOperation } from './auth';
+import { getAuthAdapter } from './auth';
+import { sensitiveAdminQuery } from './functions';
 
 type BetterAuthUser = {
 	_id?: string;
@@ -8,13 +8,10 @@ type BetterAuthUser = {
 	name?: string;
 };
 
-export const listAllBAUsers = query({
+export const listAllBAUsers = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 
 		const users = (await adapter.findMany({ model: 'user', where: [] })) as BetterAuthUser[];
 		return users.map((u) => ({

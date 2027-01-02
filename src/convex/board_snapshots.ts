@@ -1,4 +1,5 @@
-import { internalMutation, internalQuery, query } from './_generated/server';
+import { internalMutation, internalQuery } from './_generated/server';
+import { publicQuery } from './functions';
 import { v } from 'convex/values';
 import { internal } from './_generated/api';
 import type { MutationCtx, QueryCtx } from './_generated/server';
@@ -71,7 +72,7 @@ async function liveCategoryNames(ctx: QueryCtx): Promise<string[]> {
  * Free-Quota Impact: 1 indexed lookup on `displays.by_tokenHash` (or auth check) +
  * 1 indexed read on `leaderboard_snapshots.by_board` + bounded `.take(100)` on `point_categories`.
  */
-export const getHouseStats = query({
+export const getHouseStats = publicQuery({
 	args: { displayToken: v.optional(v.string()) },
 	handler: async (ctx, args): Promise<HousesStats> => {
 		await assertBoardViewer(ctx, args.displayToken);
@@ -85,7 +86,7 @@ export const getHouseStats = query({
  * Free-Quota Impact: 1 indexed lookup on `displays.by_tokenHash` (or auth check) +
  * 1 indexed read on `leaderboard_snapshots.by_board` + bounded `.take(100)` on `point_categories`.
  */
-export const getClassStats = query({
+export const getClassStats = publicQuery({
 	args: { displayToken: v.optional(v.string()) },
 	handler: async (ctx, args): Promise<ClassStats> => {
 		await assertBoardViewer(ctx, args.displayToken);
@@ -339,7 +340,7 @@ export type RecentActivityItem = {
  * Free-Quota Impact: 1 indexed take(10) on `evaluations.by_timestamp` + batch point-gets
  * for up to 10 students/categories + bounded `.take(100)` on `classes`.
  */
-export const getRecentActivity = query({
+export const getRecentActivity = publicQuery({
 	args: { displayToken: v.optional(v.string()) },
 	handler: async (ctx, args): Promise<RecentActivityItem[]> => {
 		await assertBoardViewer(ctx, args.displayToken);

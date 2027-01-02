@@ -1169,12 +1169,10 @@ export default defineConfig({
 			'e2e/.auth',
 			'**/.agents/',
 			'**/.claude/',
-			'**/.kilo/',
-			'**/.kilocode/',
 			'**/CLAUDE.md',
 			'**/skills-lock.json',
 			'**/plans/',
-			'convex',
+			'/convex',
 			'**/.convex/',
 			'src/convex/_generated/ai/',
 			'**/temp/',
@@ -1361,6 +1359,37 @@ export default defineConfig({
 				files: ['e2e/convex-client.ts', 'e2e/recovery-client.ts'],
 				rules: {
 					'hwis/no-test-sleep': 'off'
+				}
+			},
+			{
+				files: ['src/convex/**/*.ts'],
+				rules: {
+					'hwis/no-raw-convex-functions': 'error',
+					'hwis/no-unbounded-collect': 'error'
+				}
+			},
+			{
+				files: ['src/convex/functions.ts', 'src/convex/**/*.test.ts'],
+				rules: {
+					'hwis/no-raw-convex-functions': 'off'
+				}
+			},
+			{
+				files: [
+					'src/convex/**/*.test.ts',
+					'src/convex/backup.ts',
+					'src/convex/shared/backup_snapshot.ts',
+					'src/convex/shared/restore_plan.ts',
+					'src/convex/shared/migration_plan.ts',
+					'src/convex/testLifecycle.ts',
+					'src/convex/testE2E.ts',
+					'src/convex/testSetup.ts',
+					'src/convex/dataFactory.ts',
+					'src/convex/resetDb.ts',
+					'src/convex/testData/**/*.ts'
+				],
+				rules: {
+					'hwis/no-unbounded-collect': 'off'
 				}
 			}
 		],

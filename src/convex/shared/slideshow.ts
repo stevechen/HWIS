@@ -68,7 +68,7 @@ export function isLoopbackHost(hostname: string): boolean {
 	return (
 		host === 'localhost' ||
 		host.endsWith('.localhost') ||
-		/^127\./.test(host) ||
+		host.startsWith('127.') ||
 		host === '0.0.0.0' ||
 		host === '::1' ||
 		host === '[::1]' ||

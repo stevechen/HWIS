@@ -1,7 +1,7 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx, type QueryCtx } from '../_generated/server';
+import { eslAdminMutation, eslAdminQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslAdmin } from '../auth';
 
 const classTypeValidator = v.union(
 	v.literal('CLIL'),
@@ -480,7 +480,7 @@ async function resolveUser(ctx: MutationCtx, authId?: string): Promise<Doc<'user
 		.first();
 }
 
-export const exportClassroomPage = query({
+export const exportClassroomPage = eslAdminQuery({
 	args: {
 		semesterId: v.id('esl_semesters'),
 		table: classroomBackupTableValidator,
@@ -488,7 +488,6 @@ export const exportClassroomPage = query({
 		numItems: v.optional(v.number())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found.');
 
@@ -836,14 +835,14 @@ export const exportClassroomPage = query({
 	}
 });
 
-export const restoreClassroomBatch = mutation({
+export const restoreClassroomBatch = eslAdminMutation({
 	args: {
 		semesterId: v.id('esl_semesters'),
 		records: v.array(classroomBackupRecordValidator),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const viewer = await requireEslAdmin(ctx);
+		const viewer = ctx.user;
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found.');
 		if (args.records.length > 100) {

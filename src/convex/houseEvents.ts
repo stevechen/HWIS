@@ -1,6 +1,5 @@
-import { query, mutation } from './_generated/server';
+import { sensitiveAdminMutation, sensitiveAdminQuery } from './functions';
 import { v } from 'convex/values';
-import { requireAdminForSensitiveOperation } from './auth';
 import { requestBoardRefresh } from './board_rollups';
 
 const HOUSE_POINTS_SCHEMA = v.object({
@@ -10,11 +9,9 @@ const HOUSE_POINTS_SCHEMA = v.object({
 	Setna: v.optional(v.number())
 });
 
-export const list = query({
+export const list = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const events = await ctx.db
 			.query('house_events')
 			.withIndex('by_startDate', (q) => q)
@@ -24,19 +21,17 @@ export const list = query({
 	}
 });
 
-export const getById = query({
+export const getById = sensitiveAdminQuery({
 	args: {
 		id: v.id('house_events')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const event = await ctx.db.get(args.id);
 		return event ?? null;
 	}
 });
 
-export const create = mutation({
+export const create = sensitiveAdminMutation({
 	args: {
 		title: v.string(),
 		startDate: v.number(),
@@ -45,8 +40,6 @@ export const create = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		if (args.endDate < args.startDate) {
 			throw new Error('End date must be on or after the start date');
 		}
@@ -64,7 +57,7 @@ export const create = mutation({
 	}
 });
 
-export const update = mutation({
+export const update = sensitiveAdminMutation({
 	args: {
 		id: v.id('house_events'),
 		title: v.optional(v.string()),
@@ -73,8 +66,6 @@ export const update = mutation({
 		housePoints: v.optional(HOUSE_POINTS_SCHEMA)
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const event = await ctx.db.get(args.id);
 		if (!event) throw new Error('Event not found');
 
@@ -95,13 +86,11 @@ export const update = mutation({
 	}
 });
 
-export const remove = mutation({
+export const remove = sensitiveAdminMutation({
 	args: {
 		id: v.id('house_events')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const event = await ctx.db.get(args.id);
 		if (!event) throw new Error('Event not found');
 

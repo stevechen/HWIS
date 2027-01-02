@@ -1,12 +1,9 @@
-import { query, mutation } from './_generated/server';
+import { publicQuery, sensitiveAdminMutation, sensitiveInternationalStaffQuery } from './functions';
 import { v } from 'convex/values';
-import {
-	requireAdminForSensitiveOperation,
-	requireInternationalStaffForSensitiveOperation
-} from './auth';
+import { requireInternationalStaffForSensitiveOperation } from './auth';
 import { applyEvaluationDeltas, requestBoardRefresh } from './board_rollups';
 
-export const list = query({
+export const list = publicQuery({
 	args: {},
 	handler: async (ctx) => {
 		try {
@@ -22,12 +19,11 @@ export const list = query({
 	}
 });
 
-export const getEvaluationCount = query({
+export const getEvaluationCount = sensitiveInternationalStaffQuery({
 	args: {
 		categoryId: v.id('point_categories')
 	},
 	handler: async (ctx, args) => {
-		await requireInternationalStaffForSensitiveOperation(ctx);
 		const matches = await ctx.db
 			.query('evaluations')
 			.withIndex('by_categoryId', (q) => q.eq('categoryId', args.categoryId))
@@ -36,13 +32,11 @@ export const getEvaluationCount = query({
 	}
 });
 
-export const seed = mutation({
+export const seed = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
-		const existing = await ctx.db.query('point_categories').collect();
-		if (existing.length > 0) {
+		const existing = await ctx.db.query('point_categories').first();
+		if (existing) {
 			return;
 		}
 
@@ -161,7 +155,7 @@ export const seed = mutation({
 	}
 });
 
-export const create = mutation({
+export const create = sensitiveAdminMutation({
 	args: {
 		name: v.string(),
 		meritCriteria: v.optional(v.array(v.string())),
@@ -172,8 +166,6 @@ export const create = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const data: {
 			name: string;
 			meritCriteria?: string[];
@@ -202,7 +194,7 @@ export const create = mutation({
 	}
 });
 
-export const update = mutation({
+export const update = sensitiveAdminMutation({
 	args: {
 		id: v.id('point_categories'),
 		name: v.string(),
@@ -213,8 +205,6 @@ export const update = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const patchData: {
 			name: string;
 			meritCriteria?: string[];
@@ -239,17 +229,17 @@ export const update = mutation({
 	}
 });
 
-export const remove = mutation({
+export const remove = sensitiveAdminMutation({
 	args: {
 		id: v.id('point_categories')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const category = await ctx.db.get(args.id);
 		if (!category) throw new Error('Category not found');
 
 		// Cascade delete all evaluations with this categoryId
 		const relatedEvaluations = await ctx.db
+			// quota-ok: admin-only cascade delete indexed by categoryId
 			.query('evaluations')
 			.withIndex('by_categoryId', (q) => q.eq('categoryId', args.id))
 			.collect();
@@ -274,11 +264,10 @@ export const remove = mutation({
 });
 
 // Migration: Convert old string casAlignment to array format
-export const migrateCasAlignment = mutation({
+export const migrateCasAlignment = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
+		// quota-ok: admin one-off casAlignment migration on small point_categories table
 		const categories = await ctx.db.query('point_categories').collect();
 		const migrated: string[] = [];
 

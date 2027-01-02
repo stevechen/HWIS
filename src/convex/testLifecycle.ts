@@ -1,8 +1,8 @@
-import { mutation, query } from './_generated/server';
+import { sensitiveAdminMutation, sensitiveAdminQuery } from './functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import type { MutationCtx } from './_generated/server';
-import { authComponent, requireAdminForSensitiveOperation } from './auth';
+import { getAuthAdapter } from './auth';
 import { resolveDepartmentRoles } from './shared/authorization';
 import { resolveBackupDepartment } from './shared/backup_snapshot';
 import { weekStartOf } from './shared/evaluation_week';
@@ -407,13 +407,12 @@ async function deleteTestPerformerUser(teardown: TeardownContext) {
  * the ESL graph removed before users. A user holding roles in both departments
  * is shared state and survives every scope.
  */
-export const teardownByTag = mutation({
+export const teardownByTag = sensitiveAdminMutation({
 	args: {
 		scope: v.optional(SCOPE),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const scope = args.scope ?? 'all';
 		const e2eTag = args.e2eTag ?? getE2ETag();
 		const teardown: TeardownContext = {
@@ -1243,10 +1242,9 @@ async function deleteGamesSweep(teardown: TeardownContext) {
  * mirroring the per-tag order above. Backs the post-run cleanup job alongside
  * the legacy tables.
  */
-export const teardownAllTagged = mutation({
+export const teardownAllTagged = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const teardown: TeardownContext = {
 			ctx,
 			deleted: {},
@@ -1393,13 +1391,10 @@ export const teardownAllTagged = mutation({
  * Delete test users in both Better Auth (sessions/accounts first) and Convex,
  * always preserving the protected infrastructure users.
  */
-export const teardownTestUsers = mutation({
+export const teardownTestUsers = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 
 		const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as Array<{
 			id: string;
@@ -1462,12 +1457,11 @@ export const teardownTestUsers = mutation({
  * Delete backups created at or after `since`. Only affects test-created
  * backups — production backups outside the test window are untouched.
  */
-export const teardownBackupsByTimestamp = mutation({
+export const teardownBackupsByTimestamp = sensitiveAdminMutation({
 	args: {
 		since: v.number()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const backups = await ctx.db
 			.query('backups')
 			.withIndex('by_createdAt')
@@ -1489,10 +1483,9 @@ export const teardownBackupsByTimestamp = mutation({
  * Remove every house event (UI-created events carry no e2eTag, so tag-based
  * teardown cannot reach them).
  */
-export const teardownAllHouseEvents = mutation({
+export const teardownAllHouseEvents = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const events = await ctx.db.query('house_events').collect();
 		for (const event of events) {
 			await ctx.db.delete(event._id);
@@ -1514,12 +1507,11 @@ export const teardownAllHouseEvents = mutation({
  * positive direction too — that a row the UI created was *tagged* in the first
  * place, not merely that nothing tagged is left behind.
  */
-export const countBackupsByTag = query({
+export const countBackupsByTag = sensitiveAdminQuery({
 	args: {
 		e2eTag: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const tagged = await ctx.db
 			.query('backups')
 			.withIndex('by_e2eTag', (q) => q.eq('e2eTag', args.e2eTag))
@@ -1532,12 +1524,11 @@ export const countBackupsByTag = query({
  * Report how many rows still carry `e2eTag` per table. Returns empty once a
  * full teardown has completed.
  */
-export const verifyCleanTeardown = query({
+export const verifyCleanTeardown = sensitiveAdminQuery({
 	args: {
 		e2eTag: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const remaining: Record<string, number> = {};
 		const tables = [
 			'students',

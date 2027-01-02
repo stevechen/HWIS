@@ -1,7 +1,11 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import {
+	eslStaffMutation,
+	eslStaffQuery,
+	type AuthenticatedMutationCtx,
+	type AuthenticatedQueryCtx
+} from '../functions';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
-import { requireEslStaff } from '../auth';
 import { isValidEslDate } from '../shared/esl_dates';
 
 /**
@@ -20,7 +24,7 @@ import { isValidEslDate } from '../shared/esl_dates';
  */
 const MAX_NOTE_LENGTH = 10000;
 
-type NotesCtx = QueryCtx | MutationCtx;
+type NotesCtx = AuthenticatedQueryCtx | AuthenticatedMutationCtx;
 
 /**
  * The viewer, when they are active ESL staff and teach this class. Refuses
@@ -28,7 +32,7 @@ type NotesCtx = QueryCtx | MutationCtx;
  * stay visible only to their active owner.
  */
 async function requireAssignedTeacher(ctx: NotesCtx, classId: Id<'esl_classes'>) {
-	const viewer = await requireEslStaff(ctx);
+	const viewer = ctx.user;
 	const classRecord = await ctx.db.get(classId);
 	if (!classRecord) throw new Error('Class not found');
 	if (classRecord.teacherId !== viewer._id) {
@@ -48,7 +52,7 @@ function assertValidNoteDate(date: string) {
  * An absent row and a cleared box read identically, so the calendar's note
  * boxes degrade to empty while the query loads or when untouched.
  */
-export const get = query({
+export const get = eslStaffQuery({
 	args: {
 		classId: v.id('esl_classes'),
 		date: v.string()
@@ -71,7 +75,7 @@ export const get = query({
  * builds its `date → text` map from this in one read instead of one query
  * per card.
  */
-export const listByClass = query({
+export const listByClass = eslStaffQuery({
 	args: { classId: v.id('esl_classes') },
 	handler: async (ctx, args) => {
 		const { viewer } = await requireAssignedTeacher(ctx, args.classId);
@@ -92,7 +96,7 @@ export const listByClass = query({
  * text deletes the row, so clearing the box and deleting mean the same
  * thing and no empty rows accumulate.
  */
-export const upsert = mutation({
+export const upsert = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		date: v.string(),
@@ -137,7 +141,7 @@ export const upsert = mutation({
 });
 
 /** Remove the teacher's note for a meeting date; absent rows stay absent. */
-export const clear = mutation({
+export const clear = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		date: v.string()

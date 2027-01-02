@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach } from 'vite-plus/test';
 import { convexTest, modules, mockAuthUser } from './test.setup';
 import { api } from './_generated/api';
 import schema from './schema';
-import type { Id } from './_generated/dataModel';
 
 beforeEach(() => {
 	mockAuthUser({

@@ -1,10 +1,4 @@
-import {
-	internalMutation,
-	mutation,
-	query,
-	type MutationCtx,
-	type QueryCtx
-} from '../_generated/server';
+import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
 import { displayStaffName } from '../shared/staff_name';
@@ -20,8 +14,9 @@ import {
 	attachMediaRefs,
 	canEditSet,
 	releaseMediaRefsAndSweep,
-	requireGameAccess,
-	type GameAccess
+	type GameAccess,
+	gameMutation,
+	gameQuery
 } from './_auth';
 import {
 	gameGradeValidator,
@@ -136,7 +131,7 @@ function projectSetSummary(set: Doc<'game_sets'>, access: GameAccess, authorName
 	};
 }
 
-export const listMySets = query({
+export const listMySets = gameQuery({
 	args: {
 		search: v.optional(v.string()),
 		tag: v.optional(v.string()),
@@ -145,7 +140,7 @@ export const listMySets = query({
 		topic: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const rows = await ctx.db
 			.query('game_sets')
 			.withIndex('by_department_owner', (q) =>
@@ -162,7 +157,7 @@ export const listMySets = query({
 	}
 });
 
-export const listLibrarySets = query({
+export const listLibrarySets = gameQuery({
 	args: {
 		search: v.optional(v.string()),
 		tag: v.optional(v.string()),
@@ -171,7 +166,7 @@ export const listLibrarySets = query({
 		topic: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const rows = await ctx.db
 			.query('game_sets')
 			.withIndex('by_department_visibility', (q) =>
@@ -193,12 +188,12 @@ export const listLibrarySets = query({
 	}
 });
 
-export const getSetWithQuestions = query({
+export const getSetWithQuestions = gameQuery({
 	args: {
 		setId: v.id('game_sets')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const set = await assertCanReadSet(ctx, access, args.setId);
 		const owner = await ctx.db.get(set.ownerId);
 		const questions = await ctx.db
@@ -239,7 +234,7 @@ export const getSetWithQuestions = query({
 	}
 });
 
-export const createSet = mutation({
+export const createSet = gameMutation({
 	args: {
 		title: v.string(),
 		description: v.optional(v.string()),
@@ -252,7 +247,7 @@ export const createSet = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const meta = normalizeSetMetadata(args);
 		const now = Date.now();
 		return await ctx.db.insert('game_sets', {
@@ -274,7 +269,7 @@ export const createSet = mutation({
 	}
 });
 
-export const saveSetWithQuestions = mutation({
+export const saveSetWithQuestions = gameMutation({
 	args: {
 		setId: v.optional(v.id('game_sets')),
 		title: v.string(),
@@ -298,7 +293,7 @@ export const saveSetWithQuestions = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const meta = normalizeSetMetadata({
 			title: args.title,
 			description: args.description,
@@ -424,7 +419,7 @@ export const saveSetWithQuestions = mutation({
 	}
 });
 
-export const updateSet = mutation({
+export const updateSet = gameMutation({
 	args: {
 		setId: v.id('game_sets'),
 		title: v.optional(v.string()),
@@ -441,7 +436,7 @@ export const updateSet = mutation({
 		tags: v.optional(v.array(v.string()))
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const existing = await assertCanEditSet(ctx, access, args.setId);
 
 		const meta = normalizeSetMetadata(
@@ -470,14 +465,14 @@ export const updateSet = mutation({
 	}
 });
 
-export const duplicateSet = mutation({
+export const duplicateSet = gameMutation({
 	args: {
 		setId: v.id('game_sets'),
 		title: v.optional(v.string()),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const source = await assertCanReadSet(ctx, access, args.setId);
 		const sourceOwner = await ctx.db.get(source.ownerId);
 		const sourceQuestions = await ctx.db
@@ -532,12 +527,12 @@ export const duplicateSet = mutation({
 	}
 });
 
-export const deleteSet = mutation({
+export const deleteSet = gameMutation({
 	args: {
 		setId: v.id('game_sets')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const set = await assertCanEditSet(ctx, access, args.setId);
 		const questions = await ctx.db
 			.query('game_questions')
@@ -553,12 +548,12 @@ export const deleteSet = mutation({
 	}
 });
 
-export const exportSetJson = query({
+export const exportSetJson = gameQuery({
 	args: {
 		setId: v.id('game_sets')
 	},
 	handler: async (ctx, args) => {
-		const access = await requireGameAccess(ctx);
+		const access = ctx.gameAccess;
 		const set = await assertCanReadSet(ctx, access, args.setId);
 		const rows = await ctx.db
 			.query('game_questions')
@@ -601,6 +596,7 @@ export const exportSetJson = query({
 export const migrateLegacyG10BookTag = internalMutation({
 	args: {},
 	handler: async (ctx) => {
+		// quota-ok: internal one-off legacy G10 book tag migration
 		const sets = await ctx.db.query('game_sets').collect();
 		let updated = 0;
 		for (const set of sets) {

@@ -1,7 +1,7 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx, type QueryCtx } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Doc } from '../_generated/dataModel';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import { isValidEslDate, isValidSchoolYear } from '../shared/esl_dates';
 import { deriveEffectiveSemesterEnd } from '../shared/esl_events';
 import { normalizeEslCustomRooms } from '../shared/esl_rooms';
@@ -41,7 +41,7 @@ async function withDerivedEnd(
  *
  * cost: 1 uniqueness lookup on `by_year_term` + 1 insert.
  */
-export const create = mutation({
+export const create = eslAdminMutation({
 	args: {
 		year: v.string(),
 		term: termValidator,
@@ -51,8 +51,6 @@ export const create = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		if (!isValidSchoolYear(args.year)) {
 			throw new Error('Year must be in YYYY-YYYY form');
 		}
@@ -91,11 +89,9 @@ export const create = mutation({
  *
  * cost: 1 point read + 1 indexed take of the semester's events.
  */
-export const get = query({
+export const get = eslStaffQuery({
 	args: { semesterId: v.id('esl_semesters') },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const semester = await ctx.db.get(args.semesterId);
 		if (!semester) throw new Error('Semester not found');
 		return withDerivedEnd(ctx, semester);
@@ -106,12 +102,10 @@ export const get = query({
  * Remove a semester and its event rows. Classes and meetings belong to the
  * school year, so they intentionally remain intact.
  */
-export const remove = mutation({
+export const remove = eslAdminMutation({
 	args: { semesterId: v.id('esl_semesters') },
 	returns: v.object({ deletedEvents: v.number() }),
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const semester = await ctx.db.get(args.semesterId);
 		if (semester === null) throw new Error('Semester not found');
 		if (semester.term === 'S1') {
@@ -146,11 +140,9 @@ export const remove = mutation({
  * Free-Quota Impact: semesters are two rows a year; the per-semester reads
  * are the tens of events each holds.
  */
-export const list = query({
+export const list = eslStaffQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireEslStaff(ctx);
-
 		const semesters = await ctx.db
 			.query('esl_semesters')
 			.withIndex('by_year_term')

@@ -6,10 +6,8 @@
 import { isCommunicationLessonClassType, type EslClassType } from './esl_cohorts';
 import {
 	isValidEslDate,
-	isWeekendEslDate,
 	mondayOfWeekContaining,
 	nextEslDate,
-	previousEslDate,
 	shiftEslDate,
 	weekdayOfDate
 } from './esl_dates';

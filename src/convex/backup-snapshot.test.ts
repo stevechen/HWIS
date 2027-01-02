@@ -357,12 +357,11 @@ describe('department-scoped snapshots', () => {
 
 		const snapshot = await t.run((ctx) => buildSnapshot(ctx, 'international'));
 
-		expect(snapshot.users.map((u) => u.authId).sort()).toEqual([
-			'hybrid-admin',
-			'legacy-teacher',
-			'student-user',
-			'super-user'
-		]);
+		expect(
+			snapshot.users
+				.map((u) => u.authId)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['hybrid-admin', 'legacy-teacher', 'student-user', 'super-user']);
 	});
 
 	test('ESL snapshot includes every ESL table, including prefix-less teacher_notes', async () => {
@@ -436,11 +435,11 @@ describe('department-scoped snapshots', () => {
 
 		const snapshot = await t.run((ctx) => buildSnapshot(ctx, 'esl'));
 
-		expect(snapshot.users.map((u) => u.authId).sort()).toEqual([
-			'esl-teacher',
-			'hybrid-admin',
-			'super-user'
-		]);
+		expect(
+			snapshot.users
+				.map((u) => u.authId)
+				.sort((a, b) => ((a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0))
+		).toEqual(['esl-teacher', 'hybrid-admin', 'super-user']);
 	});
 
 	test('snapshots never include archive, auth, settings or cache tables', async () => {

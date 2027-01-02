@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vite-plus/test';
-import { convexTest, modules, createStudentWithClass, mockAuthUser, seedUser } from './test.setup';
+import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
+import { convexTest, modules, createStudentWithClass } from './test.setup';
 import { setTestAuthRole } from './testAuth';
 import { api } from './_generated/api';
 import schema from './schema';
-import type { Doc, Id } from './_generated/dataModel';
+import type { Id } from './_generated/dataModel';
 import type { FunctionReturnType } from 'convex/server';
 
 type ListPaginatedResult = FunctionReturnType<typeof api.students.listPaginated>;

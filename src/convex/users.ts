@@ -1,13 +1,20 @@
 import { v } from 'convex/values';
-import { query, mutation, internalMutation } from './_generated/server';
+import {
+	publicMutation,
+	publicQuery,
+	sensitiveAdminMutation,
+	sensitiveAdminQuery,
+	sensitiveSuperMutation
+} from './functions';
+import { internalMutation } from './_generated/server';
 import type { MutationCtx } from './_generated/server';
 import { verifyJWT } from 'better-auth/crypto';
 import {
 	requireAdminForSensitiveOperation,
 	requireSuperForSensitiveOperation,
 	getAuthenticatedUser,
-	authComponent,
-	attachNonAssignableEmails
+	attachNonAssignableEmails,
+	getAuthAdapter
 } from './auth';
 import { isStudentEmailAddress, resolveStudentFromEmail } from './shared/student';
 import {
@@ -48,6 +55,7 @@ function syncInternationalDepartmentRole(
 }
 
 async function invalidateUserSessions(ctx: MutationCtx, userId: Id<'users'>): Promise<void> {
+	// quota-ok: admin user deactivation session cleanup
 	const sessions = await ctx.db
 		.query('sessions')
 		.filter((q) => q.eq(q.field('userId'), userId))
@@ -73,7 +81,7 @@ function statusTimestampUpdates(
 	return {};
 }
 
-export const profile = query({
+export const profile = publicQuery({
 	args: {},
 	handler: async (ctx) => {
 		const authUser = await getAuthenticatedUser(ctx);
@@ -218,19 +226,15 @@ export const profile = query({
 	}
 });
 
-export const list = query({
+export const list = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const allUsers = await ctx.db.query('users').take(200);
 
 		// Enrich with email and avatar image from Better Auth (Google profile picture)
 		const baUserLookup: Record<string, { email?: string; image?: string | null }> = {};
 		try {
-			const adapter = await authComponent.adapter(ctx)({
-				user: { fields: undefined }
-			});
+			const adapter = await getAuthAdapter(ctx);
 			const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as BetterAuthUser[];
 			for (const u of baUsers) {
 				const entry = { email: u.email, image: u.image };
@@ -270,11 +274,9 @@ export const list = query({
  *
  * cost: 1 bounded users take + 1 Better Auth lookup per non-assignable email.
  */
-export const getTeachers = query({
+export const getTeachers = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const allUsers = await ctx.db.query('users').take(200);
 		const staff = await attachNonAssignableEmails(ctx, allUsers);
 		// Filter to eligible International staff only (exclude ESL-only staff and reserved non-assignable accounts)
@@ -292,10 +294,10 @@ export const getTeachers = query({
 	}
 });
 
-export const getPendingCount = query({
+export const getPendingCount = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
+		// quota-ok: admin-only pending user count on small users table
 		const users = await ctx.db.query('users').collect();
 		return users.filter(
 			(u) =>
@@ -307,10 +309,10 @@ export const getPendingCount = query({
 	}
 });
 
-export const normalizeStaffNames = mutation({
+export const normalizeStaffNames = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
+		// quota-ok: admin one-off staff name normalization
 		const users = await ctx.db.query('users').collect();
 		let updated = 0;
 		for (const user of users) {
@@ -325,7 +327,7 @@ export const normalizeStaffNames = mutation({
 	}
 });
 
-export const update = mutation({
+export const update = publicMutation({
 	args: {
 		id: v.id('users'),
 		role: v.optional(v.union(v.literal('super'), v.literal('admin'), v.literal('teacher'))),
@@ -406,12 +408,11 @@ export const update = mutation({
 	}
 });
 
-export const seedTestAdmin = mutation({
+export const seedTestAdmin = sensitiveAdminMutation({
 	args: {
 		userId: v.id('users')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const existing = await ctx.db.get(args.userId);
 		if (!existing) {
 			await ctx.db.insert('users', {
@@ -428,12 +429,11 @@ export const seedTestAdmin = mutation({
 	}
 });
 
-export const seedPendingUser = mutation({
+export const seedPendingUser = sensitiveAdminMutation({
 	args: {
 		name: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const name = args.name ?? 'Mock Pending Teacher';
 		const id = await ctx.db.insert('users', {
 			name,
@@ -445,7 +445,7 @@ export const seedPendingUser = mutation({
 	}
 });
 
-export const setRoleByEmail = mutation({
+export const setRoleByEmail = publicMutation({
 	args: {
 		email: v.string(),
 		role: v.optional(v.union(v.literal('super'), v.literal('admin'), v.literal('teacher'))),
@@ -483,7 +483,7 @@ export const setRoleByEmail = mutation({
 	}
 });
 
-export const setRoleByToken = mutation({
+export const setRoleByToken = publicMutation({
 	args: {
 		token: v.string(),
 		role: v.optional(v.union(v.literal('super'), v.literal('admin'), v.literal('teacher'))),
@@ -541,13 +541,11 @@ export const setRoleByToken = mutation({
 
 const FIVE_YEARS_MS = 5 * 365.25 * 24 * 60 * 60 * 1000;
 
-export const deleteUserAfter5Years = mutation({
+export const deleteUserAfter5Years = sensitiveSuperMutation({
 	args: {
 		userId: v.id('users')
 	},
 	handler: async (ctx, args) => {
-		await requireSuperForSensitiveOperation(ctx);
-
 		const user = await ctx.db.get(args.userId);
 		if (!user) throw new Error('User not found');
 
@@ -567,9 +565,7 @@ export const deleteUserAfter5Years = mutation({
 
 		if (user.authId) {
 			try {
-				const adapter = await authComponent.adapter(ctx)({
-					user: { fields: undefined }
-				});
+				const adapter = await getAuthAdapter(ctx);
 				const baUser = (await adapter.findMany({
 					model: 'user',
 					where: [{ field: 'email', value: user.authId }]
@@ -618,6 +614,7 @@ export const deleteUserAfter5Years = mutation({
 export const unassignNonAssignableTeachers = internalMutation({
 	args: {},
 	handler: async (ctx) => {
+		// quota-ok: internal one-off cleanup
 		const allUsers = await ctx.db.query('users').collect();
 		const enriched = await attachNonAssignableEmails(ctx, allUsers);
 		const targets = enriched.filter((u) => isNonAssignableEmail(u.email));

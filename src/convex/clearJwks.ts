@@ -1,14 +1,10 @@
-import { mutation } from './_generated/server';
-import { authComponent, requireAdminForSensitiveOperation } from './auth';
+import { getAuthAdapter } from './auth';
+import { sensitiveAdminMutation } from './functions';
 
-export const clearJwks = mutation({
+export const clearJwks = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 
 		const jwks = await adapter.findMany({
 			model: 'jwks',

@@ -1,4 +1,5 @@
-import { query, mutation, type MutationCtx } from './_generated/server';
+import { type MutationCtx } from './_generated/server';
+import { sensitiveAdminMutation, sensitiveAdminQuery } from './functions';
 import { v } from 'convex/values';
 import { attachNonAssignableEmails, requireAdminForSensitiveOperation } from './auth';
 import type { Id } from './_generated/dataModel';
@@ -30,14 +31,12 @@ async function assertAssignableHomeroomTeacher(
 	}
 }
 
-export const list = query({
+export const list = sensitiveAdminQuery({
 	args: {
 		grade: v.optional(v.number()),
 		includeStudents: v.optional(v.boolean())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		let classes;
 		if (args.grade !== undefined) {
 			classes = await ctx.db
@@ -49,8 +48,12 @@ export const list = query({
 		}
 
 		// Enrich with teacher names and student counts
-		const teacherIds = [...new Set(classes.map((c) => c.homeroomTeacherId).filter(Boolean))];
-		const teachers = await Promise.all(teacherIds.map((id) => (id ? ctx.db.get(id) : null)));
+		const teacherIds = [
+			...new Set(
+				classes.map((c) => c.homeroomTeacherId).filter((id): id is Id<'users'> => id !== undefined)
+			)
+		];
+		const teachers = await Promise.all(teacherIds.map((id) => ctx.db.get(id)));
 		const teacherMap = new Map(
 			teachers.filter(Boolean).map((t) => [t!._id, displayStaffName(t!.name)])
 		);
@@ -99,13 +102,11 @@ export const list = query({
 	}
 });
 
-export const getStudentCount = query({
+export const getStudentCount = sensitiveAdminQuery({
 	args: {
 		classId: v.id('classes')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const classRecord = await ctx.db.get(args.classId);
 		if (!classRecord) return { count: 0, classInfo: null };
 
@@ -125,13 +126,11 @@ export const getStudentCount = query({
 	}
 });
 
-export const getByGrade = query({
+export const getByGrade = sensitiveAdminQuery({
 	args: {
 		grade: v.number()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		return await ctx.db
 			.query('classes')
 			.withIndex('by_grade_class', (q) => q.eq('grade', args.grade))
@@ -139,14 +138,12 @@ export const getByGrade = query({
 	}
 });
 
-export const getByGradeAndClass = query({
+export const getByGradeAndClass = sensitiveAdminQuery({
 	args: {
 		grade: v.number(),
 		class: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		return await ctx.db
 			.query('classes')
 			.withIndex('by_grade_class', (q) => q.eq('grade', args.grade).eq('class', args.class))
@@ -154,13 +151,11 @@ export const getByGradeAndClass = query({
 	}
 });
 
-export const getByTeacher = query({
+export const getByTeacher = sensitiveAdminQuery({
 	args: {
 		teacherId: v.id('users')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const classRecord = await ctx.db
 			.query('classes')
 			.withIndex('by_teacher', (q) => q.eq('homeroomTeacherId', args.teacherId))
@@ -178,7 +173,7 @@ export const getByTeacher = query({
 	}
 });
 
-export const create = mutation({
+export const create = sensitiveAdminMutation({
 	args: {
 		grade: v.number(),
 		class: v.optional(v.string()), // Optional - if not provided, auto-increment
@@ -186,8 +181,6 @@ export const create = mutation({
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		if (args.grade < 7 || args.grade > 12) {
 			throw new Error('Grade must be between 7 and 12');
 		}
@@ -253,14 +246,12 @@ export const create = mutation({
 	}
 });
 
-export const update = mutation({
+export const update = sensitiveAdminMutation({
 	args: {
 		id: v.id('classes'),
 		homeroomTeacherId: v.optional(v.id('users'))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const existing = await ctx.db.get(args.id);
 		if (!existing) {
 			throw new Error('Class not found');
@@ -279,14 +270,12 @@ export const update = mutation({
 });
 
 // Rename a class and migrate all students to the new class name
-export const rename = mutation({
+export const rename = sensitiveAdminMutation({
 	args: {
 		id: v.id('classes'),
 		newClass: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const existing = await ctx.db.get(args.id);
 		if (!existing) {
 			throw new Error('Class not found');
@@ -315,13 +304,11 @@ export const rename = mutation({
 	}
 });
 
-export const remove = mutation({
+export const remove = sensitiveAdminMutation({
 	args: {
 		id: v.id('classes')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const classRecord = await ctx.db.get(args.id);
 		if (!classRecord) {
 			throw new Error('Class not found');
@@ -355,11 +342,9 @@ export const remove = mutation({
 	}
 });
 
-export const seedDefaultClasses = mutation({
+export const seedDefaultClasses = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const grades = GRADES;
 		const created = [];
 
@@ -406,13 +391,11 @@ export const seedDefaultClasses = mutation({
 	}
 });
 
-export const getById = query({
+export const getById = sensitiveAdminQuery({
 	args: {
 		id: v.id('classes')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const classRecord = await ctx.db.get(args.id);
 		if (!classRecord) return null;
 
@@ -431,13 +414,11 @@ export const getById = query({
 });
 
 // Assign a student to this class (for yearly migration or mid-year transfers)
-export const assignStudent = mutation({
+export const assignStudent = sensitiveAdminMutation({
 	args: {
 		studentId: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const student = await ctx.db.get(args.studentId);
 		if (!student) {
 			throw new Error('Student not found');
@@ -452,13 +433,11 @@ export const assignStudent = mutation({
 });
 
 // Get all students in a class (useful for checking class assignments)
-export const getStudents = query({
+export const getStudents = sensitiveAdminQuery({
 	args: {
 		id: v.id('classes')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const classRecord = await ctx.db.get(args.id);
 		if (!classRecord) return [];
 
@@ -473,14 +452,12 @@ export const getStudents = query({
 });
 
 // Move a student to a different class (same grade only)
-export const moveStudent = mutation({
+export const moveStudent = sensitiveAdminMutation({
 	args: {
 		studentId: v.id('students'),
 		targetClassId: v.id('classes')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		// Get student
 		const student = await ctx.db.get(args.studentId);
 		if (!student) {

@@ -319,8 +319,10 @@ export function assertHwisRestorePayload(payload: unknown): asserts payload is R
 	assertRestoreVersion(payload, HWIS_RESTORE_VERSIONS, 'International');
 	const payloadDepartment = (payload as { department?: unknown }).department;
 	if (payloadDepartment !== undefined && payloadDepartment !== 'international') {
+		const formattedDepartment =
+			typeof payloadDepartment === 'string' ? payloadDepartment : JSON.stringify(payloadDepartment);
 		throw new Error(
-			`Cannot restore a ${String(payloadDepartment)} backup into the International department`
+			`Cannot restore a ${formattedDepartment} backup into the International department`
 		);
 	}
 	for (const key of HWIS_REQUIRED_ARRAYS) requireArray(payload, key);
@@ -345,7 +347,7 @@ export function assertHwisRestorePayload(payload: unknown): asserts payload is R
 		const classId = typeof student.classId === 'string' ? student.classId : undefined;
 		if (!classId || !classIds.has(classId)) {
 			throw new Error(
-				`Class not found for student ${student.studentId ?? '(unknown)'}: ${classId ?? '(missing)'}`
+				`Class not found for student ${studentId ?? '(unknown)'}: ${classId ?? '(missing)'}`
 			);
 		}
 	}
@@ -367,7 +369,9 @@ export function assertEslRestorePayload(payload: unknown): asserts payload is Es
 	assertRestoreVersion(payload, ESL_RESTORE_VERSIONS, 'ESL');
 	const payloadDepartment = (payload as { department?: unknown }).department;
 	if (payloadDepartment !== undefined && payloadDepartment !== 'esl') {
-		throw new Error(`Cannot restore a ${String(payloadDepartment)} backup into the ESL department`);
+		const formattedDepartment =
+			typeof payloadDepartment === 'string' ? payloadDepartment : JSON.stringify(payloadDepartment);
+		throw new Error(`Cannot restore a ${formattedDepartment} backup into the ESL department`);
 	}
 	for (const key of ESL_REQUIRED_ARRAYS) requireArray(payload, key);
 	for (const key of ESL_OPTIONAL_ARRAYS) requireOptionalArray(payload, key);

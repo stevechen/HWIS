@@ -5,7 +5,7 @@
 
 import type { EslClassType } from './esl_cohorts';
 import { nextEslDate, previousEslDate, weekdayOfDate } from './esl_dates';
-import { ESL_PERIOD_NUMBERS, type EslDay } from './esl_timetable';
+import { type EslDay } from './esl_timetable';
 import {
 	ESL_START_SCHOOL_TITLE,
 	eventReachesClass,

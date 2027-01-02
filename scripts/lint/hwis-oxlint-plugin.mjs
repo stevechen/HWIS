@@ -618,6 +618,213 @@ const noAnchoredPopoverTwVarsRule = defineRule({
 const SLEEP_MESSAGE =
 	'Avoid waitForTimeout/setTimeout sleeps in tests. Use expect.element, vi.waitFor, expect.poll, flushSync + tick, vi.useFakeTimers(), or an explicit deferred barrier instead.';
 
+const HIGH_VOLUME_TABLES = new Set(['evaluations', 'audit_logs']);
+const QUOTA_OK_LINE_RE = /\/\/[^\S\r\n]*quota-ok[^\S\r\n]*:[^\S\r\n]*\S+/i;
+const QUOTA_OK_BLOCK_RE = /\/\*[\s\S]*?quota-ok[^\S\r\n]*:[^\S\r\n]*(?!\*\/)\S+[\s\S]*?\*\//i;
+
+/**
+ * @param {string} repoRelFile
+ * @param {string} specifier
+ * @param {string} importedName
+ * @param {boolean} isTypeOnly
+ * @param {string} [repoRoot]
+ * @returns {string | null}
+ */
+export function checkConvexServerImport(
+	repoRelFile,
+	specifier,
+	importedName,
+	isTypeOnly,
+	repoRoot = process.cwd()
+) {
+	if (!repoRelFile || !specifier || isTypeOnly || isTestFile(repoRelFile)) return null;
+	const relFile = toPosix(repoRelFile);
+	if (
+		!relFile.startsWith('src/convex/') ||
+		relFile === 'src/convex/functions.ts' ||
+		relFile.startsWith('src/convex/_generated/')
+	) {
+		return null;
+	}
+	if (!specifier.startsWith('.')) return null;
+	const target = resolveRelativeTarget(relFile, specifier, repoRoot);
+	if (
+		target !== 'src/convex/_generated/server' &&
+		target !== 'src/convex/_generated/server.ts' &&
+		target !== 'src/convex/_generated/server.js'
+	) {
+		return null;
+	}
+	if (importedName === 'query' || importedName === 'mutation') {
+		return `Convex file "${relFile}" must not import raw "${importedName}" from "${specifier}". Use a typed wrapper from src/convex/functions (e.g., eslStaffQuery, sensitiveAdminMutation, publicQuery) or src/convex/games/_auth (gameQuery/gameMutation).`;
+	}
+	return null;
+}
+
+/**
+ * @param {unknown} node
+ * @returns {{
+ *   isQueryCollect: boolean;
+ *   tableName: string | null;
+ *   hasWithIndex: boolean;
+ *   rootNode: { loc?: { start?: { line?: number } } } | null;
+ * }}
+ */
+export function analyzeCollectCall(node) {
+	const empty = { isQueryCollect: false, tableName: null, hasWithIndex: false, rootNode: null };
+	if (typeof node !== 'object' || node === null) return empty;
+	const call = /** @type {{ type?: string; callee?: unknown }} */ (node);
+	if (call.type !== 'CallExpression') return empty;
+	const callee =
+		/** @type {{ type?: string; computed?: boolean; property?: { type?: string; name?: string }; object?: unknown } | undefined} */ (
+			call.callee
+		);
+	if (
+		!callee ||
+		callee.type !== 'MemberExpression' ||
+		callee.computed ||
+		callee.property?.type !== 'Identifier' ||
+		callee.property.name !== 'collect'
+	) {
+		return empty;
+	}
+
+	let hasWithIndex = false;
+	let cur = callee.object;
+	while (typeof cur === 'object' && cur !== null) {
+		const curCall =
+			/** @type {{ type?: string; callee?: { type?: string; computed?: boolean; property?: { type?: string; name?: string }; object?: unknown }; arguments?: Array<{ type?: string; value?: unknown }>; loc?: { start?: { line?: number } } }} */ (
+				cur
+			);
+		if (curCall.type !== 'CallExpression' || !curCall.callee) break;
+		if (
+			curCall.callee.type !== 'MemberExpression' ||
+			curCall.callee.computed ||
+			curCall.callee.property?.type !== 'Identifier'
+		) {
+			break;
+		}
+		const method = curCall.callee.property.name;
+		if (method === 'withIndex' || method === 'withSearchIndex') {
+			hasWithIndex = true;
+		} else if (method === 'query') {
+			const firstArg = curCall.arguments?.[0];
+			const tableName =
+				firstArg && firstArg.type === 'Literal' && typeof firstArg.value === 'string'
+					? firstArg.value
+					: null;
+			return {
+				isQueryCollect: true,
+				tableName,
+				hasWithIndex,
+				rootNode: curCall
+			};
+		}
+		cur = curCall.callee.object;
+	}
+	return empty;
+}
+
+/**
+ * @param {string} sourceText
+ * @param {number} startLine
+ * @param {number} endLine
+ * @returns {boolean}
+ */
+export function hasQuotaOkAnnotation(sourceText, startLine, endLine) {
+	const lines = sourceText.split(/\r?\n/);
+	const from = Math.max(0, startLine - 4);
+	const to = Math.min(lines.length, Math.max(endLine, startLine));
+	const windowText = lines.slice(from, to).join('\n');
+	return QUOTA_OK_LINE_RE.test(windowText) || QUOTA_OK_BLOCK_RE.test(windowText);
+}
+
+const noRawConvexFunctionsRule = defineRule({
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Disallow importing raw query/mutation from _generated/server outside src/convex/functions.ts.'
+		}
+	},
+	create(context) {
+		const relFile = normalizeRepoRelativePath(context.filename);
+		return {
+			ImportDeclaration(node) {
+				if (node.importKind === 'type') return;
+				const source = node.source?.value;
+				if (typeof source !== 'string') return;
+				for (const spec of node.specifiers ?? []) {
+					if (spec.type !== 'ImportSpecifier') continue;
+					const importedName =
+						spec.imported?.type === 'Identifier'
+							? spec.imported.name
+							: String(spec.imported?.value ?? '');
+					const isTypeOnly = spec.importKind === 'type';
+					const error = checkConvexServerImport(relFile, source, importedName, isTypeOnly);
+					if (error) {
+						context.report({
+							node: /** @type {import('vite-plus/lint/plugins').ESTree.Node} */ (spec),
+							message: error
+						});
+					}
+				}
+			}
+		};
+	}
+});
+
+const noUnboundedCollectRule = defineRule({
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Enforce ADR-0021 by banning unbounded .collect() in publicQuery/publicMutation, on high-volume tables, or without an index.'
+		}
+	},
+	create(context) {
+		let publicDepth = 0;
+		/** @param {import('vite-plus/lint/plugins').ESTree.CallExpression} node */
+		function isPublicWrapperCall(node) {
+			return (
+				node.callee?.type === 'Identifier' &&
+				(node.callee.name === 'publicQuery' || node.callee.name === 'publicMutation')
+			);
+		}
+		return {
+			CallExpression(node) {
+				if (isPublicWrapperCall(node)) {
+					publicDepth++;
+				}
+				const info = analyzeCollectCall(node);
+				if (!info.isQueryCollect) return;
+				const startLine = info.rootNode?.loc?.start?.line ?? node.loc?.start?.line ?? 1;
+				const endLine = node.loc?.end?.line ?? startLine;
+				if (hasQuotaOkAnnotation(context.sourceCode.getText(), startLine, endLine)) return;
+
+				const inPublic = publicDepth > 0;
+				const isHighVolume = info.tableName !== null && HIGH_VOLUME_TABLES.has(info.tableName);
+				const isUnindexed = !info.hasWithIndex;
+				if (!inPublic && !isHighVolume && !isUnindexed) return;
+
+				const reasons = [];
+				if (inPublic) reasons.push('inside publicQuery/publicMutation');
+				if (isHighVolume) reasons.push(`on high-volume table "${info.tableName}"`);
+				if (isUnindexed) reasons.push('without .withIndex()/.withSearchIndex()');
+				context.report({
+					node,
+					message: `Unbounded .collect() ${reasons.join(' and ')} violates ADR-0021. Prefer .take(N) under an index, .paginate(), or add "// quota-ok: <reason>" directly above the query.`
+				});
+			},
+			'CallExpression:exit'(node) {
+				if (isPublicWrapperCall(node)) {
+					publicDepth--;
+				}
+			}
+		};
+	}
+});
+
 const noTestSleepRule = defineRule({
 	meta: {
 		type: 'problem',
@@ -665,7 +872,9 @@ const plugin = definePlugin({
 		'require-script-lang-ts': requireScriptLangTsRule,
 		'prefer-size-utility': preferSizeUtilityRule,
 		'no-anchored-popover-tw-vars': noAnchoredPopoverTwVarsRule,
-		'no-test-sleep': noTestSleepRule
+		'no-test-sleep': noTestSleepRule,
+		'no-raw-convex-functions': noRawConvexFunctionsRule,
+		'no-unbounded-collect': noUnboundedCollectRule
 	}
 });
 

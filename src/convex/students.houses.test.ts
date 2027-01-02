@@ -4,7 +4,7 @@ import { api } from './_generated/api';
 import schema from './schema';
 import type { Id } from './_generated/dataModel';
 
-const invalidId = 'non-existent-id' as unknown as Id<'students'>;
+const _invalidId = 'non-existent-id' as unknown as Id<'students'>;
 
 // Type for getHouseStats query result
 type HouseStatsData = {

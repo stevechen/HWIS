@@ -1,6 +1,7 @@
-import { query, mutation, type QueryCtx } from './_generated/server';
+import { type QueryCtx } from './_generated/server';
+import { publicQuery, sensitiveAdminMutation, sensitiveAdminQuery } from './functions';
 import { v } from 'convex/values';
-import { requireAdminForSensitiveOperation, getAuthenticatedUser } from './auth';
+import { getAuthenticatedUser } from './auth';
 import { isAdmin, isSuper } from './shared/authorization';
 import { countClassesByGrade, getDisplayName } from './shared/class_roster';
 import type { Doc, Id } from './_generated/dataModel';
@@ -83,7 +84,7 @@ function getAuditActionDetails(log: {
 	return null;
 }
 
-export const list = query({
+export const list = publicQuery({
 	args: {
 		limit: v.optional(v.number()),
 		action: v.optional(v.string()),
@@ -209,7 +210,7 @@ export const list = query({
 		const classMap = new Map(
 			classDocs.filter((c): c is NonNullable<typeof c> => c != null).map((c) => [c._id, c])
 		);
-		const gradeCounts = countClassesByGrade(await ctx.db.query('classes').collect());
+		const gradeCounts = countClassesByGrade(await ctx.db.query('classes').take(100));
 
 		// --- Build results using batched maps ---
 		const results: Array<
@@ -329,9 +330,9 @@ export const list = query({
 	}
 });
 
-export const debugList = query({
+export const debugList = sensitiveAdminQuery({
+	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const logs = await ctx.db.query('audit_logs').withIndex('by_timestamp').order('desc').take(20);
 
 		// Also check for test_admin user
@@ -340,6 +341,7 @@ export const debugList = query({
 			.withIndex('by_authId', (q) => q.eq('authId', 'test-token-admin-mock'))
 			.first();
 
+		// quota-ok: admin debug query on small users table
 		const allUsers = await ctx.db.query('users').collect();
 
 		return {
@@ -352,9 +354,10 @@ export const debugList = query({
 	}
 });
 
-export const seed = mutation({
+export const seed = sensitiveAdminMutation({
+	args: {},
 	handler: async (ctx) => {
-		const dbUser = await requireAdminForSensitiveOperation(ctx);
+		const dbUser = ctx.user;
 
 		if (!isSuper(dbUser)) {
 			throw new Error('Unauthorized');

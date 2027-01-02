@@ -67,8 +67,11 @@ const LETTER_INDEX: Record<string, number> = {
 
 function cellToString(value: unknown): string {
 	if (value === null || value === undefined) return '';
-	if (typeof value === 'number' && Number.isFinite(value)) return String(value).trim();
-	return String(value).trim();
+	if (typeof value === 'string') return value.trim();
+	if (typeof value === 'number') return Number.isFinite(value) ? String(value).trim() : '';
+	if (typeof value === 'boolean') return String(value);
+	if (value instanceof Date) return value.toISOString();
+	return JSON.stringify(value) ?? '';
 }
 
 function isRowEffectivelyEmpty(row: readonly unknown[], startCol = 0): boolean {

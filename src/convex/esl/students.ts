@@ -1,7 +1,7 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx, type QueryCtx } from '../_generated/server';
+import { eslAdminMutation, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
-import { requireEslAdmin, requireEslStaff } from '../auth';
 import {
 	chineseClassCode,
 	cohortEnrollmentBlocker,
@@ -64,15 +64,13 @@ function storedChineseClass(raw: string, grade: number): string {
  * cost: 1 indexed take of the cohort roster. Free-Quota Impact: bounded by one
  * cohort (tens of students), read through `by_cohortId`.
  */
-export const listByCohort = query({
+export const listByCohort = eslStaffQuery({
 	args: {
 		cohortId: v.id('esl_cohorts'),
 		includeDisabled: v.optional(v.boolean()),
 		search: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const students = await ctx.db
 			.query('esl_students')
 			.withIndex('by_cohortId', (q) => q.eq('cohortId', args.cohortId))
@@ -95,20 +93,17 @@ export const listByCohort = query({
 });
 
 /** A single ESL student. cost: 1 point read. */
-export const getById = query({
+export const getById = eslStaffQuery({
 	args: { id: v.id('esl_students') },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
 		return await ctx.db.get(args.id);
 	}
 });
 
 /** Look up an ESL student by school ID across cohorts. cost: 1 indexed first(). */
-export const getBySchoolStudentId = query({
+export const getBySchoolStudentId = eslStaffQuery({
 	args: { schoolStudentId: v.string() },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		return await ctx.db
 			.query('esl_students')
 			.withIndex('by_schoolStudentId', (q) => q.eq('schoolStudentId', args.schoolStudentId))
@@ -139,13 +134,12 @@ async function findEnrolled(
  *
  * cost: 2 point reads + 1 indexed duplicate lookup + 1 insert.
  */
-export const create = mutation({
+export const create = eslAdminMutation({
 	args: {
 		cohortId: v.id('esl_cohorts'),
 		...studentArgs
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
 		assertValidStudent(args);
 
 		const cohort = await ctx.db.get(args.cohortId);
@@ -193,14 +187,12 @@ export const create = mutation({
  * cost: 1 point read + 1 indexed roster read + K inserts, where K is the
  * accepted batch size (capped below to stay within mutation limits).
  */
-export const bulkImport = mutation({
+export const bulkImport = eslAdminMutation({
 	args: {
 		cohortId: v.id('esl_cohorts'),
 		students: v.array(v.object(studentArgs))
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const cohort = await ctx.db.get(args.cohortId);
 		if (!cohort) throw new Error('Cohort not found');
 		const blocker = cohortEnrollmentBlocker(cohort.status);
@@ -294,7 +286,7 @@ export const bulkImport = mutation({
  *
  * cost: 1 point read + 1 patch.
  */
-export const updateStatus = mutation({
+export const updateStatus = eslAdminMutation({
 	args: {
 		id: v.id('esl_students'),
 		status: v.union(v.literal('active'), v.literal('disabled')),
@@ -302,8 +294,6 @@ export const updateStatus = mutation({
 		effectiveAt: v.optional(v.number())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const student = await ctx.db.get(args.id);
 		if (!student) throw new Error('Student not found');
 
@@ -322,13 +312,12 @@ export const updateStatus = mutation({
 });
 
 /** Correct a student's name, school ID, or homeroom. cost: 1 point read + 1 patch. */
-export const update = mutation({
+export const update = eslAdminMutation({
 	args: {
 		id: v.id('esl_students'),
 		...studentArgs
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
 		assertValidStudent(args);
 
 		const student = await ctx.db.get(args.id);

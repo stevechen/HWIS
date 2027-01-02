@@ -1,7 +1,8 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx, type QueryCtx } from '../_generated/server';
+import { eslAdminMutation, eslAdminQuery, eslStaffQuery } from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { attachNonAssignableEmails, requireEslAdmin, requireEslStaff } from '../auth';
+import { attachNonAssignableEmails } from '../auth';
 import { canTeachEslClass, isNonAssignableEmail } from '../shared/authorization';
 import { displayStaffName } from '../shared/staff_name';
 import { cohortHomeroomSet, findBandCohorts, findBandCohortsWithHomerooms } from './bands';
@@ -111,11 +112,9 @@ async function enrich(ctx: QueryCtx, classes: Doc<'esl_classes'>[]): Promise<Enr
  * cost: 1 indexed take of N assigned classes + 1 batch get of their cohorts
  * and teachers. Free-Quota Impact: N is one teacher's caseload, not table size.
  */
-export const listByTeacher = query({
+export const listByTeacher = eslStaffQuery({
 	args: { teacherId: v.id('users') },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const classes = await ctx.db
 			.query('esl_classes')
 			.withIndex('by_teacherId', (q) => q.eq('teacherId', args.teacherId))
@@ -127,11 +126,9 @@ export const listByTeacher = query({
 });
 
 /** The classes attached to a cohort. cost: 1 indexed read + batched teacher names. */
-export const listByCohort = query({
+export const listByCohort = eslStaffQuery({
 	args: { cohortId: v.id('esl_cohorts') },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const classes = await ctx.db
 			.query('esl_classes')
 			.withIndex('by_cohortId', (q) => q.eq('cohortId', args.cohortId))
@@ -150,14 +147,12 @@ export const listByCohort = query({
  *
  * cost: 2 point reads + 1 indexed take of the cohort roster.
  */
-export const getRoster = query({
+export const getRoster = eslStaffQuery({
 	args: {
 		classId: v.id('esl_classes'),
 		includeDisabled: v.optional(v.boolean())
 	},
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const classRecord = await ctx.db.get(args.classId);
 		if (!classRecord) throw new Error('Class not found');
 
@@ -234,14 +229,12 @@ async function gateTeacherChange(
 	if (problems.length > 0) throw new Error(describeRefusal(problems));
 }
 
-export const assignTeacher = mutation({
+export const assignTeacher = eslAdminMutation({
 	args: {
 		id: v.id('esl_classes'),
 		teacherId: v.optional(v.id('users'))
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const classRecord = await ctx.db.get(args.id);
 		if (!classRecord) throw new Error('Class not found');
 
@@ -411,11 +404,9 @@ function describeRefusal(problems: readonly EslScheduleProblemDetail[]): string 
  * 1 indexed take per class's meetings. Free-Quota Impact: the year's class and
  * meeting counts (hundreds), not the table sizes — bounded by one year.
  */
-export const listScheduleByYear = query({
+export const listScheduleByYear = eslStaffQuery({
 	args: { year: v.string() },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		// Every cohort in the year, archived ones included. They are *not* dropped
 		// here: the page renders an archived cohort's cards from this query's rows
 		// too, and dropping them left those cards with no schedule at all — reading
@@ -832,14 +823,12 @@ async function writeMirrorGroup(
 	}
 }
 
-export const setStatus = mutation({
+export const setStatus = eslAdminMutation({
 	args: {
 		id: v.id('esl_classes'),
 		status: v.union(v.literal('active'), v.literal('archived'))
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const classRecord = await ctx.db.get(args.id);
 		if (!classRecord) throw new Error('Class not found');
 
@@ -904,7 +893,7 @@ async function findGrade10PartnerCohort(
  * classes, 1 per class's meetings, then 1 indexed read of the class's own
  * meetings and one delete plus one insert per meeting.
  */
-export const setSchedule = mutation({
+export const setSchedule = eslAdminMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		year: v.string(),
@@ -921,8 +910,6 @@ export const setSchedule = mutation({
 		room: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const classRecord = await ctx.db.get(args.classId);
 		if (!classRecord) throw new Error('Class not found');
 
@@ -1053,11 +1040,9 @@ export const setSchedule = mutation({
  * cost: 1 point read of the cohort + 1 indexed cohort-range read and one
  * indexed roster take per cohort for G7–G9, or one roster take otherwise.
  */
-export const listRoomSuggestions = query({
+export const listRoomSuggestions = eslStaffQuery({
 	args: { cohortId: v.id('esl_cohorts') },
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
-
 		const cohort = await ctx.db.get(args.cohortId);
 		if (!cohort) throw new Error('Cohort not found');
 
@@ -1086,7 +1071,7 @@ export const listRoomSuggestions = query({
  * cost: one mirror resolution plus one neighbour pass — the same order as the
  * `setSchedule` write. Bounded by one grade of one year.
  */
-export const listScheduleMirrors = query({
+export const listScheduleMirrors = eslAdminQuery({
 	args: {
 		classId: v.id('esl_classes'),
 		year: v.string(),
@@ -1094,8 +1079,6 @@ export const listScheduleMirrors = query({
 		room: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		await requireEslAdmin(ctx);
-
 		const classRecord = await ctx.db.get(args.classId);
 		if (!classRecord) throw new Error('Class not found');
 

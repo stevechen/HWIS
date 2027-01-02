@@ -1,6 +1,6 @@
-import { mutation } from './_generated/server';
 import { v } from 'convex/values';
-import { authComponent, requireAdminForSensitiveOperation } from './auth';
+import { sensitiveAdminMutation } from './functions';
+import { getAuthAdapter } from './auth';
 import { normalizeStaffName } from './shared/staff_name';
 
 type BetterAuthUser = {
@@ -10,18 +10,15 @@ type BetterAuthUser = {
 	name?: string;
 };
 
-export const createUserByEmail = mutation({
+export const createUserByEmail = sensitiveAdminMutation({
 	args: {
 		email: v.string(),
 		role: v.optional(v.union(v.literal('super'), v.literal('admin'), v.literal('teacher'))),
 		status: v.optional(v.union(v.literal('pending'), v.literal('active')))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		// Find the Better Auth user by email
-		const adapter = await authComponent.adapter(ctx)({
-			user: { fields: undefined }
-		});
+		const adapter = await getAuthAdapter(ctx);
 
 		const baUsers = (await adapter.findMany({ model: 'user', where: [] })) as BetterAuthUser[];
 		const baUser = baUsers.find((u) => u.email === args.email);

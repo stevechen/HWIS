@@ -1,6 +1,6 @@
-import { query, mutation, internalMutation } from './_generated/server';
+import { internalMutation } from './_generated/server';
+import { publicQuery, sensitiveAdminMutation, sensitiveAdminQuery } from './functions';
 import { v } from 'convex/values';
-import { requireAdminForSensitiveOperation } from './auth';
 import type { DataModel } from './_generated/dataModel';
 import type { GenericDatabaseReader, GenericDatabaseWriter } from 'convex/server';
 
@@ -130,10 +130,9 @@ async function writeThumbnail(
 	await db.insert('leaderboard_thumbnails', { board, theme, url, updatedAt });
 }
 
-export const list = query({
+export const list = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const configs: LeaderboardConfig[] = [];
 		for (const board of BOARDS) {
 			const stored = await readStoredConfig(ctx.db, board);
@@ -143,7 +142,7 @@ export const list = query({
 	}
 });
 
-export const getPublicConfig = query({
+export const getPublicConfig = publicQuery({
 	args: { board: boardValidator },
 	handler: async (ctx, args) => {
 		// Board flags only — the live TV boards subscribe to this query, so the
@@ -152,7 +151,7 @@ export const getPublicConfig = query({
 	}
 });
 
-export const update = mutation({
+export const update = sensitiveAdminMutation({
 	args: {
 		board: boardValidator,
 		enabled: v.optional(v.boolean()),
@@ -166,7 +165,6 @@ export const update = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const current = await ctx.db
 			.query('settings')
 			.withIndex('by_key', (q) => q.eq('key', settingsKey(args.board)))

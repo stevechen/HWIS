@@ -1,10 +1,13 @@
-import { query, mutation } from './_generated/server';
+import {
+	publicQuery,
+	sensitiveAdminMutation,
+	sensitiveAdminQuery,
+	sensitiveSuperQuery
+} from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator } from 'convex/server';
 import type { Id, Doc } from './_generated/dataModel';
 import {
-	requireAdminForSensitiveOperation,
-	requireSuperForSensitiveOperation,
 	getAuthenticatedUser,
 	isStudentEmail,
 	isTestRuntime,
@@ -69,7 +72,7 @@ async function getOrCreateClass(
 	});
 }
 
-export const list = query({
+export const list = publicQuery({
 	args: {
 		search: v.optional(v.string()),
 		status: v.optional(v.union(v.literal('Enrolled'), v.literal('Not Enrolled'))),
@@ -155,7 +158,7 @@ export const list = query({
 	}
 });
 
-export const listPaginated = query({
+export const listPaginated = sensitiveAdminQuery({
 	args: {
 		paginationOpts: paginationOptsValidator,
 		search: v.optional(v.string()),
@@ -181,8 +184,6 @@ export const listPaginated = query({
 		sortDirection: v.union(v.literal('asc'), v.literal('desc'))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		// Index path (single implementation, no legacy fallback).
 		return await listPaginatedIndexed(ctx, args);
 	}
@@ -192,11 +193,9 @@ export const listPaginated = query({
  * Super-only system status: row counts and environment flags. Cheap — safe to
  * call on every page load.
  */
-export const getSystemStatus = query({
+export const getSystemStatus = sensitiveSuperQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireSuperForSensitiveOperation(ctx);
-
 		const environment = {
 			deployment: getEnvValue('CONVEX_DEPLOYMENT') ?? 'unknown',
 			isProd: isProdDeployment,
@@ -285,6 +284,7 @@ async function listPaginatedIndexed(
 	// candidate set; post-filters (search, grade, house unassigned) and pagination
 	// must run over the entire candidate set, so we must NOT truncate here.
 	if (!indexUsed) {
+		// quota-ok: full candidate set required for post-filter pagination
 		students = await ctx.db.query('students').collect();
 	}
 
@@ -386,7 +386,7 @@ async function listPaginatedIndexed(
 	return result;
 }
 
-export const create = mutation({
+export const create = sensitiveAdminMutation({
 	args: {
 		englishName: v.string(),
 		chineseName: v.string(),
@@ -401,8 +401,6 @@ export const create = mutation({
 		upsert: v.optional(v.boolean())
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		validateStudentId(args.studentId);
 
 		const className = args.class || 'default';
@@ -443,7 +441,7 @@ export const create = mutation({
 	}
 });
 
-export const update = mutation({
+export const update = sensitiveAdminMutation({
 	args: {
 		id: v.id('students'),
 		englishName: v.string(),
@@ -458,8 +456,6 @@ export const update = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		validateStudentId(args.studentId);
 
 		const className = args.class || 'default';
@@ -499,12 +495,11 @@ export const update = mutation({
 	}
 });
 
-export const remove = mutation({
+export const remove = sensitiveAdminMutation({
 	args: {
 		id: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const evaluations = await ctx.db
 			.query('evaluations')
 			.withIndex('by_studentId', (q) => q.eq('studentId', args.id))
@@ -519,16 +514,16 @@ export const remove = mutation({
 	}
 });
 
-export const removeWithCascade = mutation({
+export const removeWithCascade = sensitiveAdminMutation({
 	args: {
 		id: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const student = await ctx.db.get(args.id);
 		if (!student) throw new Error('Student not found');
 
 		const evaluations = await ctx.db
+			// quota-ok: admin-only cascade delete indexed by studentId
 			.query('evaluations')
 			.withIndex('by_studentId', (q) => q.eq('studentId', args.id))
 			.collect();
@@ -547,19 +542,18 @@ export const removeWithCascade = mutation({
 	}
 });
 
-export const changeStatus = mutation({
+export const changeStatus = sensitiveAdminMutation({
 	args: {
 		id: v.id('students'),
 		status: v.union(v.literal('Enrolled'), v.literal('Not Enrolled'))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		await ctx.db.patch(args.id, { status: args.status });
 		await requestBoardRefresh(ctx);
 	}
 });
 
-export const importFromExcel = mutation({
+export const importFromExcel = sensitiveAdminMutation({
 	args: {
 		students: v.array(
 			v.object({
@@ -582,7 +576,6 @@ export const importFromExcel = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const results = [];
 
 		for (const student of args.students) {
@@ -631,10 +624,9 @@ export const importFromExcel = mutation({
 	}
 });
 
-export const seed = mutation({
+export const seed = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const existing = await ctx.db.query('students').first();
 		if (existing) return { message: 'Students already seeded', count: 0 };
 
@@ -716,13 +708,11 @@ export const seed = mutation({
 	}
 });
 
-export const getById = query({
+export const getById = sensitiveAdminQuery({
 	args: {
 		id: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const student = await ctx.db.get(args.id);
 		if (!student) return null;
 
@@ -736,13 +726,11 @@ export const getById = query({
 });
 
 // Get student by studentId code (used for student authentication)
-export const getByStudentId = query({
+export const getByStudentId = sensitiveAdminQuery({
 	args: {
 		studentId: v.string()
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const student = await ctx.db
 			.query('students')
 			.withIndex('by_studentId', (q) => q.eq('studentId', args.studentId))
@@ -752,14 +740,12 @@ export const getByStudentId = query({
 	}
 });
 
-export const checkStudentIdExists = query({
+export const checkStudentIdExists = sensitiveAdminQuery({
 	args: {
 		studentId: v.string(),
 		excludeId: v.optional(v.id('students'))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		try {
 			validateStudentId(args.studentId);
 		} catch {
@@ -775,13 +761,11 @@ export const checkStudentIdExists = query({
 	}
 });
 
-export const checkStudentHasEvaluations = query({
+export const checkStudentHasEvaluations = sensitiveAdminQuery({
 	args: {
 		id: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const evaluations = await ctx.db
 			.query('evaluations')
 			.withIndex('by_studentId', (q) => q.eq('studentId', args.id))
@@ -794,18 +778,17 @@ export const checkStudentHasEvaluations = query({
 	}
 });
 
-export const disableStudent = mutation({
+export const disableStudent = sensitiveAdminMutation({
 	args: {
 		id: v.id('students')
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		await ctx.db.patch(args.id, { status: 'Not Enrolled' });
 		await requestBoardRefresh(ctx);
 	}
 });
 
-export const bulkImportWithDuplicateCheck = mutation({
+export const bulkImportWithDuplicateCheck = sensitiveAdminMutation({
 	args: {
 		students: v.array(
 			v.object({
@@ -829,7 +812,6 @@ export const bulkImportWithDuplicateCheck = mutation({
 		mode: v.union(v.literal('halt'), v.literal('skip'), v.literal('update'))
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
 		const results = {
 			created: [] as string[],
 			updated: [] as string[],
@@ -972,11 +954,9 @@ export const bulkImportWithDuplicateCheck = mutation({
 });
 
 // House management exports
-export const listByHouse = query({
+export const listByHouse = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const students = await ctx.db.query('students').take(500);
 
 		// Enrich with class info
@@ -987,7 +967,7 @@ export const listByHouse = query({
 		];
 		const classRecords = await Promise.all(classIds.map((id) => ctx.db.get(id)));
 		const classMap = new Map(classRecords.filter(Boolean).map((c) => [c!._id, c!]));
-		const gradeCounts = countClassesByGrade(await ctx.db.query('classes').collect());
+		const gradeCounts = countClassesByGrade(await ctx.db.query('classes').take(100));
 
 		const studentsWithClass = students.map((s) => {
 			const classInfo = s.classId ? classMap.get(s.classId) || null : null;
@@ -1036,7 +1016,7 @@ export const listByHouse = query({
 	}
 });
 
-export const bulkAssignHouses = mutation({
+export const bulkAssignHouses = sensitiveAdminMutation({
 	args: {
 		assignments: v.array(
 			v.object({
@@ -1051,8 +1031,6 @@ export const bulkAssignHouses = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const allStudents = await ctx.db.query('students').take(500);
 		const studentsByName = new Map<string, (typeof allStudents)[number]>();
 		for (const s of allStudents) {
@@ -1080,7 +1058,7 @@ export const bulkAssignHouses = mutation({
 	}
 });
 
-export const assignHouse = mutation({
+export const assignHouse = sensitiveAdminMutation({
 	args: {
 		studentId: v.id('students'),
 		house: v.optional(
@@ -1088,8 +1066,6 @@ export const assignHouse = mutation({
 		)
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const student = await ctx.db.get(args.studentId);
 		if (!student) throw new Error('Student not found');
 
@@ -1115,6 +1091,7 @@ export async function fetchHouseStats(ctx: QueryCtx): Promise<HousesStats> {
 		)
 	);
 	const [evaluations, houseEvents, categories] = await Promise.all([
+		// quota-ok: admin stats and cold-deploy snapshot fallback (ADR-0021)
 		ctx.db.query('evaluations').collect(),
 		ctx.db.query('house_events').take(200),
 		ctx.db.query('point_categories').take(100)
@@ -1128,10 +1105,9 @@ export async function fetchHouseStats(ctx: QueryCtx): Promise<HousesStats> {
 	});
 }
 
-export const getHouseStats = query({
+export const getHouseStats = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		return fetchHouseStats(ctx);
 	}
 });
@@ -1202,6 +1178,7 @@ export async function fetchClassStats(ctx: QueryCtx): Promise<ClassStats> {
 			.query('students')
 			.withIndex('by_status', (q) => q.eq('status', 'Enrolled'))
 			.collect(),
+		// quota-ok: admin stats and cold-deploy snapshot fallback (ADR-0021)
 		ctx.db.query('evaluations').collect()
 	]);
 
@@ -1213,10 +1190,9 @@ export async function fetchClassStats(ctx: QueryCtx): Promise<ClassStats> {
 	});
 }
 
-export const getClassStats = query({
+export const getClassStats = sensitiveAdminQuery({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
 		return fetchClassStats(ctx);
 	}
 });

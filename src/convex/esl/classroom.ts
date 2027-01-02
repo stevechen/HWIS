@@ -1,7 +1,12 @@
-import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { type MutationCtx } from '../_generated/server';
+import {
+	eslStaffMutation,
+	eslStaffQuery,
+	type AuthenticatedMutationCtx,
+	type AuthenticatedQueryCtx
+} from '../functions';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
-import { requireEslStaff } from '../auth';
 import { isEslAdmin } from '../shared/authorization';
 import { isValidEslDate, nextEslDate } from '../shared/esl_dates';
 import {
@@ -62,13 +67,13 @@ import {
 import { eslPeriodTimes, type EslDay } from '../shared/esl_timetable';
 import { displayStaffName } from '../shared/staff_name';
 
-type Ctx = QueryCtx | MutationCtx;
+type Ctx = AuthenticatedQueryCtx | AuthenticatedMutationCtx;
 async function requireAssignedTeacherOrEslAdmin(
 	ctx: Ctx,
 	classId: Id<'esl_classes'>,
 	options: { allowArchived?: boolean } = {}
 ) {
-	const viewer = await requireEslStaff(ctx);
+	const viewer = ctx.user;
 	const classRecord = await ctx.db.get(classId);
 	if (!classRecord) throw new Error('Class not found');
 	if (classRecord.status !== 'active' && !options.allowArchived)
@@ -80,7 +85,7 @@ async function requireAssignedTeacherOrEslAdmin(
 	return { viewer, classRecord };
 }
 
-export const getSession = query({
+export const getSession = eslStaffQuery({
 	args: { classId: v.id('esl_classes'), date: v.string() },
 	handler: async (ctx, args) => {
 		await requireAssignedTeacherOrEslAdmin(ctx, args.classId, { allowArchived: true });
@@ -142,7 +147,7 @@ function validateGroupSeatsForCohort(
 	}
 }
 
-export const saveSessionGroups = mutation({
+export const saveSessionGroups = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -195,7 +200,7 @@ export const saveSessionGroups = mutation({
 	}
 });
 
-export const listGroupPresets = query({
+export const listGroupPresets = eslStaffQuery({
 	args: { classId: v.id('esl_classes') },
 	handler: async (ctx, args) => {
 		await requireAssignedTeacherOrEslAdmin(ctx, args.classId, { allowArchived: true });
@@ -207,7 +212,7 @@ export const listGroupPresets = query({
 	}
 });
 
-export const saveGroupPreset = mutation({
+export const saveGroupPreset = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		presetId: v.optional(v.id('esl_group_presets')),
@@ -268,7 +273,7 @@ export const saveGroupPreset = mutation({
 	}
 });
 
-export const renameGroupPreset = mutation({
+export const renameGroupPreset = eslStaffMutation({
 	args: {
 		presetId: v.id('esl_group_presets'),
 		name: v.string()
@@ -292,7 +297,7 @@ export const renameGroupPreset = mutation({
 	}
 });
 
-export const deleteGroupPreset = mutation({
+export const deleteGroupPreset = eslStaffMutation({
 	args: { presetId: v.id('esl_group_presets') },
 	handler: async (ctx, args) => {
 		const existing = await ctx.db.get(args.presetId);
@@ -303,7 +308,7 @@ export const deleteGroupPreset = mutation({
 	}
 });
 
-export const clearSessionGroups = mutation({
+export const clearSessionGroups = eslStaffMutation({
 	args: { classId: v.id('esl_classes'), date: v.string() },
 	handler: async (ctx, args) => {
 		const { viewer } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
@@ -391,7 +396,7 @@ async function revertCharacterRedemptionIfApplicable(
 	});
 }
 
-export const getSettings = query({
+export const getSettings = eslStaffQuery({
 	args: { classId: v.id('esl_classes') },
 	handler: async (ctx, args) => {
 		await requireAssignedTeacherOrEslAdmin(ctx, args.classId, { allowArchived: true });
@@ -412,7 +417,7 @@ export const getSettings = query({
 	}
 });
 
-export const saveClassRewards = mutation({
+export const saveClassRewards = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		rewards: v.union(v.array(rewardPresetValidator), v.null()),
@@ -465,7 +470,7 @@ export const saveClassRewards = mutation({
 	}
 });
 
-export const copyClassRewards = mutation({
+export const copyClassRewards = eslStaffMutation({
 	args: {
 		sourceClassId: v.id('esl_classes'),
 		targetClassIds: v.array(v.id('esl_classes')),
@@ -523,7 +528,7 @@ export const copyClassRewards = mutation({
 	}
 });
 
-export const saveClassBehaviors = mutation({
+export const saveClassBehaviors = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		behaviors: v.union(v.array(behaviorPresetValidator), v.null()),
@@ -623,7 +628,7 @@ export const saveClassBehaviors = mutation({
 	}
 });
 
-export const saveDoubleTapBehavior = mutation({
+export const saveDoubleTapBehavior = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		behaviorId: v.union(v.string(), v.null()),
@@ -665,7 +670,7 @@ export const saveDoubleTapBehavior = mutation({
 	}
 });
 
-export const copyClassBehaviors = mutation({
+export const copyClassBehaviors = eslStaffMutation({
 	args: {
 		sourceClassId: v.id('esl_classes'),
 		targetClassIds: v.array(v.id('esl_classes')),
@@ -728,7 +733,7 @@ export const copyClassBehaviors = mutation({
 	}
 });
 
-export const listClassBehaviorSets = query({
+export const listClassBehaviorSets = eslStaffQuery({
 	args: {
 		classId: v.id('esl_classes'),
 		includeArchived: v.optional(v.boolean())
@@ -799,7 +804,7 @@ export const listClassBehaviorSets = query({
 		return { classes };
 	}
 });
-export const listDemerits = query({
+export const listDemerits = eslStaffQuery({
 	args: { classId: v.id('esl_classes'), semesterId: v.id('esl_semesters') },
 	handler: async (ctx, args) => {
 		await requireAssignedTeacherOrEslAdmin(ctx, args.classId, { allowArchived: true });
@@ -813,10 +818,10 @@ export const listDemerits = query({
 		).sort((a, b) => b.issuedAt - a.issuedAt);
 	}
 });
-export const getTeacherPreferences = query({
+export const getTeacherPreferences = eslStaffQuery({
 	args: {},
 	handler: async (ctx) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 		const doc = await ctx.db
 			.query('esl_teacher_preferences')
 			.withIndex('by_userId', (q) => q.eq('userId', viewer._id))
@@ -841,13 +846,13 @@ const customViolationReasonValidator = v.object({
 	zh: v.optional(v.string())
 });
 
-export const saveCustomViolationReasons = mutation({
+export const saveCustomViolationReasons = eslStaffMutation({
 	args: {
 		customViolationReasons: v.array(customViolationReasonValidator),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 		const normalized = args.customViolationReasons.map((preset) => {
 			const id = preset.id.trim();
 			const en = preset.en.trim();
@@ -881,13 +886,13 @@ export const saveCustomViolationReasons = mutation({
 	}
 });
 
-export const saveClassroomViewMode = mutation({
+export const saveClassroomViewMode = eslStaffMutation({
 	args: {
 		classroomViewMode: v.union(v.literal('3d'), v.literal('grid')),
 		e2eTag: v.optional(v.string())
 	},
 	handler: async (ctx, args) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 		const existing = await ctx.db
 			.query('esl_teacher_preferences')
 			.withIndex('by_userId', (q) => q.eq('userId', viewer._id))
@@ -912,7 +917,7 @@ export const saveClassroomViewMode = mutation({
 	}
 });
 
-export const ensureStudentCharacters = mutation({
+export const ensureStudentCharacters = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		e2eTag: v.optional(v.string())
@@ -956,7 +961,7 @@ export const ensureStudentCharacters = mutation({
 	}
 });
 
-export const setStudentCharacter = mutation({
+export const setStudentCharacter = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		studentId: v.id('esl_students'),
@@ -1014,7 +1019,7 @@ export const setStudentCharacter = mutation({
 	}
 });
 
-export const rerollClassCharacters = mutation({
+export const rerollClassCharacters = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		e2eTag: v.optional(v.string())
@@ -1052,7 +1057,7 @@ export const rerollClassCharacters = mutation({
 		return { studentCharacters: next };
 	}
 });
-export const getSemesterBalances = query({
+export const getSemesterBalances = eslStaffQuery({
 	args: { classId: v.id('esl_classes'), semesterId: v.id('esl_semesters') },
 	handler: async (ctx, args) => {
 		await requireAssignedTeacherOrEslAdmin(ctx, args.classId, { allowArchived: true });
@@ -1081,7 +1086,7 @@ export const getSemesterBalances = query({
 		return balances;
 	}
 });
-export const saveRollCall = mutation({
+export const saveRollCall = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -1170,10 +1175,10 @@ export const saveRollCall = mutation({
 		return { sessionId, applied: true };
 	}
 });
-export const saveTeacherPreferences = mutation({
+export const saveTeacherPreferences = eslStaffMutation({
 	args: { shortcuts: v.record(v.string(), v.string()), e2eTag: v.optional(v.string()) },
 	handler: async (ctx, args) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 		const activeKeys = new Set(Object.keys(DEFAULT_SHORTCUT_CODES));
 		const filteredEntries = Object.entries(args.shortcuts).filter(([action]) =>
 			activeKeys.has(action)
@@ -1197,7 +1202,7 @@ export const saveTeacherPreferences = mutation({
 		return null;
 	}
 });
-export const saveSettings = mutation({
+export const saveSettings = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		thresholdM: v.number(),
@@ -1246,7 +1251,7 @@ export const saveSettings = mutation({
 	}
 });
 
-export const listSessionDates = query({
+export const listSessionDates = eslStaffQuery({
 	args: { classId: v.id('esl_classes'), semesterId: v.id('esl_semesters') },
 	handler: async (ctx, args) => {
 		await requireAssignedTeacherOrEslAdmin(ctx, args.classId, { allowArchived: true });
@@ -1263,7 +1268,7 @@ export const listSessionDates = query({
 	}
 });
 
-export const getPriorSemesterSummary = query({
+export const getPriorSemesterSummary = eslStaffQuery({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -1339,7 +1344,7 @@ export const getPriorSemesterSummary = query({
 	}
 });
 
-export const applyOps = mutation({
+export const applyOps = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -1472,7 +1477,7 @@ export const applyOps = mutation({
 	}
 });
 
-export const awardBehavior = mutation({
+export const awardBehavior = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -1640,7 +1645,7 @@ export const awardBehavior = mutation({
 	}
 });
 
-export const redeemReward = mutation({
+export const redeemReward = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -1813,7 +1818,7 @@ export const redeemReward = mutation({
 	}
 });
 
-export const redeemCharacterChange = mutation({
+export const redeemCharacterChange = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -2021,7 +2026,7 @@ export const redeemCharacterChange = mutation({
 	}
 });
 
-export const redeemSeatChange = mutation({
+export const redeemSeatChange = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -2234,7 +2239,7 @@ export const redeemSeatChange = mutation({
 	}
 });
 
-export const reverseRedemptionEvent = mutation({
+export const reverseRedemptionEvent = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		date: v.string(),
@@ -2298,7 +2303,7 @@ export const reverseRedemptionEvent = mutation({
 	}
 });
 
-export const reverseBehaviorEvent = mutation({
+export const reverseBehaviorEvent = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		date: v.string(),
@@ -2364,7 +2369,7 @@ export const reverseBehaviorEvent = mutation({
 	}
 });
 
-export const undoLastOp = mutation({
+export const undoLastOp = eslStaffMutation({
 	args: { classId: v.id('esl_classes'), date: v.string() },
 	handler: async (ctx, args) => {
 		const { viewer } = await requireAssignedTeacherOrEslAdmin(ctx, args.classId);
@@ -2507,7 +2512,7 @@ export const undoLastOp = mutation({
 	}
 });
 
-export const updateHistoryEntry = mutation({
+export const updateHistoryEntry = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -2583,7 +2588,7 @@ export const updateHistoryEntry = mutation({
 	}
 });
 
-export const issueDemerit = mutation({
+export const issueDemerit = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -2668,7 +2673,7 @@ export const issueDemerit = mutation({
 	}
 });
 
-export const issueManualViolations = mutation({
+export const issueManualViolations = eslStaffMutation({
 	args: {
 		classId: v.id('esl_classes'),
 		semesterId: v.id('esl_semesters'),
@@ -2770,13 +2775,12 @@ export const issueManualViolations = mutation({
 	}
 });
 
-export const setViolationPrintStatus = mutation({
+export const setViolationPrintStatus = eslStaffMutation({
 	args: {
 		demeritIds: v.array(v.id('esl_demerits')),
 		action: v.union(v.literal('queue'), v.literal('mark_printed'), v.literal('dismiss'))
 	},
 	handler: async (ctx, args) => {
-		await requireEslStaff(ctx);
 		const uniqueIds = [...new Set(args.demeritIds)];
 		if (uniqueIds.length === 0) return { updatedCount: 0 };
 
@@ -2817,7 +2821,7 @@ export const setViolationPrintStatus = mutation({
 	}
 });
 
-export const revokeDemerit = mutation({
+export const revokeDemerit = eslStaffMutation({
 	args: { demeritId: v.id('esl_demerits'), reason: v.optional(v.string()) },
 	handler: async (ctx, args) => {
 		const doc = await ctx.db.get(args.demeritId);
@@ -2834,13 +2838,13 @@ export const revokeDemerit = mutation({
 	}
 });
 
-export const getViolationSlipsWorkspace = query({
+export const getViolationSlipsWorkspace = eslStaffQuery({
 	args: {
 		todayDate: v.string(),
 		scope: v.optional(v.union(v.literal('mine'), v.literal('all')))
 	},
 	handler: async (ctx, args) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 		if (!isValidEslDate(args.todayDate)) {
 			throw new Error('Date must be YYYY-MM-DD.');
 		}
@@ -3156,10 +3160,10 @@ export const getViolationSlipsWorkspace = query({
 	}
 });
 
-export const getHubScheduleStatus = query({
+export const getHubScheduleStatus = eslStaffQuery({
 	args: { todayDate: v.string(), minutesNow: v.number() },
 	handler: async (ctx, args) => {
-		const viewer = await requireEslStaff(ctx);
+		const viewer = ctx.user;
 		if (!isValidEslDate(args.todayDate)) throw new Error('Date must be YYYY-MM-DD.');
 
 		const classes = await ctx.db

@@ -1,11 +1,9 @@
-import { mutation } from './_generated/server';
-import { requireAdminForSensitiveOperation } from './auth';
+import { sensitiveAdminMutation } from './functions';
 
-export const dedupe = mutation({
+export const dedupe = sensitiveAdminMutation({
 	args: {},
 	handler: async (ctx) => {
-		await requireAdminForSensitiveOperation(ctx);
-
+		// quota-ok: admin one-off user deduplication script
 		const allUsers = await ctx.db.query('users').collect();
 
 		const byAuthId = new Map<string, (typeof allUsers)[0][]>();

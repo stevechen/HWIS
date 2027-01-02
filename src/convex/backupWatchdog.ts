@@ -1,7 +1,7 @@
-import { internalAction, internalMutation, internalQuery, query } from './_generated/server';
+import { internalAction, internalMutation, internalQuery } from './_generated/server';
+import { sensitiveAdminQuery } from './functions';
 import { v } from 'convex/values';
 import { anyApi, type GenericDatabaseReader } from 'convex/server';
-import { requireAdminForSensitiveOperation } from './auth';
 import type { DataModel, Doc } from './_generated/dataModel';
 import type { Department } from './shared/authorization';
 import { BACKUP_DEPARTMENTS, departmentValidator, normalizeDepartment } from './shared/departments';
@@ -124,13 +124,11 @@ async function assessDepartments(
  * operational metadata. The layout only mounts this inside the admin gate, so
  * the throw never fires for a user who legitimately reaches the page.
  */
-export const getBackupFreshness = query({
+export const getBackupFreshness = sensitiveAdminQuery({
 	args: {
 		department: v.optional(departmentValidator)
 	},
 	handler: async (ctx, args) => {
-		await requireAdminForSensitiveOperation(ctx);
-
 		const requested = args.department === undefined ? null : normalizeDepartment(args.department);
 		const departments = await assessDepartments(
 			(department) => findLatestHeartbeat(ctx, department),

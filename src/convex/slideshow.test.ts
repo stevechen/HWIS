@@ -811,7 +811,7 @@ describe('slideshow multi-playlist library, migration, and display read (#311)',
 	it('getForDisplay returns the soonest-ending live schedule even with many further-future schedules across displays', async () => {
 		const t = await convexTest(schema, modules);
 		const tokenLobby = await pairDisplay(t, 'Lobby TV');
-		const tokenGym = await pairDisplay(t, 'Gym TV');
+		const _tokenGym = await pairDisplay(t, 'Gym TV');
 
 		mockAuthUser({
 			authId: 'admin-playlist',

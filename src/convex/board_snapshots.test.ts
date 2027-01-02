@@ -361,7 +361,7 @@ describe('board_snapshots', () => {
 
 	it('keeps incremental deltas exact across create, update, updateMany, remove, removeMany', async () => {
 		const t = await convexTest(schema, modules);
-		const teacherId = await seedTeacher(t);
+		const _teacherId = await seedTeacher(t);
 		const academic = await seedCategory(t, 'Academic');
 		const service = await seedCategory(t, 'Service');
 		const firstStudent = await seedHousedStudent(t, {

@@ -52,6 +52,7 @@ import type * as esl_whiteSlips from "../esl/whiteSlips.js";
 import type * as esl_wizards from "../esl/wizards.js";
 import type * as esl_yearStatus from "../esl/yearStatus.js";
 import type * as evaluations from "../evaluations.js";
+import type * as functions from "../functions.js";
 import type * as games__auth from "../games/_auth.js";
 import type * as games__validators from "../games/_validators.js";
 import type * as games_media from "../games/media.js";
@@ -175,6 +176,7 @@ declare const fullApi: ApiFromModules<{
   "esl/wizards": typeof esl_wizards;
   "esl/yearStatus": typeof esl_yearStatus;
   evaluations: typeof evaluations;
+  functions: typeof functions;
   "games/_auth": typeof games__auth;
   "games/_validators": typeof games__validators;
   "games/media": typeof games_media;

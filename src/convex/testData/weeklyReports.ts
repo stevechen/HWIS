@@ -1,5 +1,5 @@
-import { mutation } from '../_generated/server';
 import { v } from 'convex/values';
+import { publicMutation } from '../functions';
 import type { Id } from '../_generated/dataModel';
 import { weekStartOf, TAIWAN_OFFSET_MS } from '../shared/evaluation_week';
 import { recomputeWeekSnapshot } from '../weekly_report_snapshots';
@@ -7,7 +7,7 @@ import { recomputeWeekSnapshot } from '../weekly_report_snapshots';
 // Weekly Reports Test Data Generator
 // Creates realistic 5 weeks of evaluation data for testing
 
-export const createWeeklyReportTestData = mutation({
+export const createWeeklyReportTestData = publicMutation({
 	args: { tag: v.optional(v.string()) },
 	handler: async (ctx, args) => {
 		const isProd = process.env.CONVEX_DEPLOYMENT?.startsWith('prod:') ?? false;

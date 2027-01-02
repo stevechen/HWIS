@@ -132,6 +132,7 @@ export function canAccessAdminArea(subject: AccessSubject): boolean {
  * handled by the department predicates below rather than by fabricating roles.
  */
 export function resolveDepartmentRoles(subject: AccessSubject): DepartmentRoles {
+	if (!isStaff(subject)) return {};
 	const explicit = subject.departmentRoles;
 	if (explicit !== undefined) {
 		return {

@@ -779,7 +779,10 @@ export function suggestGroupedSeats<StudentId extends string>(args: {
 			}
 
 			// Populate assignment from team member order (shuffled after attempt 0).
-			const assignment: (StudentId | null)[] = new Array<StudentId | null>(slotCount).fill(null);
+			const assignment: (StudentId | null)[] = Array.from(
+				{ length: slotCount },
+				(): StudentId | null => null
+			);
 			let fragmentedTeams = 0;
 			let totalShape = 0;
 
