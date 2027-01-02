@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
@@ -44,12 +45,19 @@
 		return { data, config: data.config, state: data.state };
 	});
 
+	const inFlightSessions = new SvelteSet<Id<'game_sessions'>>();
+
 	async function run(fn: () => Promise<unknown>) {
+		const targetSessionId = sessionId;
+		if (inFlightSessions.has(targetSessionId)) return;
+		inFlightSessions.add(targetSessionId);
 		actionError = '';
 		try {
 			await fn();
 		} catch (err) {
 			actionError = err instanceof Error ? err.message : 'Action failed.';
+		} finally {
+			inFlightSessions.delete(targetSessionId);
 		}
 	}
 
