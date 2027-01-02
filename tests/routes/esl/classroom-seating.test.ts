@@ -33,6 +33,25 @@ vi.mock('$app/state', () => ({
 	}
 }));
 
+vi.mock('$lib/esl/classroom-characters/scene3d-engine', () => ({
+	ClassroomSceneEngine: class {
+		setGridSize() {}
+		setPaused() {}
+		syncState() {}
+		triggerEffect() {}
+		dispose() {}
+	}
+}));
+
+vi.mock('$lib/esl/classroom-characters/picker-preview-engine', () => ({
+	CharacterPickerPreviewEngine: class {
+		setCharacter() {}
+		triggerCelebrate() {}
+		triggerWrong() {}
+		dispose() {}
+	}
+}));
+
 import ClassroomHubPage from '$src/routes/esl/classroom/+page.svelte';
 import ClassroomDetailPage from '$src/routes/esl/classroom/[classId]/+page.svelte';
 

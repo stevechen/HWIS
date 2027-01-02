@@ -1,7 +1,16 @@
 import '$src/app.css';
 import { getFunctionName, type FunctionReference } from 'convex/server';
 import { page } from 'vite-plus/test/browser';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi
+} from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
 import { createConvexQueryRouter, queryResult } from '$src/../tests/mocks/convex';
 import type { Id } from '$convex/_generated/dataModel';
@@ -29,6 +38,25 @@ vi.mock('$app/state', () => ({
 	page: {
 		params: { classId: 'class_g8_clil' },
 		url: new URL('http://localhost/esl/classroom/class_g8_clil')
+	}
+}));
+
+vi.mock('$lib/esl/classroom-characters/scene3d-engine', () => ({
+	ClassroomSceneEngine: class {
+		setGridSize() {}
+		setPaused() {}
+		syncState() {}
+		triggerEffect() {}
+		dispose() {}
+	}
+}));
+
+vi.mock('$lib/esl/classroom-characters/picker-preview-engine', () => ({
+	CharacterPickerPreviewEngine: class {
+		setCharacter() {}
+		triggerCelebrate() {}
+		triggerWrong() {}
+		dispose() {}
 	}
 }));
 
@@ -379,10 +407,20 @@ function findMutationCall(name: string) {
 describe('ESL Classroom Live & Private Workspace', () => {
 	let defaultViewport = { width: 414, height: 896 };
 
-	beforeEach(async () => {
-		vi.clearAllMocks();
+	beforeAll(async () => {
 		defaultViewport = { width: window.innerWidth, height: window.innerHeight };
 		await page.viewport(1280, 800);
+	});
+
+	afterAll(async () => {
+		await page.viewport(defaultViewport.width, defaultViewport.height);
+	});
+
+	beforeEach(async () => {
+		vi.clearAllMocks();
+		if (window.innerWidth !== 1280 || window.innerHeight !== 800) {
+			await page.viewport(1280, 800);
+		}
 		mockMutation.mockImplementation(async (ref: FunctionReference<'mutation'>) => {
 			const name = getFunctionName(ref);
 			if (name === 'esl/classroom:awardBehavior') {
@@ -475,10 +513,9 @@ describe('ESL Classroom Live & Private Workspace', () => {
 		});
 	});
 
-	afterEach(async () => {
+	afterEach(() => {
 		vi.useRealTimers();
 		vi.restoreAllMocks();
-		await page.viewport(defaultViewport.width, defaultViewport.height);
 	});
 
 	it('auto-opens Live Class during class time with 1-click Private confirm dialog, and auto-opens Private off-class', async () => {

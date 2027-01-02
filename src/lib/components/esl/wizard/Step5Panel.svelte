@@ -1681,7 +1681,7 @@
 	<!-- Sticky Unplaced & School Events Dock + Layer Filter Bar -->
 	<div
 		data-testid="wizard.step-5-dock"
-		class="bg-muted/40 sticky top-2 z-20 space-y-1.5 rounded-lg border px-2.5 py-1.5 backdrop-blur"
+		class="bg-muted/40 sticky top-14 z-20 space-y-1.5 rounded-lg border px-2.5 py-1.5 backdrop-blur"
 	>
 		<!-- Needs placement & optional school events (auto-collapses once everything is placed) -->
 		{#if hasDockTopRow}

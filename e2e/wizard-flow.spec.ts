@@ -116,8 +116,17 @@ test.describe('ESL Semester Setup Wizard - Admin to Teacher Flow @esl-wizard @se
 		}
 		for (const idx of indices) {
 			await cells.nth(idx).click();
-			if ((await trigger.count()) === 0) return;
-			if ((await trigger.getAttribute('aria-pressed')) === 'false') return;
+			const placed =
+				(await trigger.count()) === 0 || (await trigger.getAttribute('aria-pressed')) === 'false';
+			if (!placed) continue;
+			if (/^G9 Mock \d+$/.test(title)) {
+				// Placing an unplaced G9 Mock auto-opens the per-day periods dialog; save to confirm.
+				const popover = page.getByTestId('wizard.step-5-edit-popover');
+				await expect(popover).toBeVisible({ timeout: 5000 });
+				await popover.getByRole('button', { name: 'Save changes' }).click();
+				await expect(popover).not.toBeVisible({ timeout: 5000 });
+			}
+			return;
 		}
 		throw new Error(`Could not place "${title}" on Step 5 calendar`);
 	}
