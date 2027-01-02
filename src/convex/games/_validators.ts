@@ -34,7 +34,37 @@ export const gameQuestionKindValidator = v.union(
 	v.literal('open_prompt')
 );
 
-export const gameTemplateIdValidator = v.union(v.literal('brawl_arena'), v.literal('road_runner'));
+export const gameTemplateIdValidator = v.union(
+	v.literal('brawl_arena'),
+	v.literal('road_runner'),
+	v.literal('boss_battle')
+);
+
+export const bossBattleDifficultyValidator = v.union(
+	v.literal('quick'),
+	v.literal('standard'),
+	v.literal('epic')
+);
+
+export const bossBattleShieldMaxValidator = v.union(
+	v.literal(0),
+	v.literal(3),
+	v.literal(5),
+	v.literal(7)
+);
+
+export const bossBattleMoveIdValidator = v.union(
+	v.literal('strike'),
+	v.literal('crit'),
+	v.literal('shield')
+);
+
+export const bossBattleOutcomeValidator = v.union(
+	v.literal('boss_defeated'),
+	v.literal('party_defeated'),
+	v.literal('deck_completed'),
+	v.literal('teacher_ended')
+);
 
 export const roadRunnerTrapLimitValidator = v.union(
 	v.literal(0),
@@ -123,7 +153,21 @@ export const roadRunnerConfigValidator = v.object({
 	defaultTeamCount: v.number()
 });
 
-export const gameConfigValidator = v.union(brawlArenaConfigValidator, roadRunnerConfigValidator);
+export const bossBattleConfigValidator = v.object({
+	templateId: v.literal('boss_battle'),
+	difficulty: bossBattleDifficultyValidator,
+	shieldMax: bossBattleShieldMaxValidator,
+	enrageEnabled: v.boolean(),
+	recycleQuestions: v.boolean(),
+	timerSec: v.optional(v.union(v.literal(0), v.literal(15), v.literal(30), v.literal(60))),
+	defaultTeamCount: v.number()
+});
+
+export const gameConfigValidator = v.union(
+	brawlArenaConfigValidator,
+	roadRunnerConfigValidator,
+	bossBattleConfigValidator
+);
 
 export const teamSetupValidator = v.object({
 	id: v.string(),
@@ -398,7 +442,119 @@ export const roadRunnerActionValidator = v.union(
 	v.object({ kind: v.literal('continue_after_reveal') })
 );
 
-export const gameStateValidator = v.union(brawlArenaStateValidator, roadRunnerStateValidator);
+export const bossBattleBossAttackKindValidator = v.union(
+	v.literal('crush_charge'),
+	v.literal('meteor_rain'),
+	v.literal('energy_beam')
+);
+
+export const bossBattlePhaseValidator = v.union(
+	v.object({ kind: v.literal('arena') }),
+	v.object({
+		kind: v.literal('question'),
+		eliminatedOptionIndices: v.array(v.number()),
+		answerRevealed: v.boolean(),
+		pendingWrongChoice: v.boolean(),
+		attemptingTeamIndex: v.number(),
+		isStealAttempt: v.boolean(),
+		wrongFeedback: v.optional(v.string())
+	}),
+	v.object({
+		kind: v.literal('choose_action'),
+		actingTeamIndex: v.number(),
+		consumedQuestion: v.boolean()
+	}),
+	v.object({
+		kind: v.literal('action_resolve'),
+		actingTeamIndex: v.number(),
+		moveId: bossBattleMoveIdValidator,
+		damageDealt: v.number(),
+		pointsAwarded: v.number(),
+		isCrit: v.boolean(),
+		isGlancing: v.boolean(),
+		shieldRestored: v.number(),
+		wardGranted: v.boolean(),
+		triggeredEnrage: v.boolean(),
+		bossDefeated: v.boolean(),
+		stageCleared: v.optional(v.boolean()),
+		nextBossStageIndex: v.optional(v.number()),
+		consumedQuestion: v.boolean(),
+		label: v.string()
+	}),
+	v.object({
+		kind: v.literal('boss_turn'),
+		targetTeamIndex: v.number(),
+		blockedByWard: v.boolean(),
+		shieldDamage: v.number(),
+		teamPenalty: v.number(),
+		partyDefeated: v.boolean(),
+		bossAttackKind: v.optional(bossBattleBossAttackKindValidator),
+		consumedQuestion: v.boolean(),
+		label: v.string()
+	}),
+	v.object({
+		kind: v.literal('podium'),
+		outcome: bossBattleOutcomeValidator
+	})
+);
+
+export const bossBattleStateValidator = v.object({
+	templateId: v.literal('boss_battle'),
+	teams: v.array(teamStateValidator),
+	activeTeamIndex: v.number(),
+	bossHp: v.number(),
+	bossMaxHp: v.number(),
+	bossStageIndex: v.optional(v.number()),
+	bossStageCount: v.optional(v.number()),
+	bossStageMaxHps: v.optional(v.array(v.number())),
+	bossAttackCount: v.optional(v.number()),
+	bossEnraged: v.boolean(),
+	partyShield: v.number(),
+	partyShieldMax: v.number(),
+	wardActive: v.boolean(),
+	wardTeamIds: v.optional(v.array(v.string())),
+	combo: v.number(),
+	maxCombo: v.number(),
+	totalDamageDealt: v.number(),
+	questions: v.array(questionSnapshotValidator),
+	questionIndex: v.number(),
+	questionsAnsweredCount: v.number(),
+	phase: bossBattlePhaseValidator,
+	undoStack: v.array(
+		v.object({
+			teams: v.array(teamStateValidator),
+			activeTeamIndex: v.number(),
+			bossHp: v.number(),
+			bossMaxHp: v.optional(v.number()),
+			bossStageIndex: v.optional(v.number()),
+			bossAttackCount: v.optional(v.number()),
+			bossEnraged: v.boolean(),
+			partyShield: v.number(),
+			wardActive: v.boolean(),
+			wardTeamIds: v.optional(v.array(v.string())),
+			combo: v.number(),
+			maxCombo: v.number(),
+			totalDamageDealt: v.number(),
+			questionIndex: v.number(),
+			questionsAnsweredCount: v.number(),
+			phase: v.optional(bossBattlePhaseValidator),
+			description: v.string()
+		})
+	),
+	lastBanner: v.optional(v.string())
+});
+
+export const bossBattleActionValidator = v.union(
+	v.object({ kind: v.literal('ask_question') }),
+	v.object({ kind: v.literal('choose_move'), moveId: bossBattleMoveIdValidator }),
+	v.object({ kind: v.literal('continue_after_resolve') })
+);
+
+export const gameStateValidator = v.union(
+	brawlArenaStateValidator,
+	roadRunnerStateValidator,
+	bossBattleStateValidator
+);
 
 export const MAX_SET_TITLE_LENGTH = 120;
 export const MAX_SET_DESCRIPTION_LENGTH = 500;

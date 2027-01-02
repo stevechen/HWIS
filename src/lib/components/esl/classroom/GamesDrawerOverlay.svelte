@@ -26,6 +26,11 @@
 	} from '$convex/shared/games/brawl_arena';
 	import { DEFAULT_ROAD_RUNNER_CONFIG } from '$convex/shared/games/road_runner';
 	import {
+		BOSS_BATTLE_HERO_IDS,
+		BOSS_BATTLE_HERO_META,
+		DEFAULT_BOSS_BATTLE_CONFIG
+	} from '$convex/shared/games/boss_battle';
+	import {
 		CURRICULUM_BOOK_GROUPS,
 		curriculumBookForClass,
 		formatTagLabel,
@@ -35,7 +40,11 @@
 		PRESET_TOPIC_LABELS
 	} from '$convex/shared/games/curriculum';
 	import {
+		isBossBattleConfig,
 		isRoadRunnerConfig,
+		type BossBattleConfig,
+		type BossBattleDifficulty,
+		type BossBattleShieldMax,
 		type BrawlArenaConfig,
 		type GameConfig,
 		type GameTemplateId,
@@ -46,6 +55,7 @@
 	} from '$convex/shared/games/types';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
+	import { BOSS_BATTLE_ASSETS } from '$lib/games/boss-battle-assets';
 	import { ARCADE_MASCOTS, DEFAULT_TEAM_NAMES } from '$lib/games/mascots';
 	import { ROAD_RUNNER_ASSETS } from '$lib/games/road-runner-assets';
 	import { getTemplateLabel } from '$lib/games/templates';
@@ -89,7 +99,7 @@
 	}: Props = $props();
 
 	const client = useConvexClient();
-	const TEMPLATE_IDS: readonly GameTemplateId[] = ['brawl_arena', 'road_runner'];
+	const TEMPLATE_IDS: readonly GameTemplateId[] = ['brawl_arena', 'road_runner', 'boss_battle'];
 
 	const mySetsQuery = useEslQuery(api.games.sets.listMySets, () => ({}));
 	const librarySetsQuery = useEslQuery(api.games.sets.listLibrarySets, () => ({}));
@@ -104,6 +114,9 @@
 	let rrDiceColor = $state<RoadRunnerDiceColor>(DEFAULT_ROAD_RUNNER_CONFIG.diceColor);
 	let rrGameClockMin = $state<RoadRunnerGameClockMin>(DEFAULT_ROAD_RUNNER_CONFIG.gameClockMin);
 	let rrTacoTimeEnabled = $state<boolean>(DEFAULT_ROAD_RUNNER_CONFIG.tacoTimeEnabled);
+	let bbDifficulty = $state<BossBattleDifficulty>(DEFAULT_BOSS_BATTLE_CONFIG.difficulty);
+	let bbShieldMax = $state<BossBattleShieldMax>(DEFAULT_BOSS_BATTLE_CONFIG.shieldMax);
+	let bbEnrageEnabled = $state<boolean>(DEFAULT_BOSS_BATTLE_CONFIG.enrageEnabled);
 	let standaloneTeamCount = $state(DEFAULT_BRAWL_CONFIG.defaultTeamCount);
 	let selectedBookOverride = $state<string | null>(null);
 	let showAllSets = $state(false);
@@ -211,7 +224,10 @@
 			const teams = validActiveGroups.map((group, index) => ({
 				id: group.id,
 				name: group.name,
-				mascotId: ARCADE_MASCOTS[index % ARCADE_MASCOTS.length].id,
+				mascotId:
+					selectedTemplateId === 'boss_battle'
+						? BOSS_BATTLE_HERO_IDS[index % BOSS_BATTLE_HERO_IDS.length]
+						: ARCADE_MASCOTS[index % ARCADE_MASCOTS.length].id,
 				color: group.color
 			}));
 			const teamRosters = validActiveGroups.map((group) => ({
@@ -224,6 +240,15 @@
 
 		const count = Math.max(MIN_TEAMS, Math.min(MAX_TEAMS, standaloneTeamCount));
 		const teams = Array.from({ length: count }, (_, index) => {
+			if (selectedTemplateId === 'boss_battle') {
+				const heroId = BOSS_BATTLE_HERO_IDS[index % BOSS_BATTLE_HERO_IDS.length];
+				return {
+					id: `team-${index + 1}`,
+					name: DEFAULT_TEAM_NAMES[index] ?? `Team ${index + 1}`,
+					mascotId: heroId,
+					color: BOSS_BATTLE_HERO_META[heroId].color
+				};
+			}
 			const mascot = ARCADE_MASCOTS[index % ARCADE_MASCOTS.length];
 			return {
 				id: `team-${index + 1}`,
@@ -277,8 +302,36 @@
 	}
 
 	function stripTemplateSuffix(title: string): string {
-		const stripped = title.replace(/\s*\((Brawl Arena|Road Runner)\)\s*$/i, '').trim();
+		const stripped = title.replace(/\s*\((Brawl Arena|Road Runner|Boss Battle)\)\s*$/i, '').trim();
 		return stripped || title;
+	}
+
+	function parseBossDifficulty(value: string): BossBattleDifficulty {
+		if (value === 'quick' || value === 'epic') return value;
+		return 'standard';
+	}
+
+	function parseBossShieldMax(value: string): BossBattleShieldMax {
+		switch (value) {
+			case '0':
+				return 0;
+			case '3':
+				return 3;
+			case '7':
+				return 7;
+			default:
+				return 5;
+		}
+	}
+
+	function buildBossBattleConfig(teamCount: number): BossBattleConfig {
+		return {
+			...DEFAULT_BOSS_BATTLE_CONFIG,
+			difficulty: bbDifficulty,
+			shieldMax: bbShieldMax,
+			enrageEnabled: bbEnrageEnabled,
+			defaultTeamCount: teamCount
+		};
 	}
 
 	function buildRoadRunnerConfig(teamCount: number): RoadRunnerConfig {
@@ -301,7 +354,12 @@
 			const sameTemplate = preset.templateId === selectedTemplateId;
 			let config: GameConfig;
 			if (sameTemplate) {
-				if (isRoadRunnerConfig(preset.config)) {
+				if (isBossBattleConfig(preset.config)) {
+					config = {
+						...preset.config,
+						defaultTeamCount: teams.length
+					};
+				} else if (isRoadRunnerConfig(preset.config)) {
 					config = {
 						...preset.config,
 						defaultTeamCount: teams.length
@@ -315,6 +373,8 @@
 					};
 					config = brawlConfig;
 				}
+			} else if (selectedTemplateId === 'boss_battle') {
+				config = buildBossBattleConfig(teams.length);
 			} else if (selectedTemplateId === 'road_runner') {
 				config = buildRoadRunnerConfig(teams.length);
 			} else {
@@ -354,7 +414,9 @@
 		try {
 			const { teams, teamRosters } = buildLaunchTeams();
 			let config: GameConfig;
-			if (selectedTemplateId === 'road_runner') {
+			if (selectedTemplateId === 'boss_battle') {
+				config = buildBossBattleConfig(teams.length);
+			} else if (selectedTemplateId === 'road_runner') {
 				config = buildRoadRunnerConfig(teams.length);
 			} else {
 				const boardSize = computeFairDefaultBoardSize(teams.length, totalQuestions);
@@ -453,7 +515,7 @@
 					Launching {getTemplateLabel(selectedTemplateId)}
 				</span>
 			</div>
-			<div class="grid grid-cols-2 gap-2.5" role="group" aria-label="Game template">
+			<div class="grid grid-cols-3 gap-2" role="group" aria-label="Game template">
 				{#each TEMPLATE_IDS as id (id)}
 					{const active = $derived(selectedTemplateId === id)}
 					<button
@@ -484,7 +546,7 @@
 										class="h-8 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
 									/>
 								</div>
-							{:else}
+							{:else if id === 'road_runner'}
 								<img
 									src={ROAD_RUNNER_ASSETS.backgrounds.map}
 									alt=""
@@ -508,6 +570,30 @@
 										class="h-12 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
 									/>
 								</div>
+							{:else}
+								<img
+									src={BOSS_BATTLE_ASSETS.backdrop}
+									alt=""
+									aria-hidden="true"
+									class="size-full object-cover"
+								/>
+								<div
+									aria-hidden="true"
+									class="absolute inset-0 flex items-center justify-between bg-stone-950/25 px-2.5"
+								>
+									<img
+										src={BOSS_BATTLE_ASSETS.hero.master}
+										alt=""
+										aria-hidden="true"
+										class="h-11 object-contain [image-rendering:pixelated]"
+									/>
+									<img
+										src={BOSS_BATTLE_ASSETS.boss.master}
+										alt=""
+										aria-hidden="true"
+										class="h-12 -scale-x-100 object-contain [image-rendering:pixelated]"
+									/>
+								</div>
 							{/if}
 						</div>
 						<div class="flex items-center justify-between gap-1.5 px-2.5 py-1.5">
@@ -524,7 +610,50 @@
 				{/each}
 			</div>
 
-			{#if selectedTemplateId === 'road_runner'}
+			{#if selectedTemplateId === 'boss_battle'}
+				<div class="mt-2.5 grid grid-cols-3 gap-2">
+					<label class="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-400">
+						<span>Difficulty</span>
+						<select
+							aria-label="Boss Battle difficulty"
+							data-testid="classroom.games.bb-difficulty"
+							value={bbDifficulty}
+							onchange={(event) => (bbDifficulty = parseBossDifficulty(event.currentTarget.value))}
+							class="h-7 rounded-md border border-slate-700 bg-slate-950 px-1.5 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none"
+						>
+							<option value="quick">Quick</option>
+							<option value="standard">Standard</option>
+							<option value="epic">Epic</option>
+						</select>
+					</label>
+					<label class="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-400">
+						<span>Shields</span>
+						<select
+							aria-label="Boss Battle shields"
+							data-testid="classroom.games.bb-shields"
+							value={String(bbShieldMax)}
+							onchange={(event) => (bbShieldMax = parseBossShieldMax(event.currentTarget.value))}
+							class="h-7 rounded-md border border-slate-700 bg-slate-950 px-1.5 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none"
+						>
+							<option value="3">3 shields</option>
+							<option value="5">5 shields</option>
+							<option value="7">7 shields</option>
+							<option value="0">Off</option>
+						</select>
+					</label>
+					<label
+						class="mt-3.5 flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2 text-xs font-semibold text-slate-200 select-none hover:bg-slate-800"
+					>
+						<input
+							type="checkbox"
+							bind:checked={bbEnrageEnabled}
+							data-testid="classroom.games.bb-enrage"
+							class="size-3.5 accent-amber-400"
+						/>
+						<span>Enrage</span>
+					</label>
+				</div>
+			{:else if selectedTemplateId === 'road_runner'}
 				<div class="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
 					<label class="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-400">
 						<span>Traps</span>

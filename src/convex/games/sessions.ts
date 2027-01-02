@@ -11,6 +11,7 @@ import {
 	gameQuery
 } from './_auth';
 import {
+	bossBattleActionValidator,
 	gameConfigValidator,
 	gameTemplateIdValidator,
 	roadRunnerActionValidator,
@@ -49,6 +50,16 @@ import {
 	submitRoadRunnerMcAnswer
 } from '../shared/games/road_runner';
 import {
+	applyBossBattleTeacherOverride,
+	judgeBossBattleOpenAnswer,
+	playBossBattleAction,
+	resolveBossBattleWrongAnswer,
+	revealBossBattleOpenAnswer,
+	submitBossBattleMcAnswer
+} from '../shared/games/boss_battle';
+import {
+	isBossBattleConfig,
+	isBossBattleState,
 	isBrawlArenaConfig,
 	isBrawlArenaState,
 	isRoadRunnerConfig,
@@ -140,9 +151,10 @@ async function attachUsedSessionMediaRefs(
 	sessionId: Id<'game_sessions'>,
 	e2eTag?: string
 ): Promise<void> {
-	const questions = isRoadRunnerState(state)
-		? state.questions
-		: state.tiles.map((tile) => tile.question);
+	const questions =
+		isRoadRunnerState(state) || isBossBattleState(state)
+			? state.questions
+			: state.tiles.map((tile) => tile.question);
 	const usedStorageIds = new Set<string>();
 	for (const question of questions) {
 		if (question.imageStorageId) usedStorageIds.add(question.imageStorageId);
@@ -169,7 +181,24 @@ export const listMySessions = gameQuery({
 			let totalTiles: number;
 			let tilesRemaining: number;
 			let roadRunnerFields: { trapsTriggered: number; trapLimit: number } | undefined;
-			if (isRoadRunnerState(session.state)) {
+			let bossBattleFields:
+				| { bossHp: number; bossMaxHp: number; bossStageIndex: number; bossStageCount: number }
+				| undefined;
+			if (isBossBattleState(session.state)) {
+				totalTiles = session.state.questions.length;
+				tilesRemaining =
+					session.state.questionIndex >= session.state.questions.length &&
+					isBossBattleConfig(session.config) &&
+					session.config.recycleQuestions
+						? session.state.questions.length
+						: Math.max(0, session.state.questions.length - session.state.questionIndex);
+				bossBattleFields = {
+					bossHp: session.state.bossHp,
+					bossMaxHp: session.state.bossMaxHp,
+					bossStageIndex: session.state.bossStageIndex ?? 0,
+					bossStageCount: session.state.bossStageCount ?? 1
+				};
+			} else if (isRoadRunnerState(session.state)) {
 				totalTiles = session.state.questions.length;
 				tilesRemaining =
 					session.state.questionIndex >= session.state.questions.length &&
@@ -195,7 +224,8 @@ export const listMySessions = gameQuery({
 				status: session.status,
 				totalTiles,
 				tilesRemaining,
-				...(roadRunnerFields ?? {}),
+				...roadRunnerFields,
+				...bossBattleFields,
 				teamCount: session.state.teams.length,
 				leaderName: leader?.name,
 				leaderScore: leader?.score ?? 0,
@@ -382,7 +412,9 @@ export const submitMcAnswerMutation = gameMutation({
 		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
-		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+		if (isBossBattleState(session.state) && isBossBattleConfig(session.config)) {
+			nextState = submitBossBattleMcAnswer(session.state, args.optionIndex);
+		} else if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
 			nextState = submitRoadRunnerMcAnswer(session.state, args.optionIndex);
 		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
 			nextState = submitMcAnswer(session.state, args.optionIndex, session.config);
@@ -401,7 +433,9 @@ export const revealOpenAnswerMutation = gameMutation({
 		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
-		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+		if (isBossBattleState(session.state) && isBossBattleConfig(session.config)) {
+			nextState = revealBossBattleOpenAnswer(session.state);
+		} else if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
 			nextState = revealRoadRunnerOpenAnswer(session.state);
 		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
 			nextState = revealOpenAnswer(session.state);
@@ -421,7 +455,9 @@ export const judgeOpenAnswerMutation = gameMutation({
 		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
-		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+		if (isBossBattleState(session.state) && isBossBattleConfig(session.config)) {
+			nextState = judgeBossBattleOpenAnswer(session.state, args.correct);
+		} else if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
 			nextState = judgeRoadRunnerOpenAnswer(session.state, args.correct);
 		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
 			nextState = judgeOpenAnswer(session.state, args.correct, session.config);
@@ -444,7 +480,9 @@ export const resolveWrongAnswerMutation = gameMutation({
 		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
-		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+		if (isBossBattleState(session.state) && isBossBattleConfig(session.config)) {
+			nextState = resolveBossBattleWrongAnswer(session.state, args.resolution, session.config);
+		} else if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
 			nextState = resolveRoadRunnerWrongAnswer(session.state, args.resolution, session.config);
 		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
 			nextState = resolveWrongAnswer(session.state, args.resolution);
@@ -502,6 +540,22 @@ export const playRoadRunnerActionMutation = gameMutation({
 	}
 });
 
+export const playBossBattleActionMutation = gameMutation({
+	args: {
+		sessionId: v.id('game_sessions'),
+		action: bossBattleActionValidator
+	},
+	handler: async (ctx, args) => {
+		const access = ctx.gameAccess;
+		const session = await assertSessionOwner(ctx, access, args.sessionId);
+		if (!isBossBattleState(session.state) || !isBossBattleConfig(session.config)) {
+			throw new Error('This action is only available for Boss Battle sessions.');
+		}
+		const nextState = playBossBattleAction(session.state, args.action, session.config);
+		await patchSessionState(ctx, session._id, nextState);
+	}
+});
+
 export const teacherOverrideMutation = gameMutation({
 	args: {
 		sessionId: v.id('game_sessions'),
@@ -521,7 +575,9 @@ export const teacherOverrideMutation = gameMutation({
 		const access = ctx.gameAccess;
 		const session = await assertSessionOwner(ctx, access, args.sessionId);
 		let nextState: GameState;
-		if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
+		if (isBossBattleState(session.state) && isBossBattleConfig(session.config)) {
+			nextState = applyBossBattleTeacherOverride(session.state, args.action);
+		} else if (isRoadRunnerState(session.state) && isRoadRunnerConfig(session.config)) {
 			nextState = applyRoadRunnerTeacherOverride(session.state, args.action);
 		} else if (isBrawlArenaState(session.state) && isBrawlArenaConfig(session.config)) {
 			nextState = applyTeacherOverride(session.state, args.action);
@@ -552,9 +608,10 @@ export const playAgain = gameMutation({
 		// Re-draw from live source sets if still readable; otherwise reshuffle the existing snapshot.
 		const live = await collectSnapshotsFromSets(ctx, access, session.sourceSetIds, false);
 		const liveCompatible = filterCompatibleQuestions(template, live.snapshots);
-		const snapshotPool = isRoadRunnerState(session.state)
-			? session.state.questions.map(cloneQuestionSnapshot)
-			: session.state.tiles.map((tile) => cloneQuestionSnapshot(tile.question));
+		const snapshotPool =
+			isRoadRunnerState(session.state) || isBossBattleState(session.state)
+				? session.state.questions.map(cloneQuestionSnapshot)
+				: session.state.tiles.map((tile) => cloneQuestionSnapshot(tile.question));
 		const questionPool = liveCompatible.length > 0 ? liveCompatible : snapshotPool;
 
 		const nextState = createInitialGameState(

@@ -1,3 +1,4 @@
+import '$src/app.css';
 import { page } from 'vite-plus/test/browser';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
@@ -544,6 +545,30 @@ describe('GamesDrawerOverlay Road Runner launch', () => {
 				{ teamId: 'g2', memberStudentIds: ['stu_2'], memberNames: ['Bob'] },
 				{ teamId: 'g3', memberStudentIds: ['stu_3'], memberNames: ['Cara'] }
 			]);
+		});
+	});
+
+	it('selects Boss Battle in the drawer, adjusts quick settings, and launches with active classroom groups', async () => {
+		renderDrawer();
+
+		await page.getByTestId('classroom.games.template-boss_battle').click();
+		await page.getByTestId('classroom.games.bb-difficulty').selectOptions('quick');
+		await page.getByTestId('classroom.games.bb-shields').selectOptions('7');
+		await page.getByTestId('classroom.games.bb-enrage').click();
+		await page.getByRole('button', { name: 'Play' }).first().click();
+
+		await vi.waitFor(() => {
+			expect(mockMutation).toHaveBeenCalledTimes(1);
+			const launchArgs = mockMutation.mock.calls[0][1];
+			expect(launchArgs.templateId).toBe('boss_battle');
+			expect(launchArgs.config).toEqual({
+				templateId: 'boss_battle',
+				difficulty: 'quick',
+				shieldMax: 7,
+				enrageEnabled: false,
+				recycleQuestions: false,
+				defaultTeamCount: 3
+			});
 		});
 	});
 });

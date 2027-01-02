@@ -16,9 +16,19 @@
 	} from '$convex/shared/games/brawl_arena';
 	import { DEFAULT_ROAD_RUNNER_CONFIG } from '$convex/shared/games/road_runner';
 	import {
+		BOSS_BATTLE_HERO_IDS,
+		BOSS_BATTLE_HERO_META,
+		DEFAULT_BOSS_BATTLE_CONFIG,
+		isBossBattleHeroId
+	} from '$convex/shared/games/boss_battle';
+	import {
 		BRAWL_MINI_GAME_META,
+		isBossBattleConfig,
 		isBrawlArenaConfig,
 		isRoadRunnerConfig,
+		type BossBattleConfig,
+		type BossBattleDifficulty,
+		type BossBattleShieldMax,
 		type BrawlArenaConfig,
 		type BrawlMiniGameId,
 		type BrawlTimerOverrideSec,
@@ -38,10 +48,12 @@
 	import { parseWholeNumberInRange } from '$lib/games/number-input';
 	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 	import { getRoadRunnerDiceFaceUrl, ROAD_RUNNER_ASSETS } from '$lib/games/road-runner-assets';
+	import { BOSS_BATTLE_ASSETS } from '$lib/games/boss-battle-assets';
 	import { ARCADE_MASCOTS, DEFAULT_TEAM_NAMES } from '$lib/games/mascots';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import MascotAvatar from '$lib/components/games/MascotAvatar.svelte';
+	import BossBattleHeroAvatar from '$lib/components/games/boss-battle/BossBattleHeroAvatar.svelte';
 	import { ArrowLeft, Play, Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
@@ -130,6 +142,15 @@
 		}
 	}
 
+	function setBossDifficulty(value: string) {
+		if (value === 'quick' || value === 'standard' || value === 'epic') bbDifficulty = value;
+	}
+
+	function setBossShieldMax(value: string) {
+		const parsed = Number(value);
+		if (parsed === 0 || parsed === 3 || parsed === 5 || parsed === 7) bbShieldMax = parsed;
+	}
+
 	function selectTeamColor(teamIdx: number, color: string) {
 		teams = teams.map((t, i) => (i === teamIdx ? { ...t, color } : t));
 	}
@@ -147,6 +168,10 @@
 	let rrRecycleQuestions = $state<boolean>(DEFAULT_ROAD_RUNNER_CONFIG.recycleQuestions);
 	let rrGameClockMin = $state<RoadRunnerGameClockMin>(DEFAULT_ROAD_RUNNER_CONFIG.gameClockMin);
 	let rrTacoTimeEnabled = $state<boolean>(DEFAULT_ROAD_RUNNER_CONFIG.tacoTimeEnabled);
+	let bbDifficulty = $state<BossBattleDifficulty>(DEFAULT_BOSS_BATTLE_CONFIG.difficulty);
+	let bbShieldMax = $state<BossBattleShieldMax>(DEFAULT_BOSS_BATTLE_CONFIG.shieldMax);
+	let bbEnrageEnabled = $state<boolean>(DEFAULT_BOSS_BATTLE_CONFIG.enrageEnabled);
+	let bbRecycleQuestions = $state<boolean>(DEFAULT_BOSS_BATTLE_CONFIG.recycleQuestions);
 	let eslClassId = $state<string>('');
 	let saveAsPreset = $state(false);
 	let presetTitle = $state('');
@@ -183,7 +208,14 @@
 				const missingSets = preset.sets.filter((s) => s.missing);
 				droppedPresetSets = missingSets.length;
 				selectedSetIds = preset.sets.filter((s) => !s.missing).map((s) => s._id);
-				if (isRoadRunnerConfig(preset.config)) {
+				if (isBossBattleConfig(preset.config)) {
+					bbDifficulty = preset.config.difficulty;
+					bbShieldMax = preset.config.shieldMax;
+					bbEnrageEnabled = preset.config.enrageEnabled;
+					bbRecycleQuestions = preset.config.recycleQuestions;
+					timerMode = timerModeFromConfig(preset.config.timerSec);
+					setTeamCount(preset.config.defaultTeamCount);
+				} else if (isRoadRunnerConfig(preset.config)) {
 					rrTrapLimit = preset.config.trapLimit;
 					rrDiceColor = preset.config.diceColor;
 					rrRecycleQuestions = preset.config.recycleQuestions;
@@ -239,11 +271,44 @@
 		}
 	}
 
+	function selectTemplate(next: GameTemplateId) {
+		templateId = next;
+		if (next === 'boss_battle') {
+			teams = teams.map((t, idx) => {
+				if (isBossBattleHeroId(t.mascotId)) return t;
+				const heroId = BOSS_BATTLE_HERO_IDS[idx % BOSS_BATTLE_HERO_IDS.length];
+				return { ...t, mascotId: heroId, color: BOSS_BATTLE_HERO_META[heroId].color };
+			});
+		} else if (next === 'brawl_arena') {
+			teams = teams.map((t, idx) => {
+				if (!isBossBattleHeroId(t.mascotId)) return t;
+				const mascot = ARCADE_MASCOTS[idx % ARCADE_MASCOTS.length];
+				return { ...t, mascotId: mascot.id, color: mascot.color };
+			});
+		}
+	}
+
+	function selectHero(teamIdx: number, heroId: string) {
+		if (!isBossBattleHeroId(heroId)) return;
+		teams = teams.map((t, i) =>
+			i === teamIdx ? { ...t, mascotId: heroId, color: BOSS_BATTLE_HERO_META[heroId].color } : t
+		);
+	}
+
 	function setTeamCount(count: number) {
 		const clamped = Math.min(MAX_TEAMS, Math.max(MIN_TEAMS, count));
 		if (clamped > teams.length) {
 			const extra = Array.from({ length: clamped - teams.length }, (_, offset) => {
 				const idx = teams.length + offset;
+				if (templateId === 'boss_battle') {
+					const heroId = BOSS_BATTLE_HERO_IDS[idx % BOSS_BATTLE_HERO_IDS.length];
+					return {
+						id: `team-${idx + 1}`,
+						name: DEFAULT_TEAM_NAMES[idx % DEFAULT_TEAM_NAMES.length],
+						mascotId: heroId,
+						color: BOSS_BATTLE_HERO_META[heroId].color
+					};
+				}
 				const mascot = ARCADE_MASCOTS[idx % ARCADE_MASCOTS.length];
 				return {
 					id: `team-${idx + 1}`,
@@ -283,7 +348,18 @@
 			const e2eTag = e2eTagFromUrl();
 			const timerOverride = configTimerSecFromMode(timerMode);
 			let config: GameConfig;
-			if (templateId === 'road_runner') {
+			if (templateId === 'boss_battle') {
+				const bossConfig: BossBattleConfig = {
+					templateId: 'boss_battle',
+					difficulty: bbDifficulty,
+					shieldMax: bbShieldMax,
+					enrageEnabled: bbEnrageEnabled,
+					recycleQuestions: bbRecycleQuestions,
+					...(timerOverride !== undefined ? { timerSec: timerOverride } : {}),
+					defaultTeamCount: teams.length
+				};
+				config = bossConfig;
+			} else if (templateId === 'road_runner') {
 				const roadRunnerConfig: RoadRunnerConfig = {
 					templateId: 'road_runner',
 					trapLimit: rrTrapLimit,
@@ -380,7 +456,7 @@
 			<Card.Header>
 				<Card.Title class="text-base">1. Choose Game Template</Card.Title>
 			</Card.Header>
-			<Card.Content class="grid gap-3 sm:grid-cols-2">
+			<Card.Content class="grid gap-3 sm:grid-cols-3">
 				{#each templates as tpl (tpl.id)}
 					<button
 						type="button"
@@ -389,7 +465,7 @@
 						tpl.id
 							? 'border-emerald-600 bg-emerald-500/10 ring-1 ring-emerald-600'
 							: 'border-border hover:border-primary/40'}"
-						onclick={() => (templateId = tpl.id)}
+						onclick={() => selectTemplate(tpl.id)}
 					>
 						{#if tpl.id === 'brawl_arena'}
 							<div
@@ -457,6 +533,37 @@
 										alt=""
 										aria-hidden="true"
 										class="h-16 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]"
+									/>
+								</div>
+							</div>
+						{:else if tpl.id === 'boss_battle'}
+							<div class="relative mb-3 h-24 w-full overflow-hidden rounded-md bg-stone-950">
+								<img
+									src={BOSS_BATTLE_ASSETS.backdrop}
+									alt=""
+									aria-hidden="true"
+									class="size-full object-cover"
+								/>
+								<div
+									aria-hidden="true"
+									class="absolute inset-0 flex items-center justify-between gap-2 bg-stone-950/25 px-3"
+								>
+									<img
+										src={BOSS_BATTLE_ASSETS.hero.master}
+										alt=""
+										aria-hidden="true"
+										class="h-14 object-contain [image-rendering:pixelated]"
+									/>
+									<span
+										class="rounded bg-amber-400 px-2 py-1 text-xs font-black tracking-wide text-slate-950 uppercase shadow"
+									>
+										BOSS BATTLE
+									</span>
+									<img
+										src={BOSS_BATTLE_ASSETS.boss.master}
+										alt=""
+										aria-hidden="true"
+										class="h-16 -scale-x-100 object-contain [image-rendering:pixelated]"
 									/>
 								</div>
 							</div>
@@ -645,6 +752,93 @@
 							{/each}
 						</div>
 					</div>
+				{:else if templateId === 'boss_battle'}
+					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+						<div class="space-y-1.5">
+							<Label for="launch-title">Session Name (optional)</Label>
+							<Input id="launch-title" placeholder="e.g. G8 Boss Raid" bind:value={sessionTitle} />
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-timer">Question Timer</Label>
+							<select
+								id="launch-timer"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								bind:value={timerMode}
+							>
+								<option value="per_question">Per question (20s MC / 30s Open)</option>
+								<option value="off">Off</option>
+								<option value="15">All questions: 15s</option>
+								<option value="30">All questions: 30s</option>
+								<option value="60">All questions: 60s</option>
+							</select>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-bb-difficulty">Boss Difficulty</Label>
+							<select
+								id="launch-bb-difficulty"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								value={bbDifficulty}
+								onchange={(e) => setBossDifficulty(e.currentTarget.value)}
+							>
+								<option value="quick">Quick (~8 hits)</option>
+								<option value="standard">Standard (~12 hits)</option>
+								<option value="epic">Epic (~16 hits)</option>
+							</select>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-bb-shields">Party Shields</Label>
+							<select
+								id="launch-bb-shields"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								value={bbShieldMax}
+								onchange={(e) => setBossShieldMax(e.currentTarget.value)}
+							>
+								<option value="3">3 shields (Tough)</option>
+								<option value="5">5 shields (Classic)</option>
+								<option value="7">7 shields (Forgiving)</option>
+								<option value="0">Off (no party defeat)</option>
+							</select>
+						</div>
+					</div>
+
+					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+						<div class="space-y-1.5">
+							<Label for="launch-class">ESL Class Label (optional)</Label>
+							<select
+								id="launch-class"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								bind:value={eslClassId}
+							>
+								<option value="">No class label</option>
+								{#each classesQuery.data?.classes ?? [] as cls (cls._id)}
+									<option value={cls._id}>{cls.name}</option>
+								{/each}
+							</select>
+						</div>
+						<div class="space-y-1.5">
+							<Label for="launch-bb-deck-mode">Question Deck Mode</Label>
+							<select
+								id="launch-bb-deck-mode"
+								class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+								value={bbRecycleQuestions ? 'true' : 'false'}
+								onchange={(e) => (bbRecycleQuestions = e.currentTarget.value === 'true')}
+							>
+								<option value="false">End when deck finishes</option>
+								<option value="true">Recycle questions until KO</option>
+							</select>
+						</div>
+						<div class="flex items-end pb-1">
+							<label class="flex cursor-pointer items-center gap-2 text-sm">
+								<input
+									id="launch-bb-enrage"
+									type="checkbox"
+									class="size-4 rounded border accent-emerald-600"
+									bind:checked={bbEnrageEnabled}
+								/>
+								<span>50% HP Enrage Phase</span>
+							</label>
+						</div>
+					</div>
 				{:else}
 					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
 						<div class="space-y-1.5">
@@ -770,7 +964,11 @@
 					<Card.Title class="text-base">4. Customize Teams ({teams.length})</Card.Title>
 					<Card.Description class="text-xs">
 						Pick {MIN_TEAMS}–{MAX_TEAMS} standalone teams with custom names and
-						{templateId === 'road_runner' ? 'Sombrero colors' : 'arcade mascots'}.
+						{templateId === 'road_runner'
+							? 'Sombrero colors'
+							: templateId === 'boss_battle'
+								? 'pixel Hero Champions'
+								: 'arcade mascots'}.
 					</Card.Description>
 				</div>
 				<div class="flex items-center gap-2">
@@ -813,6 +1011,14 @@
 										class="size-9 object-contain"
 									/>
 								</span>
+							{:else if templateId === 'boss_battle'}
+								<BossBattleHeroAvatar
+									heroId={isBossBattleHeroId(team.mascotId)
+										? team.mascotId
+										: BOSS_BATTLE_HERO_IDS[idx % BOSS_BATTLE_HERO_IDS.length]}
+									teamColor={team.color}
+									class="size-12 shrink-0"
+								/>
 							{:else}
 								<MascotAvatar mascotId={team.mascotId} class="size-12 shrink-0" />
 							{/if}
@@ -827,6 +1033,21 @@
 							>
 								{#each ROAD_RUNNER_TEAM_COLORS as color (color)}
 									<option value={color}>{color}</option>
+								{/each}
+							</select>
+						{:else if templateId === 'boss_battle'}
+							<select
+								aria-label={`Team ${idx + 1} hero`}
+								class="border-input bg-background h-8 w-full rounded-md border px-2 text-xs"
+								value={isBossBattleHeroId(team.mascotId)
+									? team.mascotId
+									: BOSS_BATTLE_HERO_IDS[idx % BOSS_BATTLE_HERO_IDS.length]}
+								onchange={(e) => selectHero(idx, e.currentTarget.value)}
+							>
+								{#each BOSS_BATTLE_HERO_IDS as heroId (heroId)}
+									<option value={heroId}>
+										{BOSS_BATTLE_HERO_META[heroId].name} — {BOSS_BATTLE_HERO_META[heroId].title}
+									</option>
 								{/each}
 							</select>
 						{:else}

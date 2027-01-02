@@ -18,7 +18,7 @@
 	} from '@lucide/svelte';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { e2eTagFromUrl } from '$lib/e2e-tag';
-	import { isRoadRunnerConfig } from '$convex/shared/games/types';
+	import { isBossBattleConfig, isRoadRunnerConfig } from '$convex/shared/games/types';
 	import {
 		CURRICULUM_BOOK_GROUPS,
 		CURRICULUM_UNITS,
@@ -188,11 +188,16 @@
 						<div class="min-w-0">
 							<p class="truncate text-sm font-semibold">{session.title}</p>
 							<p class="text-muted-foreground text-xs">
-								{`${session.tilesRemaining}/${session.totalTiles} ${session.templateId === 'road_runner' ? 'Qs' : 'tiles'} left · ${session.teamCount} teams${session.classLabel ? ` · ${session.classLabel}` : ''}`}
+								{`${session.tilesRemaining}/${session.totalTiles} ${session.templateId === 'road_runner' || session.templateId === 'boss_battle' ? 'Qs' : 'tiles'} left · ${session.teamCount} teams${session.classLabel ? ` · ${session.classLabel}` : ''}`}
 							</p>
 							{#if session.templateId === 'road_runner' && (session.trapLimit ?? 0) > 0}
 								<Badge variant="outline" class="mt-1">
 									{session.trapsTriggered ?? 0}/{session.trapLimit} traps
+								</Badge>
+							{:else if session.templateId === 'boss_battle' && session.bossMaxHp !== undefined}
+								<Badge variant="outline" class="mt-1">
+									Stage {(session.bossStageIndex ?? 0) + 1}/{session.bossStageCount ?? 1} · {session.bossHp ??
+										0}/{session.bossMaxHp} HP
 								</Badge>
 							{/if}
 						</div>
@@ -394,7 +399,18 @@
 						<Card.Header class="pb-3">
 							<Card.Title class="text-base">{preset.title}</Card.Title>
 							<Card.Description class="text-xs">
-								{#if isRoadRunnerConfig(preset.config)}
+								{#if isBossBattleConfig(preset.config)}
+									Boss Battle · {preset.config.difficulty === 'quick'
+										? 'Quick'
+										: preset.config.difficulty === 'epic'
+											? 'Epic'
+											: 'Standard'} · {preset.config.shieldMax > 0
+										? `${preset.config.shieldMax} shields`
+										: 'No shields'} · {preset.config.defaultTeamCount} teams · {preset.config
+										.enrageEnabled
+										? 'Enrage On'
+										: 'Enrage Off'}
+								{:else if isRoadRunnerConfig(preset.config)}
 									Road Runner · {preset.config.trapLimit > 0
 										? `${preset.config.trapLimit} traps`
 										: 'No trap limit'} · {preset.config.defaultTeamCount} teams · {preset.config

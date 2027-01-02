@@ -1,4 +1,22 @@
-export type GameTemplateId = 'brawl_arena' | 'road_runner';
+export type GameTemplateId = 'brawl_arena' | 'road_runner' | 'boss_battle';
+
+export type BossBattleDifficulty = 'quick' | 'standard' | 'epic';
+
+export type BossBattleShieldMax = 0 | 3 | 5 | 7;
+
+export type BossBattleMoveId = 'strike' | 'crit' | 'shield';
+
+export type BossBattleHeroId = 'aegis' | 'lyra' | 'kael' | 'freya' | 'ren' | 'sora';
+
+export type BossBattleStageId = 'cinderjaw' | 'glacius' | 'malakor';
+
+export type BossBattleBossAttackKind = 'crush_charge' | 'meteor_rain' | 'energy_beam';
+
+export type BossBattleOutcome =
+	| 'boss_defeated'
+	| 'party_defeated'
+	| 'deck_completed'
+	| 'teacher_ended';
 
 export type RoadRunnerTrapLimit = 0 | 4 | 6 | 8;
 
@@ -351,8 +369,136 @@ export type RoadRunnerAction =
 	| { kind: 'pick_taco'; optionIndex: number }
 	| { kind: 'continue_after_reveal' };
 
-export type GameConfig = BrawlArenaConfig | RoadRunnerConfig;
-export type GameState = BrawlArenaState | RoadRunnerState;
+export type BossBattleConfig = {
+	templateId: 'boss_battle';
+	difficulty: BossBattleDifficulty;
+	shieldMax: BossBattleShieldMax;
+	enrageEnabled: boolean;
+	recycleQuestions: boolean;
+	timerSec?: BrawlTimerOverrideSec;
+	defaultTeamCount: number;
+};
+
+export type BossBattleUndoFrame = {
+	teams: TeamState[];
+	activeTeamIndex: number;
+	bossHp: number;
+	bossMaxHp?: number;
+	bossStageIndex?: number;
+	bossAttackCount?: number;
+	bossEnraged: boolean;
+	partyShield: number;
+	wardActive: boolean;
+	wardTeamIds?: string[];
+	combo: number;
+	maxCombo: number;
+	totalDamageDealt: number;
+	questionIndex: number;
+	questionsAnsweredCount: number;
+	phase?: BossBattlePhase;
+	description: string;
+};
+
+export type BossBattlePhase =
+	| { kind: 'arena' }
+	| {
+			kind: 'question';
+			eliminatedOptionIndices: number[];
+			answerRevealed: boolean;
+			pendingWrongChoice: boolean;
+			attemptingTeamIndex: number;
+			isStealAttempt: boolean;
+			wrongFeedback?: string;
+	  }
+	| {
+			kind: 'choose_action';
+			actingTeamIndex: number;
+			consumedQuestion: boolean;
+	  }
+	| {
+			kind: 'action_resolve';
+			actingTeamIndex: number;
+			moveId: BossBattleMoveId;
+			damageDealt: number;
+			pointsAwarded: number;
+			isCrit: boolean;
+			isGlancing: boolean;
+			shieldRestored: number;
+			wardGranted: boolean;
+			triggeredEnrage: boolean;
+			bossDefeated: boolean;
+			stageCleared?: boolean;
+			nextBossStageIndex?: number;
+			consumedQuestion: boolean;
+			label: string;
+	  }
+	| {
+			kind: 'boss_turn';
+			targetTeamIndex: number;
+			blockedByWard: boolean;
+			shieldDamage: number;
+			teamPenalty: number;
+			partyDefeated: boolean;
+			bossAttackKind?: BossBattleBossAttackKind;
+			consumedQuestion: boolean;
+			label: string;
+	  }
+	| {
+			kind: 'podium';
+			outcome: BossBattleOutcome;
+	  };
+
+export type BossBattleState = {
+	templateId: 'boss_battle';
+	teams: TeamState[];
+	activeTeamIndex: number;
+	bossHp: number;
+	bossMaxHp: number;
+	bossStageIndex?: number;
+	bossStageCount?: number;
+	bossStageMaxHps?: number[];
+	bossAttackCount?: number;
+	bossEnraged: boolean;
+	partyShield: number;
+	partyShieldMax: number;
+	wardActive: boolean;
+	wardTeamIds?: string[];
+	combo: number;
+	maxCombo: number;
+	totalDamageDealt: number;
+	questions: QuestionSnapshot[];
+	questionIndex: number;
+	questionsAnsweredCount: number;
+	phase: BossBattlePhase;
+	undoStack: BossBattleUndoFrame[];
+	lastBanner?: string;
+};
+
+export type BossBattleAction =
+	| { kind: 'ask_question' }
+	| { kind: 'choose_move'; moveId: BossBattleMoveId }
+	| { kind: 'continue_after_resolve' };
+
+export type GameConfig = BrawlArenaConfig | RoadRunnerConfig | BossBattleConfig;
+export type GameState = BrawlArenaState | RoadRunnerState | BossBattleState;
+
+export function isBossBattleConfig(config: unknown): config is BossBattleConfig {
+	return (
+		typeof config === 'object' &&
+		config !== null &&
+		'templateId' in config &&
+		config.templateId === 'boss_battle'
+	);
+}
+
+export function isBossBattleState(state: unknown): state is BossBattleState {
+	return (
+		typeof state === 'object' &&
+		state !== null &&
+		'templateId' in state &&
+		state.templateId === 'boss_battle'
+	);
+}
 
 export function isRoadRunnerConfig(config: unknown): config is RoadRunnerConfig {
 	return (

@@ -592,3 +592,225 @@ export function stopBgm(): void {
 export function isBgmPlaying(): boolean {
 	return activeBgm !== null;
 }
+
+export type BossBattleSfxName =
+	| 'correct'
+	| 'wrong'
+	| 'timerWarn'
+	| 'swordSlash'
+	| 'critHit'
+	| 'shieldWard'
+	| 'dashWhoosh'
+	| 'leapCharge'
+	| 'glancingHit'
+	| 'arcaneCast'
+	| 'wardBlock'
+	| 'bossHurt'
+	| 'bossSlam'
+	| 'bossCharge'
+	| 'meteorFall'
+	| 'bossBeam'
+	| 'stageClear'
+	| 'bossEnrage'
+	| 'bossEnrageSlam'
+	| 'bossDefeat'
+	| 'partyDefeat';
+
+function scheduleTone(
+	ctx: AudioContext,
+	type: OscillatorType,
+	startFreq: number,
+	endFreq: number,
+	startAt: number,
+	durationSec: number,
+	peakGain: number
+): void {
+	const osc = ctx.createOscillator();
+	const gain = ctx.createGain();
+	osc.type = type;
+	osc.frequency.setValueAtTime(Math.max(20, startFreq), startAt);
+	if (endFreq !== startFreq) {
+		osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), startAt + durationSec);
+	}
+	gain.gain.setValueAtTime(0.0001, startAt);
+	gain.gain.linearRampToValueAtTime(peakGain, startAt + Math.min(0.012, durationSec * 0.2));
+	gain.gain.exponentialRampToValueAtTime(0.0001, startAt + durationSec);
+	osc.connect(gain);
+	gain.connect(ctx.destination);
+	osc.onended = () => {
+		try {
+			osc.disconnect();
+			gain.disconnect();
+		} catch {
+			// Ignore disconnect failures.
+		}
+	};
+	osc.start(startAt);
+	osc.stop(startAt + durationSec + 0.02);
+}
+
+function scheduleNoiseBurst(
+	ctx: AudioContext,
+	startAt: number,
+	durationSec: number,
+	filterFreq: number,
+	peakGain: number
+): void {
+	if (typeof ctx.createBuffer !== 'function' || typeof ctx.createBiquadFilter !== 'function') {
+		return;
+	}
+	const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+	const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+	const data = buffer.getChannelData(0);
+	for (let i = 0; i < sampleCount; i += 1) {
+		data[i] = Math.random() * 2 - 1;
+	}
+	const source = ctx.createBufferSource();
+	source.buffer = buffer;
+	const filter = ctx.createBiquadFilter();
+	filter.type = 'lowpass';
+	filter.frequency.setValueAtTime(filterFreq, startAt);
+	filter.frequency.exponentialRampToValueAtTime(
+		Math.max(80, filterFreq * 0.22),
+		startAt + durationSec
+	);
+	const gain = ctx.createGain();
+	gain.gain.setValueAtTime(peakGain, startAt);
+	gain.gain.exponentialRampToValueAtTime(0.0001, startAt + durationSec);
+	source.connect(filter);
+	filter.connect(gain);
+	gain.connect(ctx.destination);
+	source.onended = () => {
+		try {
+			source.disconnect();
+			filter.disconnect();
+			gain.disconnect();
+		} catch {
+			// Ignore disconnect failures.
+		}
+	};
+	source.start(startAt);
+	source.stop(startAt + durationSec + 0.02);
+}
+
+/**
+ * Retro 16-bit synthesized Web Audio SFX for Boss Battle (zero external audio files).
+ */
+export function playBossBattleSfx(name: BossBattleSfxName): void {
+	if (!browser || settings.muted || settings.volume <= 0) return;
+	const ctx = getAudioContext();
+	if (!ctx) return;
+	unlockAudioContext();
+	try {
+		const t = ctx.currentTime;
+		const v = clampVolume(settings.volume);
+		switch (name) {
+			case 'correct':
+				scheduleTone(ctx, 'triangle', 523.25, 523.25, t, 0.09, v * 0.22);
+				scheduleTone(ctx, 'triangle', 659.25, 659.25, t + 0.07, 0.09, v * 0.22);
+				scheduleTone(ctx, 'triangle', 783.99, 783.99, t + 0.14, 0.18, v * 0.24);
+				break;
+			case 'wrong':
+				scheduleTone(ctx, 'sawtooth', 220, 140, t, 0.18, v * 0.16);
+				scheduleTone(ctx, 'square', 165, 98, t + 0.09, 0.22, v * 0.14);
+				break;
+			case 'timerWarn':
+				scheduleTone(ctx, 'square', 880, 880, t, 0.07, v * 0.12);
+				break;
+			case 'swordSlash':
+				scheduleNoiseBurst(ctx, t, 0.13, 3200, v * 0.28);
+				scheduleTone(ctx, 'sawtooth', 760, 210, t, 0.12, v * 0.18);
+				break;
+			case 'critHit':
+				scheduleNoiseBurst(ctx, t, 0.2, 4200, v * 0.34);
+				scheduleTone(ctx, 'square', 980, 320, t, 0.12, v * 0.22);
+				scheduleTone(ctx, 'triangle', 1046.5, 1318.5, t + 0.06, 0.2, v * 0.22);
+				break;
+			case 'shieldWard':
+				scheduleTone(ctx, 'triangle', 392, 587.33, t, 0.14, v * 0.2);
+				scheduleTone(ctx, 'sine', 783.99, 1046.5, t + 0.08, 0.24, v * 0.22);
+				break;
+			case 'dashWhoosh':
+				scheduleNoiseBurst(ctx, t, 0.16, 2600, v * 0.24);
+				scheduleTone(ctx, 'sawtooth', 190, 520, t, 0.14, v * 0.12);
+				break;
+			case 'leapCharge':
+				scheduleTone(ctx, 'triangle', 329.63, 493.88, t, 0.1, v * 0.18);
+				scheduleTone(ctx, 'triangle', 493.88, 783.99, t + 0.08, 0.14, v * 0.2);
+				scheduleTone(ctx, 'sine', 783.99, 1318.5, t + 0.16, 0.2, v * 0.18);
+				break;
+			case 'glancingHit':
+				scheduleNoiseBurst(ctx, t, 0.07, 4600, v * 0.18);
+				scheduleTone(ctx, 'square', 1180, 620, t, 0.09, v * 0.16);
+				scheduleTone(ctx, 'triangle', 920, 480, t + 0.04, 0.08, v * 0.12);
+				break;
+			case 'arcaneCast':
+				scheduleNoiseBurst(ctx, t, 0.22, 3600, v * 0.18);
+				scheduleTone(ctx, 'sine', 523.25, 1174.66, t, 0.22, v * 0.22);
+				scheduleTone(ctx, 'triangle', 783.99, 1567.98, t + 0.04, 0.24, v * 0.16);
+				break;
+			case 'wardBlock':
+				scheduleNoiseBurst(ctx, t, 0.14, 3800, v * 0.26);
+				scheduleTone(ctx, 'square', 660, 493.88, t, 0.14, v * 0.2);
+				scheduleTone(ctx, 'sine', 1046.5, 1567.98, t + 0.03, 0.28, v * 0.22);
+				break;
+			case 'bossHurt':
+				scheduleNoiseBurst(ctx, t, 0.14, 900, v * 0.26);
+				scheduleTone(ctx, 'sawtooth', 160, 72, t, 0.18, v * 0.22);
+				break;
+			case 'bossSlam':
+				scheduleNoiseBurst(ctx, t, 0.3, 620, v * 0.36);
+				scheduleTone(ctx, 'sawtooth', 120, 38, t, 0.32, v * 0.28);
+				scheduleTone(ctx, 'triangle', 84, 34, t + 0.04, 0.36, v * 0.24);
+				break;
+			case 'bossCharge':
+				scheduleNoiseBurst(ctx, t, 0.14, 480, v * 0.24);
+				scheduleNoiseBurst(ctx, t + 0.16, 0.14, 520, v * 0.28);
+				scheduleTone(ctx, 'sawtooth', 98, 52, t, 0.32, v * 0.22);
+				break;
+			case 'meteorFall':
+				scheduleTone(ctx, 'triangle', 920, 140, t, 0.18, v * 0.18);
+				scheduleNoiseBurst(ctx, t + 0.12, 0.24, 980, v * 0.32);
+				scheduleTone(ctx, 'sawtooth', 140, 40, t + 0.12, 0.24, v * 0.22);
+				break;
+			case 'bossBeam':
+				scheduleTone(ctx, 'sawtooth', 196, 392, t, 0.22, v * 0.16);
+				scheduleNoiseBurst(ctx, t + 0.2, 0.42, 2200, v * 0.3);
+				scheduleTone(ctx, 'square', 220, 165, t + 0.2, 0.42, v * 0.18);
+				scheduleTone(ctx, 'sawtooth', 110, 74, t + 0.2, 0.42, v * 0.22);
+				break;
+			case 'stageClear':
+				scheduleTone(ctx, 'triangle', 440, 440, t, 0.11, v * 0.2);
+				scheduleTone(ctx, 'triangle', 554.37, 554.37, t + 0.1, 0.11, v * 0.2);
+				scheduleTone(ctx, 'triangle', 659.25, 659.25, t + 0.2, 0.12, v * 0.22);
+				scheduleTone(ctx, 'triangle', 880, 880, t + 0.32, 0.36, v * 0.24);
+				break;
+			case 'bossEnrage':
+				scheduleTone(ctx, 'sawtooth', 146.83, 293.66, t, 0.28, v * 0.2);
+				scheduleTone(ctx, 'sawtooth', 110, 220, t + 0.1, 0.34, v * 0.22);
+				scheduleNoiseBurst(ctx, t + 0.06, 0.35, 1400, v * 0.22);
+				break;
+			case 'bossEnrageSlam':
+				scheduleNoiseBurst(ctx, t, 0.44, 1100, v * 0.42);
+				scheduleNoiseBurst(ctx, t + 0.09, 0.32, 700, v * 0.3);
+				scheduleTone(ctx, 'sawtooth', 135, 32, t, 0.42, v * 0.32);
+				scheduleTone(ctx, 'square', 92, 28, t + 0.05, 0.4, v * 0.2);
+				scheduleTone(ctx, 'triangle', 68, 26, t + 0.08, 0.46, v * 0.26);
+				break;
+			case 'bossDefeat':
+				scheduleNoiseBurst(ctx, t, 0.45, 500, v * 0.3);
+				scheduleTone(ctx, 'triangle', 523.25, 523.25, t + 0.1, 0.14, v * 0.2);
+				scheduleTone(ctx, 'triangle', 659.25, 659.25, t + 0.24, 0.14, v * 0.2);
+				scheduleTone(ctx, 'triangle', 783.99, 783.99, t + 0.38, 0.14, v * 0.22);
+				scheduleTone(ctx, 'triangle', 1046.5, 1046.5, t + 0.52, 0.45, v * 0.24);
+				break;
+			case 'partyDefeat':
+				scheduleTone(ctx, 'sawtooth', 261.63, 246.94, t, 0.22, v * 0.18);
+				scheduleTone(ctx, 'sawtooth', 220, 196, t + 0.22, 0.22, v * 0.18);
+				scheduleTone(ctx, 'sawtooth', 164.81, 98, t + 0.44, 0.45, v * 0.2);
+				break;
+		}
+	} catch {
+		// Ignore Web Audio scheduling errors in restricted browser contexts.
+	}
+}

@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-	import type { PodiumStanding } from '$convex/shared/games/types';
+	import type { PodiumStanding, TeamState } from '$convex/shared/games/types';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { BRAWL_ASSETS } from '$lib/games/brawl-assets';
 	import { resolveRosterMembers, type BrawlTeamRoster } from '$lib/games/brawl-roster';
@@ -28,6 +28,8 @@
 		brandImageUrl = BRAWL_ASSETS.brand.wordmark,
 		emblemImageUrl = BRAWL_ASSETS.sprites.trophy,
 		teamBadgeImageUrl,
+		resolveTeamBadgeUrl,
+		pixelatedBadges = false,
 		subtitle,
 		testId = 'brawl.podium',
 		onAwardWinners,
@@ -44,6 +46,8 @@
 		brandImageUrl?: string;
 		emblemImageUrl?: string;
 		teamBadgeImageUrl?: string;
+		resolveTeamBadgeUrl?: (team: TeamState, index: number) => string;
+		pixelatedBadges?: boolean;
 		subtitle?: string;
 		testId?: string;
 		onAwardWinners?: (teamIds: string[], points: 1 | 2) => void | Promise<void>;
@@ -108,9 +112,12 @@
 	</div>
 
 	<div class="grid min-h-0 w-full flex-1 grid-cols-3 gap-[clamp(14px,2vw,36px)]">
-		{#each topThree as entry (entry.team.id)}
+		{#each topThree as entry, entryIdx (entry.team.id)}
 			{const members = $derived(
 				resolveRosterMembers(rosterByTeamId.get(entry.team.id), studentCharacters)
+			)}
+			{const customBadgeUrl = $derived(
+				resolveTeamBadgeUrl ? resolveTeamBadgeUrl(entry.team, entryIdx) : teamBadgeImageUrl
 			)}
 			<div
 				class="flex h-full min-h-0 flex-col items-center justify-center gap-[clamp(8px,1.6dvh,22px)] overflow-hidden rounded-3xl border-4 p-[clamp(14px,2.4vmin,36px)] shadow-xl backdrop-blur-md {RANK_STYLE[
@@ -122,7 +129,7 @@
 				>
 					#{entry.rank}
 				</span>
-				{#if teamBadgeImageUrl}
+				{#if customBadgeUrl}
 					<span
 						class="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-4 shadow-lg {members.length >
 						0
@@ -131,10 +138,12 @@
 						style={`background: radial-gradient(circle at 30% 25%, color-mix(in srgb, ${entry.team.color} 60%, white), ${entry.team.color}); border-color: ${entry.team.color};`}
 					>
 						<img
-							src={teamBadgeImageUrl}
+							src={customBadgeUrl}
 							alt=""
 							aria-hidden="true"
-							class="size-[84%] object-contain drop-shadow"
+							class="size-[84%] object-contain drop-shadow {pixelatedBadges
+								? '[image-rendering:pixelated]'
+								: ''}"
 							draggable="false"
 						/>
 					</span>

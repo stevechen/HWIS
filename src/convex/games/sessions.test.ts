@@ -5,12 +5,19 @@ import type { Id } from '../_generated/dataModel';
 import schema from '../schema';
 import { ESL_SNAPSHOT_TABLES } from '../shared/backup_snapshot';
 import {
+	isBossBattleState,
 	isBrawlArenaState,
 	isRoadRunnerState,
+	type BossBattleState,
 	type BrawlArenaState,
 	type RoadRunnerConfig,
 	type RoadRunnerState
 } from '../shared/games/types';
+
+function expectBossBattleState(state: unknown): BossBattleState {
+	if (!isBossBattleState(state)) throw new Error('Expected Boss Battle state');
+	return state;
+}
 
 function expectBrawlState(state: unknown): BrawlArenaState {
 	if (!isBrawlArenaState(state)) throw new Error('Expected Brawl Arena state');
@@ -1289,6 +1296,127 @@ describe('Review Games presets & live sessions', () => {
 				teamIds: ['t1'],
 				points: 2
 			});
+		});
+	});
+
+	describe('Boss Battle sessions', () => {
+		it('runs launch -> ask_question -> submit MC -> choose_move -> continue -> wrong -> boss_turn -> undo -> playAgain', async () => {
+			const t = await convexTest(schema, modules);
+			await seedEslStaff(t, {
+				authId: 'teacher-bb',
+				name: 'Boss Teacher',
+				eslRole: 'teacher',
+				signIn: true
+			});
+
+			const setId = await t.mutation(api.games.sets.createSet, {
+				title: 'Boss Vocab',
+				visibility: 'private'
+			});
+			await t.mutation(api.games.questions.createQuestion, {
+				setId,
+				kind: 'multiple_choice',
+				prompt: 'Pick right',
+				options: ['Right', 'Wrong'],
+				correctIndices: [0],
+				keepOptionOrder: true
+			});
+			await t.mutation(api.games.questions.createQuestion, {
+				setId,
+				kind: 'multiple_choice',
+				prompt: 'Pick right 2',
+				options: ['Right', 'Wrong'],
+				correctIndices: [0],
+				keepOptionOrder: true
+			});
+
+			const sessionId = await t.mutation(api.games.sessions.launchSession, {
+				title: 'G8 Boss Raid',
+				templateId: 'boss_battle',
+				sourceSetIds: [setId],
+				config: {
+					templateId: 'boss_battle',
+					difficulty: 'quick',
+					shieldMax: 5,
+					enrageEnabled: true,
+					recycleQuestions: true,
+					defaultTeamCount: 2
+				},
+				teams: [
+					{ id: 't1', name: 'Red Sharks', mascotId: 'blaze', color: '#ef4444' },
+					{ id: 't2', name: 'Blue Bolts', mascotId: 'nova', color: '#3b82f6' }
+				]
+			});
+
+			const listed = await t.query(api.games.sessions.listMySessions, {});
+			const summary = listed.find((s) => s._id === sessionId);
+			expect(summary).toMatchObject({
+				templateId: 'boss_battle',
+				bossHp: 200,
+				bossMaxHp: 200,
+				bossStageIndex: 0,
+				bossStageCount: 3
+			});
+
+			// Ask -> correct MC -> Power Strike -> continue
+			await t.mutation(api.games.sessions.playBossBattleActionMutation, {
+				sessionId,
+				action: { kind: 'ask_question' }
+			});
+			await t.mutation(api.games.sessions.submitMcAnswerMutation, {
+				sessionId,
+				optionIndex: 0
+			});
+			await t.mutation(api.games.sessions.playBossBattleActionMutation, {
+				sessionId,
+				action: { kind: 'choose_move', moveId: 'strike' }
+			});
+			let loaded = await t.query(api.games.sessions.getSession, { sessionId });
+			let state = expectBossBattleState(loaded.state);
+			expect(state.bossHp).toBe(100);
+			expect(state.bossStageIndex).toBe(0);
+			expect(state.teams[0].score).toBe(100);
+			await t.mutation(api.games.sessions.playBossBattleActionMutation, {
+				sessionId,
+				action: { kind: 'continue_after_resolve' }
+			});
+
+			// Ask -> wrong MC -> end_turn (boss slam!) -> undo
+			await t.mutation(api.games.sessions.playBossBattleActionMutation, {
+				sessionId,
+				action: { kind: 'ask_question' }
+			});
+			await t.mutation(api.games.sessions.submitMcAnswerMutation, {
+				sessionId,
+				optionIndex: 1
+			});
+			await t.mutation(api.games.sessions.resolveWrongAnswerMutation, {
+				sessionId,
+				resolution: { kind: 'end_turn' }
+			});
+			loaded = await t.query(api.games.sessions.getSession, { sessionId });
+			state = expectBossBattleState(loaded.state);
+			expect(state.bossEnraged).toBe(true);
+			expect(state.partyShield).toBe(3);
+			expect(state.phase.kind).toBe('boss_turn');
+
+			await t.mutation(api.games.sessions.teacherOverrideMutation, {
+				sessionId,
+				action: { kind: 'undo' }
+			});
+			loaded = await t.query(api.games.sessions.getSession, { sessionId });
+			state = expectBossBattleState(loaded.state);
+			expect(state.partyShield).toBe(5);
+
+			// playAgain resets boss HP, stage index, and shields cleanly
+			await t.mutation(api.games.sessions.playAgain, { sessionId });
+			loaded = await t.query(api.games.sessions.getSession, { sessionId });
+			state = expectBossBattleState(loaded.state);
+			expect(state.bossHp).toBe(200);
+			expect(state.bossMaxHp).toBe(200);
+			expect(state.bossStageIndex).toBe(0);
+			expect(state.partyShield).toBe(5);
+			expect(state.phase.kind).toBe('arena');
 		});
 	});
 });

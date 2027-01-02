@@ -10,16 +10,20 @@
 		TeacherOverrideAction
 	} from '$convex/shared/games/brawl_arena';
 	import {
+		isBossBattleConfig,
+		isBossBattleState,
 		isBrawlArenaConfig,
 		isBrawlArenaState,
 		isRoadRunnerConfig,
 		isRoadRunnerState,
+		type BossBattleAction,
 		type RoadRunnerAction
 	} from '$convex/shared/games/types';
 	import { useEslQuery } from '$lib/esl/auth.svelte';
 	import { taipeiDate } from '$lib/esl/time';
 	import BrawlArenaPlay from '$lib/components/games/brawl/BrawlArenaPlay.svelte';
 	import RoadRunnerPlay from '$lib/components/games/road-runner/RoadRunnerPlay.svelte';
+	import BossBattlePlay from '$lib/components/games/boss-battle/BossBattlePlay.svelte';
 
 	const client = useConvexClient();
 	const sessionId = $derived(page.params.sessionId as Id<'game_sessions'>);
@@ -30,6 +34,13 @@
 
 	let actionError = $state('');
 	let awardingClassroom = $state(false);
+
+	const bossBattleSession = $derived.by(() => {
+		const data = sessionQuery.data;
+		if (!data) return null;
+		if (!isBossBattleConfig(data.config) || !isBossBattleState(data.state)) return null;
+		return { data, config: data.config, state: data.state };
+	});
 
 	const roadRunnerSession = $derived.by(() => {
 		const data = sessionQuery.data;
@@ -96,6 +107,11 @@
 			client.mutation(api.games.sessions.playRoadRunnerActionMutation, { sessionId, action })
 		);
 	}
+	function handleBossBattleAction(action: BossBattleAction) {
+		void run(() =>
+			client.mutation(api.games.sessions.playBossBattleActionMutation, { sessionId, action })
+		);
+	}
 	function handleOverride(action: TeacherOverrideAction) {
 		void run(() =>
 			client.mutation(api.games.sessions.teacherOverrideMutation, { sessionId, action })
@@ -157,7 +173,32 @@
 			{actionError}
 		</div>
 	{/if}
-	{#if roadRunnerSession}
+	{#if bossBattleSession}
+		<BossBattlePlay
+			title={bossBattleSession.data.title}
+			classLabel={bossBattleSession.data.classLabel}
+			config={bossBattleSession.config}
+			state={bossBattleSession.state}
+			imageUrls={bossBattleSession.data.imageUrls}
+			teamRosters={bossBattleSession.data.teamRosters}
+			studentCharacters={bossBattleSession.data.studentCharacters}
+			classroomAward={bossBattleSession.data.classroomAward}
+			canAwardClassroom={Boolean(
+				bossBattleSession.data.eslClassId && bossBattleSession.data.teamRosters?.length
+			)}
+			{awardingClassroom}
+			exitLabel={bossBattleSession.data.eslClassId ? 'Back to Classroom' : 'Back to Games'}
+			onAwardWinners={handleAwardWinners}
+			onAction={handleBossBattleAction}
+			onSubmitMc={handleSubmitMc}
+			onRevealOpen={handleRevealOpen}
+			onJudgeOpen={handleJudgeOpen}
+			onResolveWrong={handleResolveWrong}
+			onOverride={handleOverride}
+			onPlayAgain={handlePlayAgain}
+			onExit={handleExit}
+		/>
+	{:else if roadRunnerSession}
 		<RoadRunnerPlay
 			title={roadRunnerSession.data.title}
 			classLabel={roadRunnerSession.data.classLabel}

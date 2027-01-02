@@ -1,4 +1,6 @@
 import type {
+	BossBattleConfig,
+	BossBattleState,
 	BrawlArenaConfig,
 	BrawlArenaState,
 	GameConfig,
@@ -10,7 +12,13 @@ import type {
 	RoadRunnerState,
 	TeamSetup
 } from './types';
-import { isRoadRunnerConfig } from './types';
+import { isBossBattleConfig, isRoadRunnerConfig } from './types';
+import {
+	BOSS_BATTLE_MAX_QUESTIONS,
+	createBossBattleState,
+	DEFAULT_BOSS_BATTLE_CONFIG,
+	validateBossBattleConfig
+} from './boss_battle';
 import {
 	createBrawlArenaState,
 	DEFAULT_BRAWL_CONFIG,
@@ -27,7 +35,8 @@ import {
 
 export type AnyGameTemplateDefinition =
 	| GameTemplateDefinition<BrawlArenaConfig, BrawlArenaState>
-	| GameTemplateDefinition<RoadRunnerConfig, RoadRunnerState>;
+	| GameTemplateDefinition<RoadRunnerConfig, RoadRunnerState>
+	| GameTemplateDefinition<BossBattleConfig, BossBattleState>;
 
 export const BRAWL_ARENA_TEMPLATE: GameTemplateDefinition<BrawlArenaConfig, BrawlArenaState> = {
 	id: 'brawl_arena',
@@ -55,9 +64,23 @@ export const ROAD_RUNNER_TEMPLATE: GameTemplateDefinition<RoadRunnerConfig, Road
 	createInitialState: createRoadRunnerState
 };
 
+export const BOSS_BATTLE_TEMPLATE: GameTemplateDefinition<BossBattleConfig, BossBattleState> = {
+	id: 'boss_battle',
+	name: 'Boss Battle',
+	description:
+		'Competitive co-op pixel RPG raid vs Cinderjaw with Strike/Crit/Shield moves, combo multipliers, and 50% HP Enrage.',
+	supportedQuestionKinds: ['multiple_choice', 'open_prompt'],
+	minQuestions: 1,
+	maxQuestions: BOSS_BATTLE_MAX_QUESTIONS,
+	defaultConfig: DEFAULT_BOSS_BATTLE_CONFIG,
+	validateConfig: validateBossBattleConfig,
+	createInitialState: createBossBattleState
+};
+
 export const GAME_TEMPLATES: Record<GameTemplateId, AnyGameTemplateDefinition> = {
 	brawl_arena: BRAWL_ARENA_TEMPLATE,
-	road_runner: ROAD_RUNNER_TEMPLATE
+	road_runner: ROAD_RUNNER_TEMPLATE,
+	boss_battle: BOSS_BATTLE_TEMPLATE
 };
 
 export function getGameTemplate(
@@ -66,6 +89,9 @@ export function getGameTemplate(
 export function getGameTemplate(
 	id: 'road_runner'
 ): GameTemplateDefinition<RoadRunnerConfig, RoadRunnerState>;
+export function getGameTemplate(
+	id: 'boss_battle'
+): GameTemplateDefinition<BossBattleConfig, BossBattleState>;
 export function getGameTemplate(id: GameTemplateId): AnyGameTemplateDefinition;
 export function getGameTemplate(id: GameTemplateId): AnyGameTemplateDefinition {
 	return GAME_TEMPLATES[id];
@@ -76,6 +102,7 @@ export function listGameTemplates(): AnyGameTemplateDefinition[] {
 }
 
 export function validateGameConfig(config: GameConfig): string | null {
+	if (isBossBattleConfig(config)) return BOSS_BATTLE_TEMPLATE.validateConfig(config);
 	if (isRoadRunnerConfig(config)) return ROAD_RUNNER_TEMPLATE.validateConfig(config);
 	return BRAWL_ARENA_TEMPLATE.validateConfig(config);
 }
@@ -86,6 +113,7 @@ export function createInitialGameState(
 	config: GameConfig,
 	rng: Rng = Math.random
 ): GameState {
+	if (isBossBattleConfig(config)) return createBossBattleState(questions, teams, config, rng);
 	if (isRoadRunnerConfig(config)) return createRoadRunnerState(questions, teams, config, rng);
 	return createBrawlArenaState(questions, teams, config, rng);
 }

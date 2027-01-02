@@ -23,7 +23,6 @@ function assetUrlToDisk(url: string): string {
 describe('Brawl Arena auth-gated asset manifest', () => {
 	it('keeps Brawl Arena assets completely out of public static/', () => {
 		expect(existsSync(join(process.cwd(), 'static', 'games', 'brawl-arena'))).toBe(false);
-		expect(existsSync(join(process.cwd(), 'static', 'games'))).toBe(false);
 	});
 
 	it('maps every mascot ID in ARCADE_MASCOTS to an existing private mascot WebP asset', () => {

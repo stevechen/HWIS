@@ -1,3 +1,4 @@
+import '$src/app.css';
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
@@ -344,6 +345,59 @@ describe('Launch Review Game page Road Runner template', () => {
 			});
 			expect(launchArgs.config).toEqual(expectedConfig);
 			expect(mockGoto).toHaveBeenCalledWith('/esl/games/play/sess_rr');
+		});
+	});
+
+	it('saves a Boss Battle preset and launches a session with the exact configured BossBattleConfig', async () => {
+		mockMutation.mockResolvedValueOnce('preset_bb').mockResolvedValueOnce('sess_bb');
+
+		render(LaunchPage);
+
+		await page.getByTestId('launch.template-boss_battle').click();
+		await expect.element(page.getByLabelText('Boss Difficulty')).toBeInTheDocument();
+
+		await page.getByLabelText(/Unit 1 Vocab/).click();
+		await page.getByLabelText('Boss Difficulty').selectOptions('epic');
+		await page.getByLabelText('Party Shields').selectOptions('3');
+		await page.getByLabelText('Question Deck Mode').selectOptions('true');
+		const enrageToggle = page.getByLabelText('50% HP Enrage Phase');
+		await expect.element(enrageToggle).toBeChecked();
+		await enrageToggle.click();
+		await expect.element(enrageToggle).not.toBeChecked();
+
+		await page
+			.getByLabelText('Save this setup as a reusable Saved Game for future sections')
+			.click();
+		await page.getByLabelText('Saved game name').fill('Cinderjaw Raid');
+
+		await page.getByTestId('launch.submit').click();
+
+		const expectedConfig = {
+			templateId: 'boss_battle',
+			difficulty: 'epic',
+			shieldMax: 3,
+			enrageEnabled: false,
+			recycleQuestions: true,
+			defaultTeamCount: 4
+		};
+
+		await vi.waitFor(() => {
+			expect(mockMutation).toHaveBeenCalledTimes(2);
+			const createArgs = mockMutation.mock.calls[0][1];
+			const launchArgs = mockMutation.mock.calls[1][1];
+			expect(createArgs).toMatchObject({
+				title: 'Cinderjaw Raid',
+				templateId: 'boss_battle',
+				setIds: ['set_1']
+			});
+			expect(createArgs.config).toEqual(expectedConfig);
+			expect(launchArgs).toMatchObject({
+				templateId: 'boss_battle',
+				sourceSetIds: ['set_1'],
+				presetId: 'preset_bb'
+			});
+			expect(launchArgs.config).toEqual(expectedConfig);
+			expect(mockGoto).toHaveBeenCalledWith('/esl/games/play/sess_bb');
 		});
 	});
 });
