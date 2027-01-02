@@ -40,8 +40,6 @@ e2e/debug/
 # Tooling config
 .agents/
 .claude/
-.kilo/
-.kilocode/
 CLAUDE.md
 skills-lock.json
 
@@ -61,6 +59,7 @@ src/convex/_generated/ai/
 # Scratch / temporary files
 temp/
 handoff/
+/*.log
 
 # Agent worktree checkouts
 worktrees/
