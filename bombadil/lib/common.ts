@@ -187,7 +187,7 @@ export const spaNavigation: ActionGenerator<ActionTemplate> = weighted([
 	[5, forward]
 ]).when(hydrated);
 
-const AUTH_EXIT_LABEL_RE = /\b(sign out|log ?out|sign in with google|sign in again)\b/i;
+const AUTH_EXIT_LABEL_RE = /\b(sign out|log ?out|sign in with google)\b/i;
 const DESTRUCTIVE_LABEL_RE =
 	/\b(restore|force backup|clear data|delete|remove access|deactivate|reactivate|revoke|approve|reject|save|create|add class|add student|submit|confirm|migrate|advance|reset db|wipe|upload|import|export|sync now|sync drive)\b/i;
 const DESTRUCTIVE_TEST_ID_RE =
@@ -212,10 +212,7 @@ function isSafeFingerprint(
 	if (fingerprint.inputType === 'file') return false;
 	if (fingerprint.href && !isAllowedHref(fingerprint.href)) return false;
 
-	if (
-		fingerprint.testId === 'layout.back-button' &&
-		(currentPath === '/admin' || !canGoBackSameOrigin)
-	) {
+	if (fingerprint.testId === 'layout.back-button' && !canGoBackSameOrigin) {
 		return false;
 	}
 

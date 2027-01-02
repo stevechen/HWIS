@@ -91,7 +91,7 @@ describe('root layout auth gate', () => {
 
 	it('does not redirect an authenticated user', async () => {
 		const { useViewer } = await import('$lib/viewer.svelte');
-		vi.mocked(useViewer).mockReturnValue(viewerFor({ role: 'teacher', status: 'active' }));
+		vi.mocked(useViewer).mockReturnValue(viewerFor({ role: 'admin', status: 'active' }));
 
 		await render(Layout);
 

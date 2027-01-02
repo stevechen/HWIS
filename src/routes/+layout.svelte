@@ -12,8 +12,10 @@
 	import { computeAuthRedirect, toAuthState } from '$lib/auth-guard';
 	import {
 		canAccessEsl,
+		computeRootRedirect,
 		ESL_HOME,
 		INTERNATIONAL_HOME,
+		readLastDepartment,
 		resolveDepartmentFromPath,
 		showDepartmentSwitcher,
 		storeLastDepartment,
@@ -56,19 +58,6 @@
 
 	const status = $derived(session.status);
 
-	$effect(() => {
-		const target = computeAuthRedirect($page.url, toAuthState(status));
-		if (target) void goto(target);
-	});
-
-	// Keep the stored last-visited department in sync with the URL so hybrid
-	// staff land back where they last worked. Non-department paths (/admin,
-	// /leaderboard, ...) resolve to null and never clobber storage.
-	$effect(() => {
-		const department = resolveDepartmentFromPath($page.url.pathname);
-		if (department) storeLastDepartment(department);
-	});
-
 	const activeDepartment = $derived(
 		resolveDepartmentFromPath($page.url.pathname) ?? 'international'
 	);
@@ -94,15 +83,16 @@
 
 	const viewer = $derived(session.viewer);
 
-	const shouldShowModal = $derived.by(() => {
-		if (!$page.url.pathname || $page.url.pathname === '/login' || $page.url.pathname === '/') {
+	const isRouteForbidden = $derived.by(() => {
+		const path = $page.url.pathname;
+		if (!path || path === '/login' || path === '/') {
 			return false;
 		}
 		if (status === 'loading' || !viewer) {
 			return false;
 		}
-		const isAdminPage = $page.url.pathname.startsWith('/admin');
-		const isEvaluationsPage = $page.url.pathname.startsWith('/evaluations');
+		const isAdminPage = path === '/admin' || path.startsWith('/admin/');
+		const isEvaluationsPage = path === '/evaluations' || path.startsWith('/evaluations/');
 
 		// /admin pages: only active admins/super users
 		// /evaluations pages: active staff, except students (who reach only their own page)
@@ -110,7 +100,7 @@
 			return !session.isAdmin;
 		}
 		if (isEvaluationsPage) {
-			const isStudentEvaluationPage = $page.url.pathname.startsWith('/evaluations/student/');
+			const isStudentEvaluationPage = path.startsWith('/evaluations/student/');
 			const isActiveInternational =
 				(session.isAdmin || session.isTeacher) && session.isInternationalStaff;
 			return (
@@ -118,36 +108,65 @@
 				!(isStudentEvaluationPage && session.isStudent && session.isEnrolled)
 			);
 		}
-		const isSlideshowPath = ($page.url.pathname as string).startsWith('/display/slideshow');
+		const isSlideshowPath = path === '/display/slideshow' || path.startsWith('/display/slideshow/');
 		if (isSlideshowPath) {
 			return false;
 		}
 		const isDisplayPath =
-			($page.url.pathname as string).startsWith('/leaderboard') ||
-			($page.url.pathname as string).startsWith('/display');
+			path.startsWith('/leaderboard/') || path === '/display' || path.startsWith('/display/');
 		if (isDisplayPath) {
 			return !session.isApproved;
 		}
+		// /esl/admin pages: only active ESL admins (Super included).
+		const isEslAdminPage = path === '/esl/admin' || path.startsWith('/esl/admin/');
+		if (isEslAdminPage) {
+			return !(session.status === 'active' && session.isEslAdmin);
+		}
 		// /esl pages: only active ESL staff (Super included).
-		const isEslPage = $page.url.pathname === '/esl' || $page.url.pathname.startsWith('/esl/');
+		const isEslPage = path === '/esl' || path.startsWith('/esl/');
 		if (isEslPage) {
 			return !canAccessEsl(session);
 		}
 		return false;
 	});
 
+	const crossRoleRedirectTarget = $derived.by(() => {
+		if (!isRouteForbidden || status !== 'active' || !session.isApproved) return null;
+		const target = computeRootRedirect(session, readLastDepartment());
+		if (!target || target === $page.url.pathname) return null;
+		return target;
+	});
+
+	// Show the sign-in-again modal only when account access itself is pending/revoked
+	// (or no valid home redirect exists), never transiently for active cross-role navigation.
+	const shouldShowModal = $derived(isRouteForbidden && crossRoleRedirectTarget === null);
+
+	$effect(() => {
+		const target = computeAuthRedirect($page.url, toAuthState(status));
+		if (target) void goto(target);
+	});
+
+	$effect(() => {
+		if (crossRoleRedirectTarget) {
+			void goto(crossRoleRedirectTarget, { replaceState: true });
+		}
+	});
+
+	// Keep the stored last-visited department in sync with the URL so hybrid
+	// staff land back where they last worked. Non-department paths (/admin,
+	// /leaderboard, ...) resolve to null and never clobber storage.
+	$effect(() => {
+		const department = resolveDepartmentFromPath($page.url.pathname);
+		if (department && !isRouteForbidden) storeLastDepartment(department);
+	});
+
 	const isAdmin = $derived(session.isAdmin);
 
 	const backLabel = $derived.by(() => {
 		const path = $page.url.pathname;
-		if (path === '/login') return '';
+		if (path === '/' || path === '/login' || path === '/admin') return '';
 		if (path === '/esl' || path.startsWith('/esl/')) return '';
-		if (path === '/admin/categories') return 'Back to Admin';
-		if (path === '/admin/users') return 'Back to Admin';
-		if (path === '/admin/students') return 'Back to Admin';
-		if (path === '/admin/classes') return 'Back to Admin';
-		if (path === '/admin/weekly-reports') return 'Back to Admin';
-		if (path.startsWith('/admin') && path !== '/admin') return 'Back to Admin';
+		if (path.startsWith('/admin/')) return 'Back to Admin';
 		if (path.startsWith('/evaluations/student')) return 'Back to Evaluations';
 		if (path === '/evaluations/new') return 'Back';
 		if (path === '/evaluations' && isAdmin) return 'Back to Admin';
@@ -157,7 +176,7 @@
 
 	const backTarget = $derived.by(() => {
 		const path = $page.url.pathname;
-		if (path.startsWith('/admin') && path !== '/admin') return '/admin';
+		if (path.startsWith('/admin/')) return '/admin';
 		if (path === '/evaluations/new') return '/evaluations';
 		if (path === '/evaluations' && isAdmin) return '/admin';
 		// For student evaluation pages, return to the actual previous page
@@ -256,7 +275,7 @@
 				</div>
 			</div>
 		{/if}
-		{#if $page.url.pathname !== '/login' && $page.url.pathname !== '/privacy' && $page.url.pathname !== '/terms' && !shouldShowModal && !isDisplayPage && !isFullscreenGamePage}
+		{#if $page.url.pathname !== '/login' && $page.url.pathname !== '/privacy' && $page.url.pathname !== '/terms' && !isRouteForbidden && !isDisplayPage && !isFullscreenGamePage}
 			{const houseColor = $derived(
 				$headerHouseBadge ? houseColors[$headerHouseBadge.house]?.text || '' : ''
 			)}
@@ -346,8 +365,10 @@
 				</div>
 			</div>
 		{/if}
-		<div class="flex-1">
-			{@render children?.()}
-		</div>
+		{#if !isRouteForbidden}
+			<div class="flex-1">
+				{@render children?.()}
+			</div>
+		{/if}
 	</div>
 </div>
