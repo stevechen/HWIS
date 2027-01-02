@@ -74,6 +74,7 @@ export type BombadilOptions = {
 	timeLimitRun: string;
 	parallelism: number;
 	headed: boolean;
+	noSandbox: boolean;
 	noScreenshots: boolean;
 	exitOnViolation: boolean;
 	instrumentJavascript: string;
@@ -156,7 +157,8 @@ export function defaultOutDir(now: Date = new Date()): string {
 
 export function parseBombadilArgs(
 	argv: readonly string[],
-	env: NodeJS.ProcessEnv = process.env
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform
 ): BombadilOptions {
 	const suites: string[] = [];
 	const options: BombadilOptions = {
@@ -167,6 +169,7 @@ export function parseBombadilArgs(
 		timeLimitRun: '20s',
 		parallelism: 1,
 		headed: false,
+		noSandbox: Boolean(env.CI) && platform === 'linux',
 		noScreenshots: false,
 		exitOnViolation: true,
 		instrumentJavascript: '',
@@ -212,6 +215,8 @@ export function parseBombadilArgs(
 			options.parallelism = parsed;
 		} else if (arg === '--headed') {
 			options.headed = true;
+		} else if (arg === '--no-sandbox') {
+			options.noSandbox = true;
 		} else if (arg === '--no-screenshots') {
 			options.noScreenshots = true;
 		} else if (arg === '--exit-on-violation') {
@@ -346,7 +351,8 @@ export function detectChromeConfig(options: {
 
 	if (!headed) {
 		const headlessShell = findPlaywrightBinary(cacheDir, 'chromium_headless_shell-', [
-			'chrome-headless-shell'
+			'chrome-headless-shell',
+			'headless_shell'
 		]);
 		if (headlessShell) {
 			return { chromePath: headlessShell, variant: 'headless-shell' };
@@ -388,6 +394,10 @@ export function buildBombadilCommandArgs(params: {
 		args.push('--chrome-variant', 'headless-shell');
 	} else if (!options.headed) {
 		args.push('--headless');
+	}
+
+	if (options.noSandbox) {
+		args.push('--no-sandbox');
 	}
 
 	if (options.mode === 'fuzz') {
@@ -466,6 +476,7 @@ function formatUsage(): string {
 		'  --time-limit-run <dur>  Per-run duration for fuzz mode (default: 20s)',
 		'  --parallelism <n>       Parallel browsers in fuzz mode (default: 1)',
 		'  --headed                Run browser with a visible window',
+		'  --no-sandbox            Disable Chromium sandboxing (default: on when CI is set on Linux)',
 		'  --no-screenshots        Skip capturing screenshots in traces',
 		'  --exit-on-violation     Stop at first property violation (default: on)',
 		'  --no-exit-on-violation  Continue exploring after violations',

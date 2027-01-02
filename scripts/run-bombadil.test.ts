@@ -18,7 +18,7 @@ import {
 describe('run-bombadil helpers', () => {
 	describe('parseBombadilArgs', () => {
 		it('applies defaults when no arguments are passed', () => {
-			const parsed = parseBombadilArgs([], {});
+			const parsed = parseBombadilArgs([], {}, 'darwin');
 			expect(parsed.help).toBe(false);
 			expect(parsed.suites).toEqual(['all']);
 			expect(parsed.mode).toBe('test');
@@ -26,6 +26,7 @@ describe('run-bombadil helpers', () => {
 			expect(parsed.timeLimitRun).toBe('20s');
 			expect(parsed.parallelism).toBe(1);
 			expect(parsed.headed).toBe(false);
+			expect(parsed.noSandbox).toBe(false);
 			expect(parsed.noScreenshots).toBe(false);
 			expect(parsed.exitOnViolation).toBe(true);
 			expect(parsed.instrumentJavascript).toBe('');
@@ -73,6 +74,12 @@ describe('run-bombadil helpers', () => {
 			expect(parsed.outDir).toBe('/tmp/bombadil');
 			expect(parsed.baseUrl).toBe('http://localhost:5173');
 			expect(parsed.skipSeed).toBe(true);
+		});
+
+		it('enables --no-sandbox by default only on Linux CI or when explicitly passed', () => {
+			expect(parseBombadilArgs([], { CI: 'true' }, 'linux').noSandbox).toBe(true);
+			expect(parseBombadilArgs([], { CI: 'true' }, 'darwin').noSandbox).toBe(false);
+			expect(parseBombadilArgs(['--no-sandbox'], {}, 'darwin').noSandbox).toBe(true);
 		});
 
 		it('rejects invalid mode, parallelism, and unknown flags', () => {
@@ -237,7 +244,7 @@ describe('run-bombadil helpers', () => {
 		});
 
 		it('omits --headless when --headed is passed', () => {
-			const options = parseBombadilArgs(['--headed'], {});
+			const options = parseBombadilArgs(['--headed'], {}, 'darwin');
 			const args = buildBombadilCommandArgs({
 				suite: SUITE_CONFIGS.displays,
 				options,
@@ -247,6 +254,19 @@ describe('run-bombadil helpers', () => {
 			});
 			expect(args).not.toContain('--headless');
 			expect(args).not.toContain('--chrome-variant');
+			expect(args).not.toContain('--no-sandbox');
+		});
+
+		it('includes --no-sandbox when enabled in options', () => {
+			const options = parseBombadilArgs(['--no-sandbox'], {}, 'darwin');
+			const args = buildBombadilCommandArgs({
+				suite: SUITE_CONFIGS.displays,
+				options,
+				cookies: [],
+				tracePath: '.bombadil-artifacts/test/displays.bin',
+				chromeVariant: 'headless-shell'
+			});
+			expect(args).toContain('--no-sandbox');
 		});
 	});
 

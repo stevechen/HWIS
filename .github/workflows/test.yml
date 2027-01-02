@@ -73,3 +73,36 @@ jobs:
             playwright-report/
             e2e/.auth/
           retention-days: 7
+
+  bombadil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PUBLIC_CONVEX_URL: http://127.0.0.1:3210
+      PUBLIC_CONVEX_SITE_URL: http://127.0.0.1:3211
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate SvelteKit config
+        run: bun run check
+
+      - name: Install Playwright browser
+        run: bunx playwright install --with-deps chromium
+
+      - name: Property-based browser tests (Bombadil)
+        run: bun run test:bombadil -- --time-limit 15s --out .bombadil-artifacts/ci
+
+      - name: Upload Bombadil failure traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bombadil-failure-traces
+          path: .bombadil-artifacts/ci/
+          retention-days: 7
