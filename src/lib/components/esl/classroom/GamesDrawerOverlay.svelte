@@ -585,13 +585,13 @@
 										src={BOSS_BATTLE_ASSETS.hero.master}
 										alt=""
 										aria-hidden="true"
-										class="h-11 object-contain [image-rendering:pixelated]"
+										class="h-11 object-contain"
 									/>
 									<img
 										src={BOSS_BATTLE_ASSETS.boss.master}
 										alt=""
 										aria-hidden="true"
-										class="h-12 -scale-x-100 object-contain [image-rendering:pixelated]"
+										class="h-12 -scale-x-100 object-contain"
 									/>
 								</div>
 							{/if}

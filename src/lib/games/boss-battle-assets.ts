@@ -38,9 +38,9 @@ export type BossBattleBossAssetPack = {
 };
 
 /**
- * Original 16-bit pixel-art assets stored under `static/games/boss-battle/`.
- * All frames are 1x lossless RGBA WebP sprite sheets rendered with nearest-neighbor
- * scaling (`imageSmoothingEnabled = false`).
+ * Original Fine Hi-Bit pixel-art assets (192px heroes / 243px bosses, 128-color palette)
+ * stored under `static/games/boss-battle/`. All frames are 1x lossless RGBA WebP sprite sheets
+ * rendered with high-quality smoothing so fractional scales and small thumbnails stay crisp.
  *
  * - Heroes `aegis`, `lyra`, `kael`, `freya`, and `ren` are generated via ASF / Gemini Helium.
  * - Hero `sora` (Ember Mage) and Boss stages `glacius` & `malakor` currently use crisp
@@ -52,8 +52,8 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 		master: `${BASE}/hero-master.webp`,
 		idle: {
 			url: `${BASE}/hero-idle-sheet.webp`,
-			frameSize: [51, 74],
-			anchor: [20, 72],
+			frameSize: [133, 194],
+			anchor: [49, 193],
 			frameCount: 2,
 			durationsMs: [620, 520],
 			loop: true
@@ -61,8 +61,8 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 		attacks: {
 			strike: {
 				url: `${BASE}/hero-strike-sheet.webp`,
-				frameSize: [108, 75],
-				anchor: [43, 74],
+				frameSize: [288, 200],
+				anchor: [115, 197],
 				frameCount: 8,
 				durationsMs: [67, 66, 117, 67, 200, 133, 100, 67],
 				loop: false,
@@ -70,8 +70,8 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 			},
 			crit: {
 				url: `${BASE}/hero-crit-sheet.webp`,
-				frameSize: [80, 89],
-				anchor: [34, 88],
+				frameSize: [213, 237],
+				anchor: [91, 235],
 				frameCount: 8,
 				durationsMs: [67, 100, 100, 166, 67, 233, 134, 66],
 				loop: false,
@@ -79,8 +79,8 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 			},
 			shield: {
 				url: `${BASE}/hero-shield-sheet.webp`,
-				frameSize: [88, 112],
-				anchor: [25, 111],
+				frameSize: [235, 299],
+				anchor: [67, 296],
 				frameCount: 8,
 				durationsMs: [67, 100, 200, 100, 233, 167, 100, 66],
 				loop: false,
@@ -92,16 +92,16 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 		master: `${BASE}/hero-lyra-master.webp`,
 		idle: {
 			url: `${BASE}/hero-lyra-idle-sheet.webp`,
-			frameSize: [72, 74],
-			anchor: [31, 73],
+			frameSize: [188, 194],
+			anchor: [78, 193],
 			frameCount: 2,
 			durationsMs: [620, 520],
 			loop: true
 		},
 		actions: {
 			url: `${BASE}/hero-lyra-actions-sheet.webp`,
-			frameSize: [92, 84],
-			anchor: [35, 83],
+			frameSize: [241, 221],
+			anchor: [92, 220],
 			frameCount: 6,
 			durationsMs: [100, 140, 160, 180, 180, 180],
 			loop: false
@@ -111,16 +111,16 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 		master: `${BASE}/hero-kael-master.webp`,
 		idle: {
 			url: `${BASE}/hero-kael-idle-sheet.webp`,
-			frameSize: [70, 74],
-			anchor: [32, 73],
+			frameSize: [182, 194],
+			anchor: [81, 193],
 			frameCount: 2,
 			durationsMs: [620, 520],
 			loop: true
 		},
 		actions: {
 			url: `${BASE}/hero-kael-actions-sheet.webp`,
-			frameSize: [86, 83],
-			anchor: [33, 82],
+			frameSize: [225, 217],
+			anchor: [87, 216],
 			frameCount: 6,
 			durationsMs: [100, 140, 160, 180, 180, 180],
 			loop: false
@@ -130,16 +130,16 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 		master: `${BASE}/hero-freya-master.webp`,
 		idle: {
 			url: `${BASE}/hero-freya-idle-sheet.webp`,
-			frameSize: [82, 74],
-			anchor: [28, 73],
+			frameSize: [214, 194],
+			anchor: [70, 193],
 			frameCount: 2,
 			durationsMs: [620, 520],
 			loop: true
 		},
 		actions: {
 			url: `${BASE}/hero-freya-actions-sheet.webp`,
-			frameSize: [119, 100],
-			anchor: [46, 99],
+			frameSize: [318, 264],
+			anchor: [123, 263],
 			frameCount: 6,
 			durationsMs: [100, 140, 160, 180, 180, 180],
 			loop: false
@@ -149,16 +149,16 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 		master: `${BASE}/hero-ren-master.webp`,
 		idle: {
 			url: `${BASE}/hero-ren-idle-sheet.webp`,
-			frameSize: [68, 74],
-			anchor: [25, 73],
+			frameSize: [178, 194],
+			anchor: [58, 193],
 			frameCount: 2,
 			durationsMs: [620, 520],
 			loop: true
 		},
 		actions: {
 			url: `${BASE}/hero-ren-actions-sheet.webp`,
-			frameSize: [112, 88],
-			anchor: [42, 87],
+			frameSize: [299, 230],
+			anchor: [111, 229],
 			frameCount: 6,
 			durationsMs: [100, 140, 160, 180, 180, 180],
 			loop: false
@@ -168,16 +168,16 @@ export const BOSS_BATTLE_HERO_ASSETS: Record<BossBattleHeroId, BossBattleHeroAss
 		master: `${BASE}/hero-sora-master.webp`,
 		idle: {
 			url: `${BASE}/hero-sora-idle-sheet.webp`,
-			frameSize: [72, 74],
-			anchor: [31, 73],
+			frameSize: [188, 194],
+			anchor: [78, 193],
 			frameCount: 2,
 			durationsMs: [620, 520],
 			loop: true
 		},
 		actions: {
 			url: `${BASE}/hero-sora-actions-sheet.webp`,
-			frameSize: [92, 84],
-			anchor: [35, 83],
+			frameSize: [241, 221],
+			anchor: [92, 220],
 			frameCount: 6,
 			durationsMs: [100, 140, 160, 180, 180, 180],
 			loop: false
@@ -190,16 +190,16 @@ function makeBossPack(prefix: string): BossBattleBossAssetPack {
 		master: `${BASE}/${prefix}-master.webp`,
 		idle: {
 			url: `${BASE}/${prefix}-idle-sheet.webp`,
-			frameSize: [88, 92],
-			anchor: [36, 91],
-			frameCount: 9,
-			durationsMs: [50, 250, 150, 50, 150, 300, 50, 100, 200],
+			frameSize: [227, 245],
+			anchor: [87, 244],
+			frameCount: 2,
+			durationsMs: [680, 560],
 			loop: true
 		},
 		attack: {
 			url: `${BASE}/${prefix}-attack-sheet.webp`,
-			frameSize: [128, 104],
-			anchor: [54, 103],
+			frameSize: [341, 277],
+			anchor: [144, 275],
 			frameCount: 8,
 			durationsMs: [167, 100, 166, 200, 50, 267, 167, 133],
 			loop: false,
@@ -207,16 +207,16 @@ function makeBossPack(prefix: string): BossBattleBossAssetPack {
 		},
 		hurt: {
 			url: `${BASE}/${prefix}-hurt-sheet.webp`,
-			frameSize: [106, 93],
-			anchor: [45, 92],
+			frameSize: [283, 248],
+			anchor: [120, 245],
 			frameCount: 8,
 			durationsMs: [67, 66, 100, 117, 100, 83, 84, 66],
 			loop: false
 		},
 		defeat: {
 			url: `${BASE}/${prefix}-defeat-sheet.webp`,
-			frameSize: [109, 97],
-			anchor: [47, 96],
+			frameSize: [291, 259],
+			anchor: [125, 256],
 			frameCount: 7,
 			durationsMs: [100, 100, 133, 167, 167, 200, 400],
 			loop: false
@@ -255,4 +255,41 @@ export function listBossBattleAssetPaths(): string[] {
 		}
 	}
 	return paths;
+}
+
+/**
+ * Combat SFX clips processed from OpenGameArt.org packs into `static/games/boss-battle/sfx/`.
+ * See `static/games/boss-battle/sfx/CREDITS.txt` for full source attribution.
+ */
+export const BOSS_BATTLE_SFX_ASSETS = {
+	dashWhoosh: `${BASE}/sfx/dash-whoosh.mp3`,
+	dashShinobi: `${BASE}/sfx/dash-shinobi.mp3`,
+	leapCharge: `${BASE}/sfx/leap-charge.mp3`,
+	swordSlash: `${BASE}/sfx/sword-slash.mp3`,
+	halberdSlash: `${BASE}/sfx/halberd-slash.mp3`,
+	shinobiSlash: `${BASE}/sfx/shinobi-slash.mp3`,
+	bowShot: `${BASE}/sfx/bow-shot.mp3`,
+	magicMissile: `${BASE}/sfx/magic-missile.mp3`,
+	fireSpell: `${BASE}/sfx/fire-spell.mp3`,
+	critHit: `${BASE}/sfx/crit-hit.mp3`,
+	glancingHit: `${BASE}/sfx/glancing-hit.mp3`,
+	shieldWard: `${BASE}/sfx/shield-ward.mp3`,
+	arcaneCast: `${BASE}/sfx/arcane-cast.mp3`,
+	arcaneHit: `${BASE}/sfx/arcane-hit.mp3`,
+	wardBlock: `${BASE}/sfx/ward-block.mp3`,
+	bossCharge: `${BASE}/sfx/boss-charge.mp3`,
+	bossSlam: `${BASE}/sfx/boss-slam.mp3`,
+	bossEnrageSlam: `${BASE}/sfx/boss-enrage-slam.mp3`,
+	meteorFall: `${BASE}/sfx/meteor-fall.mp3`,
+	bossBeam: `${BASE}/sfx/boss-beam.mp3`,
+	bossHurt: `${BASE}/sfx/boss-hurt.mp3`,
+	bossHurtVoid: `${BASE}/sfx/boss-hurt-void.mp3`,
+	bossEnrage: `${BASE}/sfx/boss-enrage.mp3`,
+	bossDefeat: `${BASE}/sfx/boss-defeat.mp3`
+} as const;
+
+export type BossBattleSfxAssetKey = keyof typeof BOSS_BATTLE_SFX_ASSETS;
+
+export function listBossBattleSfxPaths(): string[] {
+	return Object.values(BOSS_BATTLE_SFX_ASSETS);
 }

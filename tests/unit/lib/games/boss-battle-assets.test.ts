@@ -7,6 +7,7 @@ import {
 	BOSS_BATTLE_BOSS_ASSETS,
 	BOSS_BATTLE_HERO_ASSETS,
 	listBossBattleAssetPaths,
+	listBossBattleSfxPaths,
 	type BossBattleSpriteSheetSpec
 } from '$lib/games/boss-battle-assets';
 
@@ -76,6 +77,19 @@ describe('Boss Battle static asset manifest', () => {
 				sheet.frameSize[0] * sheet.frameCount,
 				sheet.frameSize[1]
 			]);
+		}
+	});
+
+	it('lists 24 unique non-empty MP3 SFX files under static/games/boss-battle/sfx/', () => {
+		const paths = listBossBattleSfxPaths();
+		expect(paths).toHaveLength(24);
+		expect(new Set(paths).size).toBe(paths.length);
+		for (const url of paths) {
+			expect(url.startsWith(`${BOSS_BATTLE_ASSET_PREFIX}/sfx/`)).toBe(true);
+			expect(url.endsWith('.mp3')).toBe(true);
+			const diskPath = publicUrlToDisk(url);
+			expect(existsSync(diskPath), `Missing SFX asset: ${url}`).toBe(true);
+			expect(statSync(diskPath).size, `Empty SFX asset: ${url}`).toBeGreaterThan(0);
 		}
 	});
 });

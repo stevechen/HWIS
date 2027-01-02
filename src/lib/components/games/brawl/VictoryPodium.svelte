@@ -204,11 +204,16 @@
 						? 'max-w-5xl grid-cols-2 gap-3'
 						: 'grid-cols-2 gap-3 sm:grid-cols-3'}"
 		>
-			{#each others as entry (entry.team.id)}
+			{#each others as entry, otherIdx (entry.team.id)}
 				{const members = $derived(
 					resolveRosterMembers(rosterByTeamId.get(entry.team.id), studentCharacters)
 				)}
 				{const compactOther = $derived(others.length >= 5)}
+				{const customBadgeUrl = $derived(
+					resolveTeamBadgeUrl
+						? resolveTeamBadgeUrl(entry.team, topThree.length + otherIdx)
+						: teamBadgeImageUrl
+				)}
 				<div
 					class="flex min-w-0 items-center justify-between gap-2 rounded-2xl border-2 border-slate-700 bg-slate-900/90 text-white shadow backdrop-blur-sm {compactOther
 						? 'px-3 py-1.5 text-[clamp(14px,1.9dvh,20px)]'
@@ -216,7 +221,7 @@
 				>
 					<div class="flex min-w-0 items-center gap-2">
 						<span class="shrink-0 font-mono font-bold text-slate-300">#{entry.rank}</span>
-						{#if teamBadgeImageUrl}
+						{#if customBadgeUrl}
 							<span
 								class="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-2 shadow-xs {compactOther
 									? 'size-[clamp(24px,3.2dvh,34px)]'
@@ -224,10 +229,12 @@
 								style={`background: radial-gradient(circle at 30% 25%, color-mix(in srgb, ${entry.team.color} 60%, white), ${entry.team.color}); border-color: ${entry.team.color};`}
 							>
 								<img
-									src={teamBadgeImageUrl}
+									src={customBadgeUrl}
 									alt=""
 									aria-hidden="true"
-									class="size-[84%] object-contain drop-shadow-sm"
+									class="size-[84%] object-contain drop-shadow-sm {pixelatedBadges
+										? '[image-rendering:pixelated]'
+										: ''}"
 									draggable="false"
 								/>
 							</span>

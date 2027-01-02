@@ -23,6 +23,7 @@
 	import {
 		loadAudioSettings,
 		playBossBattleSfx,
+		preloadBossBattleSfx,
 		saveAudioSettings,
 		type AudioSettings
 	} from '$lib/games/audio';
@@ -101,6 +102,10 @@
 	let audio = $state<AudioSettings>(untrack(() => loadAudioSettings()));
 	let rulesOpen = $state(false);
 	let settledPhase = $state.raw<BossBattlePhase | null>(null);
+
+	$effect(() => {
+		preloadBossBattleSfx();
+	});
 
 	const phase = $derived(gameState.phase);
 	const questionPhase = $derived(gameState.phase.kind === 'question' ? gameState.phase : null);
@@ -413,7 +418,7 @@
 			<img
 				src={currentBossAssets.master}
 				alt={currentStage.name}
-				class="size-[clamp(34px,4.4dvh,46px)] shrink-0 -scale-x-100 object-contain [image-rendering:pixelated]"
+				class="size-[clamp(34px,4.4dvh,46px)] shrink-0 -scale-x-100 object-contain"
 			/>
 		</div>
 	</header>
@@ -457,7 +462,7 @@
 				brandImageUrl={BOSS_BATTLE_HERO_ASSETS.aegis.master}
 				emblemImageUrl={currentBossAssets.master}
 				resolveTeamBadgeUrl={resolveTeamHeroBadge}
-				pixelatedBadges={true}
+				pixelatedBadges={false}
 				subtitle={podiumSubtitle}
 				testId="boss-battle.podium"
 				{onAwardWinners}

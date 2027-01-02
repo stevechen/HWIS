@@ -552,7 +552,7 @@
 										src={BOSS_BATTLE_ASSETS.hero.master}
 										alt=""
 										aria-hidden="true"
-										class="h-14 object-contain [image-rendering:pixelated]"
+										class="h-14 object-contain"
 									/>
 									<span
 										class="rounded bg-amber-400 px-2 py-1 text-xs font-black tracking-wide text-slate-950 uppercase shadow"
@@ -563,7 +563,7 @@
 										src={BOSS_BATTLE_ASSETS.boss.master}
 										alt=""
 										aria-hidden="true"
-										class="h-16 -scale-x-100 object-contain [image-rendering:pixelated]"
+										class="h-16 -scale-x-100 object-contain"
 									/>
 								</div>
 							</div>

@@ -397,4 +397,62 @@ describe('BossBattlePlay', () => {
 		await expect.element(page.getByTestId('boss-battle.team-ward-0')).toBeInTheDocument();
 		await expect.element(page.getByTestId('boss-battle.team-ward-1')).not.toBeInTheDocument();
 	});
+
+	it('renders pixel hero badges instead of Brawl Stars mascots for 4th and 5th place podium teams', async () => {
+		const fiveTeams: TeamSetup[] = [
+			{ id: 't1', name: 'Arcane Knights', mascotId: 'aegis', color: '#2563eb' },
+			{ id: 't2', name: 'Starlight Mages', mascotId: 'lyra', color: '#7c3aed' },
+			{ id: 't3', name: 'Solar Valkyries', mascotId: 'freya', color: '#dc2626' },
+			{ id: 't4', name: 'Verdant Rangers', mascotId: 'kael', color: '#16a34a' },
+			{ id: 't5', name: 'Shadow Shinobi', mascotId: 'ren', color: '#0891b2' }
+		];
+		const config = {
+			...DEFAULT_BOSS_BATTLE_CONFIG,
+			difficulty: 'quick' as const,
+			shieldMax: 5 as const
+		};
+		const state = createBossBattleState(QUESTIONS, fiveTeams, config, () => 0);
+		state.teams = state.teams.map((team, idx) => ({ ...team, score: (5 - idx) * 100 }));
+		state.phase = { kind: 'podium', outcome: 'boss_defeated' };
+		state.bossHp = 0;
+
+		render(BossBattlePlay, {
+			props: {
+				title: 'G8 Boss Raid',
+				config,
+				state,
+				imageUrls: {},
+				onAction: vi.fn(),
+				onSubmitMc: vi.fn(),
+				onRevealOpen: vi.fn(),
+				onJudgeOpen: vi.fn(),
+				onResolveWrong: vi.fn(),
+				onOverride: vi.fn(),
+				onPlayAgain: vi.fn(),
+				onExit: vi.fn()
+			}
+		});
+
+		const podium = page.getByTestId('boss-battle.podium');
+		await expect.element(podium).toBeInTheDocument();
+		for (const team of fiveTeams) {
+			await expect.element(podium.getByText(team.name)).toBeInTheDocument();
+		}
+
+		const srcs = Array.from(podium.element().querySelectorAll('img')).map(
+			(img) => img.getAttribute('src') ?? ''
+		);
+		for (const src of srcs) {
+			expect(src).not.toContain('/brawl-arena/mascots/');
+		}
+		for (const filename of [
+			'hero-master.webp',
+			'hero-lyra-master.webp',
+			'hero-freya-master.webp',
+			'hero-kael-master.webp',
+			'hero-ren-master.webp'
+		]) {
+			expect(srcs.some((src) => src.includes(filename))).toBe(true);
+		}
+	});
 });

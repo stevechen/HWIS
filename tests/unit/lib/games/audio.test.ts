@@ -569,3 +569,334 @@ describe('Web Audio API SFX engine', () => {
 		expect(MockAudio.instances).toHaveLength(2);
 	});
 });
+
+describe('Boss Battle MP3 & synthesized SFX engine', () => {
+	function makeParam(initial = 0) {
+		return {
+			value: initial,
+			setValueAtTime: vi.fn(),
+			linearRampToValueAtTime: vi.fn(),
+			exponentialRampToValueAtTime: vi.fn()
+		};
+	}
+
+	class MockAudioNode {
+		connect = vi.fn();
+		disconnect = vi.fn();
+	}
+
+	class MockOscillator extends MockAudioNode {
+		type: OscillatorType = 'sine';
+		frequency = makeParam(440);
+		onended: (() => void) | null = null;
+		start = vi.fn();
+		stop = vi.fn();
+	}
+
+	class MockGain extends MockAudioNode {
+		gain = makeParam(1);
+	}
+
+	class MockBiquadFilter extends MockAudioNode {
+		type: BiquadFilterType = 'lowpass';
+		frequency = makeParam(1000);
+		Q = makeParam(1);
+	}
+
+	class MockBufferSource extends MockAudioNode {
+		buffer: unknown = null;
+		onended: (() => void) | null = null;
+		start = vi.fn();
+		stop = vi.fn();
+	}
+
+	class MockCompressor extends MockAudioNode {
+		threshold = makeParam(-24);
+		knee = makeParam(30);
+		ratio = makeParam(12);
+		attack = makeParam(0.003);
+		release = makeParam(0.25);
+	}
+
+	class MockConvolver extends MockAudioNode {
+		buffer: unknown = null;
+	}
+
+	class MockWaveShaper extends MockAudioNode {
+		curve: unknown = null;
+		oversample: OverSampleType = 'none';
+	}
+
+	class MockAudioContextFull {
+		static instances: MockAudioContextFull[] = [];
+		state: 'running' | 'suspended' = 'running';
+		sampleRate = 44100;
+		currentTime = 10;
+		destination = new MockAudioNode();
+		oscillators: MockOscillator[] = [];
+		bufferSources: MockBufferSource[] = [];
+		filters: MockBiquadFilter[] = [];
+		compressors: MockCompressor[] = [];
+		convolvers: MockConvolver[] = [];
+		shapers: MockWaveShaper[] = [];
+		resume = vi.fn(() => {
+			this.state = 'running';
+			return Promise.resolve();
+		});
+		createBuffer = vi.fn((channels: number, length: number, sampleRate: number) => {
+			const data = Array.from({ length: channels }, () => new Float32Array(length));
+			return {
+				duration: length / sampleRate,
+				length,
+				numberOfChannels: channels,
+				sampleRate,
+				getChannelData: (ch: number) => data[ch]
+			};
+		});
+		createOscillator = vi.fn(() => {
+			const osc = new MockOscillator();
+			this.oscillators.push(osc);
+			return osc;
+		});
+		createGain = vi.fn(() => new MockGain());
+		createBiquadFilter = vi.fn(() => {
+			const f = new MockBiquadFilter();
+			this.filters.push(f);
+			return f;
+		});
+		createBufferSource = vi.fn(() => {
+			const s = new MockBufferSource();
+			this.bufferSources.push(s);
+			return s;
+		});
+		createDynamicsCompressor = vi.fn(() => {
+			const c = new MockCompressor();
+			this.compressors.push(c);
+			return c;
+		});
+		createConvolver = vi.fn(() => {
+			const c = new MockConvolver();
+			this.convolvers.push(c);
+			return c;
+		});
+		createWaveShaper = vi.fn(() => {
+			const s = new MockWaveShaper();
+			this.shapers.push(s);
+			return s;
+		});
+
+		constructor() {
+			MockAudioContextFull.instances.push(this);
+		}
+	}
+
+	const storageMap = new Map<string, string>();
+	const mockLocalStorage = {
+		getItem: vi.fn((key: string) => storageMap.get(key) ?? null),
+		setItem: vi.fn((key: string, value: string) => {
+			storageMap.set(key, value);
+		}),
+		removeItem: vi.fn((key: string) => {
+			storageMap.delete(key);
+		}),
+		clear: vi.fn(() => {
+			storageMap.clear();
+		})
+	};
+
+	const SYNTH_ONLY_SFX = ['correct', 'wrong', 'timerWarn', 'stageClear', 'partyDefeat'] as const;
+	const MP3_COMBAT_SFX = [
+		'dashWhoosh',
+		'leapCharge',
+		'swordSlash',
+		'critHit',
+		'glancingHit',
+		'shieldWard',
+		'arcaneCast',
+		'arcaneHit',
+		'wardBlock',
+		'bossCharge',
+		'bossSlam',
+		'bossEnrageSlam',
+		'meteorFall',
+		'bossBeam',
+		'bossHurt',
+		'bossEnrage',
+		'bossDefeat'
+	] as const;
+
+	beforeEach(() => {
+		vi.resetModules();
+		MockAudio.instances = [];
+		MockAudioContextFull.instances = [];
+		storageMap.clear();
+		vi.clearAllMocks();
+		vi.stubGlobal('Audio', MockAudio);
+		vi.stubGlobal('AudioContext', MockAudioContextFull);
+		vi.stubGlobal('localStorage', mockLocalStorage);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it('preloads all 24 unique Boss Battle MP3 SFX URLs once without duplicates', async () => {
+		vi.stubGlobal('AudioContext', undefined);
+		const { listBossBattleSfxPaths } = await import('$lib/games/boss-battle-assets');
+		const { preloadBossBattleSfx } = await import('$lib/games/audio');
+
+		const expected = listBossBattleSfxPaths();
+		expect(expected).toHaveLength(24);
+		preloadBossBattleSfx();
+		expect(MockAudio.instances).toHaveLength(24);
+		expect(MockAudio.instances.map((a) => a.src)).toEqual(expected);
+		expect(
+			MockAudio.instances.every((a) => a.preload === 'auto' && a.load.mock.calls.length === 1)
+		).toBe(true);
+
+		preloadBossBattleSfx();
+		expect(MockAudio.instances).toHaveLength(24);
+	});
+
+	it('plays mapped MP3 clips for combat cues, hero/stage variants, and delaySec offsets', async () => {
+		vi.stubGlobal('AudioContext', undefined);
+		vi.useFakeTimers();
+		const { BOSS_BATTLE_SFX_ASSETS } = await import('$lib/games/boss-battle-assets');
+		const { playBossBattleSfx, resolveBossBattleSfxUrl, saveAudioSettings } =
+			await import('$lib/games/audio');
+
+		saveAudioSettings({ muted: false, volume: 0.75 });
+
+		for (const cue of MP3_COMBAT_SFX) {
+			const url = resolveBossBattleSfxUrl(cue);
+			expect(url, `Expected MP3 URL for ${cue}`).not.toBeNull();
+			playBossBattleSfx(cue);
+		}
+		expect(MockAudio.instances).toHaveLength(MP3_COMBAT_SFX.length);
+
+		// Hero-specific swordSlash variants
+		expect(resolveBossBattleSfxUrl('swordSlash', { heroId: 'aegis' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.swordSlash
+		);
+		expect(resolveBossBattleSfxUrl('swordSlash', { heroId: 'freya' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.halberdSlash
+		);
+		expect(resolveBossBattleSfxUrl('swordSlash', { heroId: 'ren' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.shinobiSlash
+		);
+		expect(resolveBossBattleSfxUrl('swordSlash', { heroId: 'kael' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.bowShot
+		);
+		expect(resolveBossBattleSfxUrl('swordSlash', { heroId: 'lyra' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.magicMissile
+		);
+		expect(resolveBossBattleSfxUrl('swordSlash', { heroId: 'sora' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.fireSpell
+		);
+
+		// Ren dashWhoosh and Malakor bossHurt variants
+		expect(resolveBossBattleSfxUrl('dashWhoosh', { heroId: 'ren' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.dashShinobi
+		);
+		expect(resolveBossBattleSfxUrl('dashWhoosh', { heroId: 'aegis' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.dashWhoosh
+		);
+		expect(resolveBossBattleSfxUrl('bossHurt', { stageId: 'malakor' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.bossHurtVoid
+		);
+		expect(resolveBossBattleSfxUrl('bossHurt', { stageId: 'cinderjaw' })).toBe(
+			BOSS_BATTLE_SFX_ASSETS.bossHurt
+		);
+
+		// Delayed playback fires only after delaySec and respects mute before firing
+		const beforeDelay = MockAudio.instances.length;
+		playBossBattleSfx('bossHurt', { stageId: 'glacius', delaySec: 0.06 });
+		expect(MockAudio.instances).toHaveLength(beforeDelay);
+		vi.advanceTimersByTime(65);
+		expect(MockAudio.instances).toHaveLength(beforeDelay + 1);
+		expect(MockAudio.instances[beforeDelay].src).toBe(BOSS_BATTLE_SFX_ASSETS.bossHurt);
+
+		playBossBattleSfx('bossHurt', { stageId: 'malakor', delaySec: 0.06 });
+		saveAudioSettings({ muted: true, volume: 0.75 });
+		vi.advanceTimersByTime(70);
+		expect(MockAudio.instances).toHaveLength(beforeDelay + 1);
+	});
+
+	it('synthesizes musical UI/fanfare cues through the cached compressor/reverb/shaper bus', async () => {
+		const { playBossBattleSfx, resolveBossBattleSfxUrl, saveAudioSettings } =
+			await import('$lib/games/audio');
+		saveAudioSettings({ muted: false, volume: 0.7 });
+
+		for (const cue of SYNTH_ONLY_SFX) {
+			expect(resolveBossBattleSfxUrl(cue)).toBeNull();
+			const ctx = MockAudioContextFull.instances[0];
+			const beforeOsc = ctx?.oscillators.length ?? 0;
+			const beforeBuf = ctx?.bufferSources.length ?? 0;
+			playBossBattleSfx(cue);
+			const active = MockAudioContextFull.instances[0];
+			expect(
+				active.oscillators.length + active.bufferSources.length,
+				`Expected synth cue ${cue} to schedule at least one node`
+			).toBeGreaterThan(beforeOsc + beforeBuf);
+		}
+
+		const ctx = MockAudioContextFull.instances[0];
+		expect(ctx.compressors).toHaveLength(1);
+		expect(ctx.convolvers).toHaveLength(1);
+		expect(ctx.shapers).toHaveLength(1);
+		expect(ctx.createBuffer).toHaveBeenCalledTimes(3);
+	});
+
+	it('suppresses both MP3 and synth playback when muted or volume is zero', async () => {
+		const { playBossBattleSfx, saveAudioSettings } = await import('$lib/games/audio');
+
+		saveAudioSettings({ muted: true, volume: 0.8 });
+		playBossBattleSfx('critHit', { heroId: 'aegis' });
+		playBossBattleSfx('correct');
+		expect(MockAudio.instances).toHaveLength(0);
+		expect(MockAudioContextFull.instances).toHaveLength(0);
+
+		saveAudioSettings({ muted: false, volume: 0 });
+		playBossBattleSfx('swordSlash', { heroId: 'ren' });
+		playBossBattleSfx('stageClear');
+		expect(MockAudio.instances).toHaveLength(0);
+		expect(MockAudioContextFull.instances).toHaveLength(0);
+	});
+
+	it('falls back cleanly when optional compressor, convolver, and waveshaper nodes are absent', async () => {
+		class MinimalAudioContext {
+			state: 'running' | 'suspended' = 'running';
+			sampleRate = 44100;
+			currentTime = 0;
+			destination = new MockAudioNode();
+			oscillators: MockOscillator[] = [];
+			createOscillator = vi.fn(() => {
+				const osc = new MockOscillator();
+				this.oscillators.push(osc);
+				return osc;
+			});
+			createGain = vi.fn(() => new MockGain());
+			resume = vi.fn(() => Promise.resolve());
+		}
+
+		const created: MinimalAudioContext[] = [];
+		vi.stubGlobal(
+			'AudioContext',
+			class extends MinimalAudioContext {
+				constructor() {
+					super();
+					created.push(this);
+				}
+			}
+		);
+
+		const { playBossBattleSfx, saveAudioSettings } = await import('$lib/games/audio');
+		saveAudioSettings({ muted: false, volume: 0.65 });
+		playBossBattleSfx('correct');
+		playBossBattleSfx('stageClear');
+
+		expect(created).toHaveLength(1);
+		expect(created[0].oscillators.length).toBeGreaterThan(0);
+	});
+});

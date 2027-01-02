@@ -98,8 +98,8 @@
 	const HERO_VANGUARD_Y = 706;
 	const BOSS_WORLD_X = 1050;
 	const BOSS_WORLD_Y = 706;
-	const HERO_SCALE = 4;
-	const BENCH_SCALE = 3.1;
+	const HERO_SCALE = 1.5;
+	const BENCH_SCALE = 1.1625;
 	const BENCH_SLOTS: readonly { x: number; y: number }[] = [
 		{ x: 155, y: 650 },
 		{ x: 255, y: 682 },
@@ -111,9 +111,9 @@
 	const MAX_AFTERIMAGES = 12;
 
 	function bossScaleFor(stageId: BossBattleStageId): number {
-		if (stageId === 'glacius') return 4.2;
-		if (stageId === 'malakor') return 4.5;
-		return 4.0;
+		if (stageId === 'glacius') return 1.575;
+		if (stageId === 'malakor') return 1.6875;
+		return 1.5;
 	}
 
 	function bossElementColors(stageId: BossBattleStageId): {
@@ -472,12 +472,12 @@
 				setHeroActionPose(heroId, 0);
 			}
 			if (current.moveId === 'strike') {
-				playBossBattleSfx('dashWhoosh');
+				playBossBattleSfx('dashWhoosh', { heroId });
 			} else if (current.moveId === 'crit') {
 				groundDustMs = 240;
-				playBossBattleSfx('leapCharge');
+				playBossBattleSfx('leapCharge', { heroId });
 			} else if (current.moveId === 'shield') {
-				playBossBattleSfx('shieldWard');
+				playBossBattleSfx('shieldWard', { heroId });
 			}
 		} else if (current.kind === 'boss_turn') {
 			activeSeq = 'boss_turn';
@@ -485,7 +485,7 @@
 			bossAnim = makeAnim(bossPack.attack);
 			const kind = current.bossAttackKind ?? 'crush_charge';
 			if (kind === 'crush_charge') {
-				playBossBattleSfx('bossCharge');
+				playBossBattleSfx('bossCharge', { stageId });
 			} else if (kind === 'meteor_rain') {
 				meteors = [
 					{
@@ -511,7 +511,7 @@
 					}
 				];
 			} else if (kind === 'energy_beam') {
-				playBossBattleSfx('bossBeam');
+				playBossBattleSfx('bossBeam', { stageId });
 			}
 		} else {
 			activeSeq = 'none';
@@ -592,7 +592,8 @@
 			const dh = Math.round(fh * ghost.scale);
 			if (dw > tintCanvas.width || dh > tintCanvas.height) return;
 			tintCtx.clearRect(0, 0, dw, dh);
-			tintCtx.imageSmoothingEnabled = false;
+			tintCtx.imageSmoothingEnabled = true;
+			tintCtx.imageSmoothingQuality = 'high';
 			tintCtx.globalCompositeOperation = 'source-over';
 			tintCtx.drawImage(img, ghost.frameIdx * fw, 0, fw, fh, 0, 0, dw, dh);
 			tintCtx.globalCompositeOperation = 'source-atop';
@@ -757,7 +758,8 @@
 		const render = () => {
 			if (!ctx) return;
 			ctx.clearRect(0, 0, canvas.width, canvas.height);
-			ctx.imageSmoothingEnabled = false;
+			ctx.imageSmoothingEnabled = true;
+			ctx.imageSmoothingQuality = 'high';
 
 			const stageId = currentStage.id;
 			const elem = bossElementColors(stageId);
@@ -1481,8 +1483,8 @@
 							playBossBattleSfx(clearedOnly ? 'stageClear' : 'bossDefeat');
 						} else {
 							bossAnim = makeAnim(bossPack.hurt);
-							playBossBattleSfx('swordSlash');
-							playBossBattleSfx('bossHurt');
+							playBossBattleSfx('swordSlash', { heroId: spotlightHeroId });
+							playBossBattleSfx('bossHurt', { stageId, delaySec: 0.055 });
 						}
 						if (phase.triggeredEnrage) playBossBattleSfx('bossEnrage');
 						triggerShake('normal');
@@ -1611,8 +1613,12 @@
 							playBossBattleSfx(clearedOnly ? 'stageClear' : 'bossDefeat');
 						} else {
 							bossAnim = makeAnim(bossPack.hurt);
-							playBossBattleSfx(phase.isCrit ? 'critHit' : 'glancingHit');
-							if (phase.isCrit) playBossBattleSfx('bossHurt');
+							playBossBattleSfx(phase.isCrit ? 'critHit' : 'glancingHit', {
+								heroId: spotlightHeroId
+							});
+							if (phase.isCrit) {
+								playBossBattleSfx('bossHurt', { stageId, delaySec: 0.06 });
+							}
 						}
 						if (phase.triggeredEnrage) playBossBattleSfx('bossEnrage');
 						showPopup(
@@ -1660,7 +1666,7 @@
 						seqCastFired = true;
 						arcaneWaveActive = true;
 						arcaneWaveProgress = 0;
-						playBossBattleSfx('arcaneCast');
+						playBossBattleSfx('arcaneCast', { heroId: spotlightHeroId });
 						spawnParticles(
 							12,
 							HERO_VANGUARD_X + 75,
@@ -1717,7 +1723,8 @@
 							playBossBattleSfx(clearedOnly ? 'stageClear' : 'bossDefeat');
 						} else {
 							bossAnim = makeAnim(bossPack.hurt);
-							playBossBattleSfx('bossHurt');
+							playBossBattleSfx('arcaneHit', { heroId: spotlightHeroId });
+							playBossBattleSfx('bossHurt', { stageId, delaySec: 0.055 });
 						}
 						if (phase.triggeredEnrage) playBossBattleSfx('bossEnrage');
 						triggerShake('normal');
@@ -1816,7 +1823,8 @@
 								{ vxMin: -520, vxMax: 180, vyMin: -560, vyMax: -60, sizeMin: 6, sizeMax: 14 }
 							);
 							playBossBattleSfx(
-								phase.partyDefeated ? 'partyDefeat' : bossEnraged ? 'bossEnrageSlam' : 'bossSlam'
+								phase.partyDefeated ? 'partyDefeat' : bossEnraged ? 'bossEnrageSlam' : 'bossSlam',
+								{ stageId }
 							);
 							triggerShake(bossEnraged ? 'heavy' : 'normal');
 							showPopup(`-${phase.teamPenalty} pts`, 'boss');
@@ -1844,7 +1852,7 @@
 					for (const bolt of meteors) {
 						if (seqElapsedMs >= bolt.arriveAtMs && !bolt.impacted) {
 							bolt.impacted = true;
-							playBossBattleSfx('meteorFall');
+							playBossBattleSfx('meteorFall', { stageId });
 							const ix = phase.blockedByWard ? HERO_VANGUARD_X + 86 : HERO_VANGUARD_X;
 							shockwaveOriginX = ix;
 							if (phase.blockedByWard) {
@@ -2003,7 +2011,7 @@
 			data-testid="boss-battle.canvas"
 			width="1440"
 			height="810"
-			class="pointer-events-none absolute inset-0 z-10 size-full [image-rendering:pixelated]"
+			class="pointer-events-none absolute inset-0 z-10 size-full"
 		></canvas>
 		{#if popupVisible && popupText}
 			<div

@@ -1,0 +1,30 @@
+Boss Battle Combat Sound Effects — OpenGameArt Attribution
+
+All files in this folder were trimmed, layered, loudness-normalized, and converted
+to 44.1 kHz mono MP3 from the following OpenGameArt.org releases:
+
+- RPG Sound Pack (https://opengameart.org/content/rpg-sound-pack)
+  Used for: leap-charge, shield-ward, ward-block, boss-hurt, boss-hurt-void, boss-enrage, boss-beam layer
+- 50 RPG sound effects by Kenney (https://opengameart.org/content/50-rpg-sound-effects)
+  Used for: shinobi-slash (knifeSlice), boss-charge (footstep05 pitched down)
+- 3 Melee sounds (https://opengameart.org/content/3-melee-sounds)
+  Used for: sword-slash, halberd-slash
+- Swishes Sound Pack (https://opengameart.org/content/swishes-sound-pack)
+  Used for: dash-whoosh (swish-9), dash-shinobi (swish-12)
+- Weapon Blow (https://opengameart.org/content/weapon-blow)
+  Used for: crit-hit layer, boss-slam layer, boss-enrage-slam layer
+- Skill hit (https://opengameart.org/content/skill-hit)
+  Used for: arcane-hit, crit-hit layer
+- Battle Sound Effects (https://opengameart.org/content/battle-sound-effects)
+  Used for: bow-shot (Bow.wav)
+- Magic Missiles (https://opengameart.org/content/magic-missiles)
+  Used for: magic-missile
+- Fire & Evil Spell (https://opengameart.org/content/fire-evil-spell)
+  Used for: fire-spell, arcane-cast, meteor-fall layer, boss-beam layer
+- Impact by qubodup (https://opengameart.org/content/impact)
+  Used for: glancing-hit (qubodupImpactMetal), boss-slam layer & meteor-fall layer (qubodupImpactStone)
+- Falling Rock (https://opengameart.org/content/falling-rock)
+  Used for: boss-enrage-slam layer, boss-defeat
+
+Please verify individual author/license terms on the OpenGameArt pages above
+(e.g., CC0 / CC-BY / GPL) before any public or external redistribution.

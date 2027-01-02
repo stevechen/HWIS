@@ -25,7 +25,7 @@
 	<img
 		src={BOSS_BATTLE_HERO_ASSETS[heroId].master}
 		alt={meta.name}
-		class="size-[86%] object-contain [image-rendering:pixelated]"
+		class="size-[86%] object-contain"
 		draggable="false"
 	/>
 </span>
