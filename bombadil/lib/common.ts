@@ -22,6 +22,7 @@ export function isPublicPath(path: string): boolean {
 }
 
 export const DISPLAY_ROUTES = [
+	'/leaderboard/houses?theme=default',
 	'/leaderboard/houses',
 	'/leaderboard/houses?theme=cny',
 	'/leaderboard/houses?theme=christmas',
@@ -188,7 +189,7 @@ export const spaNavigation: ActionGenerator<ActionTemplate> = weighted([
 
 const AUTH_EXIT_LABEL_RE = /\b(sign out|log ?out|sign in with google|sign in again)\b/i;
 const DESTRUCTIVE_LABEL_RE =
-	/\b(restore|force backup|clear data|delete|remove access|deactivate|reactivate|revoke|approve|reject|save|create|add class|add student|submit|confirm|migrate|advance|reset db|wipe|upload|import|export)\b/i;
+	/\b(restore|force backup|clear data|delete|remove access|deactivate|reactivate|revoke|approve|reject|save|create|add class|add student|submit|confirm|migrate|advance|reset db|wipe|upload|import|export|sync now|sync drive)\b/i;
 const DESTRUCTIVE_TEST_ID_RE =
 	/\b(clear-data|delete|submit|save|create|confirm|restore|remove|revoke|export|import|upload)\b/i;
 
@@ -220,6 +221,16 @@ function isSafeFingerprint(
 
 	// Allow opening role dropdowns on /admin/users without mutating user roles.
 	if (currentPath === '/admin/users' && fingerprint.role === 'option') return false;
+
+	// Avoid mutating persisted leaderboard theme/enabled config during exploration.
+	if (
+		currentPath === '/admin/leaderboards' &&
+		(fingerprint.role === 'button' ||
+			fingerprint.role === 'switch' ||
+			Boolean(fingerprint.testId?.startsWith('admin-leaderboards.')))
+	) {
+		return false;
+	}
 
 	const label = `${fingerprint.accessibleName ?? ''} ${fingerprint.textContent ?? ''}`.trim();
 	if (label && (AUTH_EXIT_LABEL_RE.test(label) || DESTRUCTIVE_LABEL_RE.test(label))) {

@@ -22,7 +22,7 @@ export const SUITE_CONFIGS: Record<BombadilSuiteName, SuiteConfig> = {
 	displays: {
 		name: 'displays',
 		role: 'admin',
-		startPath: '/leaderboard/houses',
+		startPath: '/leaderboard/houses?theme=default',
 		specPath: 'bombadil/specs/displays.ts'
 	},
 	anon: {
@@ -92,8 +92,62 @@ export type SuiteResult = {
 	role: BombadilRole;
 	exitCode: number;
 	tracePath: string;
+	inspectPaths?: string[];
 	durationMs: number;
 };
+
+export type LeaderboardBoard = 'houses' | 'classes';
+
+export type LeaderboardAdminClient = {
+	listBoards: () => Promise<Array<{ board: LeaderboardBoard; enabled: boolean }>>;
+	setBoardEnabled: (board: LeaderboardBoard, enabled: boolean) => Promise<void>;
+};
+
+export async function ensureLeaderboardsEnabled(
+	client: LeaderboardAdminClient
+): Promise<LeaderboardBoard[]> {
+	const configs = await client.listBoards();
+	const disabledBoards: LeaderboardBoard[] = [];
+	for (const config of configs) {
+		if (!config.enabled) {
+			await client.setBoardEnabled(config.board, true);
+			disabledBoards.push(config.board);
+		}
+	}
+	return disabledBoards;
+}
+
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function resolveWrittenTraces(tracePath: string, mode: BombadilMode): string[] {
+	if (mode !== 'fuzz') return [tracePath];
+	const dir = path.dirname(tracePath);
+	if (!existsSync(dir)) return [tracePath];
+
+	const ext = path.extname(tracePath);
+	const stem = path.basename(tracePath, ext);
+	const pattern = new RegExp(`^${escapeRegExp(stem)}-(\\d+)${escapeRegExp(ext)}$`);
+
+	let entries: string[];
+	try {
+		entries = readdirSync(dir);
+	} catch {
+		return [tracePath];
+	}
+
+	const matches = entries
+		.map((name) => {
+			const match = pattern.exec(name);
+			return match?.[1] ? { name, index: Number(match[1]) } : null;
+		})
+		.filter((item): item is { name: string; index: number } => item !== null)
+		.sort((a, b) => a.index - b.index);
+
+	if (matches.length === 0) return [tracePath];
+	return matches.map((m) => path.join(dir, m.name));
+}
 
 export function defaultOutDir(now: Date = new Date()): string {
 	const stamp = now.toISOString().replace(/[:.]/g, '-');
@@ -377,18 +431,21 @@ export function formatSummary(results: readonly SuiteResult[]): string {
 		'SUITE | ROLE | STATUS | EXIT | DURATION | TRACE',
 		'--- | --- | --- | --- | --- | ---'
 	];
-	const failed: SuiteResult[] = [];
+	const failed: Array<{ result: SuiteResult; paths: string[] }> = [];
 	for (const r of results) {
 		const status = r.exitCode === 0 ? 'PASS' : r.exitCode === 2 ? 'VIOLATION' : 'ERROR';
-		if (r.exitCode !== 0) failed.push(r);
+		const paths = r.inspectPaths && r.inspectPaths.length > 0 ? r.inspectPaths : [r.tracePath];
+		if (r.exitCode !== 0) failed.push({ result: r, paths });
 		lines.push(
-			`${r.suite} | ${r.role} | ${status} | ${r.exitCode} | ${(r.durationMs / 1000).toFixed(1)}s | ${r.tracePath}`
+			`${r.suite} | ${r.role} | ${status} | ${r.exitCode} | ${(r.durationMs / 1000).toFixed(1)}s | ${paths.join(', ')}`
 		);
 	}
 	if (failed.length > 0) {
 		lines.push('', 'Inspect failed traces:');
-		for (const r of failed) {
-			lines.push(`  bunx bombadil browser inspect ${r.tracePath}`);
+		for (const { paths } of failed) {
+			for (const trace of paths) {
+				lines.push(`  bunx bombadil browser inspect ${trace}`);
+			}
 		}
 	}
 	const passedCount = results.length - failed.length;
@@ -500,6 +557,8 @@ async function main(): Promise<void> {
 
 	const e2eTag = `bombadil-phase1-${Date.now()}`;
 	let seededFixtures = false;
+	let leaderboardClient: LeaderboardAdminClient | null = null;
+	let disabledBoardsToRestore: LeaderboardBoard[] = [];
 
 	try {
 		if (!options.skipSeed) {
@@ -518,6 +577,24 @@ async function main(): Promise<void> {
 			}
 			setAuthToken(adminJwt);
 			seededFixtures = true;
+			if (suites.some((s) => s.name === 'displays')) {
+				const [{ ConvexHttpClient }, { api }] = await Promise.all([
+					import('convex/browser'),
+					import('../src/convex/_generated/api')
+				]);
+				const convexUrl = process.env.CONVEX_URL || 'http://127.0.0.1:3210';
+				const adminClient = new ConvexHttpClient(convexUrl, { auth: adminJwt });
+				leaderboardClient = {
+					listBoards: async () => {
+						const configs = await adminClient.query(api.leaderboards.list, {});
+						return configs.map((c) => ({ board: c.board, enabled: c.enabled }));
+					},
+					setBoardEnabled: async (board, enabled) => {
+						await adminClient.mutation(api.leaderboards.update, { board, enabled });
+					}
+				};
+				disabledBoardsToRestore = await ensureLeaderboardsEnabled(leaderboardClient);
+			}
 			await createHouseEvent({
 				title: `Bombadil Points ${e2eTag}`,
 				startDate: Date.now() - 24 * 60 * 60 * 1000,
@@ -560,11 +637,13 @@ async function main(): Promise<void> {
 				}
 			});
 			const exitCode = run.status ?? 1;
+			const inspectPaths = resolveWrittenTraces(tracePath, options.mode);
 			results.push({
 				suite: suite.name,
 				role: suite.role,
 				exitCode,
 				tracePath,
+				inspectPaths,
 				durationMs: Date.now() - start
 			});
 		}
@@ -579,6 +658,15 @@ async function main(): Promise<void> {
 	} finally {
 		if (seededFixtures) {
 			const cleanupErrors: unknown[] = [];
+			if (leaderboardClient && disabledBoardsToRestore.length > 0) {
+				for (const board of disabledBoardsToRestore) {
+					try {
+						await leaderboardClient.setBoardEnabled(board, false);
+					} catch (error) {
+						cleanupErrors.push(error);
+					}
+				}
+			}
 			try {
 				await cleanupByTag('all', e2eTag);
 			} catch (error) {

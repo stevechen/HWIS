@@ -1,13 +1,18 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
 	ALL_SUITE_NAMES,
 	SUITE_CONFIGS,
 	buildBombadilCommandArgs,
 	buildRoleCookieHeaders,
+	ensureLeaderboardsEnabled,
 	formatCookieHeader,
 	formatSummary,
 	parseBombadilArgs,
-	resolveBombadilSuites
+	resolveBombadilSuites,
+	resolveWrittenTraces
 } from './run-bombadil';
 
 describe('run-bombadil helpers', () => {
@@ -245,6 +250,78 @@ describe('run-bombadil helpers', () => {
 		});
 	});
 
+	describe('SUITE_CONFIGS', () => {
+		it('pins the displays suite start path to the default theme', () => {
+			expect(SUITE_CONFIGS.displays.startPath).toBe('/leaderboard/houses?theme=default');
+		});
+	});
+
+	describe('resolveWrittenTraces', () => {
+		it('returns the base trace path unchanged in test mode', () => {
+			expect(resolveWrittenTraces('/tmp/out/displays.bin', 'test')).toEqual([
+				'/tmp/out/displays.bin'
+			]);
+		});
+
+		it('returns numerically sorted sibling traces in fuzz mode', () => {
+			const dir = mkdtempSync(path.join(os.tmpdir(), 'bombadil-traces-'));
+			try {
+				writeFileSync(path.join(dir, 'displays-10.bin'), '');
+				writeFileSync(path.join(dir, 'displays-2.bin'), '');
+				writeFileSync(path.join(dir, 'displays-0.bin'), '');
+				writeFileSync(path.join(dir, 'displays-notes.bin'), '');
+				writeFileSync(path.join(dir, 'admin-0.bin'), '');
+
+				expect(resolveWrittenTraces(path.join(dir, 'displays.bin'), 'fuzz')).toEqual([
+					path.join(dir, 'displays-0.bin'),
+					path.join(dir, 'displays-2.bin'),
+					path.join(dir, 'displays-10.bin')
+				]);
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+
+		it('falls back to the base path in fuzz mode when no sibling traces exist', () => {
+			const dir = mkdtempSync(path.join(os.tmpdir(), 'bombadil-traces-empty-'));
+			try {
+				const tracePath = path.join(dir, 'displays.bin');
+				expect(resolveWrittenTraces(tracePath, 'fuzz')).toEqual([tracePath]);
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+	});
+
+	describe('ensureLeaderboardsEnabled', () => {
+		it('enables only disabled boards and returns those board names', async () => {
+			const setBoardEnabled = vi.fn().mockResolvedValue(undefined);
+			const restored = await ensureLeaderboardsEnabled({
+				listBoards: async () => [
+					{ board: 'houses', enabled: false },
+					{ board: 'classes', enabled: true }
+				],
+				setBoardEnabled
+			});
+			expect(restored).toEqual(['houses']);
+			expect(setBoardEnabled).toHaveBeenCalledTimes(1);
+			expect(setBoardEnabled).toHaveBeenCalledWith('houses', true);
+		});
+
+		it('does not call setBoardEnabled when all boards are already enabled', async () => {
+			const setBoardEnabled = vi.fn().mockResolvedValue(undefined);
+			const restored = await ensureLeaderboardsEnabled({
+				listBoards: async () => [
+					{ board: 'houses', enabled: true },
+					{ board: 'classes', enabled: true }
+				],
+				setBoardEnabled
+			});
+			expect(restored).toEqual([]);
+			expect(setBoardEnabled).not.toHaveBeenCalled();
+		});
+	});
+
 	describe('formatSummary', () => {
 		it('formats pass/violation/error rows and prints inspect commands for failures', () => {
 			const summary = formatSummary([
@@ -260,6 +337,7 @@ describe('run-bombadil helpers', () => {
 					role: 'admin',
 					exitCode: 2,
 					tracePath: 'out/admin.bin',
+					inspectPaths: ['out/admin-0.bin', 'out/admin-1.bin'],
 					durationMs: 8400
 				},
 				{
@@ -271,10 +349,14 @@ describe('run-bombadil helpers', () => {
 				}
 			]);
 			expect(summary).toContain('displays | admin | PASS | 0 | 12.3s | out/displays.bin');
-			expect(summary).toContain('admin | admin | VIOLATION | 2 | 8.4s | out/admin.bin');
+			expect(summary).toContain(
+				'admin | admin | VIOLATION | 2 | 8.4s | out/admin-0.bin, out/admin-1.bin'
+			);
 			expect(summary).toContain('super | super | ERROR | 1 | 1.5s | out/super.bin');
-			expect(summary).toContain('bunx bombadil browser inspect out/admin.bin');
+			expect(summary).toContain('bunx bombadil browser inspect out/admin-0.bin');
+			expect(summary).toContain('bunx bombadil browser inspect out/admin-1.bin');
 			expect(summary).toContain('bunx bombadil browser inspect out/super.bin');
+			expect(summary).not.toContain('bunx bombadil browser inspect out/admin.bin');
 			expect(summary).toContain('Summary: 1/3 suite(s) passed.');
 		});
 	});

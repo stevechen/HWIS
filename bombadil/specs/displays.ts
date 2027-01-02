@@ -49,7 +49,7 @@ const boardState = extract((state) => {
 	};
 });
 
-export const authBootstrap = createAuthBootstrap('/leaderboard/houses');
+export const authBootstrap = createAuthBootstrap('/leaderboard/houses?theme=default');
 
 export const noDomNodeLeak = createDomNodeLeakProperty(2000, 5);
 export const noEventListenerLeak = createEventListenerLeakProperty(150, 10);
@@ -65,13 +65,15 @@ export const loadingSettles = always(
 export const defaultHouseBoardHasFourHousesAndRadars = always(
 	now(() => {
 		const s = boardState.current;
-		return authReady.current && s.pathname === '/leaderboard/houses' && s.search === '';
+		return (
+			authReady.current && s.pathname === '/leaderboard/houses' && s.search === '?theme=default'
+		);
 	}).implies(
 		eventually(() => {
 			const s = boardState.current;
 			return (
 				s.pathname !== '/leaderboard/houses' ||
-				s.search !== '' ||
+				s.search !== '?theme=default' ||
 				s.disabled ||
 				(s.articleCount === 4 && s.hasAllRanks && s.radarSvgCount === 4)
 			);
@@ -81,7 +83,9 @@ export const defaultHouseBoardHasFourHousesAndRadars = always(
 
 export const defaultHouseBoardNeverPartial = always(() => {
 	const s = boardState.current;
-	if (!authReady.current || s.pathname !== '/leaderboard/houses' || s.search !== '') return true;
+	if (!authReady.current || s.pathname !== '/leaderboard/houses' || s.search !== '?theme=default') {
+		return true;
+	}
 	if (s.loading || s.disabled || s.articleCount === 0) return true;
 	return s.articleCount === 4 && s.hasAllRanks && s.radarSvgCount === 4;
 });
