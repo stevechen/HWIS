@@ -32,7 +32,8 @@
 		"tests/**/*.ts",
 		"tests/**/*.svelte",
 		"scripts/**/*.ts",
-		"e2e/**/*.ts"
+		"e2e/**/*.ts",
+		"bombadil/**/*.ts"
 	],
 	"exclude": ["node_modules/**"]
 }

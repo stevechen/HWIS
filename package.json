@@ -39,9 +39,14 @@
 		"lint": "vp lint . && vp fmt --check .",
 		"format": "vp fmt .",
 		"convex:gen": "convex codegen",
-		"verify:ui": "bun run scripts/verify-app.ts"
+		"verify:ui": "bun run scripts/verify-app.ts",
+		"test:bombadil": "bash scripts/run-bombadil.sh",
+		"test:bombadil:displays": "bash scripts/run-bombadil.sh --suite displays",
+		"test:bombadil:roles": "bash scripts/run-bombadil.sh --suite anon,teacher,admin,super,esladmin",
+		"bombadil:inspect": "bunx bombadil browser inspect"
 	},
 	"devDependencies": {
+		"@antithesishq/bombadil": "^0.9.0",
 		"@edge-runtime/vm": "^5.0.0",
 		"@internationalized/date": "^3.12.1",
 		"@lucide/svelte": "^0.561.0",

@@ -67,6 +67,7 @@ worktrees/
 
 # UI verification artifacts
 .verify-artifacts/
+.bombadil-artifacts/
 
 .vitest/
 .vitest-attachments/

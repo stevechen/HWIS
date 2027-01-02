@@ -1396,7 +1396,8 @@ export default defineConfig({
 			'src/convex/_generated/',
 			'.convex/',
 			'worktrees/',
-			'.verify-artifacts/'
+			'.verify-artifacts/',
+			'.bombadil-artifacts/'
 		]
 	},
 	plugins,
