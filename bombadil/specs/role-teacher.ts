@@ -33,7 +33,8 @@ export const forbiddenRoutesRedirectToEvaluations = always(
 	now(
 		() =>
 			authBootstrapped.current &&
-			(pathname.current === '/admin' ||
+			(pathname.current === '/' ||
+				pathname.current === '/admin' ||
 				pathname.current.startsWith('/admin/') ||
 				pathname.current === '/esl' ||
 				pathname.current.startsWith('/esl/'))

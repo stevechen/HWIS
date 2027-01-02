@@ -10,4 +10,3 @@ export * from './AdminAuditPage';
 export * from './AdminWeeklyReportsPage';
 export * from './HouseEventsPage';
 export * from './StudentTimelinePage';
-export * from './HouseEventsDisplayPage';

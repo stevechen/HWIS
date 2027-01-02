@@ -59,6 +59,12 @@ const usersPageCheck = extract((state) => {
 
 export const authBootstrap = createAuthBootstrap('/admin');
 
+export const rootRedirectsToAdmin = always(
+	now(() => authBootstrapped.current && pathname.current === '/').implies(
+		eventually(() => pathname.current === '/admin').within(10, 'seconds')
+	)
+);
+
 export const forbiddenEslRoutesRedirectAway = always(
 	now(
 		() =>

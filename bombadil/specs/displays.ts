@@ -26,7 +26,17 @@ const boardState = extract((state) => {
 		text.includes('Failed to load house statistics') ||
 		text.includes('Failed to load class statistics');
 	const articleCount = state.document.querySelectorAll('article').length;
-	const radarSvgCount = state.document.querySelectorAll('[data-testid="radar-chart"] svg').length;
+	const radarSvgs = Array.from(state.document.querySelectorAll('[data-testid="radar-chart"] svg'));
+	const radarSvgCount = radarSvgs.length;
+	const allRadarsHaveAxesAndLabels =
+		radarSvgs.length === 4 &&
+		radarSvgs.every(
+			(svg) =>
+				svg.querySelector('line') !== null &&
+				Array.from(svg.querySelectorAll('text')).some((el) =>
+					/^[A-Z]$/.test((el.textContent ?? '').trim())
+				)
+		);
 	const hasAllRanks = ['1st', '2nd', '3rd', '4th'].every((rank) => text.includes(rank));
 	const hasLanternHeading = Array.from(state.document.querySelectorAll('h1, h2, h3')).some(
 		(el) => (el.textContent ?? '').trim() === 'Lantern Row'
@@ -43,6 +53,7 @@ const boardState = extract((state) => {
 		loadError,
 		articleCount,
 		radarSvgCount,
+		allRadarsHaveAxesAndLabels,
 		hasAllRanks,
 		hasLanternHeading,
 		cnyHouseCount
@@ -75,7 +86,10 @@ export const defaultHouseBoardHasFourHousesAndRadars = always(
 				s.pathname !== '/leaderboard/houses' ||
 				s.search !== '?theme=default' ||
 				s.disabled ||
-				(s.articleCount === 4 && s.hasAllRanks && s.radarSvgCount === 4)
+				(s.articleCount === 4 &&
+					s.hasAllRanks &&
+					s.radarSvgCount === 4 &&
+					s.allRadarsHaveAxesAndLabels)
 			);
 		}).within(10, 'seconds')
 	)
@@ -87,7 +101,9 @@ export const defaultHouseBoardNeverPartial = always(() => {
 		return true;
 	}
 	if (s.loading || s.disabled || s.articleCount === 0) return true;
-	return s.articleCount === 4 && s.hasAllRanks && s.radarSvgCount === 4;
+	return (
+		s.articleCount === 4 && s.hasAllRanks && s.radarSvgCount === 4 && s.allRadarsHaveAxesAndLabels
+	);
 });
 
 export const cnyLanternRowHasFourHouses = always(
