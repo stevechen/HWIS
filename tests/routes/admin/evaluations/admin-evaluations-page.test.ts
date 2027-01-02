@@ -1,10 +1,13 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
+import type { EvaluationEntry } from '$lib/components/timeline/types';
+import { createMockEvaluation } from '../../../fixtures/evaluations';
 
 // Mock convex-svelte with proper data structure for both queries
 const mockMutation = vi.fn().mockResolvedValue(undefined);
 const mockQuery = vi.fn();
+let currentEvals: EvaluationEntry[] = [];
 
 // The admin evaluations page uses two queries:
 // 1. nonPaginatedQuery - returns an array directly
@@ -12,18 +15,25 @@ const mockQuery = vi.fn();
 // We need to mock both properly by making data both an array and an object with page property
 
 // Create a mock data structure that works for both query types
-const createMockQueryData = () => {
-	const data = [] as unknown[];
-	(data as unknown as { page: unknown[]; isDone: boolean; continueCursor: null }).page = [];
-	(data as unknown as { page: unknown[]; isDone: boolean; continueCursor: null }).isDone = true;
-	(data as unknown as { page: unknown[]; isDone: boolean; continueCursor: null }).continueCursor =
-		null;
-	return data as unknown[] & { page: unknown[]; isDone: boolean; continueCursor: null };
+const createMockQueryData = (items: EvaluationEntry[] = []) => {
+	const data = [...items] as EvaluationEntry[] & {
+		page: EvaluationEntry[];
+		isDone: boolean;
+		continueCursor: null;
+	};
+	data.page = items;
+	data.isDone = true;
+	data.continueCursor = null;
+	return data;
 };
 
 vi.mock('convex-svelte', () => ({
-	useQuery: vi.fn(() => ({
-		data: createMockQueryData(),
+	useQuery: vi.fn((_queryFn: unknown, argsFn?: unknown) => ({
+		get data() {
+			const args = typeof argsFn === 'function' ? (argsFn as () => unknown)() : argsFn;
+			if (args === 'skip') return undefined;
+			return createMockQueryData(currentEvals);
+		},
 		isLoading: false,
 		error: null
 	})),
@@ -40,20 +50,21 @@ import { api } from '$convex/_generated/api';
 import AdminEvaluationsPage from '$src/routes/admin/evaluations/+page.svelte';
 
 describe('Admin Evaluations Page', () => {
+	function invokeQueryArgsFor(queryFn: unknown): unknown {
+		const calls = vi.mocked(useQuery).mock.calls;
+		const address = getFunctionName(queryFn as never);
+		const call = calls.find(([apiFn]) => getFunctionName(apiFn as never) === address);
+		expect(call, `expected useQuery to be called for ${address}`).toBeDefined();
+		const argsClosure = call![1] as () => unknown;
+		return argsClosure();
+	}
+
 	beforeEach(() => {
 		vi.clearAllMocks();
+		currentEvals = [];
 	});
 
 	describe('Query Gating', () => {
-		function invokeQueryArgsFor(queryFn: unknown): unknown {
-			const calls = vi.mocked(useQuery).mock.calls;
-			const address = getFunctionName(queryFn as never);
-			const call = calls.find(([apiFn]) => getFunctionName(apiFn as never) === address);
-			expect(call, `expected useQuery to be called for ${address}`).toBeDefined();
-			const argsClosure = call![1] as () => unknown;
-			return argsClosure();
-		}
-
 		it('skips the non-paginated query when no filters are active', async () => {
 			await render(AdminEvaluationsPage);
 
@@ -119,6 +130,75 @@ describe('Admin Evaluations Page', () => {
 			const detailsButton = page.getByRole('button', { name: 'Show Details' });
 			await detailsButton.click();
 			await expect.element(page.getByRole('button', { name: 'Hide Details' })).toBeInTheDocument();
+		});
+	});
+
+	describe('Rendered Timeline Toggles', () => {
+		it('toggles teacher name visibility on evaluation cards and updates aria-label', async () => {
+			currentEvals = [
+				createMockEvaluation({
+					_id: 'eval-1',
+					englishName: 'Alice Chen',
+					teacherName: 'Ms. Johnson',
+					status: 'Enrolled'
+				})
+			];
+
+			await render(AdminEvaluationsPage);
+
+			await expect.element(page.getByText('Alice Chen')).toBeVisible();
+			const toggleButton = page.getByTestId('admin-evaluations.toggle-teacher-name');
+			await expect.element(toggleButton).toHaveAttribute('aria-label', 'Show teacher name');
+			await expect.element(page.getByText('Ms. Johnson')).not.toBeInTheDocument();
+
+			await toggleButton.click();
+			await expect.element(toggleButton).toHaveAttribute('aria-label', 'Hide teacher name');
+			await expect.element(page.getByText('Ms. Johnson')).toBeVisible();
+
+			await toggleButton.click();
+			await expect.element(toggleButton).toHaveAttribute('aria-label', 'Show teacher name');
+			await expect.element(page.getByText('Ms. Johnson')).not.toBeInTheDocument();
+		});
+
+		it('keeps all enrolled students visible across unenrolled toggle states', async () => {
+			currentEvals = [
+				createMockEvaluation({
+					_id: 'eval-enrolled-1',
+					englishName: 'Alice Chen',
+					status: 'Enrolled'
+				}),
+				createMockEvaluation({
+					_id: 'eval-enrolled-2',
+					englishName: 'Bob Wang',
+					status: 'Enrolled'
+				})
+			];
+
+			await render(AdminEvaluationsPage);
+
+			await expect.element(page.getByText('Alice Chen')).toBeVisible();
+			await expect.element(page.getByText('Bob Wang')).toBeVisible();
+			const toggle = page.getByTestId('admin-evaluations.unenrolled');
+			await expect.element(toggle).toHaveAttribute('aria-label', 'Show unenrolled students');
+			expect(invokeQueryArgsFor(api.evaluations.listAllEvaluationsPaginated)).toEqual(
+				expect.objectContaining({ showUnenrolled: false })
+			);
+
+			await toggle.click();
+			await expect.element(toggle).toHaveAttribute('aria-label', 'Hide unenrolled students');
+			await expect.element(page.getByText('Alice Chen')).toBeVisible();
+			await expect.element(page.getByText('Bob Wang')).toBeVisible();
+			expect(invokeQueryArgsFor(api.evaluations.listAllEvaluationsPaginated)).toEqual(
+				expect.objectContaining({ showUnenrolled: true })
+			);
+
+			await toggle.click();
+			await expect.element(toggle).toHaveAttribute('aria-label', 'Show unenrolled students');
+			await expect.element(page.getByText('Alice Chen')).toBeVisible();
+			await expect.element(page.getByText('Bob Wang')).toBeVisible();
+			expect(invokeQueryArgsFor(api.evaluations.listAllEvaluationsPaginated)).toEqual(
+				expect.objectContaining({ showUnenrolled: false })
+			);
 		});
 	});
 

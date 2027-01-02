@@ -1,14 +1,22 @@
 import { page } from 'vite-plus/test/browser';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { render } from 'vitest-browser-svelte';
-import { createMockEvaluationSet } from '../../../../fixtures/evaluations';
+import { createMockEvaluation, createMockEvaluationSet } from '../../../../fixtures/evaluations';
 import {
 	buildViewerSession,
 	makeViewerSession,
 	type ViewerSessionConfig
 } from '../../../../mocks/route-mocks';
 
-const mockEvalData = createMockEvaluationSet();
+const ownTeacherEval = createMockEvaluation({
+	_id: 'eval-own-teacher',
+	teacherId: 'user_1',
+	teacherName: 'Ms. Rivera',
+	englishName: 'Alice Chen',
+	category: 'Academic',
+	status: 'Enrolled'
+});
+const mockEvalData = [ownTeacherEval, ...createMockEvaluationSet()];
 
 vi.mock('convex-svelte', () => ({
 	useQuery: vi.fn(() => ({
@@ -37,6 +45,10 @@ function viewerFor(config: ViewerSessionConfig) {
 
 function adminSession() {
 	return viewerFor({ role: 'admin', status: 'active' });
+}
+
+function teacherSession() {
+	return viewerFor({ role: 'teacher', status: 'active' });
 }
 
 function loadingSession() {
@@ -113,5 +125,81 @@ describe('Student Evaluations Page — query gating while profile is loading', (
 		await render(StudentEvaluationsPage, { props: { data: {} } });
 
 		await expect.element(page.getByText('Loading user data...')).not.toBeInTheDocument();
+	});
+});
+
+describe('Student Evaluations Page — role-based teacher name & filter controls', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it('hides the admin teacher-name toggle while labeling the teacher’s own evaluation', async () => {
+		vi.mocked(useViewer).mockReturnValue(teacherSession());
+
+		await render(StudentEvaluationsPage, { props: { data: {} } });
+
+		await expect
+			.element(page.getByRole('separator', { name: 'Timeline divider' }))
+			.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('evaluations-student.toggle-teacher-name'))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: /Show teacher name|Hide teacher name/i }))
+			.not.toBeInTheDocument();
+		await expect.element(page.getByText('Ms. Rivera')).toBeVisible();
+		await expect.element(page.getByText('Mr. Smith')).not.toBeInTheDocument();
+	});
+
+	it('hides the teacher filter input for teachers', async () => {
+		vi.mocked(useViewer).mockReturnValue(teacherSession());
+
+		await render(StudentEvaluationsPage, { props: { data: {} } });
+
+		await expect.element(page.getByRole('region', { name: 'Evaluations' })).toBeInTheDocument();
+		await expect
+			.element(page.getByRole('textbox', { name: 'Filter by teacher' }))
+			.not.toBeInTheDocument();
+		await expect.element(page.getByPlaceholder('Filter by teacher(s)…')).not.toBeInTheDocument();
+	});
+
+	it('allows admins to toggle teacher name visibility', async () => {
+		vi.mocked(useViewer).mockReturnValue(adminSession());
+
+		await render(StudentEvaluationsPage, { props: { data: {} } });
+
+		await expect
+			.element(page.getByRole('separator', { name: 'Timeline divider' }))
+			.toBeInTheDocument();
+		const toggle = page.getByTestId('evaluations-student.toggle-teacher-name');
+		await expect.element(toggle).toHaveAttribute('aria-label', 'Show teacher name');
+		await expect.element(page.getByText('Ms. Rivera')).not.toBeInTheDocument();
+
+		await toggle.click();
+		await expect.element(toggle).toHaveAttribute('aria-label', 'Hide teacher name');
+		await expect.element(page.getByText('Ms. Rivera')).toBeVisible();
+		await expect.element(page.getByText('Mr. Smith')).toBeVisible();
+
+		await toggle.click();
+		await expect.element(toggle).toHaveAttribute('aria-label', 'Show teacher name');
+		await expect.element(page.getByText('Ms. Rivera')).not.toBeInTheDocument();
+	});
+
+	it('shows and applies the teacher filter input for admins', async () => {
+		vi.mocked(useViewer).mockReturnValue(adminSession());
+
+		await render(StudentEvaluationsPage, { props: { data: {} } });
+
+		const teacherFilter = page.getByRole('textbox', { name: 'Filter by teacher' });
+		await expect.element(teacherFilter).toBeVisible();
+		await expect.element(page.getByPlaceholder('Filter by teacher(s)…')).toBeVisible();
+
+		await teacherFilter.fill('Rivera');
+		await expect
+			.element(page.getByTestId('evaluations-student.card-eval-own-teacher'))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId('evaluations-student.card-eval-negative-1'))
+			.not.toBeInTheDocument();
 	});
 });
